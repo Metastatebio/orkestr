@@ -26,7 +26,7 @@ def print_pin(path, digest):
 
 
 def migrations():
-    rollback = (STORE / "src/operator_alerts/rollback.rs").read_text()
+    rollback = (STORE / "src/notification/operator_alerts/rollback.rs").read_text()
     files = sorted(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql"))
     result = []
     for stem in ("operator_alerts", "operator_alert_credential"):

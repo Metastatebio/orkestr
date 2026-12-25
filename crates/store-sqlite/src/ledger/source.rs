@@ -2,8 +2,10 @@
 use super::binding_text::{body, note_header};
 use super::*;
 use crate::intake::ReplyContext;
+use crate::whatsapp_ingress::{command::capture_rendered, AuthorRole, CapturedCommand};
 use sqlx::Row;
 
+pub(super) const UNKNOWN: ResourceError = ResourceError::Conflict("ledger_source_unknown");
 pub(super) const NOT_OWNER: ResourceError = ResourceError::Conflict("ledger_source_not_owner");
 
 /// A message attributed to the owner, including generic API inputs.
@@ -15,6 +17,8 @@ pub(super) struct OwnerMessage {
     adapter_credential: Option<String>,
     web_composer: bool,
     adapter_input: bool,
+    native_whatsapp_label: Option<String>,
+    native_whatsapp_digest: Option<String>,
     /// The input a web answer admitted (`continue_web.rs`, key `ledger:`).
     ledger_input: bool,
 }
@@ -25,9 +29,42 @@ pub(super) async fn owner_message(
     conversation: &str,
     message: Uuid,
 ) -> Result<OwnerMessage> {
-    let row = sqlx::query("SELECT m.text,(SELECT CAST(ROUND(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) FROM events e WHERE e.message_id=m.id AND e.kind='message_accepted') AS accepted_ms,s.session_kind,s.service_credential_id,s.owner_input_source,substr(m.request_key,1,7)='ledger:' AS ledger_input FROM messages m JOIN message_authors a ON a.message_id=m.id AND a.author='owner' LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE m.id=? AND m.owner_id=? AND m.conversation_id=? AND m.actor_kind='owner'")
-        .bind(message.to_string()).bind(owner).bind(conversation)
-        .fetch_optional(c).await.map_err(unavailable)?.ok_or(NOT_OWNER)?;
+    let row = sqlx::query(
+        "SELECT m.text,w.author_label AS native_whatsapp_label,w.content_sha256 AS native_whatsapp_digest,
+                (SELECT CAST(ROUND(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
+                 FROM events e WHERE e.message_id=m.id AND e.kind='message_accepted') AS accepted_ms,
+                s.session_kind,s.service_credential_id,s.owner_input_source,
+                substr(m.request_key,1,7)='ledger:' AS ledger_input
+         FROM messages m
+         JOIN message_authors a ON a.message_id=m.id AND a.author='owner'
+         LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id
+         LEFT JOIN whatsapp_ingress_events w
+           ON w.message_id=m.id AND w.state='admitted' AND w.author_role='owner'
+           AND EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b WHERE b.binding_id=w.binding_id
+                      AND b.owner_id=m.owner_id AND b.conversation_id=m.conversation_id)
+         WHERE m.id=? AND m.owner_id=? AND m.conversation_id=? AND m.actor_kind='owner'",
+    )
+    .bind(message.to_string())
+    .bind(owner)
+    .bind(conversation)
+    .fetch_optional(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let Some(row) = row else {
+        // An id Core does not know in this conversation (a transport or V1
+        // message id, or another chat's message) is not a refused owner
+        // message: say so, so the caller can cite the Core message id.
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND owner_id=? AND conversation_id=?)",
+        )
+        .bind(message.to_string())
+        .bind(owner)
+        .bind(conversation)
+        .fetch_one(c)
+        .await
+        .map_err(unavailable)?;
+        return Err(if known { NOT_OWNER } else { UNKNOWN });
+    };
     let service_credential_id = row.get::<Option<String>, _>("service_credential_id");
     let adapter_session = row.get::<Option<&str>, _>("session_kind") == Some("service_browser")
         && service_credential_id.is_some();
@@ -43,10 +80,18 @@ pub(super) async fn owner_message(
             && service_credential_id.is_none(),
         adapter_credential: service_credential_id,
         adapter_input,
+        native_whatsapp_label: row.get("native_whatsapp_label"),
+        native_whatsapp_digest: row.get("native_whatsapp_digest"),
     })
 }
 
 impl OwnerMessage {
+    pub(super) fn captured_whatsapp_command(&self) -> Option<CapturedCommand> {
+        let label = self.native_whatsapp_label.as_deref()?;
+        let ingress_digest = self.native_whatsapp_digest.as_deref()?;
+        capture_rendered(&self.text, label, AuthorRole::Owner, ingress_digest)
+    }
+
     pub(super) fn require_adapter_credential(&self, service: &str) -> Result<()> {
         if self.adapter_credential.as_deref() == Some(service) {
             Ok(())
@@ -244,8 +289,11 @@ pub(super) async fn task_input(
     found: &OwnerMessage,
 ) -> Result<Option<OwnerInput>> {
     if found.ledger_input
-        || (!found.web_composer && !found.adapter_input)
-        || note_header(&found.text, found.adapter_input)
+        || (!found.web_composer && !found.adapter_input && found.native_whatsapp_label.is_none())
+        || note_header(
+            &found.text,
+            found.adapter_input || found.native_whatsapp_label.is_some(),
+        )
     {
         return Ok(None);
     }
@@ -266,7 +314,8 @@ pub(super) async fn task_input(
     let visible_web_quote = found.web_composer
         && context.as_ref().and_then(ReplyContext::quote_ref).is_some()
         && found.text.trim_start().starts_with("[Replying to ");
-    let text = if found.adapter_input || visible_web_quote {
+    let text = if found.adapter_input || found.native_whatsapp_label.is_some() || visible_web_quote
+    {
         body(&found.text)
     } else {
         &found.text
@@ -281,7 +330,7 @@ pub(super) async fn task_input(
 }
 
 pub(super) fn task_channel(found: &OwnerMessage) -> LedgerChannel {
-    if found.adapter_input {
+    if found.adapter_input || found.native_whatsapp_label.is_some() {
         LedgerChannel::Whatsapp
     } else {
         LedgerChannel::Web

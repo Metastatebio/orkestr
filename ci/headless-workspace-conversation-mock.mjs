@@ -218,6 +218,12 @@ export async function conversationApi(state, req, res, url) {
     }
     if(request.fencing_token!=='synthetic-fence-token'||!state.deskReserved)return json(res,409,{code:'lost',message:'Reservation lost'});
     if(action==='reset'&&request.confirm!==true)return json(res,400,{code:'confirmation',message:'Confirmation required'});
+    if (action === 'reset' && state.deskResetRefused) {
+      return json(res, 409, {
+        code: 'desktop_reset_core_lease',
+        message: 'Reset is unavailable while Core owns the desktop lease',
+      });
+    }
     if(action==='release')state.deskReserved=false;
     return json(res,200,{ok:true});
   }
@@ -225,7 +231,7 @@ export async function conversationApi(state, req, res, url) {
     const request = JSON.parse(await body(req));
     if (Object.keys(request).length || req.headers['x-orkestr-csrf'] !== 'synthetic-csrf')
       return json(res, 403, {code:'desktop_open_denied',message:'Synthetic desktop owner verification failed.'});
-    return json(res, 200, {url:'https://desktop.example.test/desktop-share/synthetic?key=fixture',challenge_required:true});
+    return json(res, 200, {url:'https://desk.example.test/desk/synthetic-desk',viewer_recorded:true});
   }
   if (rest === '/desktops' && req.method === 'GET') return json(res, 200, { schema_version: 1, conversation_id: id, shared_with_all_chats: state.deskSharing.share_all_desks,
     binding: state.desktopBindings[id] ?? { schema_version: 1, conversation_id: id, revision: 1, v1_thread_id: 'synthetic-thread', desktop_slugs: ['synthetic-desk'], grant_issued: false, grant_generation: 0 },

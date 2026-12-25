@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+[ -x "$(dirname -- "$0")/read" ]

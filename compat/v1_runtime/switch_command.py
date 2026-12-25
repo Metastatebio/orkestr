@@ -1,20 +1,11 @@
 """WhatsApp help and owner model controls without a model turn.
-
-The adapter consumes these commands at intake. A command is stored as a
-completed input (no provider turn or burst ever sees it) and this binding's
-worker answers it through the ordinary export path. Only the verified WhatsApp
-owner may switch; members, V1-local senders (agents, threads, CLI) and timers
-are refused with a reply. Every change runs the root-owned
-`orkestr-model-switch` tool with a fixed, validated argument list (never a
-shell): a dry run first, then the apply. A provider switch needs `/switch yes`
-from the owner within two minutes. The tool writes its own record and
-COORDINATION.md line; the adapter also logs one `SWITCH` line per call.
-
-  /help
-  /model [<model> [effort]]
-  /switch status | help | yes | back [all]
-  /switch <model|default> [effort] [all | for claude] [from <old>]
+Commands are consumed at intake and answered through the ordinary export path.
+Only the verified WhatsApp owner may switch, through the root-owned switch tool (never a shell).
+Retires: W3-09/W3-10
 """
+
+# Every change runs the switch tool with a fixed, validated argument list.
+
 import json
 import re
 import time

@@ -17,7 +17,7 @@ SPEC.loader.exec_module(PROBE)
 
 
 class MetadataProbeTests(unittest.TestCase):
-    def run_probe(self, version="codex-cli 0.173.0", reply=None, timeout=False, early_eofs=0, first=None,
+    def run_probe(self, version="codex-cli 0.180.0", reply=None, timeout=False, early_eofs=0, first=None,
                   returncode=0):
         process = MagicMock()
         process.returncode = returncode
@@ -106,9 +106,9 @@ class MetadataProbeTests(unittest.TestCase):
         self.assertEqual(launch.call_count, 1)
 
     def test_retries_are_bounded(self):
-        error, _, launch, _, output = self.run_probe(early_eofs=3)
+        error, _, launch, _, output = self.run_probe(early_eofs=PROBE.ATTEMPTS)
         self.assertIn("no initialize result", str(error))
-        self.assertEqual(launch.call_count, 3)
+        self.assertEqual(launch.call_count, PROBE.ATTEMPTS)
         self.assertEqual(output, "")
 
     def test_rpc_error_does_not_emit_raw_provider_metadata(self):

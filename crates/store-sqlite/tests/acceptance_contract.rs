@@ -3,8 +3,10 @@ use orkestr_v2_contracts::*;
 use serde_json::{json, Value};
 #[test]
 fn strict_acceptance_variant_preserves_legacy_wire() {
-    let value: Value =
-        serde_json::from_str(include_str!("../../../fixtures/execution-accepted.json")).unwrap();
+    let value: Value = serde_json::from_str(include_str!(
+        "../../../checks/fixtures/execution-accepted.json"
+    ))
+    .unwrap();
     let event: ConversationEvent = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(event.sse_name(), "execution_accepted");
     assert_eq!(serde_json::to_value(event).unwrap(), value);
@@ -24,7 +26,8 @@ fn strict_acceptance_variant_preserves_legacy_wire() {
             "{mutation}"
         );
     }
-    let legacy: Value = serde_json::from_str(include_str!("../../../fixtures/event.json")).unwrap();
+    let legacy: Value =
+        serde_json::from_str(include_str!("../../../checks/fixtures/event.json")).unwrap();
     let event: ConversationEvent = serde_json::from_value(legacy.clone()).unwrap();
     assert_eq!(event.sse_name(), "message_accepted");
     assert_eq!(serde_json::to_value(event).unwrap(), legacy);

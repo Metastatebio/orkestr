@@ -1,188 +1,263 @@
-//! Task Ledger store (ORK-885, docs/v2/task-ledger-architecture.md, migration
-//! 0109): durable tasks, requests, responses, continuations and events.
-//!
-//! Every mutation is one [`LedgerCommand`] applied by [`ledger_apply`] inside
-//! one `BEGIN IMMEDIATE` transaction: authority, idempotency, state rules,
-//! events, continuation and the stored receipt commit together or not at all.
-//! The actor comes from authentication only ([`Caller`]): an owner session, or
-//! the conversation's agent grant while its Deep run is running. An agent can
-//! never answer for the owner; it may only bind a verified owner-authored
-//! message (`message_authors.author = 'owner'`).
-//!
-//! Replays: a `(owner, scope, command_id)` seen before returns its stored
-//! receipt (`duplicate: true`) when the command digest matches and is
-//! `ledger_command_conflict` otherwise. Scopes: `owner`, `agent:<conversation>`
-//! and `message:<message>` (an owner caller acting on its own message).
-//!
-//! A continuation row is a correlation record, never a launcher: `carried`
-//! (the owner's own message or the running turn carries it), `held`, or for
-//! a web answer `queued`: the owner-authored input and its Core-owned window
-//! intent commit with the answer (`continue_web.rs`); the existing window
-//! dispatcher is the only launcher. `observe.rs` follows the runs.
-//!
-//! `binding.rs` (ORK-888) binds the owner's own WhatsApp and web replies to
-//! the requests they name, once per message, under the same owner rules.
-//! `fence.rs` and `rebind.rs` hand a web answer to the next turn once when a
-//! system Stop cut the turn it was queued for.
-//!
-//! M2 (ORK-896, migration 0110): `wait.rs` records typed waits and
-//! dependencies, and `satisfy.rs` schedules a bounded system continuation
-//! when one is met; the timer supervisor admits it (`system_admit.rs`).
+//! Task Ledger store: durable tasks, requests, responses, continuations and events.
+//! Every mutation is one [`LedgerCommand`] applied by [`ledger_apply`] in one transaction.
+
+// Every mutation is one [`LedgerCommand`] applied by [`ledger_apply`] inside one
+// `BEGIN IMMEDIATE` transaction: authority, idempotency, state rules, events,
+// continuation and the stored receipt commit together or not at all. The actor comes
+// from authentication only ([`Caller`]): an owner session, or the conversation's agent
+// grant while its Deep run is running. An agent can never answer for the owner.
+// A repeated `(owner, scope, command_id)` returns its stored receipt.
+
 pub(crate) mod agent_snapshot;
+#[path = "requests/answer_notice.rs"]
 mod answer_notice;
+#[path = "bindings/bind.rs"]
 mod bind;
+#[path = "bindings/binding.rs"]
 mod binding;
+#[path = "bindings/binding_pass.rs"]
 mod binding_pass;
+#[path = "bindings/binding_text.rs"]
 mod binding_text;
+#[path = "bindings/binding_web.rs"]
 mod binding_web;
 mod brief;
 mod caller;
 mod command;
+#[path = "dispositions/disposition.rs"]
 pub(crate) mod disposition;
+#[path = "dispositions/disposition_goal.rs"]
 mod disposition_goal;
+#[path = "dispositions/disposition_record.rs"]
 mod disposition_record;
+#[path = "dispositions/disposition_rollback.rs"]
 mod disposition_rollback;
+#[path = "dispositions/disposition_validate.rs"]
 mod disposition_validate;
+#[path = "dispositions/disposition_wait.rs"]
 mod disposition_wait;
+#[path = "work_flow/thread_work.rs"]
 mod thread_work;
 pub use disposition_rollback::*;
+#[path = "work_flow/continue_web.rs"]
 mod continue_web;
+#[path = "work_flow/continuous.rs"]
 pub(crate) mod continuous;
 mod control;
 mod coordinator;
+#[path = "work_flow/current_work.rs"]
 pub(crate) mod current_work;
 pub(crate) mod cut_pass;
 pub mod enrollment;
 pub(crate) mod fence;
+#[path = "goal_tracking/goal_completion.rs"]
 pub(crate) mod goal_completion;
+#[path = "goal_tracking/goal_completion_fence.rs"]
 mod goal_completion_fence;
+#[path = "goal_tracking/goal_recovery.rs"]
 pub(crate) mod goal_recovery;
+#[path = "goal_tracking/goal_recovery_evidence.rs"]
 mod goal_recovery_evidence;
+#[path = "goal_tracking/goals.rs"]
 mod goals;
+#[path = "work_flow/iteration_setup.rs"]
 mod iteration_setup;
+#[path = "requests/needs_you_chat.rs"]
 mod needs_you_chat;
 pub use iteration_setup::{IterationPlan, IterationSetup, IterationSetupView};
 mod observe;
 pub(crate) mod orientation;
 mod query;
+#[path = "bindings/rebind.rs"]
 pub(crate) mod rebind;
+#[path = "requests/request.rs"]
 mod request;
+#[path = "requests/request_adoption.rs"]
 mod request_adoption;
+#[path = "requests/request_link.rs"]
 mod request_link;
+#[path = "requests/request_publish.rs"]
 mod request_publish;
+#[path = "requests/request_source.rs"]
 mod request_source;
+#[path = "requests/request_source_rollback.rs"]
 mod request_source_rollback;
+#[path = "requests/respond.rs"]
 mod respond;
 mod retire;
 mod rollback;
 mod rows;
 mod satisfy;
 mod source;
+#[path = "requests/staged_question.rs"]
 pub(crate) mod staged_question;
+#[path = "system/system_admit.rs"]
 pub(crate) mod system_admit;
+#[path = "system/system_gate.rs"]
 mod system_gate;
+#[path = "system/system_inputs.rs"]
 mod system_inputs;
+#[path = "system/system_limits.rs"]
 mod system_limits;
+#[path = "tasks/task_center.rs"]
 mod task_center;
+#[path = "tasks/task_intake.rs"]
 pub(crate) mod task_intake;
+#[path = "tasks/task_links.rs"]
 mod task_links;
+#[path = "tasks/task_owner.rs"]
 mod task_owner;
+#[path = "tasks/task_rollback.rs"]
 mod task_rollback;
+#[path = "tasks/task_status.rs"]
 mod task_status;
+#[path = "tasks/task_wait_label.rs"]
 mod task_wait_label;
+#[path = "tasks/task_whatsapp.rs"]
 mod task_whatsapp;
 #[cfg(test)]
+#[path = "request_tests/tests_answer_notice_lifecycle.rs"]
 mod tests_answer_notice_lifecycle;
 #[cfg(test)]
+#[path = "system_tests/tests_auth.rs"]
 mod tests_auth;
 #[cfg(test)]
+#[path = "binding_tests/tests_bind.rs"]
 mod tests_bind;
 #[cfg(test)]
+#[path = "binding_tests/tests_binding.rs"]
 mod tests_binding;
 #[cfg(test)]
+#[path = "binding_tests/tests_binding_approval.rs"]
 mod tests_binding_approval;
 #[cfg(test)]
+#[path = "binding_tests/tests_binding_edits.rs"]
 mod tests_binding_edits;
 #[cfg(test)]
+#[path = "binding_tests/tests_binding_provenance.rs"]
 mod tests_binding_provenance;
 #[cfg(test)]
+#[path = "binding_tests/tests_binding_rules.rs"]
 mod tests_binding_rules;
 #[cfg(test)]
+#[path = "work_tests/tests_continue.rs"]
 mod tests_continue;
 #[cfg(test)]
+#[path = "work_tests/tests_continue_control.rs"]
 mod tests_continue_control;
 #[cfg(test)]
+#[path = "work_tests/tests_continue_recovery.rs"]
 mod tests_continue_recovery;
 #[cfg(test)]
+#[path = "system_tests/tests_control.rs"]
 mod tests_control;
 #[cfg(all(test, unix))]
+#[path = "system_tests/tests_coordinator.rs"]
 mod tests_coordinator;
 #[cfg(test)]
+#[path = "system_tests/tests_cut_pass.rs"]
 mod tests_cut_pass;
 #[cfg(test)]
+#[path = "task_tests/tests_disposition.rs"]
 mod tests_disposition;
 #[cfg(test)]
+#[path = "work_tests/tests_enrolled_turns.rs"]
 mod tests_enrolled_turns;
 #[cfg(test)]
+#[path = "system_tests/tests_fixture.rs"]
 mod tests_fixture;
 #[cfg(test)]
+#[path = "task_tests/tests_goal_completion.rs"]
 mod tests_goal_completion;
 #[cfg(test)]
+#[path = "task_tests/tests_goals.rs"]
 mod tests_goals;
 #[cfg(test)]
+#[path = "system_tests/tests_migration.rs"]
 mod tests_migration;
 #[cfg(test)]
+#[path = "system_tests/tests_plan.rs"]
 mod tests_plan;
 #[cfg(test)]
+#[path = "binding_tests/tests_rebind.rs"]
 mod tests_rebind;
 #[cfg(test)]
+#[path = "binding_tests/tests_rebind_hold.rs"]
 mod tests_rebind_hold;
 #[cfg(test)]
+#[path = "binding_tests/tests_rebind_release.rs"]
 mod tests_rebind_release;
 #[cfg(test)]
+#[path = "binding_tests/tests_rebind_resume.rs"]
 mod tests_rebind_resume;
 #[cfg(test)]
+#[path = "request_tests/tests_request_migration.rs"]
 mod tests_request_migration;
 #[cfg(test)]
+#[path = "request_tests/tests_request_replies.rs"]
 mod tests_request_replies;
 #[cfg(test)]
+#[path = "request_tests/tests_request_sources.rs"]
 mod tests_request_sources;
 #[cfg(test)]
+#[path = "request_tests/tests_respond.rs"]
 mod tests_respond;
 #[cfg(test)]
+#[path = "request_tests/tests_stranded_answer.rs"]
 mod tests_stranded_answer;
 #[cfg(test)]
+#[path = "system_tests/tests_system.rs"]
 mod tests_system;
 #[cfg(test)]
+#[path = "system_tests/tests_system_cut.rs"]
 mod tests_system_cut;
 #[cfg(test)]
+#[path = "system_tests/tests_system_cut_order.rs"]
 mod tests_system_cut_order;
 #[cfg(test)]
+#[path = "system_tests/tests_system_rules.rs"]
 mod tests_system_rules;
 #[cfg(test)]
+#[path = "task_tests/tests_task_center.rs"]
 mod tests_task_center;
 #[cfg(test)]
+#[path = "task_tests/tests_task_registration.rs"]
 mod tests_task_registration;
 #[cfg(test)]
+#[path = "task_tests/tests_tasks.rs"]
 mod tests_tasks;
 #[cfg(test)]
+#[path = "system_tests/tests_visibility.rs"]
 mod tests_visibility;
 #[cfg(test)]
+#[path = "request_tests/tests_wait.rs"]
 mod tests_wait;
 #[cfg(test)]
+#[path = "work_tests/tests_whatsapp.rs"]
 mod tests_whatsapp;
 #[cfg(test)]
+#[path = "work_tests/tests_whatsapp_pasted.rs"]
+mod tests_whatsapp_pasted;
+#[cfg(test)]
+#[path = "work_tests/tests_work.rs"]
 mod tests_work;
 #[cfg(test)]
+#[path = "work_tests/tests_work_contract.rs"]
 mod tests_work_contract;
+#[path = "tasks/unassigned_work.rs"]
 mod unassigned_work;
 mod wait;
 mod whatsapp;
+#[path = "bindings/whatsapp_binding.rs"]
 mod whatsapp_binding;
+#[path = "goal_tracking/whatsapp_goals.rs"]
 mod whatsapp_goals;
 pub(crate) mod whatsapp_turn;
+#[path = "work_flow/work/mod.rs"]
 mod work;
+#[path = "work_flow/work_contract.rs"]
 mod work_contract;
+#[path = "work_flow/work_turn.rs"]
 pub(crate) mod work_turn;
 pub use thread_work::activity::WhatsappActivity;
 pub use whatsapp::WhatsappLedgerFooter;
@@ -532,4 +607,5 @@ impl Store {
 }
 
 #[cfg(test)]
+#[path = "work_tests/tests_continuous.rs"]
 mod tests_continuous;

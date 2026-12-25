@@ -1,5 +1,5 @@
 //! Actual ordinary Store + owned synthetic Fast process, no credential access.
-#[path = "../src/fast_execution/mod.rs"]
+#[path = "../src/runtime/fast_execution/mod.rs"]
 #[allow(
     dead_code,
     reason = "persistent lifecycle is exercised by fast_persistent_execution"

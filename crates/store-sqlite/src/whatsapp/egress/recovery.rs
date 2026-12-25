@@ -1,0 +1,307 @@
+//! Durable recovery evidence for a WhatsApp input and its admitted attempts.
+
+use super::{db, Store};
+use crate::whatsapp_ingress::READMIT_REQUEST_PREFIX;
+use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
+use sqlx::{Row, SqliteConnection};
+
+#[derive(Debug)]
+pub struct RecoveryAttempt {
+    pub message_id: String,
+    pub event_id: String,
+    pub sequence: i64,
+    pub request_key: String,
+    pub text: String,
+    pub admitted_ms: i64,
+    pub inbox_state: String,
+    pub retirement: Option<String>,
+    pub retired_ms: Option<i64>,
+    pub queue_state: Option<String>,
+    pub queued_ms: Option<i64>,
+    pub hold_ms: Option<i64>,
+    pub window_id: Option<String>,
+    pub window_state: Option<String>,
+    pub window_reconciled: bool,
+    pub window_deadline_ms: Option<i64>,
+    pub window_ended_ms: Option<i64>,
+    pub retry_of: Option<String>,
+    pub source_run_id: Option<String>,
+    pub source_provider: Option<String>,
+    pub provider_generation: Option<i64>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct RecoveryRun {
+    pub run_id: String,
+    pub terminal_ms: Option<i64>,
+}
+
+#[derive(Debug)]
+pub struct RecoveryEvidence {
+    /// Original admission followed by retries or a source-fenced continuation.
+    pub attempts: Vec<RecoveryAttempt>,
+    /// Deep runs for the latest attempt, in run ID order.
+    pub runs: Vec<RecoveryRun>,
+    /// A preceding Deep turn is still running, or when it stopped blocking.
+    pub waiting_behind: bool,
+    pub waited_until_ms: Option<i64>,
+}
+
+const ATTEMPT: &str = "
+    SELECT m.id, e.id AS event_id, m.sequence, m.request_key, m.text,
+           CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms,
+           i.state AS inbox_state, x.reason, x.retired_at_ms,
+           q.state AS queue_state, q.queued_at_ms,
+           CAST(round(unixepoch(b.occurred_at,'subsec')*1000) AS INTEGER) AS hold_ms,
+           w.id AS window_id, w.state AS window_state, w.work_deadline_ms,
+           reconciled.window_id IS NOT NULL AS window_reconciled,
+           min(w.work_deadline_ms,
+               coalesce(failed.reconciled_at_ms, reconciled.reconciled_at_ms,
+                        retired.retired_at_ms, w.work_deadline_ms)) AS window_ended_ms,
+           link.retry_of, fence.source_run_id, fence.source_provider,
+           fence.expected_provider_generation
+      FROM messages m
+      JOIN reasoning_inbox i ON i.message_id=m.id
+      JOIN events e ON e.id=i.event_id AND e.message_id=m.id
+      LEFT JOIN owner_input_retirements x ON x.message_id=m.id
+      LEFT JOIN execution_window_queue q ON q.event_id=e.id
+      LEFT JOIN production_held_inputs h ON h.event_id=e.id
+      LEFT JOIN events b ON b.id=h.boundary_event_id
+      LEFT JOIN execution_windows w ON q.state IS NOT 'queued' AND w.id=coalesce(
+          (SELECT window_id FROM execution_window_inputs WHERE event_id=e.id),
+          (SELECT window_id FROM execution_window_open_failure_inputs WHERE event_id=e.id
+            ORDER BY rowid DESC LIMIT 1),
+          (SELECT window_id FROM execution_window_released_inputs WHERE event_id=e.id),
+          q.window_id,
+          (SELECT id FROM execution_windows direct
+            WHERE direct.owner_id=m.owner_id AND direct.conversation_id=m.conversation_id
+              AND direct.input_event_id=e.id ORDER BY generation DESC LIMIT 1))
+      LEFT JOIN execution_window_open_failures failed ON failed.window_id=w.id
+      LEFT JOIN execution_window_reconciliations reconciled ON reconciled.window_id=w.id
+      LEFT JOIN production_retirement_provenance retired ON retired.prior_run_id=w.terminal_run_id
+      LEFT JOIN message_retries link ON link.message_id=m.id
+      LEFT JOIN source_admission_fences fence ON fence.message_id=m.id
+     WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?";
+const SUCCESSORS: &str = "
+    SELECT message_id FROM message_retries WHERE retry_of=?3
+    UNION
+    SELECT m.id FROM messages m
+      JOIN owner_input_retirements x ON x.message_id=?3 AND x.reason='adapter_readmit'
+      LEFT JOIN message_retries l ON l.message_id=m.id
+      WHERE m.owner_id=?1 AND m.conversation_id=?2 AND m.request_key=?4||?3
+        AND l.message_id IS NULL
+    UNION
+    SELECT m.id FROM production_runs r
+      JOIN messages m ON m.owner_id=?1 AND m.conversation_id=?2 AND m.request_key=?4||r.id
+      JOIN source_admission_fences f ON f.message_id=m.id AND f.source_run_id=r.id
+      WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.message_id=?3";
+
+const TERMINAL_MS: &str = "coalesce(
+    (SELECT a.abandoned_at_ms FROM production_run_abandonments a WHERE a.run_id=r.id),
+    (SELECT round(unixepoch(e.occurred_at,'subsec')*1000)
+       FROM production_terminal_evidence t JOIN events e ON e.id=t.event_id
+      WHERE t.run_id=r.id ORDER BY e.sequence DESC LIMIT 1),
+    (SELECT round(unixepoch(e.occurred_at,'subsec')*1000)
+       FROM production_observations o JOIN events e ON e.id=o.event_id
+      WHERE o.run_id=r.id AND o.kind IN ('stopped','failed','lost')
+      ORDER BY e.sequence DESC LIMIT 1),
+    (SELECT round(unixepoch(e.occurred_at,'subsec')*1000)
+       FROM production_cancellations c JOIN events e ON e.id=c.event_id
+      WHERE c.run_id=r.id AND c.receipt_state='cancelled'))";
+
+impl Store {
+    /// Read the exact ingress root and its admitted lineage in one snapshot.
+    pub async fn whatsapp_recovery_evidence(
+        &self,
+        credential: &str,
+        (owner, conversation): (&str, &str),
+        binding: &str,
+        root: &str,
+    ) -> Result<RecoveryEvidence> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        let admitted: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b
+               JOIN auth_sessions a ON a.owner_id=b.owner_id
+               WHERE b.binding_id=?2 AND b.owner_id=?3 AND b.conversation_id=?4
+                 AND a.token_hash=?5 AND a.expires_at>unixepoch()
+                 AND (EXISTS(SELECT 1 FROM whatsapp_ingress_events e
+                             WHERE e.binding_id=b.binding_id AND e.kind='message'
+                               AND e.state='admitted' AND e.message_id=?1)
+                      OR EXISTS(SELECT 1 FROM messages m JOIN message_local_origins o ON o.message_id=m.id
+                                WHERE m.id=?1 AND (m.owner_id,m.conversation_id)=(b.owner_id,b.conversation_id)
+                                  AND o.binding_id=b.binding_id AND o.group_mirror=1)))",
+        )
+        .bind(root)
+        .bind(binding)
+        .bind(owner)
+        .bind(conversation)
+        .bind(crate::digest(credential))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        if !admitted {
+            return Err(RuntimeStoreError::NotFound);
+        }
+        let prefix = format!("{READMIT_REQUEST_PREFIX}{root}:");
+        let mut attempts = vec![attempt(&mut tx, owner, conversation, root).await?];
+        loop {
+            let previous = attempts.last().expect("ingress root");
+            let next: Vec<String> = sqlx::query_scalar(SUCCESSORS)
+                .bind(owner)
+                .bind(conversation)
+                .bind(&previous.message_id)
+                .bind(&prefix)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(db)?;
+            let id = match next.as_slice() {
+                [] => break,
+                [id] => id,
+                _ => return Err(RuntimeStoreError::Conflict),
+            };
+            let mut next = attempt(&mut tx, owner, conversation, id).await?;
+            if next.sequence <= previous.sequence {
+                return Err(RuntimeStoreError::Conflict);
+            }
+            if next.source_run_id.is_none() && next.retry_of.is_none() {
+                // Core committed the deterministic admission, then stopped
+                // before the applier could write its link and window intent.
+                next.retry_of = Some(previous.message_id.clone());
+            }
+            attempts.push(next);
+        }
+        let latest = attempts.last().expect("ingress root");
+        let runs = sqlx::query_as(&format!(
+            "SELECT r.id AS run_id, CAST({TERMINAL_MS} AS INTEGER) AS terminal_ms
+               FROM production_runs r WHERE r.owner_id=? AND r.conversation_id=?
+                AND r.scope_sequence=? AND r.event_id=? AND r.role='deep' ORDER BY r.id"
+        ))
+        .bind(owner)
+        .bind(conversation)
+        .bind(latest.sequence)
+        .bind(&latest.event_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+        let (waiting_behind, waited_until_ms) = if latest.window_id.is_none() {
+            queue_pause(&mut tx, owner, conversation, latest).await?
+        } else {
+            (false, None)
+        };
+        Ok(RecoveryEvidence {
+            attempts,
+            runs,
+            waiting_behind,
+            waited_until_ms,
+        })
+    }
+}
+
+async fn attempt(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    conversation: &str,
+    message: &str,
+) -> Result<RecoveryAttempt> {
+    let row = sqlx::query(ATTEMPT)
+        .bind(owner)
+        .bind(conversation)
+        .bind(message)
+        .fetch_one(tx)
+        .await
+        .map_err(db)?;
+    Ok(RecoveryAttempt {
+        message_id: row.get("id"),
+        event_id: row.get("event_id"),
+        sequence: row.get("sequence"),
+        request_key: row.get("request_key"),
+        text: row.get("text"),
+        admitted_ms: row.get("admitted_ms"),
+        inbox_state: row.get("inbox_state"),
+        retirement: row.get("reason"),
+        retired_ms: row.get("retired_at_ms"),
+        queue_state: row.get("queue_state"),
+        queued_ms: row.get("queued_at_ms"),
+        hold_ms: row.get("hold_ms"),
+        window_id: row.get("window_id"),
+        window_state: row.get("window_state"),
+        window_reconciled: row.get("window_reconciled"),
+        window_deadline_ms: row.get("work_deadline_ms"),
+        window_ended_ms: row.get("window_ended_ms"),
+        retry_of: row.get("retry_of"),
+        source_run_id: row.get("source_run_id"),
+        source_provider: row.get("source_provider"),
+        provider_generation: row.get("expected_provider_generation"),
+    })
+}
+
+async fn queue_pause(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    conversation: &str,
+    attempt: &RecoveryAttempt,
+) -> Result<(bool, Option<i64>)> {
+    let (running, terminal) = preceding_turns(tx, owner, conversation, attempt).await?;
+    let (native_active, native_end, stop_end): (bool, Option<i64>, Option<i64>) = sqlx::query_as(
+        "WITH intervals AS (
+             SELECT coalesce(released_ms,expires_ms) AS ended, released_ms IS NULL AS unreleased
+             FROM native_attach_hold_intervals
+             WHERE (owner_id,conversation_id)=(?1,?2)
+               AND coalesce(released_ms,expires_ms)>?3
+         )
+         SELECT EXISTS(SELECT 1 FROM intervals
+                      WHERE unreleased AND ended>unixepoch('now','subsec')*1000),
+                (SELECT max(ended) FROM intervals WHERE ended<=unixepoch('now','subsec')*1000),
+                (SELECT max(released_ms) FROM production_held_input_releases WHERE event_id=?4)",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .bind(attempt.admitted_ms)
+    .bind(&attempt.event_id)
+    .fetch_one(tx)
+    .await
+    .map_err(db)?;
+    Ok((
+        running || native_active,
+        terminal.max(native_end).max(stop_end),
+    ))
+}
+
+/// A run recorded as running in a window that needs a reconciliation and is
+/// past its deadline ended with that deadline: the manager may refuse to certify
+/// that window for good, and a message behind it must still expire.
+async fn preceding_turns(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    conversation: &str,
+    attempt: &RecoveryAttempt,
+) -> Result<(bool, Option<i64>)> {
+    sqlx::query_as(&format!(
+        "SELECT coalesce(max(r.state='running' AND broken.id IS NULL),0),
+                CAST(max(coalesce({TERMINAL_MS},broken.expires_at_ms)) AS INTEGER)
+          FROM production_runs r JOIN messages source ON source.id=r.message_id
+          LEFT JOIN execution_windows broken ON broken.owner_id=r.owner_id
+            AND broken.conversation_id=r.conversation_id
+            AND broken.state='reconciliation_required'
+            AND broken.expires_at_ms<=unixepoch('now','subsec')*1000
+          LEFT JOIN messages ingress ON ingress.owner_id=r.owner_id
+            AND ingress.conversation_id=r.conversation_id
+            AND ingress.id=substr(source.request_key, length(?4)+1, 36)
+            AND substr(source.request_key, 1, length(?4))=?4
+         WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.role='deep'
+           AND coalesce(ingress.sequence, r.scope_sequence)<?3 AND
+           (r.state='running' OR EXISTS (
+             SELECT 1 FROM production_observations o WHERE o.run_id=r.id AND o.kind='started'))"
+    ))
+    .bind(owner)
+    .bind(conversation)
+    .bind(attempt.sequence)
+    .bind(READMIT_REQUEST_PREFIX)
+    .fetch_one(tx)
+    .await
+    .map_err(db)
+}
+
+/// Until 2026-12-25 a message that waited 30 minutes was retired with this
+/// reason; one that is still without its notice gets it.
+pub const EXPIRED_RETIREMENT: &str = "whatsapp_input_expired";

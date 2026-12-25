@@ -1,0 +1,255 @@
+#!/usr/bin/python3 -ISB
+"""Claim and record one scoped LinkedIn connection attempt in oXRM."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+HERE = Path(__file__).resolve().parent
+INSTALLED = HERE == Path('/usr/local/sbin')
+CONFIG = (Path('/etc/orkestr') if INSTALLED else HERE / 'etc/orkestr') / 'linkedin-connect-claim.json'
+SQL = (Path('/usr/local/libexec/orkestr-linkedin-connect-claim') if INSTALLED else HERE) / 'claim.sql'
+AUDIT_DIR = Path('/var/log/orkestr-linkedin-connect-claim')
+CONV_ENV = 'ORKESTR_HOST_EXEC_SOURCE_CONVERSATION'
+OP_ENV = 'ORKESTR_HOST_EXEC_OPERATION_ID'
+CLAIMED_BY_PREFIX = 'orkestr-linkedin-connect-claim:'
+UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.ASCII | re.I)
+RUN_ID = re.compile(r'[A-Za-z0-9._:-]{1,64}')
+BINDING_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
+
+
+class Refused(Exception):
+    pass
+
+
+class ToolError(Exception):
+    pass
+
+
+class HelpRequested(Exception):
+    pass
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse's messages can include arbitrary command-line text.
+        raise Refused('bad_argument')
+
+    def print_help(self, file=None):
+        raise HelpRequested(self.format_help())
+
+
+def parser():
+    cli = Parser(prog='orkestr-linkedin-connect-claim', allow_abbrev=False)
+    ops = cli.add_subparsers(dest='op', required=True)
+
+    def operation(name, *, run_required=False, record_required=False):
+        sub = ops.add_parser(name, allow_abbrev=False)
+        sub.add_argument('--run-id', required=run_required)
+        if name != 'claim':
+            sub.add_argument('--record-id', required=record_required)
+        if run_required:
+            sub.add_argument('--live', action='store_true')
+        return sub
+
+    operation('status')
+    claim = operation('claim', run_required=True)
+    target = claim.add_mutually_exclusive_group(required=True)
+    target.add_argument('--record-id')
+    target.add_argument('--next', action='store_true')
+    claim.add_argument('--campaign')
+    claim.add_argument('--daily-cap', type=int)
+    claim.add_argument('--weekly-cap', type=int)
+    outcome = operation('outcome', run_required=True, record_required=True)
+    outcome.add_argument('--outcome', choices=('invited_connect', 'outcome_unknown', 'failed'), required=True)
+    outcome.add_argument('--reason')
+    outcome.add_argument('--evidence')
+    outcome.add_argument('--pending-verified', action='store_true')
+    return cli
+
+
+def valid_id(pattern, value):
+    return value if value is not None and pattern.fullmatch(value) else None
+
+
+def load_binding(conversation):
+    if conversation is None:
+        raise Refused('conversation_required')
+    if not valid_id(UUID, conversation):
+        raise Refused('conversation_not_configured')
+    try:
+        bindings = json.loads(CONFIG.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise ToolError('config_error') from None
+    if not isinstance(bindings, dict):
+        raise ToolError('config_error')
+    if conversation not in bindings:
+        raise Refused('conversation_not_configured')
+    binding = bindings[conversation]
+    names = ('instance', 'container', 'outreachWorkspaceId', 'linkedinAccountAlias')
+    caps = ('dailyCap', 'weeklyCap')
+    if (not isinstance(binding, dict)
+            or any(not isinstance(binding.get(k), str) or not BINDING_NAME.fullmatch(binding[k]) for k in names)
+            or any(type(binding.get(k)) is not int or not 1 <= binding[k] <= 2147483647 for k in caps)):
+        raise ToolError('config_error')
+    return binding
+
+
+def lower_cap(override, configured):
+    if override is None:
+        return configured
+    if override < 0:
+        raise Refused('bad_argument')
+    if override > configured:
+        raise Refused('cap_override_exceeds_config')
+    return override
+
+
+def request_for(args, conversation, binding):
+    for value, pattern, error in (
+        (args.run_id, RUN_ID, 'invalid_run_id'),
+        (args.record_id, UUID, 'invalid_record_id'),
+    ):
+        if value is not None and not valid_id(pattern, value):
+            raise Refused(error)
+
+    campaign = getattr(args, 'campaign', None)
+    if campaign is not None and (not args.next or not campaign.strip()):
+        raise Refused('bad_argument')
+    reason = getattr(args, 'reason', None)
+    evidence = getattr(args, 'evidence', None)
+    for value in (campaign, reason, evidence):
+        if value is not None and ('\0' in value or any(0xd800 <= ord(ch) <= 0xdfff for ch in value)):
+            raise Refused('bad_argument')
+
+    return {
+        'op': args.op,
+        'record_id': args.record_id,
+        'run_id': args.run_id,
+        'ws': binding['outreachWorkspaceId'],
+        'alias': binding['linkedinAccountAlias'],
+        'claimed_by': CLAIMED_BY_PREFIX + conversation[:8],
+        'claimed_by_prefix': CLAIMED_BY_PREFIX,
+        'daily_cap': lower_cap(getattr(args, 'daily_cap', None), binding['dailyCap']),
+        'weekly_cap': lower_cap(getattr(args, 'weekly_cap', None), binding['weeklyCap']),
+        'campaign': campaign,
+        'outcome': getattr(args, 'outcome', None),
+        'reason': reason[:2000] if reason is not None else None,
+        'evidence': evidence[:2000] if evidence is not None else None,
+        'pending_verified': getattr(args, 'pending_verified', False),
+        'live': getattr(args, 'live', False),
+    }
+
+
+def database_call(binding, request):
+    command = [
+        '/usr/bin/docker', '--host=unix:///var/run/docker.sock', 'exec', '-i',
+        binding['container'], 'sh', '-ec',
+        'exec psql -X -qAt -w -h /var/run/postgresql -U "${POSTGRES_USER:?}" -d "${POSTGRES_DB:?}" "$@"',
+        'psql', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=terse',
+        '-v', 'live=' + ('true' if request['live'] else 'false'),
+    ]
+    try:
+        sql = SQL.read_text(encoding='utf-8')
+    except OSError:
+        raise ToolError('sql_unavailable') from None
+    # Hex keeps the JSON in a single psql token without exposing values in argv
+    # or letting their quotes, backslashes, or newlines become psql syntax.
+    request_hex = json.dumps(request).encode('utf-8').hex()
+    script = f'\\set request_hex {request_hex}\n{sql}'
+    try:
+        proc = subprocess.run(command, input=script, capture_output=True, text=True, timeout=70,
+                              env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'})
+    except subprocess.TimeoutExpired:
+        raise ToolError('database_timeout') from None
+    except OSError:
+        raise ToolError('database_error') from None
+    if proc.returncode:
+        # Docker/psql diagnostics may include request values or record contents.
+        raise ToolError('database_error')
+    try:
+        result = json.loads(proc.stdout)
+        if not isinstance(result, dict) or type(result.get('ok')) is not bool:
+            raise ValueError
+        return result
+    except ValueError:
+        raise ToolError('database_result_invalid') from None
+
+
+def open_audit():
+    AUDIT_DIR.mkdir(mode=0o700, exist_ok=True)
+    directory = os.open(AUDIT_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory)
+        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
+            raise PermissionError
+        fd = os.open('calls.jsonl', os.O_WRONLY | os.O_NOFOLLOW | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK,
+                     0o600, dir_fd=directory)
+        info = os.fstat(fd)
+        if info.st_uid != 0 or not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+            os.close(fd)
+            raise PermissionError
+        return os.fdopen(fd, 'a', encoding='utf-8')
+    finally:
+        os.close(directory)
+
+
+def json_line(value):
+    return json.dumps(value, separators=(',', ':')) + '\n'
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        print(json_line({'ok': False, 'error': 'root_only'}), end='')
+        return 2
+
+    proven = os.environ.get(CONV_ENV)
+    audit = {
+        'at': datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z'),
+        'conversation': valid_id(UUID, proven),
+        'operation': valid_id(RUN_ID, os.environ.get(OP_ENV)),
+        'op': None, 'run_id': None, 'record_id': None, 'live': False,
+    }
+    try:
+        log = open_audit()
+    except OSError:
+        print(json_line({'ok': False, 'error': 'audit_unavailable'}), end='')
+        return 1
+
+    try:
+        args = parser().parse_args(argv)
+        audit.update(op=args.op, run_id=valid_id(RUN_ID, args.run_id),
+                     record_id=valid_id(UUID, args.record_id), live=getattr(args, 'live', False))
+        binding = load_binding(proven)
+        request = request_for(args, proven, binding)
+        result = database_call(binding, request)
+        result['dry_run'] = not request['live']
+        exit_code = 0 if result['ok'] else 2
+        if result['ok'] and args.op == 'claim':
+            claim = result['claimed'] if args.live else result['would_claim']
+            audit['record_id'] = claim['id']
+    except Refused as exc:
+        result, exit_code = {'ok': False, 'error': str(exc)}, 2
+    except ToolError as exc:
+        result, exit_code = {'ok': False, 'error': str(exc)}, 1
+    except HelpRequested as exc:
+        result, exit_code = {'ok': True, 'help': str(exc)}, 0
+
+    audit['result'] = result.get('error', 'ok')
+    try:
+        with log:
+            log.write(json_line(audit))
+    except OSError:
+        result['warning'] = 'audit_write_failed'
+        exit_code = 1
+    print(json_line(result), end='')
+    return exit_code
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

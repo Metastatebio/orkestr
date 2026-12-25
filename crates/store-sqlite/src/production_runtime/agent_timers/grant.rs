@@ -1,6 +1,6 @@
-//! Owner side: issue, read, revoke and list agent-timer grants. Same design
-//! as thread-ask grants (#341): shown once, only the hash stored, a new issue
-//! rotates, revoke clears the hash and the generation never decreases.
+//! Owner side: issue, read, revoke and list agent-timer grants. Same design as thread-ask
+//! grants: shown once, only the hash stored, a new issue rotates, revoke clears the hash and
+//! the generation never decreases.
 use super::*;
 
 fn grant_of(conversation: &ConversationId, row: Option<&SqliteRow>) -> AgentTimerGrant {

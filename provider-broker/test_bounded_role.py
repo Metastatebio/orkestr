@@ -11,7 +11,7 @@ class ExecObserved(Exception):
 
 
 class RoleTests(unittest.TestCase):
-    def test_exact_native_modes_preserve_legacy_command(self):
+    def test_exact_native_modes_differ_only_in_plugins(self):
         for mode, options in (("native", []), ("native-bounded", ["-c", "features.plugins=false"])):
             with self.subTest(mode=mode), \
                  patch.object(sys,"argv",["supervisor.py",mode,"9"]), \
@@ -21,7 +21,7 @@ class RoleTests(unittest.TestCase):
                 filter_install.assert_called_once_with(9)
                 arguments=execute.call_args.args
                 self.assertEqual(arguments[:2],("/opt/provider/native",
-                    ["native",*options,"app-server","--listen","stdio://"]))
+                    ["native",*options,"-c","features.statsig_gates=false","app-server","--listen","stdio://"]))
 
 
 if __name__=="__main__":unittest.main()

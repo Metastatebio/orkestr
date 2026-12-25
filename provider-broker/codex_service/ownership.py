@@ -29,6 +29,20 @@ def same(identity, any_uid=False):
     return bool(current and current["start"] == identity["start"])
 
 
+def _unused(pid):
+    """Whether no process holds `pid`. The kernel reports uid 0, without an
+    error, for a task reaped while its /proc directory is read. By then its
+    pid is free, so one ESRCH settles it. Any other answer, a replacement
+    under the same pid included, is a process the walk must refuse."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def _comm(pid):
     """Kernel command name (at most 15 bytes) for operator diagnostics; never
     arguments, environment or paths."""
@@ -269,6 +283,8 @@ class Children:
                     if child is None or child["ppid"] != parent["pid"]:
                         continue
                     if not (self.allow_uid_change or child["uid"] == self.package.uid):
+                        if child["uid"] == 0 and _unused(pid):
+                            continue  # Reaped mid-walk, like Vanished below.
                         self._unrecorded(child)
                         raise Refused("owned_child_identity")
                     try:

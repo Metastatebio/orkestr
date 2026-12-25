@@ -1,8 +1,11 @@
-// Installable web app assets for the V2 UI bundle: manifest, icons, service worker.
-// Generated at bundle time (no binary files in Git). The service worker only
-// serves the two content-versioned bundle files from its cache, stores them only
-// after checking their SHA-256 against the version, and never handles /api, the
-// live channel, navigations or other origins.
+// Installable web app assets for the UI bundle (manifest, icons, service worker),
+// generated at bundle time with no binary files in Git.
+
+// Installable web app assets for the UI bundle: manifest, icons, service worker.
+// Generated at bundle time (no binary files in Git). The service worker only serves the two
+// content-versioned bundle files from its cache, stores them only after checking their SHA-256
+// against the version, and never handles /api, the live channel, navigations or other origins.
+
 import {writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -66,6 +69,17 @@ export function icon(size, maskable = false) {
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+// The tab icon browsers ask for by themselves: one 48 pixel PNG in an ICO file.
+export function favicon() {
+  const image = icon(48), header = Buffer.alloc(22);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
+  header.set([48, 48, 0, 0, 1, 0, 24, 0], 6);
+  header.writeUInt32LE(image.length, 14);
+  header.writeUInt32LE(header.length, 18);
+  return Buffer.concat([header, image]);
 }
 
 // The fixed text of every push notification (pushes carry no payload).
@@ -160,17 +174,40 @@ self.addEventListener('activate', (event) => {
 `;
 }
 
-export const HEAD = `<link rel="manifest" href="/manifest.json"><meta name="theme-color" content="${THEME}">` +
+// The manifest is requested without cookies unless asked otherwise, and a sign-in
+// proxy in front of Orkestr would then answer with its login page.
+export const HEAD = `<link rel="manifest" href="/manifest.json" crossorigin="use-credentials"><meta name="theme-color" content="${THEME}">` +
   `<link rel="apple-touch-icon" href="/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes">` +
   `<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Orkestr">`;
+const KEEP_PROMPT = `  // Keep the browser's install prompt for Settings > This device (src/install_hint.mjs).
+  window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); window.__orkestrInstall = event; });
+  window.addEventListener('appinstalled', () => { window.__orkestrInstall = null; });`;
+const REMOVE_WORKERS = `    navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))).catch(() => {});
+    if (self.caches) caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('orkestr-ui-')).map((key) => caches.delete(key)))).catch(() => {});`;
+// A page that can be installed and nothing more: no worker, no notifications. Its
+// files are immutable, so a worker's cache would add nothing. A worker this site
+// registered earlier is removed with its notification subscription. It would keep
+// controlling the open page, so that page loads once more, without it.
+export const INSTALL_ONLY = `(() => {
+${KEEP_PROMPT}
+  const workers = navigator.serviceWorker;
+  if (!workers) return;
+  if (self.caches) caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('orkestr-ui-')).map((key) => caches.delete(key)))).catch(() => {});
+  const unsubscribe = async (worker) => (await worker.pushManager?.getSubscription())?.unsubscribe();
+  const remove = async (worker) => {
+    await Promise.race([unsubscribe(worker).catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
+    return worker.unregister();
+  };
+  workers.getRegistrations().then((all) => Promise.all(all.map(remove))).then((removed) => {
+    if (workers.controller && removed.includes(true)) location.reload();
+  }).catch(() => {});
+})();`;
 // Service workers need a secure context (https or 127.0.0.1); elsewhere the page simply runs without one.
 // ?nosw=1 (or a bundle built with the worker off) unregisters every worker of this
 // site and deletes the UI caches instead of registering.
 export function registerScript(enabled = true) {
   return `(() => {
-  // Keep the browser's install prompt for Settings > This device (src/install_hint.mjs).
-  window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); window.__orkestrInstall = event; });
-  window.addEventListener('appinstalled', () => { window.__orkestrInstall = null; });
+${KEEP_PROMPT}
   // After a "needs you" notification (the push carries nothing): ask the
   // server, as the signed-in owner, which conversation waits, and open it.
   // Before sign-in the answer is 401, so it asks again for two minutes.
@@ -195,8 +232,7 @@ export function registerScript(enabled = true) {
     if (event.data && event.data.type === 'orkestr-needs-you') needsYou(40);
   });
   if (${enabled ? "new URLSearchParams(location.search).get('nosw') === '1'" : 'true'}) {
-    navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))).catch(() => {});
-    if (self.caches) caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('orkestr-ui-')).map((key) => caches.delete(key)))).catch(() => {});
+${REMOVE_WORKERS}
     return;
   }
   if (window.isSecureContext) navigator.serviceWorker.register('/sw.js', {scope: '/'}).catch(() => {});
@@ -204,9 +240,21 @@ export function registerScript(enabled = true) {
 }
 export const REGISTER = registerScript(true);
 
+// The static site's copy of a bundle file. The bundle itself is the one Core serves,
+// with its worker and notification code; the static copy has neither.
+export function staticCopy(name, bytes) {
+  if (name === 'sw.js') return Buffer.from(tombstoneWorker());
+  if (name !== 'index.html') return bytes;
+  let page = bytes.toString();
+  for (const script of [registerScript(true), registerScript(false)]) page = page.split(script).join(INSTALL_ONLY);
+  if (/needs-you|sw\.js|\.register\(/.test(page)) throw new Error('unknown worker code in index.html');
+  return Buffer.from(page);
+}
+
 export function writeAssets(directory, jsVersion, wasmVersion, enabled = workerEnabled()) {
   writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest(), null, 1) + '\n', {flag: 'wx'});
   writeFileSync(join(directory, 'sw.js'), enabled ? serviceWorker(jsVersion, wasmVersion) : tombstoneWorker(), {flag: 'wx'});
+  writeFileSync(join(directory, 'favicon.ico'), favicon(), {flag: 'wx'});
   writeFileSync(join(directory, 'icon-180.png'), icon(180), {flag: 'wx'});
   writeFileSync(join(directory, 'icon-192.png'), icon(192), {flag: 'wx'});
   writeFileSync(join(directory, 'icon-512.png'), icon(512), {flag: 'wx'});

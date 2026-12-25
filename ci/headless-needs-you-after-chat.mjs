@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { LIMITS, uuid } from './headless-workspace-fixtures.mjs';
+import { installIntakeCapture } from './headless-receipt-capture.mjs';
 
 function seedQuestion(home, thread, number, question, { blocking = true, quotable = false } = {}) {
   const db = new DatabaseSync(join(home, 'core.sqlite3'));
@@ -127,14 +128,27 @@ export async function needsYouAfterChat(browser, origin, home) {
     await page.goto(`${origin}/#conversation/${thread}/request/${unrelated.id}`);
     const action = '.request-thread-context .ledger-clear-request';
     await page.waitForSelector(action, { visible: true });
-    const cleared = page.waitForResponse(response => response.url() === `${origin}/api/v2/ledger/commands`
-      && response.request().method() === 'POST');
+    await page.evaluate(installIntakeCapture, '/api/v2/ledger/commands');
     await page.click(action);
-    const receipt = await (await cleared).json();
+    await page.waitForFunction(() => ['complete', 'failed'].includes(globalThis.__orkestrCIReceipt?.state));
+    const captured = await page.evaluate(() => globalThis.__orkestrCIReceipt);
+    assert.equal(captured.state, 'complete', 'Clear request receipt capture failed');
+    assert.equal(captured.status, 201);
+    const receipt = captured.body;
     assert.equal(receipt.request.state, 'cancelled');
     assert.equal(receipt.response, undefined);
     assert.equal(receipt.continuation, undefined);
     console.log('PASS: Needs you clears recorded and scoped chat answers, keeps blocking and unrelated questions, and clears optional requests on demand');
+
+    // The setup and login in headless-rendering supply the real path-scoped cookie.
+    await page.click('.global-settings');
+    const link = 'a[href="/api/v2/whatsapp-device-link"]';
+    await page.waitForSelector(link, { visible: true });
+    const script = page.waitForResponse(response => response.url() === `${origin}/api/v2/whatsapp-device-link/page.js`);
+    const [opened] = await Promise.all([page.waitForNavigation(), page.click(link)]);
+    assert.equal(opened.status(), 200);
+    assert.equal((await script).status(), 200);
+    assert.equal(await page.$eval('h1', heading => heading.textContent), 'WhatsApp device link');
   } finally {
     await page.close();
   }

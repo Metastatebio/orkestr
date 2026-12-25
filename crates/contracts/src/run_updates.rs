@@ -1,10 +1,6 @@
-//! Every interim update of a conversation's Deep runs, in event order, so the
-//! web chat can show each one as its own message the way WhatsApp does
-//! (`docs/v2/accepted-results.md`, "Run updates"). An update is a canonical
-//! progress payload; its text is read like an accepted answer's
-//! (`/payloads?ids=`). The payload a run's accepted result names is that run's
-//! final answer and is marked `final_answer`: the chat shows it once, as the
-//! accepted reply.
+//! Every progress update of a conversation's Deep runs, in event order, so the web chat can
+//! show each one as its own message. The payload a run's accepted result names is its final
+//! answer and is marked `final_answer`: the chat shows it once, as the accepted reply.
 use crate::{ConversationId, PayloadId, RunId};
 use serde::{Deserialize, Serialize};
 

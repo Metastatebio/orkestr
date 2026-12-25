@@ -192,7 +192,7 @@ pub(super) async fn running_deep(
     Ok(row.map(|r| (r.get("id"), r.get("message_id"))))
 }
 
-pub(super) async fn unavailable_conversation(
+pub(crate) async fn unavailable_conversation(
     tx: &mut SqliteConnection,
     owner: &OwnerId,
     conversation: &str,
@@ -267,7 +267,10 @@ async fn observe(tx: &mut SqliteConnection, ask: &SqliteRow) -> R<Observed> {
         ));
     }
     let released: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM execution_window_released_inputs WHERE event_id=?",
+        // Core puts a released input back in line: then its next window counts.
+        "SELECT count(*) FROM execution_window_released_inputs r WHERE r.event_id=?
+          AND NOT EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=r.event_id)
+          AND NOT EXISTS(SELECT 1 FROM execution_window_queue q WHERE q.event_id=r.event_id AND q.state='queued')",
     )
     .bind(&event)
     .fetch_one(&mut *tx)

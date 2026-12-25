@@ -1,17 +1,16 @@
-"""Owner-requested Claude and Codex sign-in, one install-wide login per provider.
+"""Owner-requested Claude and Codex sign-in, one install-wide login per provider."""
 
-Core asks over the peer-authenticated control socket; Root supervises through a
-per-operation anchor; the provider's official CLI runs as the executor in a
-private temporary home. Only a validated result replaces the working credential:
-a failed, cancelled or abandoned sign-in never touches it. Credential bytes stay
-in executor-identity children. Root, Core and the browser receive only the
-sign-in link, the one-time device code and fixed state words.
-
-The working credential may be a bind mount inside the manager's namespace
-(`resource_namespace`): replacing such a file by rename fails with EBUSY, and
-replacing the source path would leave running natives on the old inode, so the
-bytes are rewritten in place. Elsewhere rename gives the same atomic result.
-"""
+# Core asks over the peer-authenticated control socket; Root supervises through a
+# per-operation anchor; the provider's official CLI runs as the executor in a
+# private scratch home. Only a validated result replaces the working credential:
+# a failed, cancelled or abandoned sign-in never touches it. Credential bytes stay
+# in executor-identity children. Root, Core and the browser receive only the
+# sign-in link, the one-time device code and fixed state words.
+#
+# The working credential may be a bind mount inside the manager's namespace
+# (`resource_namespace`): replacing such a file by rename fails with EBUSY, and
+# replacing the source path would leave running natives on the old inode, so the
+# bytes are rewritten in place. Elsewhere rename gives the same atomic result.
 import json
 import os
 from pathlib import Path

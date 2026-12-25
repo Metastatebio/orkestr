@@ -1,16 +1,7 @@
-"""Indexes for the ledger's hot filters (ORK-772).
-
-An input row stays in its ledger after it is completed and settled (only its
-text is pruned), and the filters a pass uses are JSON fields. Without an index
-every pass read and parsed every row ever written: about a dozen full scans
-per pass, which for a chat with a long history meant tens of MB per pass and
-about 2 CPU cores for the whole adapter.
-
-The partial indexes hold only the rows a pass looks for: inputs that are not
-completed (the run queue) and inputs that are not settled (V1's listing). They
-are created idempotently in the ledger's start transaction. SQLite maintains
-them on every write, so an adapter without this module (a rollback) reads and
-writes the same rows; it only scans again.
+"""Partial indexes for the ledger's hot filters (inputs not completed, inputs not settled).
+They are created idempotently in the ledger's start transaction and only speed up scans;
+an adapter without them reads and writes the same rows.
+Retires: W3-09/W3-10
 """
 
 # The run queue: every input whose phase is not `completed`.

@@ -1,9 +1,7 @@
-//! Owner-level desk sharing. When it is on, every desk is discoverable and
-//! reservable by every chat that has a desktop binding, whatever slugs that
-//! binding lists; the binding then only names the chat's V1 thread (the lease
-//! holder V1 sees) and carries its desktop grant. When it is off, a chat
-//! reaches exactly the desks its binding lists, as before. One holder per
-//! desk and the fencing of every lease are the same either way.
+//! Owner-level desk sharing. When on, every desk is discoverable and reservable by every chat
+//! with a desktop binding, whatever slugs that binding lists. When off, a chat reaches exactly
+//! the desks its binding lists. One holder per desk and lease fencing are the same either way.
+//! Retires: W4-04 (older-runtime lease broker client)
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

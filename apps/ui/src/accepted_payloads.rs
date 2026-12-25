@@ -1,6 +1,6 @@
-//! Accepted answers read their texts in batches and keep what they read
-//! (ORK-797). One request covers many answers, a text on screen is never read
-//! again or blanked, and a busy server is retried quietly with backoff.
+//! Accepted answers read their texts in batches and keep what they read. One request
+//! covers many answers, a text on screen is never read again or blanked, and a busy
+//! server is retried quietly with backoff.
 use crate::accepted_results::bound_payload;
 use orkestr_v2_contracts::{
     AcceptedResult, ProviderPayload, ProviderPayloads, PROVIDER_PAYLOAD_BATCH,

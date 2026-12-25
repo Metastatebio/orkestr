@@ -104,25 +104,33 @@ static int failure(int code) {
 #include "service_workspace_tools.c"
 #endif
 
-/* Host Deep and Worker natives launch with "--disable goals" (a Codex thread
-   goal starts turns the broker never started). The checks below see argv
-   without that pair, so host and isolated launches share one oracle. */
-static int without_disabled_goals(int argc, char **argv) {
-    for (int i = 2; i + 2 < argc; i++) {
-        /* Only the Deep/Worker pair: right after app-server (or its MCP -c
+static int drop(int argc, char **argv, int at, int count) {
+    for (int j = at; j + count <= argc; j++) argv[j] = argv[j + count];
+    return argc - count;
+}
+
+/* Host Deep and Worker natives launch with the exact run of options below: no
+   Statsig start-up call, no goals (a Codex thread goal starts turns the broker
+   never started) and skill descriptions kept. An isolated native gets only the
+   Statsig setting, right before app-server. The checks below see argv without
+   them, so host and isolated launches share one oracle. */
+static int without_fixed_options(int argc, char **argv) {
+    static const char *const run[] = {"-c", "features.statsig_gates=false", "--disable", "goals",
+                                      "--disable", "omit_skill_descriptions", "--listen"};
+    for (int i = 1; i + 2 < argc; i++) {
+        if (!strcmp(argv[i], run[0]) && !strcmp(argv[i + 1], run[1]) && !strcmp(argv[i + 2], "app-server"))
+            return drop(argc, argv, i, 2);
+        /* Only the Deep/Worker run: right after app-server (or its MCP -c
            option) and right before --listen. Fast's own list is untouched. */
-        int after = !strcmp(argv[i - 1], "app-server") || (i > 2 && !strcmp(argv[i - 2], "-c"));
-        if (after && !strcmp(argv[i], "--disable") && !strcmp(argv[i + 1], "goals") &&
-            !strcmp(argv[i + 2], "--listen")) {
-            for (int j = i; j + 2 <= argc; j++) argv[j] = argv[j + 2];
-            return argc - 2;
-        }
+        int match = i + 6 < argc && (!strcmp(argv[i - 1], "app-server") || (i > 2 && !strcmp(argv[i - 2], "-c")));
+        for (int k = 0; match && k < 7; k++) match = !strcmp(argv[i + k], run[k]);
+        if (match) return drop(argc, argv, i, 6);
     }
     return argc;
 }
 
 int main(int argc, char **argv) {
-    argc = without_disabled_goals(argc, argv);
+    argc = without_fixed_options(argc, argv);
 #ifdef ORKESTR_TEST_AUTHORITY_CORE
     int authority = open(ORKESTR_TEST_AUTHORITY_CORE, O_RDONLY);
     if (authority >= 0) { close(authority); return 60; }

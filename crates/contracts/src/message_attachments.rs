@@ -1,7 +1,6 @@
 //! Files the owner attaches to a message from the web UI (Attach, Paste text).
-//! A native conversation stores them in its attachment store and names them
-//! in the message text with a local file the model can open; a linked V1 chat
-//! uploads them to V1, which attaches them to the V1 message.
+//! A native conversation stores them in its attachment store and names them in the message text
+//! with a local file the model can open; a linked older-runtime chat uploads them there instead.
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

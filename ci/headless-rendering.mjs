@@ -20,6 +20,7 @@ const server = spawn(process.env.V2_SERVER, [], { env: {
   PATH: process.env.PATH, LANG: 'C.UTF-8', ORKESTR_V2_HOME: home,
   ORKESTR_V2_BIND: '127.0.0.1:47100', ORKESTR_V2_BOOTSTRAP_TOKEN: bootstrap,
   ORKESTR_V2_UI_DIST: process.env.UI_BUNDLE_DIR,
+  ORKESTR_V2_WA_RELINK_SOCKET: join(home, "fixture-absent-wa-relink.sock"),
 }, stdio: ['ignore', 'ignore', 'pipe'] });
 // Do not print server output, cookies, credentials or request headers.
 server.stderr.resume();
@@ -76,16 +77,17 @@ try {
     const manifest = await (await fetch('/manifest.json', { cache: 'no-store' })).json();
     return { secure: window.isSecureContext, scope: registration.scope, keys, cached: cached.sort(), name: manifest.name,
       link: !!document.querySelector('link[rel="manifest"][href="/manifest.json"]'),
-      types: [await kind('/manifest.json'), await kind('/sw.js'), await kind('/icon-180.png'), await kind('/icon-192.png'), await kind('/icon-maskable-512.png')] };
+      types: [await kind('/manifest.json'), await kind('/sw.js'), await kind('/icon-180.png'), await kind('/icon-192.png'), await kind('/icon-512.png'), await kind('/icon-maskable-512.png'), await kind('/favicon.ico')] };
   });
   assert.equal(installable.secure, true, 'loopback page is not a secure context');
   assert.equal(installable.scope, origin + '/');
   assert.ok(installable.link, 'manifest link missing');
   assert.equal(installable.name, 'Orkestr');
-  assert.deepEqual(installable.types.map(([status]) => status), [200, 200, 200, 200, 200]);
+  assert.deepEqual(installable.types.map(([status]) => status), Array(7).fill(200));
   assert.match(installable.types[0][1], /^application\/json/);
   assert.match(installable.types[1][1], /^text\/javascript/);
-  for (const [, type] of installable.types.slice(2)) assert.equal(type, 'image/png');
+  for (const [, type] of installable.types.slice(2, 6)) assert.equal(type, 'image/png');
+  assert.equal(installable.types[6][1], 'image/x-icon');
   assert.equal(installable.keys.length, 1, 'one release cache expected');
   assert.match(installable.keys[0], /^orkestr-ui-[0-9a-f]{16}-[0-9a-f]{16}$/);
   assert.equal(installable.cached.length, 2, 'only the two versioned bundle files may be cached');

@@ -1,10 +1,11 @@
 """The owner's edits and deletions made in WhatsApp, forwarded to Core.
-
-V1 reports each change once it has proved the owner made it. The change is
-kept here durably and stepped by the binding's worker, so it never blocks input
-and a Core outage only delays it. Core enforces whose message it is; this file
-only refuses what it can already see is not the owner's own input.
+The older runtime reports each change once it has proved the owner made it; the worker steps it.
+Core enforces whose message it is; this file only refuses what is visibly not the owner's input.
+Retires: W3-09/W3-10 (V1 runtime adapter)
 """
+
+# Each change is kept durably, so it never blocks input and a Core outage only delays it.
+
 import hashlib
 import json
 import re

@@ -504,7 +504,7 @@ class RustClient:
                 "/timer-inputs": ("after_sequence", "limit", "include"), "/settings": ("include_goal_footer", "include_default_model"),
                 "/timer-digests": ("limit",), "/posts": ("pending", "limit"),
                 "/thread-ask-inputs": ("after_sequence", "limit"),
-                "/ledger/whatsapp/tasks": (), "/ledger/whatsapp/goals": ()}
+                "/ledger/whatsapp/tasks": (), "/ledger/whatsapp/goals": (), "/capabilities/caps": ()}
         payload = path.path.startswith("/payloads/") and identity(path.path[10:])
         digest_ack = (method == "POST" and path.path.startswith("/timer-digests/") and
                       path.path.endswith("/delivered") and identity(path.path[15:-10]))

@@ -1,28 +1,24 @@
-"""Which Core polls a binding can leave out while nothing changed (ORK-782).
-
-Every Core request opens a new connection and proves Core's identity from the
-kernel's socket table (service_peer.py): about 15-50 ms of CPU each. An
-enabled binding used to ask Core about once a second whether anything new had
-arrived (web messages and thread-ask answers every 3 s, timers and posts every
-5 s, digests every 30 s), however long its chat had been quiet.
-
-With a fresh `ConversationWatch` (conversation_watch.py):
-
-* Web messages, returned thread-ask answers and timer occurrences (SEQUENCED)
-  are inputs Core writes in the transaction that advances the conversation's
-  sequence. When the watch shows the sequence seen before this source's last
-  poll, and that poll found nothing, the poll is left out. A changed sequence
-  makes a left-out source due at once (the watch also wakes the worker), so a
-  new input is found no later than before; FALLBACK_S still polls each source
-  now and then.
-* Posts and digests change no sequence. A binding with nothing to do for
-  ACTIVE_S (no input, nothing found, no change in its conversation) polls them
-  every POST_IDLE_POLL_S / DIGEST_IDLE_POLL_S instead.
-
-Without a fresh watch nothing is left out and every cadence is the old one.
-An idle period is stretched by a per-binding factor so bindings that started
-together do not poll together.
+"""Which Core polls a binding can leave out while nothing changed.
+With a fresh `ConversationWatch` (conversation_watch.py) a poll that cannot find anything new is
+left out; without one every cadence is the ordinary one. Each Core request costs 15-50 ms of CPU.
+Retires: W3-09/W3-10 (V1 runtime adapter)
 """
+
+# Every Core request opens a new connection and proves Core's identity from the kernel's socket table
+# (service_peer.py): about 15-50 ms of CPU each. With a fresh `ConversationWatch`
+# (conversation_watch.py):
+#
+# * Web messages, returned thread-ask answers and timer occurrences (SEQUENCED) are inputs Core writes
+#   in the transaction that advances the conversation's sequence. When the watch shows the sequence
+#   seen before this source's last poll, and that poll found nothing, the poll is left out. A changed
+#   sequence makes a left-out source due at once (the watch also wakes the worker), so a new input is
+#   found no later than before; FALLBACK_S still polls each source now and then.
+# * Posts and digests change no sequence. A binding with nothing to do for ACTIVE_S (no input, nothing
+#   found, no change in its conversation) polls them every POST_IDLE_POLL_S / DIGEST_IDLE_POLL_S.
+#
+# Without a fresh watch nothing is left out and every cadence is the ordinary one. An idle period is
+# stretched by a per-binding factor so bindings that started together do not poll together.
+
 import random
 import time
 

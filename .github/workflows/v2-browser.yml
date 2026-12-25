@@ -2,10 +2,11 @@ name: V2 CI headless rendering
 on:
   push:
     branches: [integration]
-    paths: ['apps/**', 'crates/**', 'ci/**', 'acceptance/browser/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
+    # Release producer changes can be selected as an exact source for the train.
+    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
-    branches: [integration, 'v2/**']
-    paths: ['apps/**', 'crates/**', 'ci/**', 'acceptance/browser/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
+    branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
+    paths: ['apps/**', 'crates/**', 'ci/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
     # Draft PRs skip the job; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -26,11 +27,11 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
-      ${{ vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/'))) ||
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
-      fromJSON('["self-hosted","orkestr-aws-x64"]') || 'ubuntu-24.04' }}
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -79,11 +80,19 @@ jobs:
           bash apps/ui/scripts/bundle.sh
           wait "$server_build"
       - name: Browser tracker recovery and request boundary unit tests
-        run: node --test apps/ui/tests/tracker_client.test.mjs apps/ui/tests/accepted_payload_request.test.mjs apps/ui/tests/selected_conversation.test.mjs apps/ui/tests/request.test.mjs apps/ui/tests/vault_reveal.test.mjs apps/ui/tests/local_setup.test.mjs apps/ui/tests/provider_quota.test.mjs apps/ui/tests/sidebar_resize.test.mjs apps/ui/tests/live_channel.test.mjs apps/ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
+        run: node --test apps/ui/tests/device_link.test.mjs apps/ui/tests/tracker_client.test.mjs apps/ui/tests/accepted_payload_request.test.mjs apps/ui/tests/selected_conversation.test.mjs apps/ui/tests/request.test.mjs apps/ui/tests/vault_reveal.test.mjs apps/ui/tests/local_setup.test.mjs apps/ui/tests/provider_quota.test.mjs apps/ui/tests/sidebar_resize.test.mjs apps/ui/tests/live_channel.test.mjs apps/ui/tests/execution_poll.test.mjs ci/headless-login.test.mjs ci/headless-logout.test.mjs
       - name: Local account first-run form and existing-owner sign-in
         run: node ci/headless-local-account.mjs
+      - name: MCP OAuth consent and callback in Chromium
+        run: node ci/headless-mcp-oauth.mjs
       - name: Bounded encrypted upload and composer tests
         run: node --test apps/ui/src/attachments/encrypted_upload.test.mjs apps/ui/src/attachments/encrypted_composer.test.mjs apps/ui/src/attachments/message_files.test.mjs apps/ui/tests/composer_tools.test.mjs apps/ui/tests/pasted_text.test.mjs ci/headless-encrypted-uploads.test.mjs
+      - name: File viewer with synthetic PDF, ZIP, table, text and media files
+        env:
+          SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
+        run: |
+          node --test apps/ui/assets/preview/preview.test.mjs apps/ui/src/attachments/preview_policy.test.mjs
+          node ci/headless-file-preview.mjs
       - name: Local folder worker with a synthetic directory handle
         run: node --test apps/ui/src/local_files/folder.test.mjs apps/ui/src/local_files/relay.test.mjs apps/ui/src/local_files/panel.test.mjs
       - name: UI release inventory and backend compatibility contract
@@ -100,22 +109,30 @@ jobs:
         env:
           SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
         run: node ci/headless-local-files.mjs
-      - name: CI headless rendering with synthetic data
-        run: node ci/headless-rendering.mjs
-      - name: CI configured workspace rendering against a synthetic API
+      - name: Desk page with phone and mouse input against a stand-in desk
         env:
           SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
-        run: node ci/headless-workspace.mjs
+        run: node ci/headless-desk-page.mjs
+      - name: CI headless rendering with synthetic data
+        run: node ci/headless-rendering.mjs
       - name: Live channel push, stall fallback and recovery against a synthetic API
         run: node ci/headless-live-channel.mjs
       - name: Request deep link header at desktop and phone widths
         run: |
           node --test apps/ui/tests/scroll_pin.test.mjs
           node ci/headless-request-header.mjs
-      - name: Application shell and navigation at five widths and 200% zoom
+      - name: Configured workspace and application shell rendering
         env:
           SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
-        run: node ci/headless-shell-navigation.mjs
+        run: |
+          # Each suite starts its own local API and Chrome profile. Both use
+          # the same read-only bundle and produce distinct screenshot names.
+          node ci/headless-workspace.mjs &
+          workspace_pid=$!
+          result=0
+          node ci/headless-shell-navigation.mjs || result=1
+          wait "$workspace_pid" || result=1
+          exit "$result"
       - name: Retain tested unselected UI candidate independently of backend images
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

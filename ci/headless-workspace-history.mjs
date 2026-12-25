@@ -162,7 +162,7 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
       assert.deepEqual(view.current, ['Files']);
       // 2026-11-26: the owner's own folder first, then this chat's files; the
       // server folder and the private copies wait under More.
-      assert.deepEqual(view.sections, ['Your folder', 'In this chat', 'More', 'Server folder', 'Private copies']);
+      assert.deepEqual(view.sections, ['Your folder', 'In this chat', 'Capabilities', 'More', 'Server folder', 'Private copies']);
       assert.equal(view.machinery, false, 'no held inputs, work slots, work window or internal names in Files');
       await page.waitForFunction(() => document.activeElement?.classList.contains('files-drawer-close'));
       // In this chat: the files the owner sent in this chat, newest first, each named and downloadable.
@@ -208,13 +208,20 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
       await page.click('.workspace-entry[data-kind=dir] button');
       await page.waitForFunction(() => document.querySelector('.workspace-crumbs [aria-current=page]')?.textContent === 'docs');
       await page.click('.workspace-entry button');
-      await page.waitForFunction(() => document.querySelector('.workspace-preview-text')?.textContent.includes('Synthetic plan'));
-      assert.match(await page.$eval('.workspace-download', a => a.getAttribute('href')), /\/workspace\/file\?path=docs%2Fplan\.md$/);
+      await page.waitForFunction(() => document.querySelector('.fp-viewer .fp-markdown h1')?.textContent === 'Synthetic plan');
       await screenshot(label, 'chat-folder-preview');
+      await page.click('.fp-viewer [aria-label=Close]');
+      await page.waitForFunction(() => !document.querySelector('.fp-viewer') && !document.querySelector('.workspace-entry[data-current=true]'));
       await page.click('button.workspace-crumb');
-      await page.waitForFunction(() => document.querySelectorAll('.files-drawer .workspace-entry').length === 4 && !document.querySelector('.workspace-preview'));
+      await page.waitForFunction(() => document.querySelectorAll('.files-drawer .workspace-entry').length === 4);
       await page.click('.workspace-entry:nth-child(2) button');
-      await page.waitForFunction(() => { const img = document.querySelector('.workspace-preview-image'); return img?.complete && img.naturalWidth === 1; }, { timeout: 15000 });
+      await page.waitForFunction(() => { const img = document.querySelector('.fp-viewer .fp-image'); return img?.naturalWidth === 1; }, { timeout: 15000 });
+      // The folder's next file, then the phone's Back: the panel stays open.
+      await page.click('.fp-viewer [aria-label="Next file"]');
+      await page.waitForFunction(() => document.querySelector('.fp-viewer .fp-markdown h1')?.textContent === 'Synthetic report');
+      await page.evaluate(() => history.back());
+      await page.waitForFunction(() => !document.querySelector('.fp-viewer'));
+      assert.equal(await page.$$eval('.files-drawer .workspace-entry', n => n.length), 4);
       await noHorizontalScroll();
       // Private copies, also under More, stay collapsed until asked for.
       assert.equal(await page.$('.files-drawer [aria-label="Thread files"]'), null);

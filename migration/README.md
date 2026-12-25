@@ -1,4 +1,27 @@
-# Inert migration tools
+# migration
+
+## Purpose
+
+Inert tools that validate and plan migration of a V1 snapshot into Core state; they do not touch live data.
+
+## Entry points
+
+- `migrate.py` (`validate`, `plan`, ...)
+- `planner.py`, `snapshot.py`
+
+## Depends on / used by
+
+Depends on: Python standard library, fixtures in `checks/fixtures/migration-audit/`. Used by: operators during migration.
+
+## Invariants
+
+- Inert: commands need explicit paths, plan atomically under a lock and never write to a source.
+
+## How to test
+
+`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v`
+
+## Details
 
 Python standard library only; no installation, Cargo or network required.
 See `docs/v2/migration-audit/implementation.md` for the proposed adapter edge,
@@ -6,7 +29,7 @@ source mappings, executed evidence and exact Core dependencies.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
-PYTHONDONTWRITEBYTECODE=1 python3 migration/migrate.py validate fixtures/migration-audit/snapshot-v1
+PYTHONDONTWRITEBYTECODE=1 python3 migration/migrate.py validate checks/fixtures/migration-audit/snapshot-v1
 ```
 
 Commands require explicit paths:
@@ -52,7 +75,7 @@ operator commands. Tests use synthetic homes only:
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
-python3 -B acceptance/thread_history_e2e.py PATH/TO/orkestr-v2-server
+python3 -B checks/acceptance/thread_history_e2e.py PATH/TO/orkestr-v2-server
 ```
 
 ## Worker sub-threads

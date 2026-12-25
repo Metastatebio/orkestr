@@ -185,6 +185,22 @@ test("the image gate depends on the native candidates and publishing remains tag
   assert.equal(publish.jobs.provenance.permissions.attestations, "write");
 });
 
+test("both native image jobs preview the same dependency layers they publish", async () => {
+  const image = parse(await fs.readFile(new URL("../../.github/workflows/v2-image.yml", import.meta.url), "utf8"));
+  for (const name of ["linux-image-amd64", "linux-image-arm64"]) {
+    const steps = image.jobs[name].steps;
+    const preview = steps.find(step => step.with?.["cache-to"]?.startsWith("type=local,"));
+    const publish = steps.find(step => step.with?.["cache-to"]?.startsWith("type=gha,"));
+    assert.equal(preview.with.target, "dependency-build");
+    assert.equal(publish.with.target, preview.with.target);
+    assert.equal(publish.with["build-args"], preview.with["build-args"]);
+    assert.equal(publish.with["cache-from"], preview.with["cache-from"]);
+    assert.match(preview.with["cache-to"], /,mode=min(?:,|$)/);
+    assert.match(publish.with["cache-to"], /,mode=min(?:,|$)/);
+    assert.match(publish.if, /steps\.cache-budget\.outputs\.allowed == 'true'/);
+  }
+});
+
 test("all repository workflows satisfy policy and retain readable version annotations", async () => {
   const directory = new URL("../../.github/workflows/", import.meta.url);
   assert.equal((await checkWorkflows(fileURLToPath(directory))).ok, true);
@@ -201,18 +217,34 @@ test("proposed landing contract preserves scans and requires durable evidence ga
     assert.ok(contract.requiredChecks.includes(check));
     assert.ok(workflow.jobs[check]);
   }
-  for (const gate of ["secret-policy", "dependency-policy"]) {
-    const job = workflow.jobs[gate];
-    assert.equal(job.if, "${{ always() && !cancelled() }}");
-    assert.ok(workflow.jobs[job.needs]);
-    const step = job.steps[0];
-    assert.match(step.env.RESULT, /\.result/);
-    assert.match(step.env.EVIDENCE_ID, /outputs\.evidence-id/);
-    assert.match(step.env.EVIDENCE_DIGEST, /outputs\.evidence-digest/);
-    assert.match(step.run, /test "\$RESULT" = success/);
+  const secretGate = workflow.jobs["secret-policy"];
+  assert.equal(secretGate.if, "${{ always() && !cancelled() }}");
+  assert.equal(secretGate.needs, "secret-scan");
+  const secretEvidence = secretGate.steps[0];
+  assert.match(secretEvidence.env.RESULT, /\.result/);
+  assert.match(secretEvidence.env.EVIDENCE_ID, /outputs\.evidence-id/);
+  assert.match(secretEvidence.env.EVIDENCE_DIGEST, /outputs\.evidence-digest/);
+  assert.match(secretEvidence.run, /test "\$RESULT" = success/);
+
+  const dependencyGate = workflow.jobs["dependency-policy"];
+  assert.equal(dependencyGate.if, undefined);
+  assert.equal(dependencyGate.needs, undefined);
+  assert.notEqual(dependencyGate["continue-on-error"], true);
+  const scan = dependencyGate.steps.find(step => step.name?.startsWith("Exact lockfile"));
+  assert.match(scan.run, /process\.exitCode = blocking \? 2 : 0/);
+  assert.notEqual(scan["continue-on-error"], true);
+  const dependencyEvidence = dependencyGate.steps.at(-1);
+  assert.equal(dependencyEvidence.if, undefined);
+  assert.equal(dependencyEvidence.env.EVIDENCE_ID, "${{ steps.evidence.outputs.artifact-id }}");
+  assert.equal(dependencyEvidence.env.EVIDENCE_DIGEST, "${{ steps.evidence.outputs.artifact-digest }}");
+  assert.ok(workflow.jobs.tests.needs.includes("dependency-policy"));
+
+  for (const step of [secretEvidence, dependencyEvidence]) {
     assert.match(step.run, /test -n "\$EVIDENCE_ID"/);
     assert.match(step.run, /test -n "\$EVIDENCE_DIGEST"/);
-    const publisher = workflow.jobs[job.needs].steps.find(value => value.id === "evidence");
+  }
+  for (const job of [workflow.jobs["secret-scan"], dependencyGate]) {
+    const publisher = job.steps.find(step => step.id === "evidence");
     assert.equal(publisher.if, "${{ always() }}");
     assert.equal(publisher.with["if-no-files-found"], "error");
   }
@@ -273,23 +305,13 @@ for (const [name, before, after] of [
 
 // ORK-774: ephemeral AWS runners only through the exact reviewed selections.
 const awsFixture = (selection) => fixture.replace("runs-on: ubuntu-24.04", `runs-on: ${JSON.stringify(selection)}`);
-test("exact AWS runner selections pass only in the V2 build and test workflows", () => {
+test("exact AWS runner selections pass only in reviewed CI workflows", () => {
   for (const selection of Object.values(awsRunnerSelections)) {
-    for (const filename of ["v2-rust.yml", "v2-image.yml", "v2-browser.yml"])
+    for (const filename of ["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"])
       assert.deepEqual(validateWorkflow(awsFixture(selection), filename), { jobs: 1, actions: 1 }, filename);
-    for (const filename of ["", "ci.yml", "v2-publish.yml", "external-reachability.yml", "v2-rust.yaml"])
+    for (const filename of ["", "cache-prune.yml", "v2-publish.yml", "external-reachability.yml", "v2-rust.yaml"])
       assert.throws(() => validateWorkflow(awsFixture(selection), filename), /workflow_runner/, filename);
   }
-});
-test("AWS runner selections keep forks, other events and the kill switch on GitHub-hosted runners", () => {
-  const { x64, arm64 } = awsRunnerSelections;
-  for (const selection of [x64, arm64]) {
-    assert.match(selection, /^\$\{\{ vars\.ORKESTR_AWS_RUNNERS == 'on' && github\.repository == 'Metastatebio\/orkestr' && /);
-    assert.match(selection, /github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
-    assert.doesNotMatch(selection, /pull_request_target|workflow_run|merge_group/);
-  }
-  assert.match(x64, /fromJSON\('\["self-hosted","orkestr-aws-x64"\]'\) \|\| 'ubuntu-24\.04' \}\}$/);
-  assert.match(arm64, /fromJSON\('\["self-hosted","orkestr-aws-arm64"\]'\) \|\| 'ubuntu-24\.04-arm' \}\}$/);
 });
 // Hosted images follow the production host's Ubuntu release: a floating label
 // changed Python, Bubblewrap and libffi under unchanged pull requests.
@@ -298,11 +320,12 @@ for (const runner of ["ubuntu-latest", "ubuntu-26.04", "ubuntu-22.04", "ubuntu-l
     assert.throws(() => validateWorkflow(fixture.replace("runs-on: ubuntu-24.04", `runs-on: ${runner}`)), /workflow_runner/);
   });
 for (const [name, before, after] of [
-  ["without the fork check", " && github.event.pull_request.head.repo.full_name == github.repository", ""],
   ["without the kill switch", "vars.ORKESTR_AWS_RUNNERS == 'on' && ", ""],
-  ["for every branch push", "(github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/')))", "github.event_name == 'push'"],
-  ["with another label", "orkestr-aws-x64", "orkestr-aws-gpu"],
-  ["with a floating hosted fallback", "'ubuntu-24.04' }}", "'ubuntu-latest' }}"],
+  ["for every branch push", "(github.event_name == 'push' && contains(fromJSON('[\"refs/heads/integration\",\"refs/heads/prod\",\"refs/heads/main\"]'), github.ref))", "github.event_name == 'push'"],
+  ["for pull requests", "github.event_name == 'merge_group'", "github.event_name == 'pull_request'"],
+  ["without the run ID", "github.run_id", "'123'"],
+  ["with another label", "orkestr-aws-run-{0}-x64", "orkestr-aws-run-{0}-gpu"],
+  ["with a floating hosted fallback", '"ubuntu-24.04"', '"ubuntu-latest"'],
 ]) test(`rejects an AWS runner selection ${name}`, () => {
   const changed = awsRunnerSelections.x64.replace(before, after);
   assert.notEqual(changed, awsRunnerSelections.x64);
@@ -317,4 +340,24 @@ test("AWS runner jobs hold read permissions only", () => {
   assert.deepEqual(validateWorkflow(job.replace("    steps:", "    permissions: {contents: read, actions: read}\n    steps:"), "v2-image.yml"), { jobs: 1, actions: 1 });
   for (const permissions of ["{contents: read, packages: write}", "{contents: read, id-token: write, attestations: write}", "write-all"])
     assert.throws(() => validateWorkflow(job.replace("    steps:", `    permissions: ${permissions}\n    steps:`), "v2-image.yml"), /workflow_/);
+});
+
+test("Product release uploads require a protected integration push", async () => {
+  const path = new URL("../../.github/workflows/release-debs.yml", import.meta.url);
+  const source = await fs.readFile(path, "utf8");
+  validateWorkflow(source, "release-debs.yml");
+  const workflow = parse(source);
+  assert.deepEqual(Object.keys(workflow.on).sort(), ["pull_request", "push"]);
+  assert.deepEqual(workflow.on.push.branches, ["integration"]);
+  assert.equal(workflow.on.push.tags, undefined);
+  const trusted = "${{ github.repository == 'Metastatebio/orkestr' && github.event_name == 'push' && " +
+    "github.ref == 'refs/heads/integration' && github.ref_protected }}";
+  const { policy, sources, "product-debs": producer } = workflow.jobs;
+  assert.equal(policy.if, "${{ github.repository == 'Metastatebio/orkestr' && github.event_name == 'pull_request' && " +
+    "github.event.pull_request.head.repo.full_name == github.repository }}");
+  assert.equal(sources.if, trusted);
+  assert.equal(producer.if, trusted);
+  assert.equal(producer.needs, "sources");
+  assert.deepEqual(Object.entries(workflow.jobs).filter(([, job]) =>
+    job.steps.some(step => step.uses?.startsWith("actions/upload-artifact@"))).map(([name]) => name), ["product-debs"]);
 });

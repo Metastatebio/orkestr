@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Per-thread V1 <-> V2 timer moves. Explicit paths only; dry-run by default.
+"""Per-thread timer moves between the older runtime and this one. Explicit paths only;
+dry-run by default.
 
-  v1-export   selected threads' V1 timers -> private bundle (schedule mapping)
-  v2-import   bundle thread -> paused V2 timers mapped to one conversation
-  handoff     V1 ownedBy:v2 fence, then explicit V2 enable (fence first)
-  handback    V2 disable, then lift the V1 fence and restore V1 enablement
-  status      per-timer owner across V1 and V2; flags any double owner
+  export      selected threads' older-runtime timers -> private bundle (schedule mapping)
+  import      bundle thread -> paused timers mapped to one conversation
+  handoff     older-runtime ownership fence, then explicit enable here (fence first)
+  handback    disable here, then lift the fence and restore older-runtime enablement
+  status      per-timer owner across both runtimes; flags any double owner
   calendar-plan / -apply / -rollback / -status
-              convert V1-style timers into ONE calendar timer from a recipe
+              convert older-runtime timers into ONE calendar timer from a recipe
               (see calendar_convert.py); the old timers stay off for rollback
 
-Output is a JSON report of identifiers, states and schedule kinds; timer
-instructions, credentials and private paths are never printed.
+Output is a JSON report of identifiers, states and schedule kinds; timer instructions,
+credentials and private paths are never printed.
+Retires: W4-09 (timer migration tooling)
 """
 import argparse
 import json

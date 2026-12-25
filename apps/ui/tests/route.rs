@@ -1,7 +1,7 @@
 use orkestr_v2_contracts::{ledger::QuestionAnchor, EventId, HostMetricsRange};
 use orkestr_v2_ui::route::{InputBookmark, Route, Tab};
 
-const ID: &str = "969f5efc-a8f6-4112-a84c-6224d4c38174";
+const ID: &str = "00000000-0000-4000-8000-00000000000a";
 
 #[test]
 fn every_view_round_trips_through_its_fragment() {

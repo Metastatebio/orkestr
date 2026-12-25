@@ -1,24 +1,7 @@
 """A frozen window request whose window has moved on is rebuilt, never replayed for good.
-
-An input freezes its POST /window request (request key, expected generation,
-active window or predecessor) so that a lost answer is replayed exactly and
-Core admits it at most once. When the window that request names has moved on
-(the joined window closed, or a later generation exists), Core answers every
-replay with an uncertain 503 ("selected conversation or intent unavailable")
-and the input waits until it expires (2026-12-01: one chat replayed such a
-request every few seconds for a whole day).
-
-After UNCERTAIN_LIMIT uncertain answers (5xx/408) to one frozen request, the
-adapter reads Core's current window. Only when the request is provably
-outdated is it dropped, under a fresh window key, so the next pass freezes a
-new request from the current window. An unreadable window, an unchanged one,
-a definite refusal, a request Core ever answered `queued` (its queue entry may
-still dispatch it), and an input held for review (`window_refusal`, see
-window_adoption.py) all keep the frozen request.
-
-No duplicate is possible: Core answers a replay of a request it admitted with
-that admission (200), never with repeated 503s, and keeps exactly one window
-input and one queue entry per input event (UNIQUE event_id).
+After repeated uncertain answers, the adapter reads Core's current window and, only when the
+request is provably outdated, drops it under a fresh window key.
+Retires: W3-09/W3-10
 """
 import sys
 import uuid

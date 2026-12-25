@@ -1,9 +1,9 @@
-// ORK-786 application shell against the synthetic API, in the real WASM
-// bundle: the compact global header, Chat / Files with the rest under
-// More, global Virtual desks, Apps, host and Orkestr settings views (ORK-789), quota
-// and host states, and the collapsible, resizable conversation list. Five
-// widths plus 200% zoom (1280 x 860 at 2x = 640 x 430 CSS px). Synthetic data
-// only; no provider.
+// Application shell against the synthetic API, in the real WASM bundle: the compact global header,
+// Chat / Files with the rest under More, global Virtual desks, Apps, host and Orkestr settings views,
+// quota and host states, and the collapsible, resizable conversation list. Synthetic data only.
+
+// Five widths plus 200% zoom (1280 x 860 at 2x = 640 x 430 CSS px); no provider.
+
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -195,7 +195,7 @@ async function conversationNavigation(label, phone) {
   await waitHash(`#conversation/${A}/files`);
   await page.waitForFunction(() => { const a = document.querySelector('.files-drawer'); return a && getComputedStyle(a).display !== 'none'; });
   assert.deepEqual(await page.$$eval('.files-drawer .files-section h3, .files-drawer .files-more-toggle, .files-drawer .files-private-toggle', n => n.map(e => e.textContent.trim())),
-    ['Your folder', 'In this chat', 'More', 'Server folder', 'Private copies']);
+    ['Your folder', 'In this chat', 'Capabilities', 'More', 'Server folder', 'Private copies']);
   await page.waitForFunction(() => document.querySelector('.files-drawer .workspace-root'), { timeout: 15000 });
   assert.ok(await page.$('#composer'), 'the chat stays mounted under Files');
   assert.deepEqual((await navState()).current, ['Files']);

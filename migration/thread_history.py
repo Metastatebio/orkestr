@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Per-thread V1 <-> V2 history moves. Explicit paths only; dry-run by default.
+"""Per-thread history moves between the older runtime and this one. Explicit paths only;
+dry-run by default.
 
-  v1-export   consistent read-only V1 snapshot of selected threads -> private bundle
-  v2-import   bundle thread -> V2 conversation archived history (delta, idempotent)
-  v2-status   archived-history cursors/counts/checksums for a conversation
-  v2-export   V2-era conversation messages -> private rollback archive
-  v1-append   rollback archive -> inert archived rows on a migrated V1 sqlite thread
-  v2-lineage  record V1 lineage (source thread, V1 parent) of imported conversations
+  export      consistent read-only snapshot of selected older-runtime threads -> private bundle
+  import      bundle thread -> conversation archived history (delta, idempotent)
+  status      archived-history cursors/counts/checksums for a conversation
+  rollback-export  conversation messages -> private rollback archive
+  append      rollback archive -> inert archived rows on a migrated older-runtime thread
+  lineage     record lineage (source thread, parent) of imported conversations
 
-Output is a JSON report of counts, identifiers and checksums; message text,
-credentials and private paths are never printed.
+Output is a JSON report of counts, identifiers and checksums; message text, credentials and
+private paths are never printed.
+Retires: W4-09 (history migration tooling)
 """
 import argparse
 import json
@@ -55,7 +57,7 @@ def _v2_import(args):
     manifest, messages = v1_export.load(args.bundle)
     return _with_client(args, lambda client: history_import.import_thread(
         client, manifest, messages, args.thread, conversation=args.conversation,
-        create_name=args.create_name, apply=args.apply))
+        create_name=args.create_name, apply=args.apply, refresh_mcp_visibility=args.refresh_mcp_visibility))
 
 
 def _v2_status(args):
@@ -114,6 +116,8 @@ def parser():
     target.add_argument('--conversation')
     target.add_argument('--create-name')
     imp.add_argument('--apply', action='store_true')
+    imp.add_argument('--refresh-mcp-visibility', action='store_true',
+                     help='refresh delegated history from a new V1 export for an existing conversation')
     remote(imp)
     imp.set_defaults(run=_v2_import)
 

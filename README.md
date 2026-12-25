@@ -1,36 +1,36 @@
 # Orkestr
 
-Orkestr is a self-hosted, local-first workstation for running persistent coding and
-operations agents. The web app manages persistent threads, workspaces, timers
-and WhatsApp routing.
+Orkestr is a self-hosted workstation for coding and operations agents. You talk
+to your agents in the browser or in WhatsApp. Orkestr keeps the chats,
+workspaces and timers on your own machine.
 
-## Run locally
+## Start it
 
-Docker Compose builds from an exact public source commit. Check out a revision
-with the root workspace layout before running these commands.
+You need Docker with Compose.
 
 ```sh
-git clone --branch integration https://github.com/Metastatebio/orkestr.git
+git clone https://github.com/Metastatebio/orkestr.git
 cd orkestr
-printf 'ORKESTR_SOURCE_COMMIT=%s\n' "$(git rev-parse HEAD)" > packaging/oss/.env
-docker compose -f packaging/oss/compose.yaml up -d --build
+ORKESTR_SOURCE_COMMIT=$(git rev-parse HEAD) docker compose -f packaging/oss/compose.yaml up -d --build
 ```
 
-Open <http://127.0.0.1:19822/> to create the local account and connect a provider.
-See the [local setup guide](docs/v2/local-docker-account-setup.md) for requirements
-and account setup, and [OSS vs managed](docs/oss-managed-boundary.md) for the
-public and private deployment boundary.
+Open <http://127.0.0.1:19822/>, create your account and connect a provider.
+The [setup guide](docs/v2/local-docker-account-setup.md) has the details.
 
-## Source layout
+## How it is built up
 
-- [apps/server](apps/server) and [apps/ui](apps/ui) contain Core and the web app.
-- [crates](crates) contains shared Rust libraries and SQLite migrations.
-- [provider-broker](provider-broker) and [compat](compat) contain the Python
-  provider broker and transport adapters.
-- [packaging](packaging) and [local-install](local-install) build and install
-  release artifacts.
-- [tests](tests), [ci](ci) and [acceptance](acceptance) contain CI and integration
-  checks.
+| Part | Folder | What it does |
+|---|---|---|
+| Core | [apps/server](apps/server), [crates](crates) | Rust server. Holds all state in SQLite and makes the decisions. |
+| Web app | [apps/ui](apps/ui) | Browser interface, served by Core. |
+| Provider broker | [provider-broker](provider-broker) | Python service. Starts Codex and Claude in isolation. |
+| WhatsApp | [transports](transports) | Node service. Connects WhatsApp to Core. |
+| Capabilities | [capabilities](capabilities) | Tools and watchers that agents and operators use. |
+| Packaging | [packaging](packaging) | Docker image, native bundles and Debian packages. |
+| Checks | [checks](checks) | Checks that CI runs across several parts, and their sample data. |
 
-See [Contributing](CONTRIBUTING.md), the [architecture decisions](docs/architecture/)
-and the [release train](docs/release-train.md).
+`compat` and `migration` serve installations that still move over from the first
+version. They go away when that is done. The other folders hold checks and tools.
+
+More: [contributing](.github/CONTRIBUTING.md), [security](.github/SECURITY.md),
+[docs](docs/README.md).

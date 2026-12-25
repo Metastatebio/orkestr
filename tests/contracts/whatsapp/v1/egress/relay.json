@@ -1,0 +1,4940 @@
+{
+ "source": "Legacy v1-live-connectors-20261217 packages/connectors/src: whatsapp-scoped-group-formatting.js, whatsapp-scoped-remote-timer-replies.js (timer text join), whatsapp-formatting.js (stripWhatsAppDebugFooter)",
+ "lossy": [
+  "header_label_cut_in_surrogate",
+  "preview_limit_one_lone_surrogate"
+ ],
+ "cases": [
+  {
+   "name": "limit_default",
+   "fn": "limit",
+   "config": null,
+   "env": null,
+   "expect": 40000
+  },
+  {
+   "name": "limit_config",
+   "fn": "limit",
+   "config": "8000",
+   "env": null,
+   "expect": 8000
+  },
+  {
+   "name": "limit_blank_config_env",
+   "fn": "limit",
+   "config": "  ",
+   "env": "9000",
+   "expect": 9000
+  },
+  {
+   "name": "limit_nan_config_env",
+   "fn": "limit",
+   "config": "abc",
+   "env": "7000",
+   "expect": 7000
+  },
+  {
+   "name": "limit_below_min",
+   "fn": "limit",
+   "config": "500",
+   "env": null,
+   "expect": 1000
+  },
+  {
+   "name": "limit_above_max",
+   "fn": "limit",
+   "config": "999999",
+   "env": null,
+   "expect": 60000
+  },
+  {
+   "name": "limit_hex",
+   "fn": "limit",
+   "config": "0x1F40",
+   "env": null,
+   "expect": 8000
+  },
+  {
+   "name": "limit_exponent",
+   "fn": "limit",
+   "config": "1e4",
+   "env": null,
+   "expect": 10000
+  },
+  {
+   "name": "limit_fraction_padded",
+   "fn": "limit",
+   "config": " 2500.9 ",
+   "env": null,
+   "expect": 2500
+  },
+  {
+   "name": "limit_infinity_skipped",
+   "fn": "limit",
+   "config": "Infinity",
+   "env": "3000",
+   "expect": 3000
+  },
+  {
+   "name": "limit_separator_nan",
+   "fn": "limit",
+   "config": "1_000",
+   "env": null,
+   "expect": 40000
+  },
+  {
+   "name": "limit_binary",
+   "fn": "limit",
+   "config": "0b11111010000",
+   "env": null,
+   "expect": 2000
+  },
+  {
+   "name": "limit_octal",
+   "fn": "limit",
+   "config": "0o17500",
+   "env": null,
+   "expect": 8000
+  },
+  {
+   "name": "limit_plus",
+   "fn": "limit",
+   "config": "+3000",
+   "env": null,
+   "expect": 3000
+  },
+  {
+   "name": "limit_leading_dot",
+   "fn": "limit",
+   "config": ".5e4",
+   "env": null,
+   "expect": 5000
+  },
+  {
+   "name": "limit_trailing_dot",
+   "fn": "limit",
+   "config": "5.",
+   "env": null,
+   "expect": 1000
+  },
+  {
+   "name": "limit_nbsp_bom_padded",
+   "fn": "limit",
+   "config": " 4000﻿",
+   "env": null,
+   "expect": 4000
+  },
+  {
+   "name": "limit_negative",
+   "fn": "limit",
+   "config": "-5",
+   "env": null,
+   "expect": 1000
+  },
+  {
+   "name": "limit_nel_not_space",
+   "fn": "limit",
+   "config": null,
+   "env": " 5000",
+   "expect": 40000
+  },
+  {
+   "name": "limit_overflow_env",
+   "fn": "limit",
+   "config": "1e400",
+   "env": "2000",
+   "expect": 2000
+  },
+  {
+   "name": "limit_bare_hex_prefix",
+   "fn": "limit",
+   "config": "0x",
+   "env": null,
+   "expect": 40000
+  },
+  {
+   "name": "limit_signed_hex_nan",
+   "fn": "limit",
+   "config": "-0x10",
+   "env": null,
+   "expect": 40000
+  },
+  {
+   "name": "limit_config_beats_env",
+   "fn": "limit",
+   "config": "2000",
+   "env": "1000",
+   "expect": 2000
+  },
+  {
+   "name": "limit_env_only",
+   "fn": "limit",
+   "config": null,
+   "env": "12000",
+   "expect": 12000
+  },
+  {
+   "name": "header_uuid",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "123e4567-e89b-12d3-a456-426614174000",
+   "expect": "⏰ Daily digest"
+  },
+  {
+   "name": "header_uuid_upper",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "123E4567-E89B-12D3-A456-426614174000",
+   "expect": "⏰ Daily digest"
+  },
+  {
+   "name": "header_uuid_padded",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": " 123e4567-e89b-12d3-a456-426614174000 ",
+   "expect": "⏰ Daily digest"
+  },
+  {
+   "name": "header_post",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "post",
+   "expect": ""
+  },
+  {
+   "name": "header_status",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "status",
+   "expect": ""
+  },
+  {
+   "name": "header_work_status",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "work-status",
+   "expect": ""
+  },
+  {
+   "name": "header_web",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "web",
+   "expect": ""
+  },
+  {
+   "name": "header_web_progress",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "web-progress",
+   "expect": ""
+  },
+  {
+   "name": "header_task_update",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "task-update",
+   "expect": ""
+  },
+  {
+   "name": "header_task_update_progress",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "task-update-progress",
+   "expect": ""
+  },
+  {
+   "name": "header_local_reply",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "local-reply",
+   "expect": ""
+  },
+  {
+   "name": "header_digest",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "digest",
+   "expect": ""
+  },
+  {
+   "name": "header_ledger",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "ledger",
+   "expect": ""
+  },
+  {
+   "name": "header_fast",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "fast",
+   "expect": ""
+  },
+  {
+   "name": "header_empty",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "",
+   "expect": "⏰ Daily digest"
+  },
+  {
+   "name": "header_blank",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "   ",
+   "expect": "⏰ Daily digest"
+  },
+  {
+   "name": "header_not_uuid",
+   "fn": "header",
+   "label": "Daily digest",
+   "timerId": "123e4567-e89b-12d3-a456-42661417400g",
+   "expect": ""
+  },
+  {
+   "name": "header_empty_label",
+   "fn": "header",
+   "label": "",
+   "timerId": "",
+   "expect": "⏰ Scheduled task"
+  },
+  {
+   "name": "header_blank_label",
+   "fn": "header",
+   "label": " \r\n ",
+   "timerId": "",
+   "expect": "⏰ Scheduled task"
+  },
+  {
+   "name": "header_multiline_label",
+   "fn": "header",
+   "label": "Line one\r\nLine two",
+   "timerId": "",
+   "expect": "⏰ Line one  Line two"
+  },
+  {
+   "name": "header_long_label",
+   "fn": "header",
+   "label": {
+    "repeat": "L",
+    "times": 130
+   },
+   "timerId": "",
+   "expect": "⏰ LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
+  },
+  {
+   "name": "header_label_cut_in_surrogate",
+   "fn": "header",
+   "label": [
+    {
+     "repeat": "a",
+     "times": 119
+    },
+    "😀 tail"
+   ],
+   "timerId": "",
+   "expect": "⏰ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa�"
+  },
+  {
+   "name": "header_label_bom_ideographic_space",
+   "fn": "header",
+   "label": "﻿Padded　",
+   "timerId": "",
+   "expect": "⏰ Padded"
+  },
+  {
+   "name": "delivery_post_label_operator",
+   "fn": "delivery",
+   "label": "Operator",
+   "timerId": "post",
+   "postAuthor": "",
+   "expect": "router_update"
+  },
+  {
+   "name": "delivery_post_label_system",
+   "fn": "delivery",
+   "label": "System",
+   "timerId": "post",
+   "postAuthor": "",
+   "expect": "router_update"
+  },
+  {
+   "name": "delivery_post_label_question",
+   "fn": "delivery",
+   "label": "Question",
+   "timerId": "post",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_post_label_coordinator",
+   "fn": "delivery",
+   "label": "Coordinator",
+   "timerId": "post",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_post_author_operator",
+   "fn": "delivery",
+   "label": "Note",
+   "timerId": "post",
+   "postAuthor": "operator",
+   "expect": "router_update"
+  },
+  {
+   "name": "delivery_post_author_operator_padded",
+   "fn": "delivery",
+   "label": "Note",
+   "timerId": "post",
+   "postAuthor": " OPERATOR ",
+   "expect": "router_update"
+  },
+  {
+   "name": "delivery_post_author_system_literal",
+   "fn": "delivery",
+   "label": "Operator",
+   "timerId": "post",
+   "postAuthor": "system",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_post_author_coordinator",
+   "fn": "delivery",
+   "label": "Operator",
+   "timerId": "post",
+   "postAuthor": "coordinator",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_post_author_question",
+   "fn": "delivery",
+   "label": "Note",
+   "timerId": "post",
+   "postAuthor": "question",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_post_author_blank",
+   "fn": "delivery",
+   "label": "Operator",
+   "timerId": "post",
+   "postAuthor": "  ",
+   "expect": "router_update"
+  },
+  {
+   "name": "delivery_post_label_padded",
+   "fn": "delivery",
+   "label": "  operator\n",
+   "timerId": "post",
+   "postAuthor": "",
+   "expect": "router_update"
+  },
+  {
+   "name": "delivery_post_label_prototype_key",
+   "fn": "delivery",
+   "label": "constructor",
+   "timerId": "post",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_post_case_sensitive_id",
+   "fn": "delivery",
+   "label": "Operator",
+   "timerId": "Post",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_status",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "status",
+   "postAuthor": "",
+   "expect": "progress"
+  },
+  {
+   "name": "delivery_status_padded",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": " status ",
+   "postAuthor": "",
+   "expect": "progress"
+  },
+  {
+   "name": "delivery_work_status",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "work-status",
+   "postAuthor": "",
+   "expect": "progress"
+  },
+  {
+   "name": "delivery_web_progress",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "web-progress",
+   "postAuthor": "",
+   "expect": "progress"
+  },
+  {
+   "name": "delivery_task_update_progress",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "task-update-progress",
+   "postAuthor": "",
+   "expect": "progress"
+  },
+  {
+   "name": "delivery_web",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "web",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_task_update",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "task-update",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_local_reply",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "local-reply",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_digest",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "digest",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_ledger",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "ledger",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_fast",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "fast",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_empty",
+   "fn": "delivery",
+   "label": "x",
+   "timerId": "",
+   "postAuthor": "",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "delivery_uuid",
+   "fn": "delivery",
+   "label": "Operator",
+   "timerId": "123e4567-e89b-12d3-a456-426614174000",
+   "postAuthor": "operator",
+   "expect": "timer_reply"
+  },
+  {
+   "name": "preview_short_untouched",
+   "fn": "preview",
+   "text": "Hello world.  ",
+   "limit": 100,
+   "expect": "Hello world.  "
+  },
+  {
+   "name": "preview_exact_limit",
+   "fn": "preview",
+   "text": {
+    "repeat": "x",
+    "times": 100
+   },
+   "limit": 100,
+   "expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "name": "preview_paragraph",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "a",
+     "times": 80
+    },
+    "\n\n",
+    {
+     "repeat": "b",
+     "times": 40
+    }
+   ],
+   "limit": 100,
+   "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "name": "preview_paragraph_before_floor_line",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "a",
+     "times": 50
+    },
+    "\n\n",
+    {
+     "repeat": "b",
+     "times": 30
+    },
+    "\n",
+    {
+     "repeat": "c",
+     "times": 40
+    }
+   ],
+   "limit": 100,
+   "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+   "name": "preview_sentence",
+   "fn": "preview",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 10
+   },
+   "limit": 100,
+   "expect": "This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence."
+  },
+  {
+   "name": "preview_sentence_closers",
+   "fn": "preview",
+   "text": {
+    "repeat": "He said \"Stop!\" Then ",
+    "times": 8
+   },
+   "limit": 100,
+   "expect": "He said \"Stop!\" Then He said \"Stop!\" Then He said \"Stop!\" Then He said \"Stop!\" Then He said \"Stop!\""
+  },
+  {
+   "name": "preview_sentence_cjk",
+   "fn": "preview",
+   "text": {
+    "repeat": "日本語の文です。　",
+    "times": 15
+   },
+   "limit": 100,
+   "expect": "日本語の文です。　日本語の文です。　日本語の文です。　日本語の文です。　日本語の文です。　日本語の文です。　日本語の文です。　日本語の文です。　日本語の文です。　日本語の文です。　日本語の文です。"
+  },
+  {
+   "name": "preview_sentence_ellipsis",
+   "fn": "preview",
+   "text": {
+    "repeat": "Wait for it… ",
+    "times": 12
+   },
+   "limit": 100,
+   "expect": "Wait for it… Wait for it… Wait for it… Wait for it… Wait for it… Wait for it… Wait for it…"
+  },
+  {
+   "name": "preview_sentence_interrobang",
+   "fn": "preview",
+   "text": {
+    "repeat": "Really?! Yes. ",
+    "times": 10
+   },
+   "limit": 100,
+   "expect": "Really?! Yes. Really?! Yes. Really?! Yes. Really?! Yes. Really?! Yes. Really?! Yes. Really?! Yes."
+  },
+  {
+   "name": "preview_sentence_at_window_end",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "x",
+     "times": 90
+    },
+    ". ",
+    {
+     "repeat": "y",
+     "times": 20
+    }
+   ],
+   "limit": 91,
+   "expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "name": "preview_sentence_punct_before_floor",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "x",
+     "times": 70
+    },
+    ".",
+    {
+     "repeat": ")",
+     "times": 10
+    },
+    " ",
+    {
+     "repeat": "y",
+     "times": 40
+    }
+   ],
+   "limit": 100,
+   "expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.))))))))))"
+  },
+  {
+   "name": "preview_space",
+   "fn": "preview",
+   "text": {
+    "repeat": "word ",
+    "times": 30
+   },
+   "limit": 100,
+   "expect": "word word word word word word word word word word word word word word word word word word word word"
+  },
+  {
+   "name": "preview_tab",
+   "fn": "preview",
+   "text": {
+    "repeat": "word\t",
+    "times": 30
+   },
+   "limit": 100,
+   "expect": "word\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword\tword"
+  },
+  {
+   "name": "preview_hard_cut",
+   "fn": "preview",
+   "text": {
+    "repeat": "x",
+    "times": 300
+   },
+   "limit": 100,
+   "expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "name": "preview_zwj_family",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "x",
+     "times": 95
+    },
+    {
+     "repeat": "👨‍👩‍👧‍👦",
+     "times": 5
+    }
+   ],
+   "limit": 100,
+   "expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "name": "preview_flags",
+   "fn": "preview",
+   "text": {
+    "repeat": "🇩🇪",
+    "times": 60
+   },
+   "limit": 101,
+   "expect": "🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪"
+  },
+  {
+   "name": "preview_flags_offset",
+   "fn": "preview",
+   "text": [
+    "x",
+    {
+     "repeat": "🇩🇪🇫🇷",
+     "times": 30
+    }
+   ],
+   "limit": 100,
+   "expect": "x🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷🇩🇪🇫🇷"
+  },
+  {
+   "name": "preview_flags_after_newline",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "y",
+     "times": 30
+    },
+    "\n",
+    {
+     "repeat": "🇫🇷",
+     "times": 40
+    }
+   ],
+   "limit": 100,
+   "expect": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷🇫🇷"
+  },
+  {
+   "name": "preview_skin_tones",
+   "fn": "preview",
+   "text": {
+    "repeat": "👍🏽",
+    "times": 40
+   },
+   "limit": 102,
+   "expect": "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽"
+  },
+  {
+   "name": "preview_combining_marks",
+   "fn": "preview",
+   "text": {
+    "repeat": "é̂",
+    "times": 50
+   },
+   "limit": 100,
+   "expect": "é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂é̂"
+  },
+  {
+   "name": "preview_giant_grapheme_after_line",
+   "fn": "preview",
+   "text": [
+    "abc\n",
+    "e",
+    {
+     "repeat": "́",
+     "times": 300
+    }
+   ],
+   "limit": 100,
+   "expect": "abc"
+  },
+  {
+   "name": "preview_giant_grapheme_at_start",
+   "fn": "preview",
+   "text": [
+    "e",
+    {
+     "repeat": "́",
+     "times": 300
+    }
+   ],
+   "limit": 100,
+   "expect": "é́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́"
+  },
+  {
+   "name": "preview_giant_emoji_surrogate_safe",
+   "fn": "preview",
+   "text": [
+    "👍",
+    {
+     "repeat": "🏽",
+     "times": 100
+    }
+   ],
+   "limit": 101,
+   "expect": "👍🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽🏽"
+  },
+  {
+   "name": "preview_devanagari_conjunct",
+   "fn": "preview",
+   "text": {
+    "repeat": "क्ष",
+    "times": 40
+   },
+   "limit": 100,
+   "expect": "क्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्षक्ष"
+  },
+  {
+   "name": "preview_crlf_lines",
+   "fn": "preview",
+   "text": {
+    "repeat": "line text\r\n",
+    "times": 12
+   },
+   "limit": 100,
+   "expect": "line text\r\nline text\r\nline text\r\nline text\r\nline text\r\nline text\r\nline text\r\nline text\r\nline text"
+  },
+  {
+   "name": "preview_crlf_straddles_limit",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "a",
+     "times": 99
+    },
+    "\r\n",
+    {
+     "repeat": "b",
+     "times": 50
+    }
+   ],
+   "limit": 100,
+   "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "name": "preview_bom_nbsp_trimmed",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "word ",
+     "times": 18
+    },
+    "abc﻿ ",
+    " ",
+    {
+     "repeat": "z",
+     "times": 40
+    }
+   ],
+   "limit": 100,
+   "expect": "word word word word word word word word word word word word word word word word word word abc"
+  },
+  {
+   "name": "preview_nel_kept",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "word ",
+     "times": 18
+    },
+    "abc",
+    " ",
+    {
+     "repeat": "z",
+     "times": 40
+    }
+   ],
+   "limit": 100,
+   "expect": "word word word word word word word word word word word word word word word word word word abc"
+  },
+  {
+   "name": "preview_limit_one_lone_surrogate",
+   "fn": "preview",
+   "text": "👍abc",
+   "limit": 1,
+   "expect": "�"
+  },
+  {
+   "name": "preview_limit_zero",
+   "fn": "preview",
+   "text": "abc def",
+   "limit": 0,
+   "expect": "a"
+  },
+  {
+   "name": "preview_whitespace_head_fallback",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": " ",
+     "times": 80
+    },
+    "\n",
+    {
+     "repeat": "z",
+     "times": 50
+    }
+   ],
+   "limit": 100,
+   "expect": "                                                                                \nzzzzzzzzzzzzzzzzzzz"
+  },
+  {
+   "name": "preview_ideographic_space_not_cut",
+   "fn": "preview",
+   "text": [
+    {
+     "repeat": "x",
+     "times": 90
+    },
+    "　",
+    {
+     "repeat": "y",
+     "times": 40
+    }
+   ],
+   "limit": 100,
+   "expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx　yyyyyyyyy"
+  },
+  {
+   "name": "parts_sentences",
+   "fn": "parts",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 15
+   },
+   "size": 100,
+   "prefix": "",
+   "expect": [
+    "(1/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "(2/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "(3/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "(4/4)\nThis is a sentence. This is a sentence. This is a sentence."
+   ]
+  },
+  {
+   "name": "parts_sentences_prefix",
+   "fn": "parts",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 15
+   },
+   "size": 100,
+   "prefix": "Bot:",
+   "expect": [
+    "Bot: (1/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "Bot: (2/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "Bot: (3/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "Bot: (4/4)\nThis is a sentence. This is a sentence. This is a sentence."
+   ]
+  },
+  {
+   "name": "parts_oversized_prefix",
+   "fn": "parts",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 15
+   },
+   "size": 100,
+   "prefix": "ppppppppppppppppppppppppppppppppppppppppppppp",
+   "expect": null
+  },
+  {
+   "name": "parts_prefix_at_half",
+   "fn": "parts",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 15
+   },
+   "size": 100,
+   "prefix": "ppppppppppppppppppppppppppppppppppppppppp",
+   "expect": [
+    "ppppppppppppppppppppppppppppppppppppppppp (1/8)\nThis is a sentence. This is a sentence.",
+    "ppppppppppppppppppppppppppppppppppppppppp (2/8)\nThis is a sentence. This is a sentence.",
+    "ppppppppppppppppppppppppppppppppppppppppp (3/8)\nThis is a sentence. This is a sentence.",
+    "ppppppppppppppppppppppppppppppppppppppppp (4/8)\nThis is a sentence. This is a sentence.",
+    "ppppppppppppppppppppppppppppppppppppppppp (5/8)\nThis is a sentence. This is a sentence.",
+    "ppppppppppppppppppppppppppppppppppppppppp (6/8)\nThis is a sentence. This is a sentence.",
+    "ppppppppppppppppppppppppppppppppppppppppp (7/8)\nThis is a sentence. This is a sentence.",
+    "ppppppppppppppppppppppppppppppppppppppppp (8/8)\nThis is a sentence."
+   ]
+  },
+  {
+   "name": "parts_over_sixteen",
+   "fn": "parts",
+   "text": {
+    "repeat": "word ",
+    "times": 400
+   },
+   "size": 100,
+   "prefix": "",
+   "expect": null
+  },
+  {
+   "name": "parts_exactly_sixteen",
+   "fn": "parts",
+   "text": {
+    "repeat": [
+     {
+      "repeat": "w",
+      "times": 85
+     },
+     "\n\n"
+    ],
+    "times": 16
+   },
+   "size": 100,
+   "prefix": "",
+   "expect": [
+    "(1/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(2/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(3/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(4/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(5/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(6/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(7/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(8/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(9/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(10/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(11/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(12/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(13/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(14/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(15/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+    "(16/16)\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+   ]
+  },
+  {
+   "name": "parts_seventeen",
+   "fn": "parts",
+   "text": {
+    "repeat": [
+     {
+      "repeat": "w",
+      "times": 85
+     },
+     "\n\n"
+    ],
+    "times": 17
+   },
+   "size": 100,
+   "prefix": "",
+   "expect": null
+  },
+  {
+   "name": "parts_padded",
+   "fn": "parts",
+   "text": [
+    "  \n ",
+    {
+     "repeat": "abc ",
+     "times": 40
+    },
+    "\n\n  "
+   ],
+   "size": 100,
+   "prefix": "",
+   "expect": [
+    "(1/2)\nabc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc",
+    "(2/2)\nabc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc"
+   ]
+  },
+  {
+   "name": "parts_empty",
+   "fn": "parts",
+   "text": "",
+   "size": 100,
+   "prefix": "",
+   "expect": []
+  },
+  {
+   "name": "parts_blank",
+   "fn": "parts",
+   "text": " \n\t ",
+   "size": 100,
+   "prefix": "Bot:",
+   "expect": []
+  },
+  {
+   "name": "parts_emoji_prefix",
+   "fn": "parts",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 15
+   },
+   "size": 100,
+   "prefix": "🤖 Bot",
+   "expect": [
+    "🤖 Bot (1/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "🤖 Bot (2/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "🤖 Bot (3/4)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence.",
+    "🤖 Bot (4/4)\nThis is a sentence. This is a sentence. This is a sentence."
+   ]
+  },
+  {
+   "name": "parts_emoji_no_space",
+   "fn": "parts",
+   "text": {
+    "repeat": "😀",
+    "times": 200
+   },
+   "size": 100,
+   "prefix": "",
+   "expect": [
+    "(1/5)\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "(2/5)\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "(3/5)\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "(4/5)\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "(5/5)\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+   ]
+  },
+  {
+   "name": "parts_default_size",
+   "fn": "parts",
+   "text": {
+    "repeat": [
+     [
+      {
+       "repeat": "word ",
+       "times": 199
+      },
+      "words"
+     ],
+     "\n\n"
+    ],
+    "times": 10
+   },
+   "size": 4000,
+   "prefix": "",
+   "expect": [
+    {
+     "sha256": "8eeb948af694837be4e63838c75a282466832ad1101245b5d5f67f277bf0e0e2",
+     "len": 3010,
+     "head": "(1/4)\nword word word word word word word",
+     "tail": "word word word word word word word words"
+    },
+    {
+     "sha256": "0b288d646a48639d36eaea23b890c13ca85105be065f6aac27914148c6ff6842",
+     "len": 3010,
+     "head": "(2/4)\nword word word word word word word",
+     "tail": "word word word word word word word words"
+    },
+    {
+     "sha256": "bc950b6cd0d1ee64858eb190001602ad2bb294f5944628de7a6c96892c0cb085",
+     "len": 3010,
+     "head": "(3/4)\nword word word word word word word",
+     "tail": "word word word word word word word words"
+    },
+    "(4/4)\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word words"
+   ]
+  },
+  {
+   "name": "document_name_id",
+   "fn": "document_name",
+   "seed": "msg-1",
+   "expect": "reply-3a0de37932.md"
+  },
+  {
+   "name": "document_name_empty",
+   "fn": "document_name",
+   "seed": "",
+   "expect": "reply-e3b0c44298.md"
+  },
+  {
+   "name": "document_name_unicode",
+   "fn": "document_name",
+   "seed": "ünïcødé 👍",
+   "expect": "reply-b126631568.md"
+  },
+  {
+   "name": "document_name_long",
+   "fn": "document_name",
+   "seed": "seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-seed-",
+   "expect": "reply-a4f963a3f6.md"
+  },
+  {
+   "name": "strip_dbg",
+   "fn": "strip",
+   "text": "Answer\n\ndbg: m:gpt q:0",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_layer_quota_queue",
+   "fn": "strip",
+   "text": "Answer\n\n⚡ Quick: 2s\ncodex 5h 10%\nclaude 5h 2%\nq: 0 load 1.2",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_quota_help",
+   "fn": "strip",
+   "text": "Answer\n\ncodex 5h\nclaude 7d\nq: 0 help:/help",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_quota_no_help",
+   "fn": "strip",
+   "text": "Answer\n\ncodex 5h\nq: 0 load 1",
+   "expect": "Answer\n\ncodex 5h\nq: 0 load 1"
+  },
+  {
+   "name": "strip_stacked",
+   "fn": "strip",
+   "text": "Answer\n\ndbg: a\n\n🤖 b\n\n🧠 Deep: c",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_nine_stacked",
+   "fn": "strip",
+   "text": [
+    "Answer",
+    {
+     "repeat": "\ndbg: x",
+     "times": 9
+    }
+   ],
+   "expect": "Answer\ndbg: x"
+  },
+  {
+   "name": "strip_newline_only_before",
+   "fn": "strip",
+   "text": "\ndbg: x",
+   "expect": ""
+  },
+  {
+   "name": "strip_alone",
+   "fn": "strip",
+   "text": "dbg: x",
+   "expect": "dbg: x"
+  },
+  {
+   "name": "strip_case_insensitive",
+   "fn": "strip",
+   "text": "Answer\nDBG: X\nCODEX 1\nQUEUE: 2",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_help_case_insensitive",
+   "fn": "strip",
+   "text": "Answer\nq: 1 HELP:/HELP",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_bom_after",
+   "fn": "strip",
+   "text": "Answer\n\ndbg: 1﻿",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_nel_after",
+   "fn": "strip",
+   "text": "Answer\n\ndbg: 1\n",
+   "expect": "Answer\n\ndbg: 1\n"
+  },
+  {
+   "name": "strip_provider_word_boundary",
+   "fn": "strip",
+   "text": "Answer\n\ndbg: x\ncodex5 y",
+   "expect": "Answer\n\ndbg: x\ncodex5 y"
+  },
+  {
+   "name": "strip_three_providers_help",
+   "fn": "strip",
+   "text": "Answer\ncodex a\ncodex b\ncodex c\nq: 1 help:/help",
+   "expect": "Answer\ncodex a"
+  },
+  {
+   "name": "strip_three_providers_header",
+   "fn": "strip",
+   "text": "Answer\ndbg: h\ncodex a\ncodex b\ncodex c\nq: 1",
+   "expect": "Answer\ndbg: h\ncodex a\ncodex b\ncodex c\nq: 1"
+  },
+  {
+   "name": "strip_crlf",
+   "fn": "strip",
+   "text": "Answer\r\n\r\ndbg: 1\r\n",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_inline_not_stripped",
+   "fn": "strip",
+   "text": "Answer dbg: x",
+   "expect": "Answer dbg: x"
+  },
+  {
+   "name": "strip_blank_line_inside",
+   "fn": "strip",
+   "text": "Answer\n\ndbg: x\n\nq: 1",
+   "expect": "Answer\n\ndbg: x\n\nq: 1"
+  },
+  {
+   "name": "strip_coordinator_layer",
+   "fn": "strip",
+   "text": "Answer\n🧠 Coordinator: idle\nclaude 5h 1%",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_arbitrary_line_kept",
+   "fn": "strip",
+   "text": "Answer\n\ndbg: m\nline two",
+   "expect": "Answer\n\ndbg: m\nline two"
+  },
+  {
+   "name": "strip_empty",
+   "fn": "strip",
+   "text": "",
+   "expect": ""
+  },
+  {
+   "name": "strip_whitespace_only",
+   "fn": "strip",
+   "text": " \n\t﻿　 ",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_padded",
+   "fn": "strip",
+   "text": " \n\n\tdbg: x\n ",
+   "expect": "dbg: x"
+  },
+  {
+   "name": "strip_footer_only_bom",
+   "fn": "strip",
+   "text": "﻿\ndbg: x﻿",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_nel_before",
+   "fn": "strip",
+   "text": "\ndbg: x",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_nel_after",
+   "fn": "strip",
+   "text": "\ndbg: x\n",
+   "expect": "dbg: x\n"
+  },
+  {
+   "name": "strip_footer_only_ideographic_space",
+   "fn": "strip",
+   "text": "　\ndbg: x",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_crlf",
+   "fn": "strip",
+   "text": "\r\ndbg: x\r\n",
+   "expect": ""
+  },
+  {
+   "name": "strip_footer_only_indented",
+   "fn": "strip",
+   "text": "  dbg: x",
+   "expect": "dbg: x"
+  },
+  {
+   "name": "strip_nbsp_before_footer",
+   "fn": "strip",
+   "text": "Answer \ndbg: x",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_nbsp_inside_footer_line",
+   "fn": "strip",
+   "text": "Answer \n dbg: x",
+   "expect": "Answer \n dbg: x"
+  },
+  {
+   "name": "strip_line_separator_not_newline",
+   "fn": "strip",
+   "text": "Answer dbg: x",
+   "expect": "Answer dbg: x"
+  },
+  {
+   "name": "strip_eight_stacked",
+   "fn": "strip",
+   "text": [
+    "Answer",
+    {
+     "repeat": "\ndbg: x",
+     "times": 8
+    }
+   ],
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_only_stacked",
+   "fn": "strip",
+   "text": {
+    "repeat": "\ndbg: x",
+    "times": 3
+   },
+   "expect": ""
+  },
+  {
+   "name": "strip_only_nine_stacked",
+   "fn": "strip",
+   "text": {
+    "repeat": "\ndbg: x",
+    "times": 9
+   },
+   "expect": "dbg: x"
+  },
+  {
+   "name": "strip_only_quota_help",
+   "fn": "strip",
+   "text": "\ncodex 5h\nclaude 1\nq: 0 help:/help",
+   "expect": ""
+  },
+  {
+   "name": "strip_quota_help_provider_first_line",
+   "fn": "strip",
+   "text": "codex 5h\nq: 0 help:/help",
+   "expect": "codex 5h"
+  },
+  {
+   "name": "strip_quota_help_two_providers_first_line",
+   "fn": "strip",
+   "text": "codex a\nclaude b\nq: 1 help:/help",
+   "expect": "codex a"
+  },
+  {
+   "name": "strip_header_first_line_help",
+   "fn": "strip",
+   "text": "dbg: h\nq: 1 help:/help",
+   "expect": "dbg: h"
+  },
+  {
+   "name": "strip_header_first_line_provider_help",
+   "fn": "strip",
+   "text": "dbg: h\ncodex a\nq: 1 help:/help",
+   "expect": "dbg: h"
+  },
+  {
+   "name": "strip_header_first_line_no_help",
+   "fn": "strip",
+   "text": "dbg: h\ncodex a\nq: 1",
+   "expect": "dbg: h\ncodex a\nq: 1"
+  },
+  {
+   "name": "strip_bom_body_nel_footer",
+   "fn": "strip",
+   "text": "﻿Answer\n\ndbg: x﻿\n",
+   "expect": "Answer"
+  },
+  {
+   "name": "preview_random_0",
+   "fn": "preview",
+   "text": "́\n\n😀a🇩word🏽🇪?क\n\n…\n? \t\n\n　”्\t🇪?ष‍क 😀!word﻿‍🏽 👍!…)\"‍👩क”\"",
+   "limit": 14,
+   "expect": "́\n\n😀a🇩word🏽"
+  },
+  {
+   "name": "preview_random_1",
+   "fn": "preview",
+   "text": "क?　… \t!्\r\n्́a😀🏽)word !…ab",
+   "limit": 10,
+   "expect": "क?　… \t!्"
+  },
+  {
+   "name": "preview_random_2",
+   "fn": "preview",
+   "text": "\t🇪” 👩　ba? 👩 )…”…‍aक😀😀?👍)a्word!́word🇪wordष”)﻿👍क?”👩👩 \n\n\n ) ्\n\n?\r\n \t\ń\n\n👍b\t\t!﻿　!्.　”",
+   "limit": 24,
+   "expect": "\t🇪” 👩　ba? 👩 )…”…‍aक😀"
+  },
+  {
+   "name": "preview_random_3",
+   "fn": "preview",
+   "text": "…”\n\n\taword‍👩🏽)a﻿\n\n👩👍́👩.)word  　 🇪…\n\n!👍 ”क🇪)\n\")) 　\n\n🏽wordword??　\" )  ”?﻿\n\n\n‍́?  ”",
+   "limit": 21,
+   "expect": "…”\n\n\taword‍👩🏽)a"
+  },
+  {
+   "name": "preview_random_4",
+   "fn": "preview",
+   "text": "🏽?﻿👩\n\n﻿?word\n👩bष́́\n\nb)﻿्́क\"…् 🇪a\r\n?́\t👍\r\n\r\nक? \"🇪?\t🇩 \t.\n\n🇪”😀……क…ष…\r\n﻿\t.”😀 🏽\r\n",
+   "limit": 34,
+   "expect": "🏽?﻿👩\n\n﻿?word\n👩bष́́\n\nb)﻿्́क\"…्"
+  },
+  {
+   "name": "preview_random_5",
+   "fn": "preview",
+   "text": "👩‍!😀 \n\nकb\n\nष🏽…　🏽ष\r\n\ń👍  ﻿ष\n\n\t🏽a”\n\n \n\n\r\n\" b 😀” 👍　🇪🏽aक)b)wordष😀…b‍‍🇩a!\t… क👩\r\n”\n\n﻿wordष🇪",
+   "limit": 26,
+   "expect": "👩‍!😀 \n\nकb\n\nष🏽…　🏽ष"
+  },
+  {
+   "name": "preview_random_6",
+   "fn": "preview",
+   "text": "…👍 ्?﻿क… b b‍क\"﻿ ्　😀👍\r\nष\n\n\r\n\"　b\n\n‍)🇪…… b🇩\n\n\t\n",
+   "limit": 31,
+   "expect": "…👍 ्?﻿क… b b‍क\"﻿ ्　😀👍\r\nष"
+  },
+  {
+   "name": "preview_random_7",
+   "fn": "preview",
+   "text": "🇩. \n\n😀a्🇩b…a!\r\n👩🇪  ्　🏽😀क…word\"👩🇩!👩)!",
+   "limit": 29,
+   "expect": "🇩. \n\n😀a्🇩b…a!\r\n👩🇪"
+  },
+  {
+   "name": "preview_random_8",
+   "fn": "preview",
+   "text": "\n👩.word\"…👩  👍b!!?﻿😀👍 ्🏽\r\n🇩‍\t \t.?)”🇪́ a!🇪‍　‍) 🇪😀👩”.🇪 .́ word🇩‍!🇩्a\"\t́ ",
+   "limit": 30,
+   "expect": "\n👩.word\"…👩  👍b!!?﻿😀👍"
+  },
+  {
+   "name": "preview_random_9",
+   "fn": "preview",
+   "text": "aab.\n\nक ”🇪🏽👩﻿?…”\t👍b😀́ 😀!‍.word　\n\n\" a　\n्))\"b)🇪)\n\n 　🇩👩",
+   "limit": 6,
+   "expect": "aab."
+  },
+  {
+   "name": "preview_random_10",
+   "fn": "preview",
+   "text": "\r\nb.a　\n\nष्🇩word…﻿्)? ”\n\t🇩👩…🇪　”….?.  ्́👍　”\r\n )word\r\n?्",
+   "limit": 21,
+   "expect": "\r\nb.a　\n\nष्🇩word…﻿्)?"
+  },
+  {
+   "name": "preview_random_11",
+   "fn": "preview",
+   "text": "!word🇩🇩…🇩\t 👍‍् ” ﻿्́﻿ \r\n",
+   "limit": 22,
+   "expect": "!word🇩🇩…🇩\t 👍‍् ”"
+  },
+  {
+   "name": "preview_random_12",
+   "fn": "preview",
+   "text": "🏽 \n\n　👩🇩?\r\n)\t)\n🇪\nषword\n\"‍👩‍🇩‍\tab😀ष ्﻿👩😀word🇪  )ष‍🏽!्👍\"  ",
+   "limit": 12,
+   "expect": "🏽 \n\n　👩🇩?"
+  },
+  {
+   "name": "preview_random_13",
+   "fn": "preview",
+   "text": "👩🏽\n\n\"🇪‍🏽👍́ word👩🏽\r\n\" …😀?\"!\n\t)\r\n😀 ́👍",
+   "limit": 36,
+   "expect": "👩🏽\n\n\"🇪‍🏽👍́ word👩🏽\r\n\" …😀?\"!"
+  },
+  {
+   "name": "preview_random_14",
+   "fn": "preview",
+   "text": " ”‍?\r\nb\t‍😀्”👍👩﻿😀word?\n　👩्́a😀🇩\t?क👩b🇩👩 क्😀 ",
+   "limit": 38,
+   "expect": " ”‍?\r\nb\t‍😀्”👍👩﻿😀word?\n　👩्́a😀🇩"
+  },
+  {
+   "name": "preview_random_15",
+   "fn": "preview",
+   "text": "?🏽\r\n\"\" 👩\n\n﻿ 🇪🇪?्… …?word\r\n\ń््\".्क́\"?😀.)\"🇪😀🇩👩\t .”?) 🇩　🏽word‍\n\ńbष👩्aword…्‍ab\t﻿ष",
+   "limit": 33,
+   "expect": "?🏽\r\n\"\" 👩\n\n﻿ 🇪🇪?्… …?word"
+  },
+  {
+   "name": "preview_random_16",
+   "fn": "preview",
+   "text": "a\"”🇪्\nकa👩् .?ab👍🇩\t\r\n)👍🏽…््👩b??‍!!क́a…?”﻿wordक”👩\n\n?\r\n\n\n…\n\nक)्\n🇩😀﻿)🇪﻿",
+   "limit": 38,
+   "expect": "a\"”🇪्\nकa👩् .?ab👍🇩\t\r\n)👍🏽…््👩b??‍"
+  },
+  {
+   "name": "preview_random_17",
+   "fn": "preview",
+   "text": "ष🏽…\n😀)\t‍👍!\"🇪”?क́‍ \nषष!  \tword््",
+   "limit": 30,
+   "expect": "ष🏽…\n😀)\t‍👍!\"🇪”?क́‍"
+  },
+  {
+   "name": "preview_random_18",
+   "fn": "preview",
+   "text": ")́‍)b\"  b\t 👩\t🇪🇪\t　﻿ 🇪aक.)ष",
+   "limit": 12,
+   "expect": ")́‍)b\"  b"
+  },
+  {
+   "name": "preview_random_19",
+   "fn": "preview",
+   "text": "😀🇪👩 ?\n\n)👩!\t‍👍्ष\r\n  🇩्‍🇪 )? 😀🇩‍aक”👍\r\n्!﻿) ”‍ 　्कb﻿bष🇪 ) ́",
+   "limit": 33,
+   "expect": "😀🇪👩 ?\n\n)👩!\t‍👍्ष"
+  },
+  {
+   "name": "preview_random_20",
+   "fn": "preview",
+   "text": ".\r\n👍)🇪🇪🏽😀\r\n　\tword?)👍्🏽\t👍\r\ń🇩)　bषक﻿”!!\t\t.🏽”क🇩) \n\n🏽🇪ab 　\t.!\"﻿  ﻿🇩b́\r\n्‍b😀﻿word  word 😀👍‍🇪)क　ष",
+   "limit": 14,
+   "expect": ".\r\n👍)🇪🇪🏽😀"
+  },
+  {
+   "name": "preview_random_21",
+   "fn": "preview",
+   "text": ")\n🇩\n\n”\r\n!\n\n👍 !कक?́?wordbword\")ष\ń.” 👩\r\n👩 🇪🇩\" ﻿👩﻿🏽\tword\n\n..🇪\n\n\r\n!👍…😀‍́b🏽\r\nकक्‍\n\ń",
+   "limit": 12,
+   "expect": ")\n🇩\n\n”\r\n!"
+  },
+  {
+   "name": "preview_random_22",
+   "fn": "preview",
+   "text": "…bष\n\n🏽? ́ष)🇪\t‍👍 क\n\n🇪  \"　्word !?😀ष\n\nword🇩🇩‍́\n\n\n",
+   "limit": 36,
+   "expect": "…bष\n\n🏽? ́ष)🇪\t‍👍 क\n\n🇪  \"　्word"
+  },
+  {
+   "name": "preview_random_23",
+   "fn": "preview",
+   "text": ")🇪\" 😀 \t”.👩👩‍‍”… \t \".",
+   "limit": 41,
+   "expect": ")🇪\" 😀 \t”.👩👩‍‍”… \t \"."
+  },
+  {
+   "name": "preview_random_24",
+   "fn": "preview",
+   "text": "?ष …”\n\n\n\n\r\n﻿्! 🇪\n‍…\"aष👍\r\n)﻿\ńष😀﻿ !!\r\n👩👩”\n््😀\"्́\t?क",
+   "limit": 25,
+   "expect": "?ष …”\n\n\n\n\r\n﻿्! 🇪\n‍…\"aष"
+  },
+  {
+   "name": "preview_random_25",
+   "fn": "preview",
+   "text": "😀 😀‍\t́ \"\r\n\"👍‍\n🏽👩　\n\n👍😀ष🇪﻿🇩",
+   "limit": 13,
+   "expect": "😀 😀‍\t́ \""
+  },
+  {
+   "name": "preview_random_26",
+   "fn": "preview",
+   "text": "?👍\nword ”\n🇪्\r\n　\n\n\n\n\r\n a  ‍कषक)a.….\t ‍‍🇩a‍.?👍🇩!ष?👩” 🇪)\n\n👩﻿्👍word🇪\"word?)👍…)…्)👩\n\n\t🇩 !",
+   "limit": 17,
+   "expect": "?👍\nword ”\n🇪्"
+  },
+  {
+   "name": "preview_random_27",
+   "fn": "preview",
+   "text": "🇪क　…́क\n 😀b\n﻿क🇩word!👩🏽कक👩 b ” 🇪्)﻿्﻿क",
+   "limit": 38,
+   "expect": "🇪क　…́क\n 😀b\n﻿क🇩word!👩🏽कक👩 b"
+  },
+  {
+   "name": "preview_random_28",
+   "fn": "preview",
+   "text": "\tक🇪”?　　\t ...‍ \r\n\t a🏽…🇪　 👩ष”\r\n\n 👩क! 🇪\ta…👩 😀🇪. 🇪\n　.a‍b\r\n  \"wordb)",
+   "limit": 29,
+   "expect": "\tक🇪”?　　\t ...‍ \r\n\t a🏽…🇪"
+  },
+  {
+   "name": "preview_random_29",
+   "fn": "preview",
+   "text": "👍🇪👩‍\n🇩 👍क\n\n\n… ‍﻿\r\na🏽🇩🏽 a﻿\"कword!́?‍!a\r\n?‍ )👩",
+   "limit": 20,
+   "expect": "👍🇪👩‍\n🇩 👍क"
+  },
+  {
+   "name": "parts_random_0",
+   "fn": "parts",
+   "text": "🇪\n\n 👍. 🇩?🏽\t!🏽🇪👍b wordb😀🇪 ‍ b́)word…\r\n﻿\n\n.्😀!् ?\t.\n\taa  👍word👩\t🏽?्\n 👍?́a 👩 ”‍́ 🇪\t\r\n🇩\n\n　!\t\t”…👩ष word.﻿\r\nword… ष…🇩\r\n😀word　?👩　🏽\t́”)ष\n\"!👩﻿्́🇩‍\n\n🏽😀\r\nष\n\n?\n\nwordword🇩🏽word\r\n😀　🇪!﻿👩)्word",
+   "size": 37,
+   "prefix": "🤖",
+   "expect": [
+    "🤖 (1/9)\n🇪\n\n 👍. 🇩?🏽\t!🏽🇪👍b",
+    "🤖 (2/9)\nwordb😀🇪 ‍ b́)word…",
+    "🤖 (3/9)\n.्😀!् ?\t.\n\taa  👍word👩",
+    "🤖 (4/9)\n🏽?्\n 👍?́a 👩 ”‍́ 🇪\t\r\n🇩",
+    "🤖 (5/9)\n!\t\t”…👩ष word.﻿\r\nword…",
+    "🤖 (6/9)\nष…🇩\r\n😀word　?👩　🏽\t́”)ष",
+    "🤖 (7/9)\n\"!👩﻿्́🇩‍\n\n🏽😀\r\nष\n\n?",
+    "🤖 (8/9)\nwordword🇩🏽word\r\n😀　🇪!",
+    "🤖 (9/9)\n👩)्word"
+   ]
+  },
+  {
+   "name": "parts_random_1",
+   "fn": "parts",
+   "text": "b🇩a?😀.b  …‍👩😀क)\n\n﻿👩😀”!🇪)”\r\nb‍🇪\n\n🇪\"　ष\"््🇪😀  )\n\n🇪👍  ‍a\"👍््क😀👩\n\r\n.…‍” \r\n!”‍a!🇩😀 . 👍👩कwordb👩\nष🇪 \n\nword\"?”a?\n\n)﻿\n\n.… ष🏽ष\n\n🇪… wordक😀😀word﻿्..　🏽\t\t्”ष‍!्\t…”　🇪🇩🇩)\r\n!🇩्?́👍👍…🇩\n\n word ष\t\"🇪🇪 ?! 👩　\r\nb b\ta🏽\n🇩 👩‍b﻿👩",
+   "size": 32,
+   "prefix": "🤖",
+   "expect": [
+    "🤖 (1/13)\nb🇩a?😀.b  …‍👩😀क)",
+    "🤖 (2/13)\n👩😀”!🇪)”\r\nb‍🇪",
+    "🤖 (3/13)\n🇪\"　ष\"््🇪😀  )",
+    "🤖 (4/13)\n🇪👍  ‍a\"👍््क😀👩",
+    "🤖 (5/13)\n.…‍” \r\n!”‍a!🇩😀 .",
+    "🤖 (6/13)\n👍👩कwordb👩\nष🇪",
+    "🤖 (7/13)\nword\"?”a?\n\n)﻿\n\n.…",
+    "🤖 (8/13)\nष🏽ष\n\n🇪… wordक😀😀wo",
+    "🤖 (9/13)\nrd﻿्..　🏽\t\t्”ष‍!्",
+    "🤖 (10/13)\n…”　🇪🇩🇩)\r\n!🇩्?́👍",
+    "🤖 (11/13)\n👍…🇩\n\n word ष",
+    "🤖 (12/13)\n\"🇪🇪 ?! 👩　\r\nb b\ta🏽",
+    "🤖 (13/13)\n🇩 👩‍b﻿👩"
+   ]
+  },
+  {
+   "name": "parts_random_2",
+   "fn": "parts",
+   "text": "\n\tक‍b…́🏽🇩👩क!　 🇪﻿\n\n\n\n…कक ab\"ष‍)  …्?́\n🇪́??क\"a\r\n…́👍\n\n \r\n?‍?…\n\n\t\n\n　́\nb\"b﻿👍 👍b　\n\n‍🏽b\n👍‍ ́👩word🇪!👍a.👍\n\n 　　 👩\"👍 ﻿?\"‍😀्　🇪　́\"́\t? ﻿\n\n)aa 😀b…word🇪\n‍ \r\n?क😀!\t﻿🇪🏽\r\n.　b🇩”\n\n)🇪?👍",
+   "size": 44,
+   "prefix": "",
+   "expect": [
+    "(1/6)\nक‍b…́🏽🇩👩क!　 🇪﻿\n\n\n\n…कक ab\"ष‍)",
+    "(2/6)\n…्?́\n🇪́??क\"a\r\n…́👍\n\n \r\n?‍?…",
+    "(3/6)\ń\nb\"b﻿👍 👍b　\n\n‍🏽b\n👍‍ ́👩word🇪!",
+    "(4/6)\n👍a.👍\n\n 　　 👩\"👍 ﻿?\"‍😀्　🇪　́\"́\t?",
+    "(5/6)\n)aa 😀b…word🇪\n‍ \r\n?क😀!\t﻿🇪🏽",
+    "(6/6)\n.　b🇩”\n\n)🇪?👍"
+   ]
+  },
+  {
+   "name": "parts_random_3",
+   "fn": "parts",
+   "text": "a\"ष🇪　　\r\n﻿\n\nword́a\"﻿🇩क\n\n\"”word👍👩 ्﻿ )क्क .\nb‍\t\"﻿!👩🇪b\n👍 word)👩🏽\n\n\"ष!😀कword🇪क \"🇪́”\"”😀\t🇩\r\n!😀word word🏽👩🇩\"? ”🇪 ््)”\n\n👍🏽!क)﻿👍ष\r\n\"क‍)😀… 🇪”” ्🏽👩\"",
+   "size": 32,
+   "prefix": "Bot:",
+   "expect": [
+    "Bot: (1/10)\na\"ष🇪　　\r\n﻿\n\nword́a\"",
+    "Bot: (2/10)\n🇩क\n\n\"”word👍👩 ्",
+    "Bot: (3/10)\n)क्क .\nb‍\t\"﻿!👩🇪",
+    "Bot: (4/10)\nb\n👍 word)👩🏽",
+    "Bot: (5/10)\n\"ष!😀कword🇪क",
+    "Bot: (6/10)\n\"🇪́”\"”😀\t🇩\r\n!😀wo",
+    "Bot: (7/10)\nrd word🏽👩🇩\"?",
+    "Bot: (8/10)\n”🇪 ््)”\n\n👍🏽!क)",
+    "Bot: (9/10)\n👍ष\r\n\"क‍)😀… 🇪””",
+    "Bot: (10/10)\n्🏽👩\""
+   ]
+  },
+  {
+   "name": "parts_random_4",
+   "fn": "parts",
+   "text": "\n😀\t‍\n!…👩\n\n\"‍.”?﻿”😀\n\n😀🇪a ्b😀 👩्\r\n”a\nword\r\n　…)\r\n👍　” ”🇩word🇩”\t”\"﻿ ्b \r\n👩!””\n\n\r\ńwordकword　🇪😀)ष‍)\r\nष्ष\n \n🇩्😀😀 😀🇪́🇪🇩😀‍🇪”﻿👍\"क 🏽\n\n 🇩”षकक　!\r\nb‍ष﻿　.\n\t!\"कword",
+   "size": 48,
+   "prefix": "Bot:",
+   "expect": [
+    "Bot: (1/6)\n😀\t‍\n!…👩\n\n\"‍.”?﻿”😀\n\n😀🇪a ्b😀",
+    "Bot: (2/6)\n👩्\r\n”a\nword\r\n　…)\r\n👍　” ”🇩word🇩",
+    "Bot: (3/6)\n”\t”\"﻿ ्b \r\n👩!””\n\n\r\ńwordकword　🇪😀",
+    "Bot: (4/6)\n)ष‍)\r\nष्ष\n \n🇩्😀😀 😀🇪́🇪🇩😀‍🇪",
+    "Bot: (5/6)\n”﻿👍\"क 🏽\n\n 🇩”षकक　!\r\nb‍ष﻿　.",
+    "Bot: (6/6)\n!\"कword"
+   ]
+  },
+  {
+   "name": "parts_random_5",
+   "fn": "parts",
+   "text": "aword…\n\n👍‍word…\ńक🇪\nbb”🇩…\n🏽ष🏽word🇪́!्््\n👩 🇪…्word\n\ń﻿🇪?😀\tword👩…ष\ń\n\nword🇩bword﻿b\"😀\n\n ?‍👍्😀🇪)\nb👩\t) ष\n\t b😀…\r\n \n\n‍word😀﻿” !",
+   "size": 56,
+   "prefix": "Bot:",
+   "expect": [
+    "Bot: (1/4)\naword…\n\n👍‍word…\ńक🇪\nbb”🇩…\n🏽ष🏽word🇪́",
+    "Bot: (2/4)\n!्््\n👩 🇪…्word\n\ń﻿🇪?😀\tword👩…ष\ń",
+    "Bot: (3/4)\nword🇩bword﻿b\"😀\n\n ?‍👍्😀🇪)\nb👩\t) ष",
+    "Bot: (4/4)\nb😀…\r\n \n\n‍word😀﻿” !"
+   ]
+  },
+  {
+   "name": "parts_random_6",
+   "fn": "parts",
+   "text": "﻿\n\n.\t)ष 🏽🏽)🏽🇪ष　”…﻿aword)👍﻿\n﻿👍.́🏽b .…word﻿”…्word́a्‍́b🇩́a🇪﻿🇪्ष\t‍‍a🏽… \"\nषword\"?.🇪\t्\r\n🇪\t!्🇪क”.́\n!👩 ‍\"…\r\n\n\r\n b\t🇪 🇩…\n\nषa﻿\t क",
+   "size": 52,
+   "prefix": "Bot:",
+   "expect": [
+    "Bot: (1/4)\n.\t)ष 🏽🏽)🏽🇪ष　”…﻿aword)👍﻿",
+    "Bot: (2/4)\n👍.́🏽b .…word﻿”…्word́a्‍́b🇩́a🇪﻿🇪्",
+    "Bot: (3/4)\nष\t‍‍a🏽… \"\nषword\"?.🇪\t्\r\n🇪\t!्🇪क”.́",
+    "Bot: (4/4)\n!👩 ‍\"…\r\n\n\r\n b\t🇪 🇩…\n\nषa﻿\t क"
+   ]
+  },
+  {
+   "name": "parts_random_7",
+   "fn": "parts",
+   "text": "\n ”🇩🇩́﻿👍\"🇪\t😀\t　)?”👩?‍ ”🏽…?　b👩🇪्👩 ्﻿a.́🏽 😀\nष🇪…‍\n\n.a🇩🇪🏽\"्.?.\t👍ष)”a्word”!﻿🇩🇪👍 क﻿　…्)ष😀́word﻿!\")्)﻿﻿\"aषword\tb\n‍‍a😀́ष🏽?﻿ष”🇩.”a👍क🏽\t🇪.😀🇩word )\r\n\ń्👍!!\n\n\n\t👍ष🇩 …　\"😀षक😀!🇩!word‍्😀 a”b\nक　  👍 )क",
+   "size": 54,
+   "prefix": "Bot:",
+   "expect": [
+    "Bot: (1/6)\n”🇩🇩́﻿👍\"🇪\t😀\t　)?”👩?‍ ”🏽…?",
+    "Bot: (2/6)\nb👩🇪्👩 ्﻿a.́🏽 😀\nष🇪…‍\n\n.a🇩🇪🏽\"्.?.",
+    "Bot: (3/6)\n👍ष)”a्word”!﻿🇩🇪👍 क﻿　…्)ष😀́word﻿!\")्)",
+    "Bot: (4/6)\n\"aषword\tb\n‍‍a😀́ष🏽?﻿ष”🇩.”a👍क🏽",
+    "Bot: (5/6)\n🇪.😀🇩word )\r\n\ń्👍!!\n\n\n\t👍ष🇩 …",
+    "Bot: (6/6)\n\"😀षक😀!🇩!word‍्😀 a”b\nक　  👍 )क"
+   ]
+  },
+  {
+   "name": "parts_random_8",
+   "fn": "parts",
+   "text": " 🇪\n\n्\n\n👩b!👍क\n\n\n\n‍　\n\n\"!\n\n🇪\n\n्\r\n)ab …ष😀﻿\n\nword👩\t🏽\n\n👩्😀”\n\n?word́\"́”a…)\"\t🇪\t👩\n\n🏽.\"　\n\n😀?\n\n🇪🇪🇪)wordbक́\n\n👍!क  wordष\"🇩\n👍﻿ !\n\n…👩”　　",
+   "size": 34,
+   "prefix": "",
+   "expect": [
+    "(1/6)\n🇪\n\n्\n\n👩b!👍क\n\n\n\n‍　\n\n\"!",
+    "(2/6)\n🇪\n\n्\r\n)ab …ष😀﻿\n\nword👩",
+    "(3/6)\n🏽\n\n👩्😀”\n\n?word́\"́”a…)\"",
+    "(4/6)\n🇪\t👩\n\n🏽.\"　\n\n😀?",
+    "(5/6)\n🇪🇪🇪)wordbक́\n\n👍!क  wo",
+    "(6/6)\nrdष\"🇩\n👍﻿ !\n\n…👩”"
+   ]
+  },
+  {
+   "name": "parts_random_9",
+   "fn": "parts",
+   "text": ".\n\n.́\n\n \r\n﻿🇩.)\n\n\r\n🇪.́”́?🇩\n …”👩 ! ́b\n\n👩ष\r\nb?\t”… ”ष\na\n🇩\n\n‍ष👍🇩́word🇩word👍)््á👍ष\r\na\r\n”wordष!\n😀word\n\nword😀क\t. 👩्😀?😀\n.🇪‍ष\n\n”!🇩\n﻿\n\n…ष　🇪🇩‍”?क😀😀😀👍",
+   "size": 31,
+   "prefix": "",
+   "expect": [
+    "(1/8)\n.\n\n.́\n\n \r\n﻿🇩.)",
+    "(2/8)\n🇪.́”́?🇩\n …”👩 ! ́b",
+    "(3/8)\n👩ष\r\nb?\t”… ”ष\na\n🇩",
+    "(4/8)\n‍ष👍🇩́word🇩word👍)््",
+    "(5/8)\ná👍ष\r\na\r\n”wordष!",
+    "(6/8)\n😀word\n\nword😀क\t.",
+    "(7/8)\n👩्😀?😀\n.🇪‍ष\n\n”!🇩",
+    "(8/8)\n…ष　🇪🇩‍”?क😀😀😀👍"
+   ]
+  },
+  {
+   "name": "parts_random_10",
+   "fn": "parts",
+   "text": "word🇪a!🇩👩) .‍　्👩ष”\n)ष‍\"👍\n\n﻿\t ́\"?\nकbbb‍…ष!\tष\"‍ \nक🇩🇪षb👍.ष🏽\n\n…👍ककa\n\na😀\r\n\t”🇪.👍﻿🏽 　😀　　\t﻿)word ”…‍word”‍\t👩👍\" a\n\"क\n👍",
+   "size": 35,
+   "prefix": "🤖",
+   "expect": [
+    "🤖 (1/6)\nword🇪a!🇩👩) .‍　्👩ष”",
+    "🤖 (2/6)\n)ष‍\"👍\n\n﻿\t ́\"?\nकbbb‍…ष!",
+    "🤖 (3/6)\nष\"‍ \nक🇩🇪षb👍.ष🏽",
+    "🤖 (4/6)\n…👍ककa\n\na😀\r\n\t”🇪.👍﻿🏽",
+    "🤖 (5/6)\n😀　　\t﻿)word ”…‍word”‍",
+    "🤖 (6/6)\n👩👍\" a\n\"क\n👍"
+   ]
+  },
+  {
+   "name": "parts_random_11",
+   "fn": "parts",
+   "text": "\r\n   !्?\n ́👍\t\n﻿👍🇪…\"🏽b\n　”😀\n\n😀क🇩\r\n﻿🇩́?… \r\n?👩ष\nक्🇩🏽\r\n \t?🏽.a ”\n\n　\"﻿क\n?\t🏽्?.)\n　́.\n🏽्कषa\t👍‍्\t\n\n?”\t?🇪\ń b👩!\t🇪\r\n)🇩…?\nकb\t‍ \r\n🇩🇩👩\n\n\n\nb)🇩👍  …\t)word\"  🇩््👩👩! ﻿﻿\n”ष😀😀\n\n﻿🏽",
+   "size": 34,
+   "prefix": "🤖",
+   "expect": [
+    "🤖 (1/9)\n!्?\n ́👍\t\n﻿👍🇪…\"🏽b",
+    "🤖 (2/9)\n”😀\n\n😀क🇩\r\n﻿🇩́?…",
+    "🤖 (3/9)\n?👩ष\nक्🇩🏽\r\n \t?🏽.a ”",
+    "🤖 (4/9)\n\"﻿क\n?\t🏽्?.)\n　́.",
+    "🤖 (5/9)\n🏽्कषa\t👍‍्\t\n\n?”\t?🇪",
+    "🤖 (6/9)\ń b👩!\t🇪\r\n)🇩…?",
+    "🤖 (7/9)\nकb\t‍ \r\n🇩🇩👩\n\n\n\nb)🇩👍",
+    "🤖 (8/9)\n…\t)word\"  🇩््👩👩!",
+    "🤖 (9/9)\n”ष😀😀\n\n﻿🏽"
+   ]
+  },
+  {
+   "name": "strip_random_0",
+   "fn": "strip",
+   "text": "🤖 c\r\ntext help:/help\r\nClaude 7d\r\n \r\n🤖 c\r\n\r\nqueue: 1 help:/help\r\nAnswer",
+   "expect": "🤖 c\r\ntext help:/help\r\nClaude 7d\r\n \r\n🤖 c\r\n\r\nqueue: 1 help:/help\r\nAnswer"
+  },
+  {
+   "name": "strip_random_1",
+   "fn": "strip",
+   "text": "codex5\nq: 2 HELP:/help\n🤖 c",
+   "expect": "codex5"
+  },
+  {
+   "name": "strip_random_2",
+   "fn": "strip",
+   "text": "🧠 Coordinator: z\ncodex5",
+   "expect": "🧠 Coordinator: z\ncodex5"
+  },
+  {
+   "name": "strip_random_3",
+   "fn": "strip",
+   "text": "﻿\nAnswer\ncodex 5h\ndbg: x\nq: 0\nDBG: y\nq: 0\nClaude 7d",
+   "expect": "Answer\ncodex 5h\ndbg: x\nq: 0\nDBG: y\nq: 0\nClaude 7d"
+  },
+  {
+   "name": "strip_random_4",
+   "fn": "strip",
+   "text": "q: 2 HELP:/help\r\ncodex5",
+   "expect": "q: 2 HELP:/help\r\ncodex5"
+  },
+  {
+   "name": "strip_random_5",
+   "fn": "strip",
+   "text": "Answer\r\n ",
+   "expect": "Answer"
+  },
+  {
+   "name": "strip_random_6",
+   "fn": "strip",
+   "text": "⚡ Quick: 1s\r\nClaude 7d\r\n⚡ Quick: 1s",
+   "expect": "⚡ Quick: 1s\r\nClaude 7d"
+  },
+  {
+   "name": "strip_random_7",
+   "fn": "strip",
+   "text": "q: 0\n\nAnswer\n\n \n\n🧠 Deep: 2s\n\n﻿\n\nClaude 7d",
+   "expect": "q: 0\n\nAnswer\n\n \n\n🧠 Deep: 2s\n\n﻿\n\nClaude 7d"
+  },
+  {
+   "name": "strip_random_8",
+   "fn": "strip",
+   "text": "﻿\nq: 0",
+   "expect": "q: 0"
+  },
+  {
+   "name": "strip_random_9",
+   "fn": "strip",
+   "text": "\r\nClaude 7d\r\nq: 0\r\nAnswer\r\n🧠 Deep: 2s\r\n⚡ Quick: 1s",
+   "expect": "Claude 7d\r\nq: 0\r\nAnswer"
+  },
+  {
+   "name": "strip_random_10",
+   "fn": "strip",
+   "text": "🧠 Deep: 2s\ndbg: x\n🤖 c\nq: 0",
+   "expect": "🧠 Deep: 2s"
+  },
+  {
+   "name": "strip_random_11",
+   "fn": "strip",
+   "text": "q: 0\n﻿\n🤖 c",
+   "expect": "q: 0"
+  },
+  {
+   "name": "strip_random_12",
+   "fn": "strip",
+   "text": "Claude 7d\nDBG: y\n🤖 c\n⚡ Quick: 1s\nq: 0\nDBG: y\nq: 0",
+   "expect": "Claude 7d"
+  },
+  {
+   "name": "strip_random_13",
+   "fn": "strip",
+   "text": "⚡ Quick: 1s\n🧠 Coordinator: z\n🧠 Coordinator: z\n⚡ Quick: 1s\n﻿\n\nClaude 7d",
+   "expect": "⚡ Quick: 1s\n🧠 Coordinator: z\n🧠 Coordinator: z\n⚡ Quick: 1s\n﻿\n\nClaude 7d"
+  },
+  {
+   "name": "strip_random_14",
+   "fn": "strip",
+   "text": "text help:/help\ncodex5\ntext help:/help\ndbg: x\n🧠 Deep: 2s\n﻿",
+   "expect": "text help:/help\ncodex5\ntext help:/help"
+  },
+  {
+   "name": "strip_random_15",
+   "fn": "strip",
+   "text": "Answer\n\nq: 0",
+   "expect": "Answer\n\nq: 0"
+  },
+  {
+   "name": "strip_random_16",
+   "fn": "strip",
+   "text": "text help:/help\n\nAnswer",
+   "expect": "text help:/help\n\nAnswer"
+  },
+  {
+   "name": "strip_random_17",
+   "fn": "strip",
+   "text": "q: 2 HELP:/help\nqueue: 1 help:/help",
+   "expect": "q: 2 HELP:/help"
+  },
+  {
+   "name": "strip_random_18",
+   "fn": "strip",
+   "text": "queue: 1 help:/help\nDBG: y",
+   "expect": "queue: 1 help:/help"
+  },
+  {
+   "name": "strip_random_19",
+   "fn": "strip",
+   "text": "codex 5h\r\n🤖 c",
+   "expect": "codex 5h"
+  },
+  {
+   "name": "strip_edge_random_0",
+   "fn": "strip",
+   "text": "🤖 e",
+   "expect": "🤖 e"
+  },
+  {
+   "name": "strip_edge_random_1",
+   "fn": "strip",
+   "text": "q: 3 help:/help\nBody\ncodex 1\n🤖 e\n ",
+   "expect": "q: 3 help:/help\nBody\ncodex 1"
+  },
+  {
+   "name": "strip_edge_random_2",
+   "fn": "strip",
+   "text": "codex 1\n🤖 e\n\ndbg: a",
+   "expect": "codex 1"
+  },
+  {
+   "name": "strip_edge_random_3",
+   "fn": "strip",
+   "text": "queue: 4\r\nq: 3 help:/help\r\n",
+   "expect": "queue: 4"
+  },
+  {
+   "name": "strip_edge_random_4",
+   "fn": "strip",
+   "text": "\nBody\n\n🤖 e",
+   "expect": "\nBody\n"
+  },
+  {
+   "name": "strip_edge_random_5",
+   "fn": "strip",
+   "text": "\nclaude 2\ncodex 1\n　",
+   "expect": "claude 2\ncodex 1"
+  },
+  {
+   "name": "strip_edge_random_6",
+   "fn": "strip",
+   "text": "q: 3 help:/help\n \ndbg: a\n \n﻿\n \n　\n \n﻿",
+   "expect": "q: 3 help:/help"
+  },
+  {
+   "name": "strip_edge_random_7",
+   "fn": "strip",
+   "text": "　\n",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_8",
+   "fn": "strip",
+   "text": "dbg: a\ncodex 1\ndbg: a\n\n　",
+   "expect": "dbg: a\ncodex 1\ndbg: a\n"
+  },
+  {
+   "name": "strip_edge_random_9",
+   "fn": "strip",
+   "text": "",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_10",
+   "fn": "strip",
+   "text": "q: 3 help:/help",
+   "expect": "q: 3 help:/help"
+  },
+  {
+   "name": "strip_edge_random_11",
+   "fn": "strip",
+   "text": "🤖 e\r\ndbg: a\r\n　",
+   "expect": "🤖 e"
+  },
+  {
+   "name": "strip_edge_random_12",
+   "fn": "strip",
+   "text": "　\r\n　",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_13",
+   "fn": "strip",
+   "text": "\nBody\nBody",
+   "expect": "Body\nBody"
+  },
+  {
+   "name": "strip_edge_random_14",
+   "fn": "strip",
+   "text": "q: 3 help:/help\n \ncodex 1",
+   "expect": "q: 3 help:/help\n \ncodex 1"
+  },
+  {
+   "name": "strip_edge_random_15",
+   "fn": "strip",
+   "text": " \r\n﻿\r\n　",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_16",
+   "fn": "strip",
+   "text": "claude 2\nclaude 2\nq: 3 help:/help\n\n",
+   "expect": "claude 2\nclaude 2\nq: 3 help:/help\n"
+  },
+  {
+   "name": "strip_edge_random_17",
+   "fn": "strip",
+   "text": "dbg: a",
+   "expect": "dbg: a"
+  },
+  {
+   "name": "strip_edge_random_18",
+   "fn": "strip",
+   "text": "🤖 e\n\n🤖 e\n　",
+   "expect": "🤖 e\n"
+  },
+  {
+   "name": "strip_edge_random_19",
+   "fn": "strip",
+   "text": "🤖 e\n﻿",
+   "expect": "🤖 e"
+  },
+  {
+   "name": "strip_edge_random_20",
+   "fn": "strip",
+   "text": " \n \n🤖 e",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_21",
+   "fn": "strip",
+   "text": " \r\nq: 3 help:/help\r\ncodex 1",
+   "expect": "q: 3 help:/help\r\ncodex 1"
+  },
+  {
+   "name": "strip_edge_random_22",
+   "fn": "strip",
+   "text": " \r\nq: 3 help:/help\r\n　",
+   "expect": ""
+  },
+  {
+   "name": "strip_edge_random_23",
+   "fn": "strip",
+   "text": "q: 3 help:/help\nclaude 2\ncodex 1",
+   "expect": "q: 3 help:/help\nclaude 2\ncodex 1"
+  },
+  {
+   "name": "chunks_short_plain",
+   "fn": "chunks",
+   "text": "Hello there.",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Hello there."
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_short_untrimmed",
+   "fn": "chunks",
+   "text": "  Hello there.\n\n",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Hello there."
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_prefix_added",
+   "fn": "chunks",
+   "text": "Answer",
+   "deliveryType": "final",
+   "replyPrefix": "🤖 Bot:",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "🤖 Bot: Answer"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_prefix_leading_case_insensitive",
+   "fn": "chunks",
+   "text": "bot: answer",
+   "deliveryType": "final",
+   "replyPrefix": "Bot:",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "bot: answer"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_prefix_trimmed",
+   "fn": "chunks",
+   "text": "Answer",
+   "deliveryType": "final",
+   "replyPrefix": "  Bot:  ",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Bot: Answer"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_prefix_final_sigma_differs",
+   "fn": "chunks",
+   "text": "ασ answer",
+   "deliveryType": "final",
+   "replyPrefix": "ΑΣ",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "ΑΣ ασ answer"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_prefix_final_sigma_matches",
+   "fn": "chunks",
+   "text": "ΑΣ answer",
+   "deliveryType": "final",
+   "replyPrefix": "ΑΣ",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "ΑΣ answer"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_prefix_dotted_capital_i",
+   "fn": "chunks",
+   "text": "i̇nfo: x",
+   "deliveryType": "final",
+   "replyPrefix": "İnfo",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "i̇nfo: x"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_footer_short",
+   "fn": "chunks",
+   "text": "Answer",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_footer_too_large",
+   "fn": "chunks",
+   "text": "Answer",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": {
+    "repeat": "f",
+    "times": 4001
+   },
+   "messageId": "msg-1",
+   "expect": {
+    "entries": {
+     "error": "group_footer_too_large"
+    },
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_footer_too_large_blank_reply",
+   "fn": "chunks",
+   "text": "  ",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": {
+    "repeat": "f",
+    "times": 4001
+   },
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_footer_at_max",
+   "fn": "chunks",
+   "text": "Answer",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": {
+    "repeat": "f",
+    "times": 4000
+   },
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "c6cb5f6cf836389b082fea5e9b9ea8bc97946a83e655578f55b14f21b42097ee",
+      "len": 4008,
+      "head": "Answer\n\nffffffffffffffffffffffffffffffff",
+      "tail": "ffffffffffffffffffffffffffffffffffffffff"
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_empty",
+   "fn": "chunks",
+   "text": "",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_empty_with_prefix",
+   "fn": "chunks",
+   "text": "",
+   "deliveryType": "final",
+   "replyPrefix": "Bot:",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Bot:"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_old_footer_replaced",
+   "fn": "chunks",
+   "text": "Answer\n\ndbg: old\ncodex 5h 1%",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: new",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\ndbg: new"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_no_formatter_keeps_footer",
+   "fn": "chunks",
+   "text": "Answer\n\ndbg: old\ncodex 5h 1%",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\ndbg: old\ncodex 5h 1%"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_only_footer",
+   "fn": "chunks",
+   "text": "\ndbg: x",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_only_footer_with_prefix",
+   "fn": "chunks",
+   "text": "\ndbg: x",
+   "deliveryType": "final",
+   "replyPrefix": "Bot:",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Bot:"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_stacked_footers",
+   "fn": "chunks",
+   "text": "Answer\n\ndbg: a\n\ndbg: b",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_needs_you_final",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "chunks_needs_you_progress",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice",
+   "deliveryType": "progress",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "chunks_needs_you_timer_reply",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice",
+   "deliveryType": "timer_reply",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice"
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "chunks_needs_you_router_update",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice",
+   "deliveryType": "router_update",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice"
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "chunks_needs_you_five_lines",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*Needs you here (5)*\na\nb\nc\nd\ne",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*Needs you here (5)*\na\nb\nc\nd\ne"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_needs_you_zero",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*Needs you here (0)*\na",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*Needs you here (0)*\na"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_needs_you_untrimmed",
+   "fn": "chunks",
+   "text": "\n Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice\n\n ",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "chunks_work_block",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_work_and_needs_you",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*This thread*\n🟡 Waiting · CI run\n\n—\n*Needs you here (1)*\nApprove the deploy",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*This thread*\n🟡 Waiting · CI run\n\n—\n*Needs you here (1)*\nApprove the deploy\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "chunks_work_141_code_points",
+   "fn": "chunks",
+   "text": [
+    "Answer\n\n—\n*This thread*\n🟠 Needs you · ",
+    {
+     "repeat": "x",
+     "times": 141
+    }
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*This thread*\n🟠 Needs you · xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_work_140_emoji",
+   "fn": "chunks",
+   "text": [
+    "Answer\n\n—\n*This thread*\n🔴 Blocked · ",
+    {
+     "repeat": "😀",
+     "times": 140
+    }
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*This thread*\n🔴 Blocked · 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_work_trailing_newline",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*This thread*\n🔴 Blocked · Waiting on keys\n",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*This thread*\n🔴 Blocked · Waiting on keys"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_work_six_lines",
+   "fn": "chunks",
+   "text": [
+    "Answer\n\n—\n*This thread*",
+    {
+     "repeat": "\n🔵 Working · step",
+     "times": 6
+    }
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*This thread*\n🔵 Working · step\n🔵 Working · step\n🔵 Working · step\n🔵 Working · step\n🔵 Working · step\n🔵 Working · step"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_work_progress_kept",
+   "fn": "chunks",
+   "text": "Answer\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass",
+   "deliveryType": "progress",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_bom_trimmed",
+   "fn": "chunks",
+   "text": "﻿Answer﻿",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_nel_kept",
+   "fn": "chunks",
+   "text": "Answer",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_crlf_short",
+   "fn": "chunks",
+   "text": "Answer\r\nline2\r\n",
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "Answer\r\nline2\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_exact_part",
+   "fn": "chunks",
+   "text": {
+    "repeat": "x",
+    "times": 4000
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "31266b3671e275295376ee3877f1ff905329ff78caea3d4e4773d9f784110637",
+      "len": 4033,
+      "head": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tail": "xxxxxxx\n\ndbg: m:fixture-model r:high q:0"
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_part_plus_one",
+   "fn": "chunks",
+   "text": {
+    "repeat": "x",
+    "times": 4001
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "a11b735e03b715773abf839bbe94e5eba3cc5d070318e2c7b1ea8abed294f3e8",
+      "len": 3998,
+      "head": "(1/2)\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "tail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     },
+     "(2/2)\nxxxxxxxxx\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_paragraphs",
+   "fn": "chunks",
+   "text": {
+    "repeat": [
+     [
+      {
+       "repeat": "word ",
+       "times": 199
+      },
+      "words"
+     ],
+     "\n\n"
+    ],
+    "times": 10
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "8eeb948af694837be4e63838c75a282466832ad1101245b5d5f67f277bf0e0e2",
+      "len": 3010,
+      "head": "(1/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "0b288d646a48639d36eaea23b890c13ca85105be065f6aac27914148c6ff6842",
+      "len": 3010,
+      "head": "(2/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "bc950b6cd0d1ee64858eb190001602ad2bb294f5944628de7a6c96892c0cb085",
+      "len": 3010,
+      "head": "(3/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     "(4/4)\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word words\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_prefix",
+   "fn": "chunks",
+   "text": {
+    "repeat": [
+     [
+      {
+       "repeat": "word ",
+       "times": 199
+      },
+      "words"
+     ],
+     "\n\n"
+    ],
+    "times": 10
+   },
+   "deliveryType": "final",
+   "replyPrefix": "Bot:",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "a742fbdf68d81e1a289ec21b492a934c012c049ad81cec83759cf94d60b07c3e",
+      "len": 3015,
+      "head": "Bot: (1/4)\nword word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "4e365b26b19d55157b7c8ca00d882755e1819e41821e0d42c4222564b0b9f710",
+      "len": 3015,
+      "head": "Bot: (2/4)\nword word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "9474b679b942e4f3dfc72dc02ad049e766cd302112f9bde345589e9113a48e9b",
+      "len": 3015,
+      "head": "Bot: (3/4)\nword word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     "Bot: (4/4)\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word words\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_prefix_leading",
+   "fn": "chunks",
+   "text": [
+    "BOT: ",
+    {
+     "repeat": [
+      [
+       {
+        "repeat": "word ",
+        "times": 199
+       },
+       "words"
+      ],
+      "\n\n"
+     ],
+     "times": 10
+    }
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "Bot:",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "a742fbdf68d81e1a289ec21b492a934c012c049ad81cec83759cf94d60b07c3e",
+      "len": 3015,
+      "head": "Bot: (1/4)\nword word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "4e365b26b19d55157b7c8ca00d882755e1819e41821e0d42c4222564b0b9f710",
+      "len": 3015,
+      "head": "Bot: (2/4)\nword word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "9474b679b942e4f3dfc72dc02ad049e766cd302112f9bde345589e9113a48e9b",
+      "len": 3015,
+      "head": "Bot: (3/4)\nword word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     "Bot: (4/4)\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word words"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_sentences",
+   "fn": "chunks",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 600
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "b34beafec3c286843323358caa94b014ffb158f8dc0f94396c58818ad31d6d6b",
+      "len": 3985,
+      "head": "(1/4)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     {
+      "sha256": "d128ddb31f541d25040c73f7c102d68961c380f8310de506102941e20fa21f00",
+      "len": 3985,
+      "head": "(2/4)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     {
+      "sha256": "d111598e2cf629022e267af73aea034f11f1b3428ac70f970cb0e78cdd8ab96e",
+      "len": 3985,
+      "head": "(3/4)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(4/4)\nThis is a sentence. This is a sentence. This is a sentence."
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_crlf",
+   "fn": "chunks",
+   "text": {
+    "repeat": "line of text here\r\n",
+    "times": 700
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "853265fdace7d7ec767f8cdb88d0dc29be6285549019bc5002db0068a26e0675",
+      "len": 3994,
+      "head": "(1/4)\nline of text here\r\nline of text he",
+      "tail": "re\r\nline of text here\r\nline of text here"
+     },
+     {
+      "sha256": "2dc68b5aa9066aed569036fbe89f4c915c47adbdefad952e0bcad1c21d1355cb",
+      "len": 3994,
+      "head": "(2/4)\nline of text here\r\nline of text he",
+      "tail": "re\r\nline of text here\r\nline of text here"
+     },
+     {
+      "sha256": "f8af6b65f59e761a15a9ee021f0a3c13a34896620f5310fd95d4731e26690d2b",
+      "len": 3994,
+      "head": "(3/4)\nline of text here\r\nline of text he",
+      "tail": "re\r\nline of text here\r\nline of text here"
+     },
+     "(4/4)\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here\r\nline of text here"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_zwj",
+   "fn": "chunks",
+   "text": {
+    "repeat": "👨‍👩‍👧‍👦",
+    "times": 1000
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "11cc3ee40f148037686e4651dac9e847d54f9be17253eb052af7e655d0f87858",
+      "len": 3988,
+      "head": "(1/3)\n👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍",
+      "tail": "👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦"
+     },
+     {
+      "sha256": "d00090d4b27f15f5c522ec1e1e2dac3586a978c9d6f055b7d1446c9d48cc72e9",
+      "len": 3988,
+      "head": "(2/3)\n👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍",
+      "tail": "👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦"
+     },
+     {
+      "sha256": "fd3dddb9860c53f6b6896816121e3ccc39d2f2aa435b7cde29e19bb8b37d0428",
+      "len": 3042,
+      "head": "(3/3)\n👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍",
+      "tail": "👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦"
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_flags",
+   "fn": "chunks",
+   "text": {
+    "repeat": "🇩🇪",
+    "times": 3000
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "1cf61ab7f3fae9a1a1fc4facd0343eb5b044181d02091e55e38039c4806fa61a",
+      "len": 3998,
+      "head": "(1/4)\n🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪",
+      "tail": "🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪"
+     },
+     {
+      "sha256": "e9254dbbec2421d6ec913027af8a92ff228e98a642de109cfe141d5b4a57e314",
+      "len": 3998,
+      "head": "(2/4)\n🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪",
+      "tail": "🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪"
+     },
+     {
+      "sha256": "910acb466d27a78868b06ecc5b98f35692372dd91bff27d2f9e7060f6bb89e7e",
+      "len": 3998,
+      "head": "(3/4)\n🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪",
+      "tail": "🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪"
+     },
+     "(4/4)\n🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪🇩🇪"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_combining",
+   "fn": "chunks",
+   "text": {
+    "repeat": "é",
+    "times": 5000
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "a93c2c805a131a4be67e710ed22a204768a93df85a18f594bc00ff8c2740d267",
+      "len": 3998,
+      "head": "(1/3)\nééééééééééééééééé",
+      "tail": "éééééééééééééééééééé"
+     },
+     {
+      "sha256": "611cf93a6bab6cd7fc1ca27b2e430bcb6118476d78f1e3b29fc44a1d716042a6",
+      "len": 3998,
+      "head": "(2/3)\nééééééééééééééééé",
+      "tail": "éééééééééééééééééééé"
+     },
+     {
+      "sha256": "3d7371b3bd14e4a037c6a76df6f8a64ae0746f5404ea66a26b4d58f1f2b8ad51",
+      "len": 2022,
+      "head": "(3/3)\nééééééééééééééééé",
+      "tail": "éééééééééééééééééééé"
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_multipart_needs_you_work",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": [
+      [
+       {
+        "repeat": "word ",
+        "times": 199
+       },
+       "words"
+      ],
+      "\n\n"
+     ],
+     "times": 10
+    },
+    "\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass",
+    "\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "8eeb948af694837be4e63838c75a282466832ad1101245b5d5f67f277bf0e0e2",
+      "len": 3010,
+      "head": "(1/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "0b288d646a48639d36eaea23b890c13ca85105be065f6aac27914148c6ff6842",
+      "len": 3010,
+      "head": "(2/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "bc950b6cd0d1ee64858eb190001602ad2bb294f5944628de7a6c96892c0cb085",
+      "len": 3010,
+      "head": "(3/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     "(4/4)\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word words\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": 3
+   }
+  },
+  {
+   "name": "chunks_multipart_progress",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": [
+      [
+       {
+        "repeat": "word ",
+        "times": 199
+       },
+       "words"
+      ],
+      "\n\n"
+     ],
+     "times": 10
+    },
+    "\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice"
+   ],
+   "deliveryType": "progress",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "8eeb948af694837be4e63838c75a282466832ad1101245b5d5f67f277bf0e0e2",
+      "len": 3010,
+      "head": "(1/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "0b288d646a48639d36eaea23b890c13ca85105be065f6aac27914148c6ff6842",
+      "len": 3010,
+      "head": "(2/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "bc950b6cd0d1ee64858eb190001602ad2bb294f5944628de7a6c96892c0cb085",
+      "len": 3010,
+      "head": "(3/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     "(4/4)\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word words\n\n\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": 3
+   }
+  },
+  {
+   "name": "chunks_over_sixteen_parts_document",
+   "fn": "chunks",
+   "text": {
+    "repeat": [
+     [
+      {
+       "repeat": "word ",
+       "times": 598
+      },
+      "words"
+     ],
+     "\n\n"
+    ],
+    "times": 18
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": "60000",
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-doc",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "cc869de87e45ffcae4317c126446413b95ceb1b39cb7067c358e513bfdb891a6",
+      "len": 3020,
+      "head": "word word word word word word word word ",
+      "tail": "word word words\n\n… (full reply attached)"
+     },
+     {
+      "document": {
+       "filename": "reply-b91fcd78a1.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "21eee54c56de91d742097762d1b8963c524d7c17cd5b62f98ee14b5c7cad2bdd",
+        "len": 53944,
+        "head": "word word word word word word word word ",
+        "tail": "word word word word word word word words"
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_exactly_sixteen_parts",
+   "fn": "chunks",
+   "text": {
+    "repeat": [
+     [
+      {
+       "repeat": "word ",
+       "times": 598
+      },
+      "words"
+     ],
+     "\n\n"
+    ],
+    "times": 16
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": "60000",
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "d8dfcd146940f71d7d253ba873983ec898550244f259005bb664f17fa78912d8",
+      "len": 3002,
+      "head": "(1/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "e584f74f13ccffe5477d98bdb6c8f41c7af080c458473603b88a3a86b5618e6f",
+      "len": 3002,
+      "head": "(2/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "d49a8fa9d930c6ba0f564ef636269ee62a437a18997ecd3436af82eae18e7c8c",
+      "len": 3002,
+      "head": "(3/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "a32c9eaab7616f7ff9e14f666ee54eaa61dbc88e07c349c8130f8f99c90f2fa4",
+      "len": 3002,
+      "head": "(4/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "dae23022946e418f7c8c70c9e25e0fa2b26a95840c587551f56b8db0e6447ff3",
+      "len": 3002,
+      "head": "(5/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "4227a293e4da14b152cfc11a77685a8d4accced2fc8b854822c7b9d63e2f4b9c",
+      "len": 3002,
+      "head": "(6/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "089820fbe7dccddfd0d2dda04b8de49af47ceef6860c016df2213c8b6f2366eb",
+      "len": 3002,
+      "head": "(7/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "3af21af712785a715a60baff5f981033f22c762173d5738b25a93e24447c3ab3",
+      "len": 3002,
+      "head": "(8/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "02f95a7314570e79c1cbd69ec04ca5d329ef391b7892eb5fdfa1c380018864ad",
+      "len": 3002,
+      "head": "(9/16)\nword word word word word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "37ff1c67d09681efafefd5eb5353ba1e12bc73cc8a366e9d31b5c61fa893c5b5",
+      "len": 3003,
+      "head": "(10/16)\nword word word word word word wo",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "519eedf94a567fe94cb689adc563f3430f4cdae5d2b52712b0c1165c0617877e",
+      "len": 3003,
+      "head": "(11/16)\nword word word word word word wo",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "9ef220dafcad2712e2f3a5f63e6cbe363a1e542785b42b29fa64e80d1c142329",
+      "len": 3003,
+      "head": "(12/16)\nword word word word word word wo",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "d9bd6b243386cb61fbb4d463e3e5f9a55707ab3d4d390083fac46989b88a8574",
+      "len": 3003,
+      "head": "(13/16)\nword word word word word word wo",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "30bf136fffe03adb0619b5e92066d50383299a0834125beb26e4a8226056954a",
+      "len": 3003,
+      "head": "(14/16)\nword word word word word word wo",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "2f4d558497d9d82546da13d3301750d9208dd5e51a357493a9c4d4b2f63bfd78",
+      "len": 3003,
+      "head": "(15/16)\nword word word word word word wo",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "7b346af251195ade4637dab97c5f45233d73373c0d2e15cea2d479300e7b1c4d",
+      "len": 3003,
+      "head": "(16/16)\nword word word word word word wo",
+      "tail": "word word word word word word word words"
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_over_limit_document",
+   "fn": "chunks",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 400
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": "5000",
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "c0360e5af9f3b4c380c4b397ab41e86b5dd926a431e1c6407a1b5f8322061e5d",
+      "len": 4017,
+      "head": "This is a sentence. This is a sentence. ",
+      "tail": "tached)\n\ndbg: m:fixture-model r:high q:0"
+     },
+     {
+      "document": {
+       "filename": "reply-3a0de37932.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "d8fe8130b8bc039fc37dcbd9dd28bb5aa1a3e85496cffb21ce175c5037775f10",
+        "len": 7999,
+        "head": "This is a sentence. This is a sentence. ",
+        "tail": " This is a sentence. This is a sentence."
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_over_limit_no_message_id",
+   "fn": "chunks",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 400
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": "5000",
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": null,
+   "expect": {
+    "entries": [
+     {
+      "sha256": "ede87d045fb19519555b05dd4744d83a2fc187b2729cddf88305f059443ff7ce",
+      "len": 3984,
+      "head": "This is a sentence. This is a sentence. ",
+      "tail": " is a sentence.\n\n… (full reply attached)"
+     },
+     {
+      "document": {
+       "filename": "reply-d8fe8130b8.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "d8fe8130b8bc039fc37dcbd9dd28bb5aa1a3e85496cffb21ce175c5037775f10",
+        "len": 7999,
+        "head": "This is a sentence. This is a sentence. ",
+        "tail": " This is a sentence. This is a sentence."
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_over_limit_empty_message_id",
+   "fn": "chunks",
+   "text": {
+    "repeat": "This is a sentence. ",
+    "times": 400
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": "5000",
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "ede87d045fb19519555b05dd4744d83a2fc187b2729cddf88305f059443ff7ce",
+      "len": 3984,
+      "head": "This is a sentence. This is a sentence. ",
+      "tail": " is a sentence.\n\n… (full reply attached)"
+     },
+     {
+      "document": {
+       "filename": "reply-d8fe8130b8.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "d8fe8130b8bc039fc37dcbd9dd28bb5aa1a3e85496cffb21ce175c5037775f10",
+        "len": 7999,
+        "head": "This is a sentence. This is a sentence. ",
+        "tail": " This is a sentence. This is a sentence."
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_over_limit_needs_you",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 400
+    },
+    "\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": "5000",
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "972d86906e56b06dee780f14118f0ec25063e505c3893cd0273758462953039f",
+      "len": 4082,
+      "head": "This is a sentence. This is a sentence. ",
+      "tail": "invoice\n\ndbg: m:fixture-model r:high q:0"
+     },
+     {
+      "document": {
+       "filename": "reply-3a0de37932.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "d8fe8130b8bc039fc37dcbd9dd28bb5aa1a3e85496cffb21ce175c5037775f10",
+        "len": 7999,
+        "head": "This is a sentence. This is a sentence. ",
+        "tail": " This is a sentence. This is a sentence."
+       }
+      }
+     }
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "chunks_env_limit",
+   "fn": "chunks",
+   "text": {
+    "repeat": "word ",
+    "times": 300
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": "1000",
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n\n… (full reply attached)",
+     {
+      "document": {
+       "filename": "reply-3a0de37932.md",
+       "mimetype": "text/markdown",
+       "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_config_beats_env",
+   "fn": "chunks",
+   "text": {
+    "repeat": "word ",
+    "times": 500
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": "2000",
+   "env": "1000",
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n\n… (full reply attached)",
+     {
+      "document": {
+       "filename": "reply-3a0de37932.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "6c1694fa9560902224e68746526cc1297f29a108a173ea289d8e96ccb8f0017f",
+        "len": 2499,
+        "head": "word word word word word word word word ",
+        "tail": " word word word word word word word word"
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_oversized_prefix_document",
+   "fn": "chunks",
+   "text": {
+    "repeat": "abc ",
+    "times": 1500
+   },
+   "deliveryType": "final",
+   "replyPrefix": {
+    "repeat": "P",
+    "times": 2100
+   },
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "7e4d1c16e9161cf924d3df9524717832aca4c350183ecc73a31b253f4c937da7",
+      "len": 3997,
+      "head": "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP",
+      "tail": "abc abc abc abc\n\n… (full reply attached)"
+     },
+     {
+      "document": {
+       "filename": "reply-3a0de37932.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "286d1de7eba03735cdf878bf863f1c2a62ee9110f80d18d808ee1e01dc500749",
+        "len": 5999,
+        "head": "abc abc abc abc abc abc abc abc abc abc ",
+        "tail": " abc abc abc abc abc abc abc abc abc abc"
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_truncated_document",
+   "fn": "chunks",
+   "text": {
+    "repeat": "abc. ",
+    "times": 400001
+   },
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-big",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "27a6ea4b6455f81a3c3aecdc0e0f32bca1bf16dd440d6dc83b2ce64c501b8779",
+      "len": 3999,
+      "head": "abc. abc. abc. abc. abc. abc. abc. abc. ",
+      "tail": " abc. abc. abc.\n\n… (full reply attached)"
+     },
+     {
+      "document": {
+       "filename": "reply-9cbd4facce.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "7573d8b8d74d1bfef6973e23063c759e0606496053981cf95e0fd3be75073243",
+        "len": 1999998,
+        "head": "abc. abc. abc. abc. abc. abc. abc. abc. ",
+        "tail": "truncated: exceeds the attachment limit]"
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_dbg",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "dbg: m:fixture\nq: 0 load 0.1"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence.\n\ndbg: m:fixture\nq: 0 load 0.1"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_robot",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "🤖 codex gpt-5 high\ncodex 5h 10%\nq: 0"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence.\n\n🤖 codex gpt-5 high\ncodex 5h 10%\nq: 0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_quick",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "⚡ Quick: replied in 2s\n🧠 Deep: working"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence.\n\n⚡ Quick: replied in 2s\n🧠 Deep: working"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_deep",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "🧠 Deep: done in 40s"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence.\n\n🧠 Deep: done in 40s"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_coordinator",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "🧠 Coordinator: idle"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence.\n\n🧠 Coordinator: idle"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_help",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "codex 5h 10% · 7d 3%\nclaude 5h 2%\nq: 0 · load 0.2 · help:/help"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence.\n\ncodex 5h 10% · 7d 3%\nclaude 5h 2%\nq: 0 · load 0.2 · help:/help"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_queue_help",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "queue: 2 help:/help"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence.\n\nqueue: 2 help:/help"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_six_lines",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "dbg: a\nb\nc\nd\ne\nf"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. \n\ndbg: a\nb\nc\nd\ne\nf"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_no_space",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "dbg:x"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. \n\ndbg:x"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_upper_case",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "DBG: x"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. \n\nDBG: x"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_help_three_providers",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "codex a\ncodex b\nclaude c\nq: help:/help"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. \n\ncodex a\ncodex b\nclaude c\nq: help:/help"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_with_footer_ignored",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "dbg: m\nline two\nline three"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. \n\ndbg: m\nline two\nline three\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_kept_by_strip",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "dbg: m\nline two\nline three"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "66d14cfdaa8d7b578c8b92368cd3c681ec188bc44dba72938964bb77f8bd27f2",
+      "len": 3985,
+      "head": "(1/2)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     "(2/2)\nThis is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence. This is a sentence.\n\ndbg: m\nline two\nline three"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_too_long",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    [
+     "dbg: ",
+     {
+      "repeat": "y",
+      "times": 4100
+     }
+    ]
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "7f96a493616fa1c9cd597f2d7d0719a371599dd701a11e4cc7bd03a8a8749e66",
+      "len": 3985,
+      "head": "(1/3)\nThis is a sentence. This is a sent",
+      "tail": " This is a sentence. This is a sentence."
+     },
+     {
+      "sha256": "589eb511e712f589a78e95ed3ee927f0184814b239e79bc38e900fe6877ca741",
+      "len": 3998,
+      "head": "(2/3)\nThis is a sentence. This is a sent",
+      "tail": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     },
+     "(3/3)\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_embedded_over_limit",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "This is a sentence. ",
+     "times": 250
+    },
+    "\n\n",
+    "dbg: x"
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": "3000",
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "becc232bdc32a4cbb965f00f5231322de9bfb7f7e22002107a7daeb9316a61cd",
+      "len": 2992,
+      "head": "This is a sentence. This is a sentence. ",
+      "tail": "ntence.\n\n… (full reply attached)\n\ndbg: x"
+     },
+     {
+      "document": {
+       "filename": "reply-3a0de37932.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "497e6c9aefd7d88c3a1e3a04e58505e947bdcae724ba68d6348e1136263e8c9a",
+        "len": 5008,
+        "head": "This is a sentence. This is a sentence. ",
+        "tail": "a sentence. This is a sentence. \n\ndbg: x"
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_single_part_after_embedded",
+   "fn": "chunks",
+   "text": [
+    {
+     "repeat": "x ",
+     "times": 1995
+    },
+    "\n\ndbg: ",
+    {
+     "repeat": "y",
+     "times": 20
+    }
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "a9c3f7fcf5852c37d9206fad13627aca9d21e3d85e2b62d2dd28c5fcddc8ee74",
+      "len": 4016,
+      "head": "x x x x x x x x x x x x x x x x x x x x ",
+      "tail": "x x x x x x x\n\ndbg: yyyyyyyyyyyyyyyyyyyy"
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "chunks_prefix_only_lead_undefined",
+   "fn": "chunks",
+   "text": [
+    "Bot\n\ndbg: ",
+    {
+     "repeat": "z",
+     "times": 3993
+    }
+   ],
+   "deliveryType": "final",
+   "replyPrefix": "Bot",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": false,
+   "footer": null,
+   "messageId": "msg-1",
+   "expect": {
+    "entries": [
+     {
+      "sha256": "57f75fd21cd8447c51174daf890f05eb8a44e00802c07aba369d705c17b161aa",
+      "len": 4009,
+      "head": "undefined\n\ndbg: zzzzzzzzzzzzzzzzzzzzzzzz",
+      "tail": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+     }
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_uuid",
+   "fn": "timer",
+   "parentText": "Scheduled timer: Daily digest",
+   "timerId": "123e4567-e89b-12d3-a456-426614174000",
+   "postAuthor": "",
+   "answerText": "Here is the digest.",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Daily digest",
+    "header": "⏰ Daily digest",
+    "deliveryType": "timer_reply",
+    "text": "⏰ Daily digest\nHere is the digest.",
+    "entries": [
+     "⏰ Daily digest\nHere is the digest.\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_uuid_upper",
+   "fn": "timer",
+   "parentText": "Daily digest",
+   "timerId": "123E4567-E89B-12D3-A456-426614174000",
+   "postAuthor": "",
+   "answerText": "Done.",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Daily digest",
+    "header": "⏰ Daily digest",
+    "deliveryType": "timer_reply",
+    "text": "⏰ Daily digest\nDone.",
+    "entries": [
+     "⏰ Daily digest\nDone."
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_empty_id",
+   "fn": "timer",
+   "parentText": "",
+   "timerId": "",
+   "postAuthor": "",
+   "answerText": "Reminder text",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "",
+    "header": "⏰ Scheduled task",
+    "deliveryType": "timer_reply",
+    "text": "⏰ Scheduled task\nReminder text",
+    "entries": [
+     "⏰ Scheduled task\nReminder text"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_label_multiline",
+   "fn": "timer",
+   "parentText": "Scheduled timer:\n  Report\r\nweekly",
+   "timerId": "",
+   "postAuthor": "",
+   "answerText": "Report body",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Report\r\nweekly",
+    "header": "⏰ Report  weekly",
+    "deliveryType": "timer_reply",
+    "text": "⏰ Report  weekly\nReport body",
+    "entries": [
+     "⏰ Report  weekly\nReport body"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_post_label_operator",
+   "fn": "timer",
+   "parentText": "Operator",
+   "timerId": "post",
+   "postAuthor": "",
+   "answerText": "Alert\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Operator",
+    "header": "",
+    "deliveryType": "router_update",
+    "text": "Alert\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice",
+    "entries": [
+     "Alert\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "timer_post_question",
+   "fn": "timer",
+   "parentText": "Question",
+   "timerId": "post",
+   "postAuthor": "",
+   "answerText": "Which one?\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Question",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Which one?\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice",
+    "entries": [
+     "Which one?\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice"
+    ],
+    "needsYouPart": 0
+   }
+  },
+  {
+   "name": "timer_post_author_operator",
+   "fn": "timer",
+   "parentText": "Coordinator note",
+   "timerId": "post",
+   "postAuthor": "operator",
+   "answerText": "Notice",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Coordinator note",
+    "header": "",
+    "deliveryType": "router_update",
+    "text": "Notice",
+    "entries": [
+     "Notice"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_post_author_system",
+   "fn": "timer",
+   "parentText": "Operator",
+   "timerId": "post",
+   "postAuthor": "system",
+   "answerText": "Notice",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Operator",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Notice",
+    "entries": [
+     "Notice"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_post_coordinator",
+   "fn": "timer",
+   "parentText": "Coordinator",
+   "timerId": "post",
+   "postAuthor": "coordinator",
+   "answerText": "Plan\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Coordinator",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Plan\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass",
+    "entries": [
+     "Plan\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_status",
+   "fn": "timer",
+   "parentText": "Still working",
+   "timerId": "status",
+   "postAuthor": "",
+   "answerText": "Still working…\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Still working",
+    "header": "",
+    "deliveryType": "progress",
+    "text": "Still working…\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass",
+    "entries": [
+     "Still working…\n\n—\n*This thread*\n🔵 Working · Build the image\n🟢 Verified · Tests pass"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_work_status",
+   "fn": "timer",
+   "parentText": "Work",
+   "timerId": "work-status",
+   "postAuthor": "",
+   "answerText": "Working on it",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Work",
+    "header": "",
+    "deliveryType": "progress",
+    "text": "Working on it",
+    "entries": [
+     "Working on it"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_web",
+   "fn": "timer",
+   "parentText": "Web",
+   "timerId": "web",
+   "postAuthor": "",
+   "answerText": "Web answer",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Web",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Web answer",
+    "entries": [
+     "Web answer"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_web_progress",
+   "fn": "timer",
+   "parentText": "Web",
+   "timerId": "web-progress",
+   "postAuthor": "",
+   "answerText": "Searching",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Web",
+    "header": "",
+    "deliveryType": "progress",
+    "text": "Searching",
+    "entries": [
+     "Searching"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_task_update",
+   "fn": "timer",
+   "parentText": "Task",
+   "timerId": "task-update",
+   "postAuthor": "",
+   "answerText": "Task updated",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Task",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Task updated",
+    "entries": [
+     "Task updated"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_task_update_progress",
+   "fn": "timer",
+   "parentText": "Task",
+   "timerId": "task-update-progress",
+   "postAuthor": "",
+   "answerText": "Task running",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Task",
+    "header": "",
+    "deliveryType": "progress",
+    "text": "Task running",
+    "entries": [
+     "Task running"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_local_reply",
+   "fn": "timer",
+   "parentText": "Local",
+   "timerId": "local-reply",
+   "postAuthor": "",
+   "answerText": "Local reply",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Local",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Local reply",
+    "entries": [
+     "Local reply"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_digest",
+   "fn": "timer",
+   "parentText": "Digest",
+   "timerId": "digest",
+   "postAuthor": "",
+   "answerText": "Digest text",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Digest",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Digest text",
+    "entries": [
+     "Digest text"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_ledger",
+   "fn": "timer",
+   "parentText": "Ledger",
+   "timerId": "ledger",
+   "postAuthor": "",
+   "answerText": "Ledger text",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Ledger",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Ledger text",
+    "entries": [
+     "Ledger text"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_fast",
+   "fn": "timer",
+   "parentText": "Quick",
+   "timerId": "fast",
+   "postAuthor": "",
+   "answerText": "Quick answer",
+   "replyPrefix": "Bot:",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Quick",
+    "header": "",
+    "deliveryType": "timer_reply",
+    "text": "Quick answer",
+    "entries": [
+     "Bot: Quick answer\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_leading_whitespace_answer",
+   "fn": "timer",
+   "parentText": "Scheduled timer: Check",
+   "timerId": "123e4567-e89b-12d3-a456-426614174000",
+   "postAuthor": "",
+   "answerText": "  \nHello",
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Check",
+    "header": "⏰ Check",
+    "deliveryType": "timer_reply",
+    "text": "⏰ Check\n  \nHello",
+    "entries": [
+     "⏰ Check\n  \nHello"
+    ],
+    "needsYouPart": null
+   }
+  },
+  {
+   "name": "timer_long_multipart",
+   "fn": "timer",
+   "parentText": "Scheduled timer: Weekly report",
+   "timerId": "123e4567-e89b-12d3-a456-426614174000",
+   "postAuthor": "",
+   "answerText": [
+    {
+     "repeat": [
+      [
+       {
+        "repeat": "word ",
+        "times": 199
+       },
+       "words"
+      ],
+      "\n\n"
+     ],
+     "times": 10
+    },
+    "\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice"
+   ],
+   "replyPrefix": "",
+   "maxReplyChars": null,
+   "env": null,
+   "formatter": true,
+   "footer": "dbg: m:fixture-model r:high q:0",
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Weekly report",
+    "header": "⏰ Weekly report",
+    "deliveryType": "timer_reply",
+    "text": {
+     "sha256": "221b64d4b0d7bb9bf9bc79f6da90d1b86e4e8a9bc2717e304720177a77e5ef6c",
+     "len": 10101,
+     "head": "⏰ Weekly report\nword word word word word",
+     "tail": "1. Approve the draft\n2. Send the invoice"
+    },
+    "entries": [
+     {
+      "sha256": "892b877c7aafbd6797aed5307ee3a47384e0c6fcef39d6836ee864b3753af53e",
+      "len": 3026,
+      "head": "(1/4)\n⏰ Weekly report\nword word word wor",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "0b288d646a48639d36eaea23b890c13ca85105be065f6aac27914148c6ff6842",
+      "len": 3010,
+      "head": "(2/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     {
+      "sha256": "bc950b6cd0d1ee64858eb190001602ad2bb294f5944628de7a6c96892c0cb085",
+      "len": 3010,
+      "head": "(3/4)\nword word word word word word word",
+      "tail": "word word word word word word word words"
+     },
+     "(4/4)\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word words\n\n—\n*Needs you here (2)*\n1. Approve the draft\n2. Send the invoice\n\ndbg: m:fixture-model r:high q:0"
+    ],
+    "needsYouPart": 3
+   }
+  },
+  {
+   "name": "timer_long_document",
+   "fn": "timer",
+   "parentText": "Scheduled timer: Weekly report",
+   "timerId": "123e4567-e89b-12d3-a456-426614174000",
+   "postAuthor": "",
+   "answerText": {
+    "repeat": "This is a sentence. ",
+    "times": 400
+   },
+   "replyPrefix": "",
+   "maxReplyChars": "5000",
+   "env": null,
+   "formatter": true,
+   "footer": null,
+   "messageId": "answer-1",
+   "expect": {
+    "label": "Weekly report",
+    "header": "⏰ Weekly report",
+    "deliveryType": "timer_reply",
+    "text": {
+     "sha256": "a83e825c32d9647414f7e65286f6373d4b99920cf29792912548e07dffe9b41d",
+     "len": 8016,
+     "head": "⏰ Weekly report\nThis is a sentence. This",
+     "tail": "This is a sentence. This is a sentence. "
+    },
+    "entries": [
+     {
+      "sha256": "7c255cba674487e569dc6d9f2839a117e1513c11b0bf00fcf28e3203eb456444",
+      "len": 4000,
+      "head": "⏰ Weekly report\nThis is a sentence. This",
+      "tail": " is a sentence.\n\n… (full reply attached)"
+     },
+     {
+      "document": {
+       "filename": "reply-8ddd39739b.md",
+       "mimetype": "text/markdown",
+       "text": {
+        "sha256": "e23894e4a161f6ef30654d173b40cc7f30d3226eb4a07d3b7bf93372b321cb9f",
+        "len": 8015,
+        "head": "⏰ Weekly report\nThis is a sentence. This",
+        "tail": " This is a sentence. This is a sentence."
+       }
+      }
+     }
+    ],
+    "needsYouPart": null
+   }
+  }
+ ]
+}

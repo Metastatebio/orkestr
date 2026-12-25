@@ -1,47 +1,38 @@
-"""Messages a release cut held: carried into the cut turn's one continuation (ORK-902).
-
-While a Deep turn works, later messages of the same sender are admitted at
-once and join its execution window (each gets its own Fast reply). When the
-release train stops that turn, Core's Stop boundary holds every one of them
-that is still queued. A joined message has no window intent of its own, so
-nothing in Core runs it again (store-sqlite `cut_release.rs` keeps such a
-hold), and the adapter closed each one silently, as if the owner had pressed
-Stop (`recovery.recover`).
-
-The stopped turn itself continues once when Root recorded its run as
-interrupted by the release (ORK-792, `Worker.continue_after_deadline`). That
-continuation now also carries the messages this cut held, numbered in
-arrival order, so they are answered in that one turn, the first after the
-update, and settle with its final:
-
-* only inputs behind the stopped turn's row, of the same sender, chat and
-  account (one author's text never rides on another author's turn), each
-  held at the Stop boundary of exactly the Root-recorded run. An older cut's
-  hold or an owner Stop (the owner's Stop has no Root record) is never
-  carried; an owner-stop hold closes exactly as before;
-* each one is first retired through Core's owner route (`POST
-  /inputs/<message>/retire`, key `adapter-carry:<message>`). Core's
-  retirement gate proves in its own transaction that nothing of it ran or can
-  still run (queued, no run but a finished Fast, no open window, no queued
-  intent), and Core never runs or releases a retired input: the original
-  can never run beside the continuation. A replay returns the same receipt;
-* a prefix of the queue: the first input that does not qualify (or a steer
-  or blocked row of the same sender) ends the carry, so a carried message
-  never overtakes one that keeps its own path. A message admitted after the
-  cut is not held and follows the continuation;
-* while the stopped turn's window is still closing, Core still lists the
-  messages in it (or has not cut their hold yet), and while a message's own
-  Fast proposal awaits acceptance Core refuses its retirement (the adapter
-  accepts it): the continuation waits, at most CARRY_WAIT_S, then goes on
-  with what it has and alerts. A message whose own intent Core put back in
-  line runs by itself;
-* the fold (the carried rows leave the queue, `absorbed_into` the head) and
-  the continuation are one ledger transaction (`Ledger.continue_notice`).
-
-Without such messages nothing changes. Anything that does not qualify keeps
-today's path; `recovery.recover` alerts (`input_closed_release_hold`) when it
-closes a message held by a Root-recorded release cut.
+"""Messages a release cut held: carried into the cut turn's one continuation.
+Same-sender messages held at a Root-recorded release cut are retired through Core's owner route
+and answered in the stopped turn's one continuation, settling with its final.
+Retires: W3-09/W3-10 (V1 runtime adapter)
 """
+
+# While a Deep turn works, later messages of the same sender are admitted at once and join its
+# execution window (each gets its own Fast reply). When the release train stops that turn, Core's Stop
+# boundary holds every one of them that is still queued. The stopped turn continues once when Root
+# recorded its run as interrupted by the release (`Worker.continue_after_deadline`); that
+# continuation also carries the messages this cut held, numbered in arrival order, so they are
+# answered in that one turn and settle with its final:
+#
+# * only inputs behind the stopped turn's row, of the same sender, chat and account (one author's
+#   text never rides on another author's turn), each held at the Stop boundary of exactly the
+#   Root-recorded run. An older cut's hold or an owner Stop (no Root record) is never carried; an
+#   owner-stop hold closes as usual;
+# * each one is first retired through Core's owner route (`POST /inputs/<message>/retire`, key
+#   `adapter-carry:<message>`). Core's retirement gate proves in its own transaction that nothing of
+#   it ran or can still run (queued, no run but a finished Fast, no open window, no queued intent),
+#   and Core never runs or releases a retired input: the original can never run beside the
+#   continuation. A replay returns the same receipt;
+# * a prefix of the queue: the first input that does not qualify (or a steer or blocked row of the
+#   same sender) ends the carry, so a carried message never overtakes one that keeps its own path. A
+#   message admitted after the cut is not held and follows the continuation;
+# * while the stopped turn's window is still closing, Core still lists the messages in it (or has not
+#   cut their hold yet), and while a message's own Fast proposal awaits acceptance Core refuses its
+#   retirement: the continuation waits, at most CARRY_WAIT_S, then goes on with what it has and
+#   alerts. A message whose own intent Core put back in line runs by itself;
+# * the fold (the carried rows leave the queue, `absorbed_into` the head) and the continuation are
+#   one ledger transaction (`Ledger.continue_notice`).
+#
+# Without such messages nothing changes; `recovery.recover_release_hold` closes a message that stayed
+# behind a Root-recorded release cut with a notice (`input_closed_release_hold`).
+
 import copy
 import json
 import sys

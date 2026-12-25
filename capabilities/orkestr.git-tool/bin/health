@@ -1,0 +1,8 @@
+#!/bin/sh
+# Health probe: every shipped entry point is present (no host access, no effects).
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+[ -f "$here/src/orkestr-git" ] || { echo "missing orkestr-git" >&2; exit 1; }
+[ -f "$here/src/install.sh" ] || { echo "missing install.sh" >&2; exit 1; }
+[ -f "$here/src/test_orkestr_git.py" ] || { echo "missing test_orkestr_git.py" >&2; exit 1; }
+echo ok

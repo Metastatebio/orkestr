@@ -34,7 +34,7 @@ successful read reply is followed by exactly `length` raw bytes.
 the reader; with systemd socket activation (LISTEN_FDS=1) it uses the passed
 socket, otherwise it binds PATH with mode 0600. Only a peer whose SO_PEERCRED
 uid is listed may ask. `check --plan PLAN` validates the plan and prints the
-number of pinned folders. See `docs/v2/workspace-files.md`.
+number of pinned folders.
 """
 import argparse
 import json

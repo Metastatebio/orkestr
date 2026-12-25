@@ -1,0 +1,13 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "provider": {
+      "enum": [
+        "codex",
+        "claude"
+      ],
+      "type": "string"
+    }
+  },
+  "type": "object"
+}

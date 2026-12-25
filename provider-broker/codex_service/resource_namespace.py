@@ -4,10 +4,13 @@ Original credential data is never read or copied. Existing Root process/child
 custody owns the namespace; there is no service, general command or RPC port.
 """
 import ctypes
+import errno
 import json
 import os
 from pathlib import Path
 import stat
+import sys
+import time
 import uuid
 
 from codex_bounded.trust import protected,private,process
@@ -17,6 +20,7 @@ from .resource_receipt import ns,receipt_path,mount_id,verify,checked_source,FOR
 from .resource_probe import denied
 
 CLONE_NEWNS=0x20000
+RESTORE_GRACE_SECONDS=0.25
 # The one activation this process holds (its manager), for a running rebind.
 _ACTIVE=None
 
@@ -242,26 +246,56 @@ class Activation:
         finally:os.close(folder)
         self.receipt_identity=identity
 
+    def _restore_namespace(self, libc):
+        # A Python join can finish just before the kernel releases CLONE_FS.
+        # Give that exit a short margin while preserving a persistent failure.
+        deadline = time.monotonic() + RESTORE_GRACE_SECONDS
+        while libc.setns(self.original, CLONE_NEWNS) != 0:
+            error = ctypes.get_errno()
+            if error != errno.EINVAL or time.monotonic() >= deadline:
+                return error
+            time.sleep(0.005)
+        return None
+
     def __exit__(self,*_):
         if self.selected is None:return
         global _ACTIVE
         if _ACTIVE is self:_ACTIVE=None
         errors=[]
+
+        def failed(operation, errno):
+            errors.append(operation)
+            number = errno if type(errno) is int else 'unknown'
+            print(f'resource cleanup failed: operation={operation} errno={number}', file=sys.stderr, flush=True)
+
+        def close(operation, fd):
+            try:os.close(fd)
+            except OSError as error:failed(operation, error.errno)
+
         if self.receipt is not None:
             try:
                 info=self.receipt.lstat()
-                if self.receipt_identity is not None and (info.st_dev,info.st_ino)==self.receipt_identity:self.receipt.unlink()
             except FileNotFoundError:pass
-            except BaseException:errors.append('resource_receipt_cleanup')
+            except OSError as error:failed('receipt_stat', error.errno)
+            else:
+                if (info.st_dev,info.st_ino)==self.receipt_identity:
+                    try:self.receipt.unlink(missing_ok=True)
+                    except OSError as error:failed('receipt_unlink', error.errno)
         libc=ctypes.CDLL(None,use_errno=True)
         for fd in reversed(self.mounted):
-            if libc.umount2(('/proc/self/fd/'+str(fd)).encode(),2)!=0:errors.append('resource_unmount')
-            os.close(fd)
+            if libc.umount2(('/proc/self/fd/'+str(fd)).encode(),2)!=0:
+                failed('mount_detach', ctypes.get_errno())
+            close('mount_fd_close', fd)
         self.mounted=[]
         if self.original is not None:
-            if libc.setns(self.original,CLONE_NEWNS)!=0:errors.append('resource_namespace_restore')
-            os.close(self.original);self.original=None
-        for fd in [*self.sources,*[h['fd'] for h in self.homes],*[p[k] for p in self.projects for k in ('fd','tree')]]:
-            os.close(fd)
+            error = self._restore_namespace(libc)
+            if error is not None:
+                failed('namespace_restore', error)
+            close('namespace_fd_close', self.original);self.original=None
+        for fd in self.sources:close('source_fd_close', fd)
+        for home in self.homes:close('home_fd_close', home['fd'])
+        for project in self.projects:
+            close('project_fd_close', project['fd'])
+            close('project_tree_fd_close', project['tree'])
         self.sources=[];self.source_inodes=[];self.homes=[];self.projects=[]
         require(not errors,'resource_cleanup')

@@ -1,0 +1,28 @@
+schema_version: 1
+id: platform.latency-report
+kind: watcher
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+# Each Store query opens a bounded immutable view of an exact evidence mount.
+permissions: [core:read:all-conversations, core:read:all-windows, core:read:all-posts, core:read:all-post-parents, core:read:delivery-intakes, fs:read:delivery-evidence, host:deliver:owner-notice]
+state:
+  path: /var/lib/orkestr/cap/platform.latency-report
+  backup: true
+trigger:
+  schedule: "*-*-* 20:00:00 Europe/Berlin"
+  overlap: skip
+  deadline: 5m
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

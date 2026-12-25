@@ -108,6 +108,22 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(replay["state"], "retired")
         self.assertEqual(self.ledger.status()["generation"], 2)
 
+    def test_a_retired_deadline_exists_only_for_an_ended_window_also_after_later_ones(self):
+        request = self.admit()
+        window = request["window_id"]
+        self.assertIsNone(self.ledger.retired_deadline(window, 1))
+        self.ledger.uncertain(window, 1, "cleanup_unknown")
+        self.assertIsNone(self.ledger.retired_deadline(window, 1))
+        self.ledger.close()
+        self.ledger = Ledger(self.path, self.owner, self.conversation, clock=self.clock)
+        self.assertIsNone(self.ledger.retired_deadline(window, 1))
+        self.ledger.db.execute("UPDATE windows SET state='retired' WHERE id=?", (window,))
+        self.ledger.admit(self.request(2))
+        self.assertEqual(self.ledger.retired_deadline(window, 1), request["expires_at_ms"] * 1_000_000)
+        for unknown in ((window, 2), (uid(), 1), ("synthetic", 1)):
+            with self.assertRaises(Refused):
+                self.ledger.retired_deadline(*unknown)
+
     def test_busy_foreign_scope_generation_and_input_refuse(self):
         request = self.admit()
         for bad in ({**self.request(2), "owner_id": uid()}, self.request(3), self.request(2)):

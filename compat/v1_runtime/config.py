@@ -35,13 +35,20 @@ LEDGER_SCOPE_KEYS = ("expected_owner", "conversation_id", "public_thread_id", "c
                      "allowed_principals", "excluded_public_ids", "automatic_accept_roles", "outbound_role")
 
 
-def private_json(path, *, owner_uid=None):
+def private_json(path, *, owner_uid=None, max_bytes=None):
     path = Path(path)
     info = path.lstat()
     owner = os.geteuid() if owner_uid is None else owner_uid
     if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_mode & 0o077:
         raise ValueError("private_file_permissions")
-    value = json.loads(path.read_text())
+    if max_bytes is None:
+        value = json.loads(path.read_text())
+    else:
+        with path.open("rb") as stream:
+            raw = stream.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError("private_file_size")
+        value = json.loads(raw)
     if not isinstance(value, dict):
         raise ValueError("private_file_shape")
     return value
@@ -189,9 +196,9 @@ def pilot_binding(value):
     return static
 
 
-def load(path):
+def load(path, *, max_bytes=None):
     """Returns (service, static_bindings). A pilot file yields one static binding."""
-    value = private_json(path)
+    value = private_json(path, max_bytes=max_bytes)
     optional_peer={key for key in ('peer_descriptor_path', 'internal_context_dir', 'legacy_companions',
                                    'release_interruption_dir', 'release_interruption_enabled',
                                    'conversation_watch') if key in value}

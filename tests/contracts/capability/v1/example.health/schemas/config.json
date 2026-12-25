@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "sample_window_seconds": { "type": "integer", "minimum": 1 }
+  },
+  "required": ["sample_window_seconds"],
+  "additionalProperties": false
+}

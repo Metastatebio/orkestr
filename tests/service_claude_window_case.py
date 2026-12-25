@@ -2,7 +2,8 @@
 
 Explicit root fixture. By default the Claude native is the fixed synthetic peer
 `service_claude_native.py`; `--executable`/`--account` select an installed CLI
-and an existing account directory by reference (never read or copied). The
+and an existing account directory by reference (never read or copied); without
+an account the installed CLI gets an empty directory. The
 service identity may then be set with ORKESTR_FIXTURE_SERVICE_UID/GID.
 """
 import json
@@ -28,7 +29,8 @@ class ClaudeWindowCase(ServiceRolesCase):
                "ORKESTR_V2_HOME": str(self.home), "ORKESTR_V2_BIND": f"127.0.0.1:{self.port}",
                "ORKESTR_V2_ORIGIN": self.origin, "ORKESTR_V2_BOOTSTRAP_TOKEN": self.bootstrap}
         self.spawn([str(server)], env, dropped=True, label="bootstrap")
-        ordinary.wait_for(lambda: self.listener(server), "owned bootstrap listener")
+        ordinary.wait_for(lambda: self.listener(server), "owned bootstrap listener",
+                          ordinary.START_SECONDS)
         credentials = {"username": "synthetic-owner", "password": "synthetic-claude-window-only"}
         code, body, _ = self.request("/api/v2/setup", "POST", credentials, False,
                                     {"x-orkestr-bootstrap": self.bootstrap})
@@ -47,9 +49,10 @@ class ClaudeWindowCase(ServiceRolesCase):
             # Outside the closed package inventory, like an installed CLI.
             native = f.root / "claude-native"
             packager.write(native, PEER.read_bytes(), GID, 0o555)
-            account = f.directory("claude-account")
         else:
-            native, account = Path(self.executable), Path(self.account_reference)
+            native = Path(self.executable)
+        account = (Path(self.account_reference) if self.executable and self.account_reference
+                   else f.directory("claude-account"))
         broker = f.package / "broker"
         for name in CLAUDE_BROKER:
             assert (broker / name).read_bytes() == (ordinary.broker / name).read_bytes(), \
@@ -81,7 +84,8 @@ class ClaudeWindowCase(ServiceRolesCase):
         Package(f.package, self.receipt["manifest_sha256"])
         self.spawn([str(f.package / "manager.py"), self.receipt["manifest_sha256"]],
                    {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, label="manager")
-        ordinary.wait_for(lambda: self.listener(f.package / "server"), "owned configured listener", 15)
+        ordinary.wait_for(lambda: self.listener(f.package / "server"), "owned configured listener",
+                          ordinary.START_SECONDS)
         assert self.request("/api/v2/health", browser=False)[0] == 200
 
     def trace(self):

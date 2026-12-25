@@ -1,51 +1,7 @@
 """Guarded re-admissions of a stranded chat input, or one honest notice.
-
-An input whose attempt ended for good (a terminal Deep, or a window that ended
-before its Deep started) settles instead of staying `running`. It is retried
-automatically and silently, with backoff (RETRY_BACKOFF_S), only when Core
-itself proves that nothing of the original ran or can still run: the adapter
-first retires the original Core input through the owner route
-`POST /inputs/<message>/retire`. Core allows that only while the inbox row is
-still queued, no run (Fast or Deep) references
-the message, it is in no open window and no window intent is queued for it
-(store-sqlite `retired_inputs.rs`). That one gate also covers an input Core
-handed to a successor window, an input an owner stop moved to the held
-inputs, and a run that never emitted a journal observation. Only after a
-successful retirement is the input admitted again under fresh keys:
-
-* younger than MAX_AGE_S from its original `arrived_at` (rows written before
-  this field existed are treated as possibly started and never retried);
-* no final or uncertain export, no accepted Deep, fewer than
-  len(RETRY_BACKOFF_S) re-admissions so far, not a deadline continuation, and
-  the journal read through Core's current head (a non-streaming snapshot read,
-  not a bounded stream read);
-* never a timer occurrence: Core owns timer retries (`stranded_open.rs`), so
-  the adapter only reports a failed occurrence;
-* the original public and remote IDs stay; the retired Core message, window
-  and runs are kept in `readmitted.previous` (earlier attempts in
-  `readmissions`) and in `own_messages`.
-
-A window that ended before anything of the input ran is usually a transient
-start-up failure (a host under load misses a setup deadline). Retry n waits
-RETRY_BACKOFF_S[n-1] after the previous attempt's failure was decided; with
-each attempt's own window (about 1.5 minutes) the retries span roughly 15
-minutes. The chat sees nothing meanwhile. When they are used up, the input
-closes with one plain notice that says why (`setup_unavailable`, no reason
-code) and one operator ALERT (ORK-770).
-
-While another input's window is open, the retirement is asked for at once:
-a window Core reconciled or failed releases its unrun inputs to the inbox,
-and no later window picks them up, so waiting for that window never helps.
-When Core refuses the retirement it still owns the input (for example in a
-successor window): the adapter keeps matching and waiting, at most
-RETIRE_WAIT_S, then closes it as before this change. A terminal Deep always
-has a run, so it is never retried: the input closes with one notice in the
-chat's language plus an operator ALERT. Older than MAX_AGE_S: settled
-silently (no export) with an ALERT (no historic replay).
-
-The same retirement-gated re-admission is available to an operator (`main`):
-the command records a request row; the live binding worker decides and
-performs it in-process on its own thread.
+A stranded input is retried silently, with backoff, only when Core proves that nothing of
+the original ran or can still run: the original input is first retired through the owner route.
+Retires: W3-09/W3-10
 """
 import argparse
 import json
@@ -177,22 +133,7 @@ def recover(worker, data, reason, started=False):
         # An owner stop moved it to Core's held inputs: honour the stop. Core
         # would still retire a held queued row, so the adapter itself refuses.
         if release_hold(worker, hold):
-            # A release cut held it and it did not ride in the stopped turn's
-            # continuation (held_carry.py): it is not answered. Say so, and
-            # retire it in Core, where an unretired joined input would hold
-            # back the release of the cut's later inputs (cut_release.rs).
-            if queued_for(worker, data) != "not_queued":
-                # Core put its own intent back in line and may still run it:
-                # keep matching it, bounded as any input Core still owns.
-                return wait_or_close(worker, data, now, reason, "release_hold_queued")
-            receipt = retire(worker, data["intake"]["message_id"], "adapter-release-close:",
-                             "adapter_closed_release_hold")
-            worker.ledger.finish_silently(data, "held")
-            # Refused with no request of its own queued: Core already retired
-            # it (its cut-pass), so it never runs either.
-            log(worker, "input_closed_release_hold", data, alert=True, reason=reason,
-                run=hold.get("boundary_run_id"), retired="yes" if receipt else "already")
-            return True
+            return recover_release_hold(worker, data, hold, now, reason, started)
         worker.ledger.finish_silently(data, "held")
         log(worker, "input_closed_owner_stop", data, reason=reason)
         return True
@@ -302,6 +243,50 @@ def wait_or_close(worker, data, now, reason, why):
     if now - since < RETIRE_WAIT_S:
         return True
     raise Refused(reason)
+
+
+# How long Core has to put an input a release cut held back in line, above its
+# own wait for the cut turn's resume (cut_release.rs).
+RELEASE_HOLD_WAIT_S = 400
+
+
+def recover_release_hold(worker, data, hold, now, reason, started):
+    """A release cut held the input and it did not ride in the stopped turn's
+    continuation (held_carry.py). Core puts it back in line within minutes: keep
+    matching it. One that was in the closed window cannot run again: the chat is
+    asked to send it again, but only once Core proved that the original never
+    runs. A crash before the notice repeats the same retirement."""
+    from . import notices
+    from .worker import Refused
+    if started:
+        data["retry_withheld"] = "run_started"
+        raise Refused(reason)
+    since = data.get("retry_wait_since")
+    if since is None:
+        data["retry_wait_since"] = since = now
+        worker.ledger.save(data)
+        log(worker, "input_waiting_for_core", data, alert=True, reason=reason, wait="release_hold")
+    if now - since < RELEASE_HOLD_WAIT_S:
+        return True
+    if queued_for(worker, data) == "not_queued" and close_after_release(worker, data, hold):
+        log(worker, "input_closed_release_hold", data, alert=True, reason=reason, run=hold.get("boundary_run_id"))
+        raise Refused(notices.RELEASE_UNANSWERED)
+    if now - since >= RETIRE_WAIT_S:
+        # It may still run: the notice must not ask for it again.
+        data["retry_withheld"] = "core_owns_input"
+    return wait_or_close(worker, data, now, reason, "release_hold")
+
+
+def close_after_release(worker, data, hold):
+    """Core's receipt that the held input is retired, or None. Core's own cut
+    pass may have retired it first; its key returns that receipt."""
+    message = data["intake"]["message_id"]
+    return (retire(worker, message, "adapter-release-close:", "adapter_closed_release_hold") or
+            retire(worker, message, "cut-pass:%s:" % hold.get("boundary_event_id"), CUT_PASS_REASON))
+
+
+# The retirement reason of cut_release.rs (`PASSED_OVER`).
+CUT_PASS_REASON = "held by a release cut and passed over; not replayed"
 
 
 # A server advertising this answers for one message by id (ORK-795).

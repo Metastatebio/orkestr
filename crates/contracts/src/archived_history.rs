@@ -1,6 +1,7 @@
-//! Archived legacy history attached to a native conversation.
-//! These rows are display-only provenance. They never become conversation
-//! input, events, inbox work, outbox effects or execution authority.
+//! Archived history attached to a native conversation.
+//! These rows are display-only provenance. They never become conversation input, events, inbox
+//! work, outbox effects or execution authority.
+//! Retires: W4-09
 use crate::ConversationId;
 use serde::{Deserialize, Serialize};
 
@@ -71,19 +72,59 @@ pub struct ArchivedMessage {
     pub attachments: Vec<ArchivedAttachment>,
 }
 impl ArchivedMessage {
+    pub fn v1_source_kind(&self) -> Option<(u8, &str, Option<&str>)> {
+        parse_v1_source_kind(self.source_kind.as_deref()?)
+    }
+
+    pub fn has_v1_actor_metadata(&self) -> bool {
+        self.source_kind
+            .as_deref()
+            .and_then(|kind| kind.as_bytes().get(4))
+            .is_some_and(|tag| matches!(tag, b's' | b'd'))
+            && self.v1_source_kind().is_some()
+    }
+
     pub fn is_valid(&self) -> bool {
+        let valid_source = match self.v1_source_kind() {
+            Some((_, source, Some(agent))) => {
+                optional(&self.source_kind, 7 + source.len() + agent.len())
+            }
+            // V1 stores the source verbatim without a source-specific limit.
+            Some((_, _, None)) => true,
+            None => optional(&self.source_kind, 64),
+        };
         label(&self.source_message_id, 256)
             && self.source_position > 0
             && self.source_cursor >= 0
             && role(&self.role)
-            && [&self.phase, &self.state, &self.source_kind]
-                .iter()
-                .all(|v| optional(v, 64))
+            && [&self.phase, &self.state].iter().all(|v| optional(v, 64))
+            && valid_source
             && optional(&self.created_at, 64)
             && optional(&self.updated_at, 64)
             && self.text.len() <= ARCHIVED_TEXT_MAX
             && self.attachments.len() <= ARCHIVED_ATTACHMENTS_MAX
             && self.attachments.iter().all(ArchivedAttachment::is_valid)
+    }
+}
+
+/// V1 visibility and source. Only the delegated tag can carry an agent ID.
+/// An explicit empty ID matches a delegated V1 record without a bridgeAgentId.
+pub fn parse_v1_source_kind(value: &str) -> Option<(u8, &str, Option<&str>)> {
+    let (marker, source) = value.strip_prefix("v1:")?.split_once(':')?;
+    let (flag, tag) = marker.split_at_checked(1)?;
+    let flags = u8::from_str_radix(flag, 16).ok()?;
+    match tag {
+        "" | "s" => Some((flags, source, None)),
+        "d" => {
+            let (kind, agent) = source.split_once(':')?;
+            (matches!(kind, "thread_bridge_agent" | "thread_bridge_message")
+                && agent.len() <= 128
+                && agent
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
+            .then_some((flags, kind, Some(agent)))
+        }
+        _ => None,
     }
 }
 
@@ -114,6 +155,45 @@ impl ArchivedImportRequest {
                 .windows(2)
                 .all(|w| w[0].source_position < w[1].source_position)
     }
+}
+
+/// Publish a completed V1 archive refresh for delegated reads.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivedMcpRefresh {
+    pub source_thread_id: String,
+    pub snapshot_id: String,
+    pub message_count: u64,
+    pub checksum: String,
+    pub visible_count: u64,
+    pub visible_checksum: String,
+}
+
+impl ArchivedMcpRefresh {
+    pub fn is_valid(&self) -> bool {
+        let valid_checksum = |count, digest: &str| {
+            if count == 0 {
+                digest.is_empty()
+            } else {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }
+        };
+        label(&self.source_thread_id, 200)
+            && label(&self.snapshot_id, 160)
+            && self.visible_count <= self.message_count
+            && valid_checksum(self.message_count, &self.checksum)
+            && valid_checksum(self.visible_count, &self.visible_checksum)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ArchivedMcpSelection {
+    pub source: ArchivedSourceStatus,
+    pub visible_count: u64,
+    pub visible_checksum: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

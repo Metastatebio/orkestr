@@ -22,15 +22,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
 
 jobs:
-  dependency-advisories:
-    runs-on: ubuntu-24.04
+  dependency-policy:
+    # Keep the required check on the scanner's runner so tests need one less
+    # runner assignment before they can install the reviewed dependencies.
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     env:
       # PR/merge-queue content cannot supply its own scanner or exception policy.
       POLICY_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
-    outputs:
-      evidence-id: ${{ steps.evidence.outputs.artifact-id }}
-      evidence-digest: ${{ steps.evidence.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -96,24 +100,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  dependency-policy:
-    # Stable required-check name for the ORK-478 ruleset; skipped is not success.
-    if: ${{ always() && !cancelled() }}
-    needs: dependency-advisories
-    runs-on: ubuntu-24.04
-    steps:
       - name: Require complete scan and published evidence
         env:
-          RESULT: ${{ needs.dependency-advisories.result }}
-          EVIDENCE_ID: ${{ needs.dependency-advisories.outputs.evidence-id }}
-          EVIDENCE_DIGEST: ${{ needs.dependency-advisories.outputs.evidence-digest }}
+          EVIDENCE_ID: ${{ steps.evidence.outputs.artifact-id }}
+          EVIDENCE_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
         run: |
-          test "$RESULT" = success
           test -n "$EVIDENCE_ID"
           test -n "$EVIDENCE_DIGEST"
 
   secret-scan:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -171,7 +172,12 @@ jobs:
   secret-policy:
     if: ${{ always() && !cancelled() }}
     needs: secret-scan
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     steps:
       - name: Require complete scan and published evidence
         env:
@@ -184,7 +190,12 @@ jobs:
           test -n "$EVIDENCE_DIGEST"
 
   syntax:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -199,6 +210,18 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 -B -I -S -m unittest discover -s tools/tests -p test_binary_size_budget.py -v
+      - name: Platform capability provenance, parity and unit tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 -B -I -S -m unittest discover -s tests/capabilities -p test_platform_monitors.py -v
+          python3 -B -I -S tests/capabilities/run_capability_tests.py
+      - name: Release capability packages build and pass the staged-layout probe
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 -B -I -S packaging/release/test_artifact_custody.py -v
+          python3 -B -I -S packaging/release/test_capability_packages.py -v
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
@@ -218,7 +241,12 @@ jobs:
         run: node scripts/oss-boundary-check.mjs
 
   tests:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     needs: [dependency-policy, syntax]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -226,11 +254,37 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: "22"
+          node-version: "22.23.1"
       - name: Install pinned browser and workflow tooling
         run: |
           npm ci --prefix ci/browser-dependencies --ignore-scripts --no-audit
           ln -s ci/browser-dependencies/node_modules node_modules
+      - name: Type-check generated WhatsApp transport bindings
+        run: node_modules/.bin/tsc --strict --noEmit tests/contracts/whatsapp/v1/bindings.mts tests/contracts/whatsapp/v1/ingress-bindings.mts tests/contracts/whatsapp/v1/group-bindings.mts
+      - name: Verify WhatsApp transport bindings and exchange fixtures
+        run: |
+          python3 -I -S -B tests/contracts/whatsapp/v1/generate_bindings.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/check_exchange.py
+          python3 -I -S -B tests/contracts/whatsapp/v1/check_rendering_adapter.py
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_adapter_exports.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_notices.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_commands.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_answers.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_inrun.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_recovery.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_reply_files.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_work_notices.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_local_reply_mirror.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_ingress.py --check
+          python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_goals_footer.py --check
+          node tests/contracts/whatsapp/v1/check_exchange.mts
+      - name: Build and verify the WhatsApp Web transport
+        working-directory: transports/whatsapp-web
+        run: |
+          npm ci --no-audit
+          npm run check
+          npm run build
+          npm test
       - name: Workflow and scanner policy regressions
         run: node --test tests/policy/*.test.mjs
       - name: Enforce workflow policy

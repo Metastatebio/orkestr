@@ -1,6 +1,6 @@
-//! Task Ledger waits, dependencies and automatic continuations (ORK-896):
-//! the owner-facing wording of who unblocked what, why and when, for the
-//! task detail. Times are shown in UTC with the timezone they were given in.
+//! Task Ledger waits, dependencies and automatic continuations: the owner-facing
+//! wording of who unblocked what, why and when, for the task detail. Times are shown
+//! in UTC with the timezone they were given in.
 use orkestr_v2_contracts::ledger::{
     DependencyKind, DependencyState, LedgerActor, LedgerDependency, LedgerSystemContinuation,
     SystemCause, SystemClosed, SystemContinuationState, SystemDeferral,

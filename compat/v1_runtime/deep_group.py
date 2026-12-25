@@ -1,21 +1,22 @@
 """Grouped Deep turns: one Deep final answers a burst of owner inputs.
-
-While a Deep turn is busy, owner messages keep arriving and each one gets its
-own Fast reply at once. Core (store-sqlite `deep_groups.rs`) then gives the
-next Deep turn ALL owner inputs that queued meanwhile (at most 12, within a
-byte budget), consumed by that one run. Its exact-run status lists them as
-`grouped_inputs`, head first, in arrival order; a single-input run has no
-such field and nothing here changes.
-
-The serial head path folds the other inputs of the group into the head, in
-one ledger transaction: they leave the run queue (`absorbed_into`, as a burst
-member), their own Fast watches keep going, and they settle together with the
-head's final or notice. The one final quotes the LAST input of the group
-(`quoteSource` + `sourceInputId`, the V1 quote contract of #369).
-
-Core never lets a grouped input run twice (each is consumed by the run), so
-folding it never drops work: the run's outcome is that input's outcome.
+Core hands the next Deep turn all owner inputs queued meanwhile; the head path folds them in.
+Core never lets a grouped input run twice, so folding never drops work.
+Retires: W3-09/W3-10 (V1 runtime adapter)
 """
+
+# While a Deep turn is busy, each owner message gets its own Fast reply at once. Core
+# (store-sqlite `deep_groups.rs`) then gives the next Deep turn ALL owner inputs that queued
+# meanwhile (at most 12, within a byte budget), consumed by that one run. Its exact-run status lists
+# them as `grouped_inputs`, head first, in arrival order; a single-input run has no such field.
+#
+# The serial head path folds the other inputs of the group into the head, in one ledger transaction:
+# they leave the run queue (`absorbed_into`, as a burst member), their own Fast watches keep going,
+# and they settle together with the head's final or notice. The one final quotes the LAST input of
+# the group (`quoteSource` + `sourceInputId`, the quote contract).
+#
+# Core never lets a grouped input run twice (each is consumed by the run), so folding it never drops
+# work: the run's outcome is that input's outcome.
+
 import json
 import sys
 

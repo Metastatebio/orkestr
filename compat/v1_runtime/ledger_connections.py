@@ -1,26 +1,7 @@
-"""A binding worker keeps one SQLite connection to its ledger (ORK-772).
-
-A pass used to open about a dozen connections, and each new connection read
-the schema again and started with an empty page cache. Inside
-`Ledger.keep_connection()` (the worker's run loop) the thread's blocks reuse
-one connection, and each block still behaves as if it had its own:
-
-* Only the thread that entered `keep_connection()` reuses; every other thread
-  (V1's HTTP requests, the registry) opens and closes one per block as before.
-  A connection is never shared between threads.
-* A block nested in another block gets its own connection, closed at its end,
-  so the outer transaction is never committed early.
-* At the end of a block no transaction and no statement stays open: the
-  block's cursors are closed, so an unfinished SELECT cannot keep a shared
-  lock that would stop another connection from committing.
-* Any error closes and forgets the connection, as the per-block connection was
-  closed; the next block opens a new one.
-* Each reuse first checks the ledger file's identity, so a replaced file is
-  opened again instead of being written through the old file handle.
-* Leaving `keep_connection()` closes the connection. Closing is explicit: a
-  Python 3.12 sqlite3 connection that is merely dropped stays open until the
-  cyclic garbage collector runs (its statement cache refers back to it), which
-  is how the adapter once ran out of file descriptors (2026-10-29).
+"""A binding worker keeps one SQLite connection to its ledger across a pass.
+Inside `Ledger.keep_connection()` only the entering thread reuses the connection; nested
+blocks and other threads open their own, and no transaction or statement outlives a block.
+Retires: W3-09/W3-10
 """
 import contextlib
 import os

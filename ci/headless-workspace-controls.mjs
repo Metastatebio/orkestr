@@ -4,6 +4,7 @@ import { providerHandoff } from './headless-provider-handoff.mjs';
 import { virtualDesksAndAccountSettings } from './headless-virtual-desks-settings.mjs';
 import { credentialsPage } from './headless-credentials.mjs';
 import { sitesPage } from './headless-sites.mjs';
+import { capabilitiesPage } from './headless-capabilities.mjs';
 import { appsPage } from './headless-apps.mjs';
 import { providerSignIn } from './headless-provider-sign-in.mjs';
 import { chatModelSettings } from './headless-chat-settings.mjs';
@@ -227,9 +228,9 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       await clickWithin('[aria-label="Available desktops"]', 'Open desktop');
       await page.waitForSelector('[aria-label="Available desktops"] a[target="_blank"]');
       assert.equal(await page.$eval('[aria-label="Available desktops"] a', a => a.href),
-        'https://desktop.example.test/desktop-share/synthetic?key=fixture');
+        'https://desk.example.test/desk/synthetic-desk');
       assert.equal(await page.$eval('[aria-label="Available desktops"] a', a => a.rel), 'noopener noreferrer');
-      await waitText('The desktop may ask you to approve a viewing challenge.');
+      await waitText('Opens with your Orkestr sign-in.');
       assert.equal(await page.$eval('#desktop-thread', n => n.value), 'synthetic-thread');
       await page.type('#desktop-slugs', ', other-desk');
       await clickText('Save desktops');
@@ -325,6 +326,7 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
     }],
     ['credentials', label => credentialsPage({ page, state, clickText, waitText, screenshot, label, noHorizontalScroll })],
     ['sites', label => sitesPage({ page, state, label, openDrawer, choose, clickText, waitText, screenshot, noHorizontalScroll })],
+    ['capabilities', label => capabilitiesPage({ page, state, label, openDrawer, choose, screenshot, noHorizontalScroll })],
     ['apps', label => appsPage({ page, state, label, clickText, waitText, screenshot, noHorizontalScroll })],
     ['provider-handoff', label => providerHandoff({ page, state, label, openDrawer, choose, clickText, waitText, screenshot, noHorizontalScroll })],
     ['v1-manage', async label => {

@@ -1,0 +1,9 @@
+/* The Files panel's capability list (ORK-921 W1-03). */
+.capability-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.capability-row { padding: .4rem .5rem; font-size: .8rem; }
+.capability-row + .capability-row { border-top: 1px solid var(--border); }
+.capability-row p { margin: 0; }
+.capability-name { font-weight: 600; overflow-wrap: anywhere; }
+.capability-version, .capability-facts { color: var(--muted); font-weight: 400; }
+.capability-row[data-health=attention] .capability-health { color: var(--warn-text); font-weight: 600; }
+.capability-alert a { color: var(--accent-text); }

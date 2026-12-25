@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Metadata-only Codex 0.173.0 handshake in a fresh isolated directory.
+"""Metadata-only Codex 0.180.0 handshake in a fresh isolated directory.
 
 No thread/start, turn/start, model request, login, or provider profile access.
 Only public version and handshake field names are printed, never raw metadata.
@@ -12,10 +12,11 @@ import shutil
 import subprocess
 import tempfile
 
-# Codex 0.173.0 can exit on stdin EOF before answering an initialize that is
-# still in flight (about 1 run in 10): exit 0 with no output at all. Only that
-# case is retried, each attempt a fresh child with the same bounds.
-ATTEMPTS = 3
+# Codex can exit on stdin EOF before answering an initialize that is still in
+# flight: exit 0 with no output at all. On a busy host that was 9 of 30 runs of
+# 0.173.0 and 12 of 30 of 0.180.0. Only that case is retried, each attempt a
+# fresh child with the same bounds.
+ATTEMPTS = 8
 
 
 def exchange(binary, scratch, env, request):
@@ -58,8 +59,8 @@ def main():
         env.update(HOME=scratch, CODEX_HOME=scratch)
         version = subprocess.run([binary, "--version"], env=env, cwd=scratch,
                                  capture_output=True, text=True, timeout=10, check=True).stdout.strip()
-        if version != "codex-cli 0.173.0":
-            raise SystemExit("BLOCKED: installed Codex version differs from 0.173.0")
+        if version != "codex-cli 0.180.0":
+            raise SystemExit("BLOCKED: installed Codex version differs from 0.180.0")
         request = {"id": 1, "method": "initialize", "params": {
             "clientInfo": {"name": "orkestr_v2_probe", "title": "Orkestr v2 metadata probe", "version": "0.0.1"},
             "capabilities": {"experimentalApi": False}}}

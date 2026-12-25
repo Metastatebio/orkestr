@@ -1,0 +1,12 @@
+{
+ "comment": "Pinned browser-automation library for page-qa. install_host.py downloads the tarball, checks the npm sha512 integrity, unpacks it into the release dir and checks tree_sha256 (sha256 over 'relpath NUL sha256(file) LF', sorted by relpath bytes). page-qa pins the same tree digest (VENDOR). 1.59.1 targets Chromium 147, the host's /usr/bin/google-chrome. No runtime npm install.",
+ "name": "playwright-core",
+ "version": "1.59.1",
+ "tarball": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.59.1.tgz",
+ "integrity": "sha512-HBV/RJg81z5BiiZ9yPzIiClYV/QMsDCKUyogwH9p3MCP6IYjUFu/MActgYAvK0oWyV9NlwM3GLBjADyWgydVyg==",
+ "tarball_sha256": "22304c3d9106ed8372ff58656f645a93bc3a2b17df8567f1413079a730d8d6fa",
+ "tree_sha256": "b7195ef48f7c5fd966810f8f7a9e8e27d6bddfb6391c30c5e614e2e351fa7e2c",
+ "files": 465,
+ "license": "Apache-2.0",
+ "dependencies": 0
+}

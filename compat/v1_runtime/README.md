@@ -769,7 +769,7 @@ once with the release wording (prefix and the `release_continue` notice,
 English, Turkish or German) and no alert; grouped messages are carried as for a
 deadline. Core admits that continuation even though the Stop released the
 run's binding, once, when its own sealed `release_interruption_dir` names the
-same directory (`apps/server/src/release_interruption.rs`); a later turn on the
+same directory (`apps/server/src/deploy/release_interruption.rs`); a later turn on the
 same native session, a second continuation or an expired record is refused,
 which the adapter reports as `continuation_admission_requires_review`. The
 service keys `release_interruption_dir` and `release_interruption_enabled:

@@ -29,7 +29,7 @@ first. The expected SHA-384 is:
 make this check pass.
 
 Only then execute `steering_rollback::ROLLBACK_0126_DDL`, backed by
-`src/steering_context_down.sql`. It first validates and copies every row and
+`src/runtime_support/steering_context_down.sql`. It first validates and copies every row and
 rowid into a temporary backup with the original bound. It then recreates
 `production_steering` and its pending index with the exact original migration
 0034 SQL, copies the rows and rowids back, and removes the backup and only

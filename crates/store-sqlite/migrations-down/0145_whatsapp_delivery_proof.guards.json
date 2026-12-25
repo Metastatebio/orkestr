@@ -1,0 +1,14 @@
+{
+  "must_be_empty": [
+    "production_held_input_releases",
+    "native_attach_hold_intervals",
+    "capability_core_call_results",
+    "capability_core_calls",
+    "message_local_origins",
+    "whatsapp_reversal_inventories",
+    "whatsapp_export_parts",
+    "whatsapp_export_plans",
+    "whatsapp_export_cuts",
+    "whatsapp_egress_policies"
+  ]
+}

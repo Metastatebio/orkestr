@@ -1,0 +1,56 @@
+#!/usr/bin/python3 -ISB
+"""Observe deadline cuts and the current window for each cut conversation."""
+from pathlib import Path
+import sys
+from datetime import datetime, timezone
+import time
+
+LOOKBACK_MS = 6 * 3_600_000
+SETTLING = ("opening", "retiring", "reconciliation_required")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import pages, emit
+
+
+def window_target(window):
+    if window is None:
+        return {"expected_generation": 0, "window_id": None, "predecessor_window_id": None}
+    if window["state"] in SETTLING:
+        return None
+    active = window["state"] == "active"
+    if not active and window["state"] != "closed":
+        return None
+    return {"expected_generation": window["generation"],
+            "window_id": window["window_id"] if active else None,
+            "predecessor_window_id": None if active else window["window_id"]}
+
+
+def observe(now_ms):
+    cuts = list(pages("deadline-cuts", since_ms=max(0, now_ms - LOOKBACK_MS)))
+    windows = {row["conversation_id"]: row for row in pages("windows")} if cuts else {}
+    rows = []
+    for cut in sorted(cuts, key=lambda row: row["cut_at_ms"]):
+        run, conversation = cut["run_id"], cut["conversation_id"]
+        cut_at = datetime.fromtimestamp(cut["cut_at_ms"] / 1000, timezone.utc)
+        evidence = cut["result_evidence"]
+        counts = {}
+        for item in evidence["items"]:
+            disposition = item["disposition"]
+            counts[disposition] = counts.get(disposition, 0) + 1
+        rows.append({"run": run, "conversation": conversation,
+                     "cut_at": cut_at.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                     "client_message_id": "deadline-continuation-" + run,
+                     "input_accepted_at_ms": cut["input_accepted_at_ms"],
+                     "projected_undelivered_results": len(cut["undelivered_results"]),
+                     "result_dispositions": counts,
+                     "result_evidence_truncated": evidence["truncated"],
+                     "window_target": window_target(windows.get(conversation))})
+    return {"cuts": rows, "scope": "core_deadline_cuts"}
+
+
+def main():
+    return emit(lambda: observe(time.time_ns() // 1_000_000))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

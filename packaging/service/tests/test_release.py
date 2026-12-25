@@ -1,15 +1,27 @@
+import hashlib
 import json
 import os
 import subprocess
 from pathlib import Path
 import shlex
+import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from closure import pin
 from release import prepare_release, wrapper
+
+
+def snapshot(root):
+    return {
+        path.relative_to(root).as_posix(): (
+            stat.S_IMODE(path.stat().st_mode), path.read_bytes() if path.is_file() else None,
+        )
+        for path in (root, *root.rglob('*'))
+    }
 
 
 @unittest.skipUnless(os.geteuid() == 0, "explicit root synthetic release checks")
@@ -50,6 +62,45 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'manifest mismatch'):
             prepare_release(self.package,'b'*64,self.output,service_gid=986)
         self.assertFalse(self.output.exists())
+
+    def test_outer_release_receipt_covers_exact_copied_payload(self):
+        source = snapshot(self.package)
+        receipt_path = prepare_release(self.package, self.digest, self.output, service_gid=986)
+        receipt = json.loads(receipt_path.read_text())
+        expected = {(Path('package') / name).as_posix(): entry for name, entry in source.items()}
+        expected['start-service'] = (0o550, (self.output / 'start-service').read_bytes())
+        self.assertEqual(set(receipt['files']), {name for name, (_, data) in expected.items() if data is not None})
+        self.assertEqual(receipt['source_commit'], 'a' * 40)
+        for name, (mode, data) in expected.items():
+            with self.subTest(path=name):
+                copied = self.output / name
+                self.assertEqual(stat.S_IMODE(copied.stat().st_mode), mode)
+                self.assertEqual(receipt['custody'][name], {'uid': 0, 'gid': 986, 'mode': mode})
+                if data is not None:
+                    self.assertEqual(copied.read_bytes(), data)
+                    self.assertEqual(receipt['files'][name], {
+                        'sha256': hashlib.sha256(data).hexdigest(),
+                        'bytes': len(data),
+                    })
+
+    def test_incomplete_outer_copy_cleans_staging_and_keeps_source(self):
+        before = snapshot(self.package)
+        staging = []
+
+        def partial_copy(source, target):
+            staging.append(target)
+            target.mkdir()
+            (target / 'manifest.json').write_bytes((source / 'manifest.json').read_bytes())
+            raise OSError('synthetic copy failure')
+
+        with patch('release.shutil.copytree', side_effect=partial_copy):
+            with self.assertRaisesRegex(OSError, 'synthetic copy failure'):
+                prepare_release(self.package, self.digest, self.output, service_gid=986)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(len(staging), 1)
+        self.assertFalse(os.path.lexists(staging[0]))
+        self.assertEqual(snapshot(self.package), before)
+        self.assertTrue(prepare_release(self.package, self.digest, self.output, service_gid=986).is_file())
 
     def test_inner_alias_refused(self):
         (self.package/'alias').symlink_to('manifest.json')

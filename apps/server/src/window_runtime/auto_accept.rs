@@ -1,17 +1,14 @@
-//! Owner auto-acceptance (V1 behaviour) for conversations whose live window
-//! this process runs.
-//!
-//! Principal: the server itself, acting for the owner. It needs no browser
-//! or adapter session. Authority is the window task's own Core handle, bound
-//! by the window's private credential, plus the conversation's owner setting
-//! `review_before_accepting` being off (the owner's explicit, persisted
-//! delegation). Core checks both again inside each acceptance transaction,
-//! with every owner-path rule (exact owner, conversation and run, an
-//! `awaiting_acceptance` proposal, the exact revision, no undecided
-//! descendants), and audits each acceptance with actor `auto_accept`.
-//! Workers are accepted before Fast and Deep, so a decided Worker never
-//! holds its Deep parent. Provider output can never reach this path.
-//! Logs carry static text and IDs only.
+//! Owner auto-acceptance for conversations whose live window this process runs, under the
+//! conversation's `review_before_accepting` delegation; Core re-checks each acceptance.
+
+// Owner auto-acceptance for conversations whose live window this process runs.
+// Principal: the server itself, acting for the owner; authority is the window task's own Core
+// handle plus the conversation's `review_before_accepting` setting being off (the owner's
+// explicit, persisted delegation). Core checks both again inside each acceptance transaction,
+// with every owner-path rule, and audits each acceptance with actor `auto_accept`. Workers are
+// accepted before Fast and Deep, so a decided Worker never holds its Deep parent. Provider
+// output can never reach this path. Logs carry static text and IDs only.
+
 use super::controller::Controller;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use std::{sync::Weak, time::Duration};
@@ -128,5 +125,4 @@ impl Controller {
 }
 
 #[cfg(test)]
-#[path = "auto_accept_tests.rs"]
 mod tests;

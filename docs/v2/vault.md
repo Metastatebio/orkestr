@@ -3,7 +3,7 @@
 The owner manages these items on the Credentials page (`credentials.md`,
 ORK-826), which can also use OpenBao as the store instead of this vault.
 
-The V1 app has a password vault (`docs/vault.md`). Its items can only be
+The V1 app has a password vault. Its items can only be
 added through a V1 browser session, and the stored-login helper (a root-run
 deployment tool that types a saved login into a managed desk without showing
 it to anyone) reads V1's files directly. This page describes the V2-native
@@ -110,7 +110,7 @@ desk lease:
 - Authentication: header `x-orkestr-vault-reader` with the reader token; no
   Cookie, Authorization or Origin. The server compares SHA-256 digests.
 - The conversation must hold the active lease of that desk with that fencing
-  token (the same fence the desk lease routes use). The V1 thread of the lease
+  token (the same fence the desk lease routes use). The thread identity of the lease
   comes from the server's lease record, not from the request.
 - `mode: "auto"` is the automatic stored-login policy of the helper: exactly one
   password login that is not single-use and whose domain equals the site or is
@@ -181,10 +181,19 @@ After the import is verified and the helper reads V2:
    `vault.json`). V1 and the helper's fallback can still read it; every V1
    write (UI, CLI, request and receive links) fails instead of creating an
    item V2 would not have. `chattr -i` undoes it.
-2. The helper's V1 fallback is switched off.
+2. The helper's V1 fallback is switched off. The installed helper config
+   carries `v1_fallback: false`. Since ORK-921 W4-05 the helpers have no V1
+   path in their code at all: a stored-login refusal from this vault is final,
+   and they load no V1 vault or storage module. They write their `desk_login`
+   events to the Root-only `/var/log/orkestr-desk-login/desk-login-events.jsonl`
+   instead of the V1 events log.
 3. After a quiet period with no `desk_login` event that used V1, the V1 vault
    file and key are archived in the encrypted off-site backup and removed from
-   the V1 home. That retires the V1 vault.
+   the V1 home. That retires the V1 vault. The quiet period is measured on the
+   V1 events log up to the W4-05 install. The helpers' own log cannot show it:
+   they have no V1 path, so it never holds a V1 lookup.
+   `vault_fallback_check.py` therefore answers only the V2 question
+   (`--retire v2`).
 
 ## 8. Rollout
 

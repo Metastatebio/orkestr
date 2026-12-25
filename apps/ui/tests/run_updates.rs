@@ -163,3 +163,24 @@ fn the_reader_reads_an_update_by_payload_and_silences_it_by_sequence() {
         format!("/api/v2/conversations/{CHAT}/updates?after_sequence=5&limit=100")
     );
 }
+
+#[test]
+fn an_anchored_reply_is_read_once_and_filters_its_duplicate_update() {
+    use orkestr_v2_ui::accepted_results::project_rows;
+
+    let anchor = reply(7, 3);
+    let updates = [
+        update(2, 1, false),
+        update(4, 2, false),
+        update(5, 3, false),
+    ];
+    for page in [vec![], vec![anchor.clone()]] {
+        let rows = project_rows(page, Some(&anchor), &updates, Some(3));
+        assert_eq!(rows.replies, std::slice::from_ref(&anchor));
+        assert_eq!(rows.updates, updates[1..2]);
+        assert_eq!(rows.update_reader_rows, [reader_row(&updates[1])]);
+    }
+    let opening = project_rows(vec![], Some(&anchor), &updates, None);
+    assert_eq!(opening.replies, [anchor]);
+    assert!(opening.update_reader_rows.is_empty());
+}

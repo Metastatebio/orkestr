@@ -1,0 +1,20 @@
+[Unit]
+Description=Watch the shared V2 Codex ChatGPT login
+OnFailure=orkestr-monitor-failed@orkestr-codex-login-watch.service
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -I -S -B /usr/local/sbin/orkestr-codex-login-watch
+TimeoutStartSec=90
+StateDirectory=orkestr-codex-login-watch
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=read-only
+NoNewPrivileges=yes
+PrivateTmp=yes
+CPUWeight=20
+IOWeight=20
+Nice=15

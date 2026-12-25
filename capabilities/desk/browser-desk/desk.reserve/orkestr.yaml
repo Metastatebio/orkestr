@@ -1,0 +1,29 @@
+schema_version: 1
+id: desk.reserve
+kind: host_tool
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [net:egress:core-local, credential:read:granted, proc:exec:desk-ports, fs:read:desk-config]
+secrets: [desk-reserve-grant]
+trigger: null
+subscribes: []
+operations:
+  - name: reserve
+    permissions: [net:egress:core-local, credential:read:granted, proc:exec:desk-ports, fs:read:desk-config]
+    input_schema: schemas/reserve.json
+  - name: status
+    permissions: [net:egress:core-local, credential:read:granted, proc:exec:desk-ports, fs:read:desk-config]
+    input_schema: schemas/status.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

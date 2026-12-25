@@ -1,5 +1,11 @@
-"""Deterministic V1 thread-message row -> archived message mapping (no I/O besides uploads)."""
+"""Deterministic older-runtime thread-message row -> archived message mapping.
+
+Performs no I/O besides uploads.
+
+Retires: W4-09 (older-runtime record mapping)
+"""
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -70,6 +76,72 @@ def text_of(data):
                 raise Skip('text_too_large')
             return text
     return ''
+
+
+# ECMAScript String.trim whitespace (including the BOM, excluding NEL).
+JS_SPACE = '\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+BRIDGE_AGENT_SOURCES = {'thread_bridge_agent', 'thread_bridge_message'}
+BRIDGE_AGENT_ID = re.compile(r'[a-zA-Z0-9_.-]{1,128}')
+
+
+def js_truthy(value):
+    return value is not None and value != 0 and value != ''
+
+
+def js_string(value):
+    """JavaScript String() for values decoded from V1 message JSON."""
+    if value is None:
+        return 'null'
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, dict):
+        if 'toString' in value:
+            raise Skip('invalid_js_string')
+        return '[object Object]'
+    if isinstance(value, list):
+        return ','.join(js_string(item) if item is not None else '' for item in value)
+    if isinstance(value, str):
+        return value
+    try:
+        number = float(value)
+    except OverflowError:
+        return '-Infinity' if value < 0 else 'Infinity'
+    if number == 0:
+        return '0'
+    digits = repr(number)
+    if digits in ('inf', '-inf', 'nan'):
+        return {'inf': 'Infinity', '-inf': '-Infinity', 'nan': 'NaN'}[digits]
+    if 1e-6 <= abs(number) < 1e21:
+        fixed = format(Decimal(digits), 'f')
+        return fixed.rstrip('0').rstrip('.') if '.' in fixed else fixed
+    mantissa, exponent = digits.split('e')
+    return f'{mantissa}e{int(exponent):+d}'
+
+
+def bridge_source(data):
+    """Encode visibility and use distinct tags for sources and delegated IDs."""
+    flags = sum(bit for bit, field in ((1, 'deletedAt'), (2, 'supersededBy'))
+                if js_truthy(data.get(field)))
+    if js_string(data.get('visibility')).strip(JS_SPACE).lower() == 'internal':
+        flags |= 4
+    role, state, phase = (data.get(key) for key in ('role', 'state', 'phase'))
+    if role != 'user' and not (
+        role == 'assistant' and (not js_truthy(state) or state == 'completed')
+        and (not js_truthy(phase) or phase in ('final_answer', 'delegated_comment'))
+        and js_string(data.get('text')).strip(JS_SPACE) != 'NO_REPLY'
+    ):
+        flags |= 8
+    value = data.get('source')
+    # V1 stores String(source || "") verbatim, without a source-specific limit.
+    # Its MCP projection trims and lowercases the value to classify the actor.
+    source = _utf8(js_string(value), 'invalid_source') if js_truthy(value) else ''
+    actor_source = source.strip(JS_SPACE).lower()
+    if actor_source in BRIDGE_AGENT_SOURCES:
+        agent = data.get('bridgeAgentId') or ''
+        if agent and (not isinstance(agent, str) or not BRIDGE_AGENT_ID.fullmatch(agent)):
+            raise Skip('invalid_bridge_agent_id')
+        return f'v1:{flags:x}d:{actor_source}:{agent}'
+    return f'v1:{flags:x}s:{source}'
 
 
 # V1 marks a non-owner group participant's input with its verified sender and
@@ -184,7 +256,7 @@ def message_of(row, home, thread_id, store):
         'role': role_of(row, data),
         'phase': _clean(row.get('phase') or data.get('phase'), 64, 'invalid_phase'),
         'state': _clean(row.get('state') or data.get('state'), 64, 'invalid_state'),
-        'source_kind': _clean(row.get('source') or data.get('source'), 64, 'invalid_source'),
+        'source_kind': bridge_source(data),
         'created_at': _clean(row.get('created_at') or data.get('createdAt') or data.get('timestamp'), 64, 'invalid_time'),
         'updated_at': _clean(row.get('updated_at') or data.get('updatedAt'), 64, 'invalid_time'),
         'text': authored_text(text_of(data), participant_label(data) if role_of(row, data) == 'user' else None),

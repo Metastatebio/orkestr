@@ -1,0 +1,96 @@
+{
+  "capability": "orkestr.sites",
+  "entry_points": [
+    {
+      "op": "publish",
+      "source": "orkestr-site publish/rollback"
+    },
+    {
+      "op": "status",
+      "source": "orkestr-site status/list"
+    }
+  ],
+  "epic": "ORK-921",
+  "files": [
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/keycloak_sites_client.py",
+      "payload_sha256": "56c0b84dc3f9c2f8dd06acf7dea71b7f1aa8f58b73dd98da520249f9f7e41766",
+      "placeholders": [],
+      "source_path": "ops/orkestr-sites/keycloak_sites_client.py",
+      "source_sha256": "56c0b84dc3f9c2f8dd06acf7dea71b7f1aa8f58b73dd98da520249f9f7e41766"
+    },
+    {
+      "class": "byte_identical",
+      "git_mode": "100644",
+      "path": "src/usr/local/sbin/orkestr-site",
+      "payload_sha256": "6c12863353e72095ac3b9454ba726454b3bd8f8d3d02a48688a78e7224be512f",
+      "placeholders": [],
+      "source_path": "ops/orkestr-sites/usr/local/sbin/orkestr-site",
+      "source_sha256": "6c12863353e72095ac3b9454ba726454b3bd8f8d3d02a48688a78e7224be512f"
+    }
+  ],
+  "host_kept": [
+    {
+      "files": 1,
+      "listing_sha256": "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5",
+      "reason": "host notes",
+      "rule": "README.md"
+    },
+    {
+      "files": 6,
+      "listing_sha256": "da4d95ff83de21ec9ccea6211a2f2f70457f6834adfa08d7dc5304d97f04df84",
+      "reason": "Caddy, oauth2-proxy, systemd and tmpfiles host configuration",
+      "rule": "etc/"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "043df5bdbf6639d7a77e1d44c5226fd7371e5259a1e4df3a0dd5d64c30dca44f",
+      "reason": "host installer",
+      "rule": "install.sh"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "316dce4a8c3a9c06c58cd70b5e8c99c8b1af2d9546ccdb5ac519b27ec370e0cf",
+      "reason": "dated one-off rule rollout",
+      "rule": "rollout/"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "a04a4bb1e8ebf8034ec206ef901c4d98b5642f864b22c28cc2a2a411ae9be9d4",
+      "reason": "private rule text",
+      "rule": "rules/"
+    },
+    {
+      "files": 1,
+      "listing_sha256": "ac554a141bfe87886bdceb19018b328aa31a25ebd55e2a6a14ddf5037bac19e9",
+      "reason": "certificate tooling with operator email and DNS credentials (host infra)",
+      "rule": "usr/local/sbin/orkestr-sites-cert"
+    }
+  ],
+  "parity": "payload with host overlay applied equals source bytes (see Host ops/capability-overlays)",
+  "permission_diff": {
+    "declared": [
+      "core:read:bindings",
+      "credential:read:granted",
+      "fs:write:sites",
+      "net:egress:identity-provider",
+      "service:reload:web-gateway"
+    ],
+    "grants": "default deny, no chat eligible until Core grants",
+    "previous": "none (no registry; ambient root or agent-user access on the host)",
+    "review": "declared from the tool's code paths; T1 review needed before any grant",
+    "secrets": [
+      "identity-provider-admin"
+    ]
+  },
+  "review_tier": "T1",
+  "row": "ops/orkestr-sites",
+  "schema": "orkestr-capability-provenance-v1",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_tree": "e381083ec479c26921e954b5c62b1e2162aadacd",
+  "summary": "Publish, roll back and register internal chat microsites.",
+  "task": "W1-06"
+}

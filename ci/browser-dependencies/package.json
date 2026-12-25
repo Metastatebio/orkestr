@@ -4,8 +4,13 @@
   "dependencies": {
     "age-encryption": "0.3.1",
     "esbuild": "0.28.1",
+    "marked": "18.4.4",
+    "pdfjs-dist": "6.5.438",
     "puppeteer": "25.13.0",
     "ws": "8.23.1",
     "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }

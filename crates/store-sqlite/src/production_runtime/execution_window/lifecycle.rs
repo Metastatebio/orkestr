@@ -190,9 +190,19 @@ impl Store {
             .fetch_all(&mut *tx)
             .await
             .map_err(db)?;
-            for event in &unstarted {
-                super::admission::release_unstarted(&mut tx, window, event).await?;
+            // The claims of this window end with it: nobody can start a turn in it any more.
+            sqlx::query("UPDATE reasoning_inbox AS i SET state='queued',claimant_session_id=NULL,claim_deadline_ms=NULL WHERE i.state='claimed' AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND i.event_id IN (SELECT event_id FROM execution_window_inputs WHERE window_id=?) AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=i.event_id AND r.role='deep')")
+                .bind(window.to_string()).execute(&mut *tx).await.map_err(db)?;
+            let mut left = Vec::new();
+            for event in unstarted {
+                if super::admission::leave_unstarted(&mut tx, window, &event).await? {
+                    left.push(event);
+                }
             }
+            super::stranded::requeue::requeue_released(&mut tx, &left).await?;
+            // A held one gets no attempt; the dispatcher withdraws its intent.
+            sqlx::query("UPDATE execution_window_queue AS q SET state='queued',window_id=NULL WHERE q.window_id=? AND q.state='dispatched' AND NOT EXISTS(SELECT 1 FROM execution_window_inputs wi WHERE wi.event_id=q.event_id)")
+                .bind(window.to_string()).execute(&mut *tx).await.map_err(db)?;
         }
         sqlx::query("UPDATE execution_windows SET state='closed',terminal_run_id=? WHERE id=?")
             .bind(prior_run.to_string())

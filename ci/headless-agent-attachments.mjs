@@ -1,13 +1,14 @@
-// An accepted reply that attached a workspace file (ORK-779) shows it as an
-// attachment card. Synthetic manifest, payload and owner only; the real WASM
-// bundle parses the marker, hides it and mounts the scoped file controls.
+// An accepted reply that attached a workspace file shows it as an attachment card. Synthetic
+// manifest, payload and owner only; the real WASM bundle parses the marker, hides it and
+// mounts the scoped file controls.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import { pdf, zip } from './headless-file-preview-files.mjs';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const OWNER = id(9701), MANIFEST = id(9702), REFERENCE = id(9703);
-const BYTES = Buffer.from('PK\x03\x04synthetic October package');
+const BYTES = zip([{ name: 'October/report.pdf', data: pdf(3) }, { name: 'October/notes.md', data: '# October' }]);
 // Answer 25 of the workspace mock's accepted replies carries the attachment.
 const ANSWER = 25;
 const NAME = 'October package.zip';
@@ -51,7 +52,24 @@ export function agentAttachmentApi(state, req, res, rest, { json }) {
     zipped(state, req, res, manifest(conversation), json);
     return true;
   }
+  if (rest === `/attachments/${MANIFEST}/${REFERENCE}`) {
+    res.writeHead(200, { 'content-type': 'application/zip', 'content-length': BYTES.length, 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-store' });
+    res.end(BYTES);
+    return true;
+  }
   return false;
+}
+
+// The card opens the package in the viewer; its PDF opens from there and shows a drawn page.
+async function openInViewer({ page, card, shot }) {
+  await page.$eval(`${card} button`, button => button.click());
+  await page.waitForFunction(() => document.querySelectorAll('.fp-entry').length === 2, { timeout: 20000 });
+  await shot('agent-file-zip');
+  await page.evaluate(() => [...document.querySelectorAll('.fp-entry')].find(n => n.textContent.includes('report.pdf')).click());
+  await page.waitForFunction(() => document.querySelector('.fp-pdf-page canvas')?.width > 0, { timeout: 30000 });
+  await shot('agent-file-pdf');
+  await page.click('.fp-viewer button[aria-label="Close"]');
+  assert.equal(await page.$('dialog.fp-viewer'), null, 'Close leads back to the chat');
 }
 
 export async function agentAttachments({ page, state, origin, conversation, returnConversation, screenshot, label }) {
@@ -74,7 +92,7 @@ export async function agentAttachments({ page, state, origin, conversation, retu
     // ORK-786: the card names its file before any request; opening verifies it.
     assert.equal(await page.$eval(`${card} strong`, n => n.textContent), NAME);
     assert.equal(await page.$eval(card, n => n.getAttribute('data-verified')), 'false');
-    await page.$eval(`${card} button`, button => button.click());
+    await openInViewer({ page, card, shot: name => screenshot(label, name) });
     await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('data-verified') === 'true', { timeout: 15000 }, card);
     await page.waitForFunction((selector, name) => document.querySelector(`${selector} strong`)?.textContent === name,
       { timeout: 15000 }, card, NAME);
@@ -87,7 +105,7 @@ export async function agentAttachments({ page, state, origin, conversation, retu
     const listed = '.files-drawer .chat-files .message-file-card';
     await page.waitForSelector(listed, { timeout: 15000 });
     assert.deepEqual(await page.$eval(listed, n => [n.querySelector('.message-file-from')?.textContent, n.querySelector('strong')?.textContent]), ['Assistant', NAME]);
-    await page.$eval(`${listed} button`, button => button.click());
+    await openInViewer({ page, card: listed, shot: async () => {} });
     await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('data-verified') === 'true', { timeout: 15000 }, listed);
     // Private copies sit under "More".
     await page.$eval('.files-more', details => { details.open = true; });

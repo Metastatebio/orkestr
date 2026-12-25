@@ -1,0 +1,1174 @@
+{
+ "cases": [
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Can",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Can (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Can (request via Orkestr)\n> Please check the build status for me\n\nThe build is green."
+    },
+    "message_text": "  The build is green.  "
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "owner_reply",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "  The build is green.  "
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n> Please check the build status for me\n\nDone: 3 files changed."
+    },
+    "message_text": "Done: 3 files changed."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "agent_reply",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Done: 3 files changed."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:gmail.watch:-",
+    "label": "Gmail watch",
+    "labelled": true,
+    "role": "v1_external",
+    "source": "gmail.watch"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Gmail watch (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Gmail watch (request via Orkestr)\n\nSummary of the mail."
+    },
+    "message_text": "Summary of the mail."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "external_no_excerpt",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Summary of the mail."
+  },
+  {
+   "author": {
+    "connected_assistant_label": "Moteks desk",
+    "group_mirror": true,
+    "id": "v1:thread_bridge_message:-",
+    "label": "Other thread",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "thread_bridge_message"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to a connected assistant (Moteks desk), relayed, not typed by the owner",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to a connected assistant (Moteks desk), relayed, not typed by the owner\n> Please check the build status for me\n\nAnswer for the other thread."
+    },
+    "message_text": "Answer for the other thread."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "connected_assistant",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Answer for the other thread."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:thread_bridge_message:-",
+    "label": "Other thread",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "thread_bridge_message"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to a connected assistant, relayed, not typed by the owner",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to a connected assistant, relayed, not typed by the owner\n> Please check the build status for me\n\nAnswer."
+    },
+    "message_text": "Answer."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "connected_assistant_no_label",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Answer."
+  },
+  {
+   "author": {
+    "connected_assistant_label": "see /home/orkestr/notes.md",
+    "group_mirror": true,
+    "id": "v1:thread_bridge_message:-",
+    "label": "Other thread",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "thread_bridge_message"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to a connected assistant, relayed, not typed by the owner",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to a connected assistant, relayed, not typed by the owner\n> Please check the build status for me\n\nAnswer."
+    },
+    "message_text": "Answer."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "connected_assistant_label_scrubbed",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": true,
+   "text": "Answer."
+  },
+  {
+   "author": {
+    "connected_assistant_label": "see /home/orkestr/notes.md",
+    "group_mirror": true,
+    "id": "v1:thread_bridge_message:-",
+    "label": "Other thread",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "thread_bridge_message"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to a connected assistant (see /home/orkestr/notes.md), relayed, not typed by the owner",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to a connected assistant (see /home/orkestr/notes.md), relayed, not typed by the owner\n> Please check the build status for me\n\nAnswer."
+    },
+    "message_text": "Answer."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "connected_assistant_label_kept_unscrubbed",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Answer."
+  },
+  {
+   "author": {
+    "connected_assistant_label": "Moteks desk",
+    "group_mirror": true,
+    "id": "v1:thread_bridge_message:-",
+    "label": "Other thread",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "thread_bridge_message"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to a connected assistant (Moteks desk), relayed, not typed by the owner",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to a connected assistant (Moteks desk), relayed, not typed by the owner\n> Please check the build status for me\n\nNoted."
+    },
+    "message_text": "NO_REPLY"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "connected_assistant_silent",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "NO_REPLY"
+  },
+  {
+   "author": {
+    "connected_assistant_label": "Moteks desk",
+    "group_mirror": true,
+    "id": "v1:thread_bridge_message:-",
+    "label": "Other thread",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "thread_bridge_message"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to a connected assistant (Moteks desk), relayed, not typed by the owner",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to a connected assistant (Moteks desk), relayed, not typed by the owner\n> Please check the build status for me\n\nNoted."
+    },
+    "message_text": "  \n"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "connected_assistant_blank",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "  \n"
+  },
+  {
+   "author": {
+    "connected_assistant_label": "Moteks desk",
+    "group_mirror": true,
+    "id": "v1:thread_bridge_message:-",
+    "label": "Other thread",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "thread_bridge_message"
+   },
+   "expect": {
+    "copy": null,
+    "message_text": "NO_REPLY"
+   },
+   "files": [
+    {
+     "filename": "a.txt"
+    }
+   ],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "connected_assistant_silent_with_files",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "NO_REPLY"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Can",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": null,
+    "message_text": "NO_REPLY"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "owner_silent_not_copied",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "NO_REPLY"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": null,
+    "message_text": "Some text"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "no_reply_flag_not_copied",
+   "no_reply": true,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Some text"
+  },
+  {
+   "author": {
+    "group_mirror": false,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": null,
+    "message_text": "Hidden"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "group_reply_off",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Hidden"
+  },
+  {
+   "author": {
+    "group_mirror": false,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": null,
+    "message_text": "Hidden"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "binding_mirror_off",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Hidden"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": null,
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Orkestr (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Orkestr (request via Orkestr)\n> Please check the build status for me\n\nReply"
+    },
+    "message_text": "Reply"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "label_missing_defaults",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Reply"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n> word word word word word word word word word word word word word word word word…\n\nReply"
+    },
+    "message_text": "Reply"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "long_request_excerpt",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n\tend",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Reply"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n> aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…\n\nReply"
+    },
+    "message_text": "Reply"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "excerpt_cut_at_space",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbb",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Reply"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n\nReply"
+    },
+    "message_text": "Reply"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "blank_request",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "  \n ",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Reply"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n> Please check the build status for me\n\nHere are the files.\n\n📎 In the Orkestr app: report.pdf, data set.csv, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "message_text": "Here are the files."
+   },
+   "files": [
+    {
+     "filename": "report.pdf"
+    },
+    {
+     "name": "data  set.csv"
+    },
+    {
+     "filename": "report.pdf"
+    },
+    {
+     "filename": ""
+    },
+    {
+     "filename": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "files_listed",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Here are the files."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n> Please check the build status for me\n\nFiles.\n\n📎 In the Orkestr app: f0.txt, f1.txt, f2.txt, f3.txt, f4.txt, f5.txt, f6.txt, f7.txt, …"
+    },
+    "message_text": "Files."
+   },
+   "files": [
+    {
+     "filename": "f0.txt"
+    },
+    {
+     "filename": "f1.txt"
+    },
+    {
+     "filename": "f2.txt"
+    },
+    {
+     "filename": "f3.txt"
+    },
+    {
+     "filename": "f4.txt"
+    },
+    {
+     "filename": "f5.txt"
+    },
+    {
+     "filename": "f6.txt"
+    },
+    {
+     "filename": "f7.txt"
+    },
+    {
+     "filename": "f8.txt"
+    },
+    {
+     "filename": "f9.txt"
+    }
+   ],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "many_files",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Files."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Can",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": "notice",
+     "parent": {
+      "label": "↩ Reply to Can (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-adapter",
+     "text": "↩ Reply to Can (request via Orkestr)\n> Please check the build status for me\n\nA technical problem kept this message from being processed."
+    },
+    "message_text": "A technical problem kept this message from being processed."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "refusal_notice",
+   "no_reply": false,
+   "notice": true,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": true,
+   "scrub_paths": false,
+   "text": "A technical problem kept this message from being processed."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Can",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Can (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Can (request via Orkestr)\n> Please check the build status for me\n\nReply with footers.\n\n—\n*This thread*\n🔵 Working · Synthetic task\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan\n\n—\n*Goals* · 2 open · next: Ship the fixture"
+    },
+    "message_text": "Reply with footers."
+   },
+   "files": [],
+   "footer": true,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "routine_footers",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": true,
+   "scrub_paths": false,
+   "text": "Reply with footers."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Can",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Can (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Can (request via Orkestr)\n> Please check the build status for me\n\nReply with footer.\n\n—\n*Needs you here (1)*\n1 · Approve the synthetic plan"
+    },
+    "message_text": "Reply with footer."
+   },
+   "files": [],
+   "footer": true,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "footer_without_routine",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Reply with footer."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n> Open input.txt (not attached) please\n\nSee report.md (not attached) and log: x.txt (not attached)."
+    },
+    "message_text": "See report.md (not attached) and log: x.txt (not attached)."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "paths_scrubbed",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Open /home/orkestr/input.txt please",
+   "routine": false,
+   "scrub_paths": true,
+   "text": "See /home/orkestr/report.md and [log](/var/log/x.txt)."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n> Open /home/orkestr/input.txt please\n\nSee /home/orkestr/report.md and log: x.txt (not attached)."
+    },
+    "message_text": "See /home/orkestr/report.md and log: x.txt (not attached)."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "paths_neutralised",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Open /home/orkestr/input.txt please",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "See /home/orkestr/report.md and [log](/var/log/x.txt)."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Can",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Can için yanıt (istek Orkestr üzerinden)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Can için yanıt (istek Orkestr üzerinden)\n> Bunu bir kontrol eder misin lütfen\n\nTamam."
+    },
+    "message_text": "Tamam."
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "turkish_request",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Bunu bir kontrol eder misin lütfen",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Tamam."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {},
+     "kind": null,
+     "parent": {
+      "label": "↩ Antwort an Planner (Anfrage über Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Antwort an Planner (Anfrage über Orkestr)\n> ok\n\nErledigt."
+    },
+    "message_text": "Erledigt."
+   },
+   "files": [],
+   "footer": false,
+   "history": [
+    "Kannst du das bitte machen",
+    "Ich bin hier und du nicht"
+   ],
+   "identity": {},
+   "kind": "final",
+   "name": "german_history",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "ok",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Erledigt."
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Can",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": null,
+    "message_text": "Timer reply"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "timer_origin_not_copied",
+   "no_reply": false,
+   "notice": false,
+   "origin": "timer",
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Timer reply"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "role": "member"
+   },
+   "expect": {
+    "copy": null,
+    "message_text": "Member reply"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "final",
+   "name": "member_not_copied",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Member reply"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Can",
+    "labelled": true,
+    "role": "v1_owner",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": null,
+    "message_text": "Progress"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {},
+   "kind": "progress",
+   "name": "progress_not_copied",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Progress"
+  },
+  {
+   "author": {
+    "group_mirror": true,
+    "id": "v1:cli:-",
+    "label": "Planner",
+    "labelled": true,
+    "role": "v1_agent",
+    "source": "cli"
+   },
+   "expect": {
+    "copy": {
+     "id": "93e572cc-113d-546a-b295-27a4625cf632",
+     "identity": {
+      "identitySource": "run",
+      "layer": "deep",
+      "model": "gpt-6.1-sol",
+      "provider": "codex"
+     },
+     "kind": null,
+     "parent": {
+      "label": "↩ Reply to Planner (request via Orkestr)",
+      "remote_id": "4146e9a9-02bb-524d-92c5-31e87517f884",
+      "timer_source_id": "local-reply"
+     },
+     "source": "rust-v2-pilot",
+     "text": "↩ Reply to Planner (request via Orkestr)\n> Please check the build status for me\n\nReply"
+    },
+    "message_text": "Reply"
+   },
+   "files": [],
+   "footer": false,
+   "history": [],
+   "identity": {
+    "identitySource": "run",
+    "layer": "deep",
+    "model": "gpt-6.1-sol",
+    "provider": "codex"
+   },
+   "kind": "final",
+   "name": "identity_copied",
+   "no_reply": false,
+   "notice": false,
+   "origin": null,
+   "request": "Please check the build status for me",
+   "routine": false,
+   "scrub_paths": false,
+   "text": "Reply"
+  }
+ ],
+ "footer": {
+  "items": [
+   {
+    "n": 1
+   }
+  ],
+  "text": "—\n*Needs you here (1)*\n1 · Approve the synthetic plan",
+  "work": "—\n*This thread*\n🔵 Working · Synthetic task"
+ },
+ "generator": "tests/contracts/whatsapp/v1/egress/gen_local_reply_mirror.py",
+ "goals": "—\n*Goals* · 2 open · next: Ship the fixture",
+ "input": "0d0d0d0d-0000-4000-8000-000000000001",
+ "reply": "0e0e0e0e-0000-4000-8000-000000000001",
+ "source": "compat/v1_runtime/local_reply_mirror.py via Ledger._export and Ledger.listing"
+}

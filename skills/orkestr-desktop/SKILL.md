@@ -1,35 +1,32 @@
 ---
 name: orkestr-desktop
-description: Use when an Orkestr user sends /desktop, /browser, asks for a mobile or phone desktop link, or pastes an Orkestr desktop challenge for approval.
+description: Use when an Orkestr user sends /desktop or /browser, or asks to see or operate a desk from a phone or computer.
 ---
 
-# Orkestr Desktop
+# Orkestr desks
 
-Handle mobile desktop access from inside the Codex agent. Do not expect the
-Orkestr message router to intercept `/desktop`.
+A desk is a remote browser that chats and the owner share.
 
-## Workflow
-
-1. Discover context with `orkestr whereiam --json`.
-   Use only desktops listed for the current thread; never substitute another
-   visible or remembered desktop slug.
-2. If the user named a desktop slug, use it. Otherwise use the manual
-   intervention desktop from the context, then the default desktop.
-3. Create a phone link:
+1. List the desks this chat may use. The chat's desktop grant is read from
+   `ORKESTR_V2_DESKTOP_GRANT`:
 
    ```bash
-   orkestr desktop share [slug]
+   orkestr whereiam --v2-url <Core origin> --conversation <this chat's UUID>
    ```
 
-4. Send the generated URL back to the user and ask them to open it, copy the
-   displayed `desk-...` challenge, and paste it into chat.
-5. When the user pastes a `desk-...` challenge, approve it:
+2. Take the desk the user named, or else the one this chat works on. Never use
+   a desk that is not in the list.
+3. Send the link `<Orkestr address>/desk/<slug>`. It works on phones and
+   computers. The owner signs in on that page when needed. There is no code to
+   copy and nothing to approve in the chat.
+4. To work on a desk yourself, run the tool under a lease, which ends with it:
 
    ```bash
-   orkestr desktop approve <challenge-id>
+   orkestr desk --v2-url <Core origin> --conversation <this chat's UUID> \
+     hold <slug> --ttl-ms <milliseconds> -- <command>
    ```
 
-6. Tell the user to return to the opened desktop page.
+   When the desk is busy or handed to the owner, say so and stop. Do not try
+   to take it.
 
-Use Orkestr APIs and CLI helpers only. Do not read browser profiles, connector
-tokens, cookies, or files under `ORKESTR_HOME/secrets` directly.
+Never read browser profiles, cookies, tokens or stored secrets.

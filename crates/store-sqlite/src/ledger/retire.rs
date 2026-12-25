@@ -1,12 +1,10 @@
-//! Owner pause, cancel or completion of a task whose continuation input is
-//! already queued (ORK-886). In the command's transaction the owner retires
-//! the unstarted input through the existing retirement path, after
-//! withdrawing its still-queued Core-owned `source-continuation:` window
-//! intent (the existing retirement refuses an input with a pending intent).
-//! Both are operations the owner's session already has. Started (claimed,
-//! admitted, running) work is never touched: the continuation stays queued,
-//! the observer follows its run, and the running turn sees the task's new
-//! state through the ledger. An agent caller never retires an input.
+//! Owner pause, cancel or completion of a task whose continuation input is already queued.
+//! The unstarted input is retired in the command's transaction; started work is never touched.
+
+// The owner retires the unstarted input through the existing retirement path, after withdrawing
+// its queued `source-continuation:` window intent. The observer follows a started run. An agent
+// caller never retires an input.
+
 use super::command::Ctx;
 use super::*;
 use crate::production_runtime::retired_inputs::{retire_if_unstarted, InputRetirement};

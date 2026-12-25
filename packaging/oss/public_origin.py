@@ -9,11 +9,9 @@ ORKESTR_PUBLIC_URL set to the address people open:
 - http://127.0.0.1:<port> for another loopback port, or
 - https://<host>[:<port>] behind a TLS-terminating reverse proxy or tunnel.
 
-The rule below is an identical copy of canonical_origin() in
-packaging/service/prepare.py, which the configured service plan enforces,
-so an address accepted at first start is also accepted after setup
-(tests/test_public_origin.py checks that the two copies match). Plain http is
-accepted only on 127.0.0.1, so a cleartext address on another host is refused.
+The configured service plan uses this same policy so an address accepted at
+first start is also accepted after setup. Plain http is accepted only on
+127.0.0.1, so a cleartext address on another host is refused.
 """
 import re
 
@@ -22,7 +20,6 @@ NAME = 'ORKESTR_PUBLIC_URL'
 REFUSAL = (NAME + ' must be http://127.0.0.1:<port> or https://<host>[:<port>], '
            'without a path, user name, query or fragment')
 
-# --- identical to packaging/service/prepare.py ---
 _LOOPBACK = re.compile(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})')
 _LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 _HTTPS = re.compile(r'https://(' + _LABEL + r'(?:\.' + _LABEL + r')*)(?::([1-9][0-9]{0,4}))?')
@@ -47,7 +44,6 @@ def canonical_origin(value):
             or secure.group(1) == '0.0.0.0'):
         return None
     return lowered[:-len(':443')] if secure.group(2) == '443' else lowered
-# --- end of the shared rule ---
 
 
 def public_origin(environ):

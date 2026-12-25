@@ -52,7 +52,32 @@ COPY --from=dependency-inputs /dependency-inputs /dependencies
 RUN cd /dependencies && cargo fetch --locked \
     && npm --prefix /dependencies/ci/browser-dependencies ci --ignore-scripts --no-audit --no-fund
 
+# Compile every locked registry and vendored dependency once, from stub workspace
+# sources, with the exact cargo invocations build.py and bundle.sh use later. The
+# layer depends only on manifests, Cargo.lock, the toolchain and the vendored
+# patch crate, so ordinary source commits reuse it from the trusted-branch cache.
+# The stub-built workspace crates are cleaned afterwards (the real sources carry
+# older file times than the stub artifacts and would otherwise look fresh).
+# Only /build/target crosses into the build stage; the stub tree never does, so
+# no stub file can reach the shipped source tree.
+FROM dependencies AS dependency-build
+ENV RUSTUP_TOOLCHAIN=1.99.1
+COPY --from=dependency-inputs /dependency-inputs /src
+COPY --from=source /src/vendor /src/vendor
+RUN find /src -path /src/vendor -prune -o -type f \( -name main.rs -o -name build.rs \) -empty \
+      -exec sh -c 'echo "fn main() { }" > "$1"' _ {} \; \
+    && cd /src \
+    && cargo build --release --offline --locked -p orkestr-v2-server \
+    && cargo build --profile wasm-release --offline --locked -p orkestr-v2-ui \
+         --no-default-features --features web,execution-controls --target wasm32-unknown-unknown \
+    && packages=$(cargo metadata --no-deps --format-version 1 --offline --locked \
+         | python3 -I -S -B -c "import json,sys;print(' '.join('-p ' + p['name'] for p in json.load(sys.stdin)['packages']))") \
+    && cargo clean --release --offline $packages \
+    && cargo clean --profile wasm-release --target wasm32-unknown-unknown --offline $packages \
+    && cargo clean --profile wasm-release --offline $packages
+
 FROM dependencies AS build
+COPY --from=dependency-build /build/target /build/target
 COPY --from=source /src /src
 RUN cp -a /dependencies/ci/browser-dependencies/node_modules /src/node_modules \
     && python3 -I -S -B /src/packaging/oss/build.py \
@@ -62,6 +87,22 @@ RUN cp -a /dependencies/ci/browser-dependencies/node_modules /src/node_modules \
 FROM scratch AS bundle
 COPY --from=build /artifacts/distribution/ /
 
+FROM build AS runtime-source
+ARG SOURCE_COMMIT
+ARG SOURCE_REPOSITORY=Metastatebio/orkestr
+ARG GITHUB_EVENT_NAME
+ARG ORKESTR_CAPABILITY_COORDINATOR_IDS
+ARG ORKESTR_CAPABILITY_REVIEWER_IDS
+ARG ORKESTR_CAPABILITY_PROPOSAL_SHA256S
+RUN cd /src \
+    && case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 2 ;; esac \
+    && work=$(mktemp -d) \
+    && bash packaging/oss/debian_inputs.sh "$arch" "$work" --offline \
+    && GITHUB_REPOSITORY="$SOURCE_REPOSITORY" GITHUB_SHA="$SOURCE_COMMIT" \
+       python3 -I -S -B packaging/oss/runtime_source.py /src "$SOURCE_COMMIT" \
+         "$work/capability-target/debug/examples/capability_contract" "$work/gitleaks" \
+    && rm -rf "$work"
+
 FROM python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2 AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1
 COPY --from=source-check /source-validated /tmp/source-validated
@@ -70,7 +111,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 orkestr && useradd --uid 10001 --gid 10001 --no-create-home orkestr \
     && mkdir /state /credentials && chmod 0755 /state /credentials
-COPY --from=build /src /opt/orkestr/source
+COPY --from=runtime-source /src /opt/orkestr/source
 COPY --from=build /artifacts/server /opt/orkestr/server
 COPY --from=build /artifacts/ui /opt/orkestr/ui
 COPY --from=build /artifacts/paired-artifacts.json /opt/orkestr/paired-artifacts.json

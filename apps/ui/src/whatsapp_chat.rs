@@ -1,6 +1,6 @@
-//! "New WhatsApp chat" form state. The request id is kept until the server
-//! answers, so a retry continues the same chat (same conversation, V1 thread
-//! and group) instead of creating a second one.
+//! "New WhatsApp chat" form state. The request id is kept until the server answers, so a
+//! retry continues the same chat (same conversation, linked thread and group) instead of
+//! creating a second one.
 use orkestr_v2_contracts::{
     ConversationProvider, WhatsAppChatProvision, WhatsAppChatRequest, WhatsAppChatStage,
 };

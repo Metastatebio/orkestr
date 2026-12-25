@@ -9,9 +9,10 @@ import re
 import socket
 import time
 from .contract import Refused,canonical,require,unique
+from .managed_budget import refusal
 from .managed_ingress import MAX_PACKET,packet,source
 from .managed_socket_owner import socket_owner
-from . import managed_capabilities,managed_context
+from . import capability_gateway,managed_capabilities,managed_context
 from .managed_workers import NAMES,advertisements
 
 def tools(ingress,scope):
@@ -31,6 +32,11 @@ def tools(ingress,scope):
             'required':['action','resource','summary'],'additionalProperties':False},
         'annotations':{'readOnlyHint':False,'destructiveHint':True,'idempotentHint':False,'openWorldHint':True}})
     result.append(managed_capabilities.advertisement())
+    gateway=getattr(ingress,'gateway',None)
+    if gateway is not None:
+        # Fixed definitions only: granted capability names stay behind the
+        # per-request Core read in orkestr_capability_list.
+        result.extend(gateway.advertisements())
     selected=advertisements()
     if not getattr(getattr(ingress.manager,'package',None),'runtime',{}).get('managed_workers'):
         selected=selected[:1]
@@ -65,7 +71,7 @@ class Peer:
         self.source=self.proof=self.path=self.request=None
         self.deadline=time.monotonic()+35;self.registration_deadline=time.monotonic()+2
         self.buffer=bytearray();self.call=None;self.tool=None;self.metadata_done=False
-        self.received=None;self.answered=False;self.busy=None
+        self.received=None;self.answered=False;self.busy=None;self.job=None
 
     def authenticate(self):
         try:identity=socket_owner(self.ingress,self.connection)
@@ -85,6 +91,11 @@ class Peer:
 
     def receive(self):
         self.authenticate()
+        if self.job is not None:
+            # A capability gateway request runs on its own thread; the
+            # manager loop polls it and answers on the original connection.
+            if not self.job.done.is_set():raise BlockingIOError()
+            self.answer_job();self.metadata_done=True;return None
         part=self.connection.recv(MAX_PACKET+4097-len(self.buffer));require(part,'managed_http_eof')
         self.buffer.extend(part);require(len(self.buffer)<=MAX_PACKET+4096,'managed_http_bound')
         end=self.buffer.find(b'\r\n\r\n')
@@ -148,6 +159,16 @@ class Peer:
             self.result({'content':[{'type':'text','text':canonical(value).decode()}],
                          'structuredContent':value,'isError':False})
             self.metadata_done=True;return None
+        gateway=getattr(self.ingress,'gateway',None)
+        if gateway is not None and name in capability_gateway.NAMES:
+            # Identity is this connection's Root-attested scope, never the arguments.
+            request_key='mcp:'+hashlib.sha256(canonical([self.call,name])).hexdigest()
+            budget_ms=int((self.deadline-time.monotonic()-3)*1000)
+            require(budget_ms>1000,'managed_call_deadline')
+            if getattr(gateway,'journal',None) is not None:
+                self.ingress.runs.attach(self)
+            self.job=gateway.start(name,self.source,arguments,request_key,int(time.time()*1000)+budget_ms)
+            raise BlockingIOError()
         require(type(name) is str and name in (*NAMES,'orkestr_desk_login','orkestr_root_request_submit'),'managed_mcp_tool')
         # The native's RPC correlation, not a model-selected key, is stable
         # across an exact transport retry. Core additionally binds the live run.
@@ -195,6 +216,9 @@ class Peer:
         HTTP-like code (429 busy, 409 budget exhausted).
         """
         if self.call is None or self.answered:return
+        if self.job is not None and self.job.dispatched and state=='refused':
+            # A capability runner may have started: never claim nothing ran.
+            state='unknown';answer=refusal(Refused(answer.get('reason')),state)
         value={'state':state,'result':answer}
         if self.tool is None:
             self.send_http(200,canonical({'jsonrpc':'2.0','id':self.call,
@@ -203,6 +227,21 @@ class Peer:
             self.result({'content':[{'type':'text','text':canonical(value).decode()}],
                          'structuredContent':value,'isError':True})
 
+    def answer_job(self):
+        """Answer a finished gateway request; refusals carry only their code."""
+        job=self.job
+        if job.error is not None:
+            state='unknown' if job.dispatched or job.error in capability_gateway.UNSETTLED else 'refused'
+            self.refuse(state,refusal(Refused(job.error),state))
+            return
+        value=job.value;text=canonical(value).decode()
+        failed=value.get('kind')=='capability_result' and value.get('outcome')!='succeeded'
+        reply={'content':[{'type':'text','text':text}],'structuredContent':value,'isError':failed}
+        if len(canonical({'jsonrpc':'2.0','id':self.call,'result':reply}))>MAX_PACKET-512:
+            reply.pop('structuredContent')  # The text block alone carries the same JSON.
+        self.result(reply)
+
     def close(self):
+        if self.job is not None:self.job.cancel()
         self.connection.close()
         if self.proof is not None:self.proof.close()

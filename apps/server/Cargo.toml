@@ -13,24 +13,36 @@ orkestr-v2-store-sqlite = { path = "../../crates/store-sqlite" }
 orkestr-v2-restricted = { path = "../../crates/restricted" }
 # `ws`: the browser live channel's WebSocket (tokio-tungstenite, no TLS).
 axum = { version = "=0.8.6", features = ["ws"] }
+# The desk view proxy passes a desk's WebSocket through unchanged after the upgrade
+# (both already in Cargo.lock through axum).
+hyper = { version = "=1.12.0", default-features = false }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
 # `ServiceExt::oneshot`: the live channel reads watched paths through the API router.
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 uuid = { workspace = true, features = ["v4"] }
 sha2.workspace = true
+jiff = { version = "=0.2.37", default-features = false, features = ["std", "tzdb-bundle-always"] }
 sha1 = "=0.10.7"
 # V1 encrypted inbound uploads (age to the V1-issued session recipient).
 age = { version = "=0.11.2", default-features = false }
 argon2 = { version = "=0.5.3", features = ["std"] }
+base64 = "=0.22.1"
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
 async-stream = "=0.3.6"
+fancy-regex = "=0.18.0"
+# Grapheme-safe cuts of relay reply parts (already in Cargo.lock).
+unicode-segmentation = "=1.13.3"
+percent-encoding = "=2.3.2"
 # gzip for API JSON and precompressed static UI assets (already in Cargo.lock).
 flate2 = "=1.1.10"
 # statvfs("/") for the host metrics panel (already in Cargo.lock).
 rustix = { version = "=1.1.6", features = ["fs", "process", "param", "net", "pipe"] }
 # Web Push VAPID signing (ES256, P-256); already in Cargo.lock via rustls.
 ring = "=0.17.14"
+reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
 # Web Push delivery over TLS (A3e): already in Cargo.lock (reqwest, hyper-rustls);
 # the ring provider only, no aws-lc, no logging.
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

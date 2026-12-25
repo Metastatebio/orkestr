@@ -11,10 +11,10 @@ performed by CI or by default commands; every writing command needs `--apply`.
 | Piece | Location | Role |
 | --- | --- | --- |
 | Contract | `crates/contracts/src/archived_history.rs` | `ArchivedImportRequest/Receipt`, status, page DTOs and bounds |
-| Store | `crates/store-sqlite/src/archived_history/`, migration `0046_archived_history.sql` | Append-only archive tables linked to an owned conversation; no references to messages, events, inbox, outbox or runs |
-| HTTP | `apps/server/src/archived_history_http.rs` | `POST/GET /api/v2/conversations/{id}/archived-history`, `GET …/archived-history/status` (owner Bearer or browser cookie+CSRF; 8 MiB body limit) |
+| Store | `crates/store-sqlite/src/conversation/archived_history/`, migration `0046_archived_history.sql` | Append-only archive tables linked to an owned conversation; no references to messages, events, inbox, outbox or runs |
+| HTTP | `apps/server/src/conversation/archived_history_http.rs` | `POST/GET /api/v2/conversations/{id}/archived-history`, `GET …/archived-history/status` (owner Bearer or browser cookie+CSRF; 8 MiB body limit) |
 | CLI | `migration/thread_history.py` | `v1-export`, `v2-import`, `v2-status`, `v2-export`, `v1-append` |
-| E2E | `acceptance/thread_history_e2e.py` | Real server, synthetic V1 home; run in CI after the locked build |
+| E2E | `checks/acceptance/thread_history_e2e.py` | Real server, synthetic V1 home; run in CI after the locked build |
 
 ## Semantics
 
@@ -137,3 +137,36 @@ keep them 0700/0600 and delete them after verification.
   not shown, only names and availability.
 - Rollback restores text and roles, not V2 run/worker internals; it is a
   reconciliation archive, not a lossless reverse migration.
+
+## Delegated visibility
+
+The archive records V1 visibility and tags delegated actor IDs separately from
+ordinary message sources. A colon in an automation source remains part of that
+source. The export keeps V1's stringified source. MCP trims and lowercases
+it for display. The delegated checksum covers the tagged metadata so attribution
+survives journal retention. Re-export bundles that lack these tags before
+refreshing delegated history.
+Core's MCP history serves only rows the V1 read predicate accepted. Existing
+archives without visibility evidence stay in the owner history. Before moving a
+previously archived thread to Core MCP, take a fresh, quiesced V1 export with
+`--include-unsettled` and import it into the existing conversation with
+`v2-import --refresh-mcp-visibility`. Core stages the batches privately and
+selects the snapshot only after the archive and the delegated projection both
+match the export's checksums and counts. Each successful import becomes the
+selected snapshot, including repeated, wholly hidden and empty exports. Verify
+the reported delegated checksum and count before switching the edge. These
+refreshes leave the owner's append-only transcript intact.
+
+A read-only census of the active V1 stores found zero automation sources
+with unpaired UTF-16 surrogates and zero at or above 7 MiB. The exporter
+quarantines sources with unpaired surrogates. The importer quarantines any
+serialized row over its 7 MiB transport budget, including rows with a 7 MiB
+source. The refresh report counts both in `quarantined_rows` and distinguishes
+export quarantine reasons from oversized rows in `bundle`.
+
+A dry run or apply with local quarantine returns
+`verified: skipped_quarantined_rows` and exits successfully. It leaves the
+thread's current verified snapshot selected and lets other threads refresh
+independently. A thread without a verified selection remains without one.
+Use `verified: exact_match` and the delegated checksum and count to confirm
+that a refresh selected the new snapshot.

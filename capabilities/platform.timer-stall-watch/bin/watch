@@ -1,0 +1,72 @@
+#!/usr/bin/python3 -ISB
+"""Check enabled Core timers and reconcile episodes through the owner router."""
+import argparse
+import fcntl
+import json
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, pages
+from owner_notice import submit
+from timer_policy import evaluate as evaluate_legacy, reconcile
+
+STATE = Path("/state/state.json")
+
+
+def evaluate(timers, now_ms):
+    rows = (
+        (row["namespace"], row["generation"], row.get("conversation_id"),
+         json.dumps(row["schedule"]), row["next_due_ms"], row["controller_armed"],
+         row["pause_until_ms"], row["policy_pause_until_ms"], json.dumps(row["skip_dates"] or []),
+         row["skip_timezone"])
+        for row in timers
+    )
+    stalled, counts = evaluate_legacy(rows, now_ms)
+    return [{"namespace": ns, "generation": gen, "reason": reason} for ns, gen, reason in stalled], counts
+
+
+def report(now_ms):
+    stalled, counts = evaluate(pages("timers", state="enabled"), now_ms)
+    pauses = [row for row in pages("timer-pauses", min_days=30) if row["enabled_timers"]]
+    if pauses:
+        names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
+        for row in pauses:
+            chat = row["conversation_id"]
+            row["name"] = names.get(chat) or chat[:8]
+    return {"stalled": stalled, "counts": counts, "long_pauses": pauses}
+
+
+def reconcile_report(observation, state_path, now_ms, runner):
+    stalled = [(row["namespace"], row["generation"], row["reason"])
+               for row in observation["stalled"]]
+    pauses = [(row["conversation_id"], row["name"], row["pause_until_ms"], row["updated_ms"],
+               row["enabled_timers"]) for row in observation["long_pauses"]]
+    sent, failed = reconcile(stalled, pauses, str(state_path), now_ms, runner)
+    return {**observation["counts"], "long_pauses": len(pauses), "sent": sent, "failed": failed}
+
+
+def run(state_path, runner=submit, clock=time.time_ns):
+    with state_path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        now_ms = clock() // 1_000_000
+        return reconcile_report(report(now_ms), state_path, now_ms, runner)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--observe', action='store_true', help='read-only diagnostic report')
+    args = parser.parse_args()
+    try:
+        outcome = (report(time.time_ns() // 1_000_000) if args.observe else
+                   run(STATE))
+    except (ReadRefused, KeyError, OSError, TypeError, ValueError):
+        print('{"status":"timer_read_refused"}')
+        return 1
+    print(json.dumps(outcome, sort_keys=True))
+    return int(bool(outcome.get('failed')))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -14,6 +14,9 @@ services:
         SOURCE_COMMIT: ${ORKESTR_SOURCE_COMMIT:-}
         SOURCE_REPOSITORY:
         BUILD_JOBS: ${ORKESTR_BUILD_JOBS:-2}
+        ORKESTR_CAPABILITY_COORDINATOR_IDS:
+        ORKESTR_CAPABILITY_REVIEWER_IDS:
+        ORKESTR_CAPABILITY_PROPOSAL_SHA256S:
     ports:
       - "127.0.0.1:19822:19823"
     # This compose service is published on loopback only. Remote/exposed

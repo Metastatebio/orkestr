@@ -47,6 +47,31 @@ fn an_edit_shows_the_new_text_over_the_immutable_original() {
 }
 
 #[test]
+fn a_caption_edited_in_whatsapp_keeps_the_file_card() {
+    let note = format!(
+        "[WhatsApp attachments imported into this conversation's attachment store, manifest {}:\n- plan.pdf (application/pdf, 12 bytes, reference {}, local file /private/x.pdf)]",
+        id(7),
+        id(8)
+    );
+    let original = format!("[WhatsApp: Owner]\n\nold caption\n\n{note}");
+    for (source, cards) in [("whatsapp", 1), ("web", 0)] {
+        let mut latest = change(1, "edit", Some("new caption"));
+        latest["source"] = json!(source);
+        let input = Input::from(&message(row(
+            1,
+            &original,
+            json!({"can_revise": true, "latest": latest}),
+        )));
+        let files = orkestr_v2_ui::message_file_refs::references(&input.text);
+        assert_eq!(files.len(), cards);
+        assert_eq!(
+            orkestr_v2_ui::message_file_refs::display_text(&input.text),
+            "new caption"
+        );
+    }
+}
+
+#[test]
 fn a_removal_hides_the_text_and_the_controls() {
     let input = Input::from(&message(row(
         1,

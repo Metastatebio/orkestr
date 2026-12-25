@@ -1,4 +1,28 @@
-# Local mail ingestion
+# orkestr-v2-mail-reader
+
+## Purpose
+
+Read-only job-mail ingestion from a desktop mail client's local store (Thunderbird Maildir/mbox). It classifies mail with the job-tracker rule pack and never connects to mail servers or writes to mailboxes.
+
+## Entry points
+
+- `src/lib.rs` (`profile::discover`, `scan_folders`)
+- `rules/job-tracker.json` (rule pack)
+
+## Depends on / used by
+
+Depends on: `orkestr-v2-contracts`. Used by: `apps/server`.
+
+## Invariants
+
+- Never writes to a mailbox, opens credential stores or follows symlinks and hardlinked mail files.
+- Classification is deterministic.
+
+## How to test
+
+`cargo test --locked -p orkestr-v2-mail-reader`
+
+## Details
 
 This crate reads Thunderbird's existing local Inbox and Sent folders and emits
 tracker events using the job-tracker recipe's deterministic rule pack. It does
@@ -28,7 +52,8 @@ after a file changes. Create fresh limits per invocation. Deadline checks occur
 between bounded reads and messages; a blocking OS read still requires the
 server's dedicated reader-pool custody. Expiry returns the cursor at the last
 completed message and preserves unvisited folder cursors. Old and expunged
-messages also consume the message budget.
+messages also consume the message budget. Within a Maildir folder, unsettled
+files count toward the attempt limit and stay eligible for the next rotation.
 Maildir discovery enumerates folder entries; its persisted seen set is capped
 at 100,000 names. Above that cap, cyclic traversal can revisit mail, so consumers
 must deduplicate events by `message_ref`. Mbox checkpoints include the head,

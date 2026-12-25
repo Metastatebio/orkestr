@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Operator provisioning of V2 agent-timer grants (idempotent).
+"""Operator provisioning of agent-timer grants (idempotent).
 
-  agent_timer_provision.py --v2-url URL --credentials FILE --grant-dir DIR
+  agent_timer_provision.py <server option> --credentials FILE --grant-dir DIR
                            --only ID_OR_NAME ... [--rotate] [--revoke]
                            [--create-cap owner_only|off|default|N]
                            [--chown USER] [--dry-run]

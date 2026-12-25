@@ -1,0 +1,330 @@
+[
+  {
+    "name": "initialize 2025-11-25",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {
+          "name": "fixture",
+          "version": "1.0"
+        }
+      }
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 200,
+    "transport": "sse",
+    "output": [
+      {
+        "result": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {
+            "tools": {
+              "listChanged": true
+            }
+          },
+          "serverInfo": {
+            "name": "orkestr-threads",
+            "version": "1.0.0",
+            "websiteUrl": "https://orkestr.de"
+          },
+          "instructions": "Orkestr threads are conversations between the owner and agents. Only actor.kind human identifies owner input. For new activity, call list_threads once for changesCursor, then pass the saved cursor to read_changes. Advance to the returned cursor even on empty pages. While hasMore is true, continue paging. Restart from list_threads if the cursor is invalidated. Read only changed threads and use each thread's saved after value for incremental read_thread calls. Use one send_message per task and reuse its request_id for retries. Use wait_for_reply with the returned message ID. If the result is still_working, wait before retrying instead of alternating wait, status and history calls. Read full history only when you need more context or the reply preview is truncated. comment_on_thread adds context without starting work."
+        },
+        "jsonrpc": "2.0",
+        "id": 1
+      }
+    ]
+  },
+  {
+    "name": "initialize 2025-06-18",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {
+          "name": "fixture",
+          "version": "1.0"
+        }
+      }
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 200,
+    "transport": "sse",
+    "output": [
+      {
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "capabilities": {
+            "tools": {
+              "listChanged": true
+            }
+          },
+          "serverInfo": {
+            "name": "orkestr-threads",
+            "version": "1.0.0",
+            "websiteUrl": "https://orkestr.de"
+          },
+          "instructions": "Orkestr threads are conversations between the owner and agents. Only actor.kind human identifies owner input. For new activity, call list_threads once for changesCursor, then pass the saved cursor to read_changes. Advance to the returned cursor even on empty pages. While hasMore is true, continue paging. Restart from list_threads if the cursor is invalidated. Read only changed threads and use each thread's saved after value for incremental read_thread calls. Use one send_message per task and reuse its request_id for retries. Use wait_for_reply with the returned message ID. If the result is still_working, wait before retrying instead of alternating wait, status and history calls. Read full history only when you need more context or the reply preview is truncated. comment_on_thread adds context without starting work."
+        },
+        "jsonrpc": "2.0",
+        "id": 1
+      }
+    ]
+  },
+  {
+    "name": "initialize 2025-03-26",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {},
+        "clientInfo": {
+          "name": "fixture",
+          "version": "1.0"
+        }
+      }
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 200,
+    "transport": "sse",
+    "output": [
+      {
+        "result": {
+          "protocolVersion": "2025-03-26",
+          "capabilities": {
+            "tools": {
+              "listChanged": true
+            }
+          },
+          "serverInfo": {
+            "name": "orkestr-threads",
+            "version": "1.0.0",
+            "websiteUrl": "https://orkestr.de"
+          },
+          "instructions": "Orkestr threads are conversations between the owner and agents. Only actor.kind human identifies owner input. For new activity, call list_threads once for changesCursor, then pass the saved cursor to read_changes. Advance to the returned cursor even on empty pages. While hasMore is true, continue paging. Restart from list_threads if the cursor is invalidated. Read only changed threads and use each thread's saved after value for incremental read_thread calls. Use one send_message per task and reuse its request_id for retries. Use wait_for_reply with the returned message ID. If the result is still_working, wait before retrying instead of alternating wait, status and history calls. Read full history only when you need more context or the reply preview is truncated. comment_on_thread adds context without starting work."
+        },
+        "jsonrpc": "2.0",
+        "id": 1
+      }
+    ]
+  },
+  {
+    "name": "initialize fixture-unknown",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "fixture-unknown",
+        "capabilities": {},
+        "clientInfo": {
+          "name": "fixture",
+          "version": "1.0"
+        }
+      }
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 200,
+    "transport": "sse",
+    "output": [
+      {
+        "result": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {
+            "tools": {
+              "listChanged": true
+            }
+          },
+          "serverInfo": {
+            "name": "orkestr-threads",
+            "version": "1.0.0",
+            "websiteUrl": "https://orkestr.de"
+          },
+          "instructions": "Orkestr threads are conversations between the owner and agents. Only actor.kind human identifies owner input. For new activity, call list_threads once for changesCursor, then pass the saved cursor to read_changes. Advance to the returned cursor even on empty pages. While hasMore is true, continue paging. Restart from list_threads if the cursor is invalidated. Read only changed threads and use each thread's saved after value for incremental read_thread calls. Use one send_message per task and reuse its request_id for retries. Use wait_for_reply with the returned message ID. If the result is still_working, wait before retrying instead of alternating wait, status and history calls. Read full history only when you need more context or the reply preview is truncated. comment_on_thread adds context without starting work."
+        },
+        "jsonrpc": "2.0",
+        "id": 1
+      }
+    ]
+  },
+  {
+    "name": "notification",
+    "body": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized"
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 202,
+    "transport": null,
+    "output": null
+  },
+  {
+    "name": "resources",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "resources/list"
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 200,
+    "transport": "sse",
+    "output": [
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "error": {
+          "code": -32601,
+          "message": "Method not found"
+        }
+      }
+    ]
+  },
+  {
+    "name": "invalid protocol",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/list"
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "mcp-protocol-version": "fixture-unknown"
+    },
+    "status": 400,
+    "transport": "json",
+    "output": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32000,
+        "message": "Bad Request: Unsupported protocol version: fixture-unknown (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)"
+      },
+      "id": null
+    }
+  },
+  {
+    "name": "JSON-only legacy call",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "tools/list"
+    },
+    "headers": {
+      "accept": "application/json"
+    },
+    "status": 406,
+    "transport": "json",
+    "output": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32000,
+        "message": "Not Acceptable: Client must accept both application/json and text/event-stream"
+      },
+      "id": null
+    }
+  },
+  {
+    "name": "unknown tool",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "tools/call",
+      "params": {
+        "name": "fixture_missing",
+        "arguments": {}
+      }
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 200,
+    "transport": "sse",
+    "output": [
+      {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Tool fixture_missing not found"
+            }
+          ],
+          "isError": true
+        },
+        "jsonrpc": "2.0",
+        "id": 5
+      }
+    ]
+  },
+  {
+    "name": "invalid tool args",
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "method": "tools/call",
+      "params": {
+        "name": "read_thread",
+        "arguments": {
+          "thread_id": 42
+        }
+      }
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 200,
+    "transport": "sse",
+    "output": [
+      {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool read_thread: Invalid input: expected string, received number at thread_id"
+            }
+          ],
+          "isError": true
+        },
+        "jsonrpc": "2.0",
+        "id": 6
+      }
+    ]
+  },
+  {
+    "name": "invalid body",
+    "body": {
+      "fixture": "not a JSON-RPC request"
+    },
+    "headers": {
+      "accept": "application/json, text/event-stream"
+    },
+    "status": 400,
+    "transport": "json",
+    "output": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32700,
+        "message": "Parse error: Invalid JSON-RPC message"
+      },
+      "id": null
+    }
+  }
+]

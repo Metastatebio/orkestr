@@ -26,9 +26,14 @@ new cleanup work while existing code moves.
   reappearance. During the root move apply the rule to concrete retired
   paths so moved V2 sources remain buildable.
 - Enforce the language placement and generated contract rules in
-  [ADR 0002](0002-language-policy.md). Each top-level area has a CODEOWNERS
-  entry and a README and AGENTS.md with its build and test commands and scope.
-  Keep files small and purpose-specific.
+  [ADR 0002](0002-language-policy.md). Keep files small and purpose-specific.
+- Keep at most 25 Rust source files directly in each first-party directory
+  under `apps/`, `core/`, `crates/`, and `ui/`. Use submodules to group
+  related implementation and test files. The counts in
+  [the allowlist](../../tools/rust-module-sizes.json) record existing
+  exceptions and must fall as those directories shrink. Remove an entry
+  when its directory reaches the limit. A directory moved as a whole keeps
+  its count under the new path; a split or partial move starts at the limit.
 
 ### Required CI
 

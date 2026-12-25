@@ -15,6 +15,7 @@ mod beta_discovery;
 mod beta_settings;
 mod beta_window_view;
 mod build_badge;
+mod capabilities_view;
 mod chat_files_view;
 mod chat_input_view;
 mod chat_settings_view;
@@ -383,6 +384,7 @@ fn App() -> Element {
                             if !session_scope.read().is_current(generation) { logging_out.set(false); return; }
                             match result {
                                 Ok(_) => {
+                                    publish_browser_sign_out();
                                     execution.write().authorization_lost();
                                     saved_inputs.write().clear_owner();
                                     window_intent.write().clear_scope();
@@ -470,3 +472,14 @@ fn LiveChannel(generation: u64) -> Element {
 
 mod message_files_view;
 mod oversized_composer;
+
+fn publish_browser_sign_out() {
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    {
+        let key = "orkestr:browser-sign-out";
+        let _ = storage.set_item(key, "signed-out");
+        let _ = storage.remove_item(key);
+    }
+}
