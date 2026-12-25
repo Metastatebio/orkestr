@@ -126,6 +126,8 @@ type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRout
 export class WhatsAppTransport implements ReplaySession {
   readonly fetchById?: (messageId: string) => Promise<ProviderMessage | undefined>;
   readonly #session = new AbortController();
+  // Messages first seen after an edit: the edit's key, and whether Core got that text as the message.
+  readonly #seenEdited = new Map<string, { key: string; delivered: Promise<boolean> }>();
   readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
   readonly #providerCalls = new Set<Promise<unknown>>();
   readonly #earlyAcks = new Map<string, Map<number, string>>();
@@ -557,9 +559,31 @@ export class WhatsAppTransport implements ReplaySession {
     answer(await this.#groups.handle(envelope.command, this.signal));
   }
 
-  // Resolves true when Core's result is final: no route, a final receipt, or
-  // a provider message that has no forwardable identity.
+  // A message read after its edit carries the new text. WhatsApp reports that
+  // edit as well, during a replay for example, and Core would start a second
+  // turn for it. An edit of a message that Core had before still goes through.
   async #inbound(message: ProviderMessage, type: 'message' | 'edit' | 'delete', editText?: string, revoked?: ProviderMessage) {
+    const id = message.id._serialized;
+    const key = message.latestEditMsgKey?._serialized ?? message.latestEditMsgKey?.id;
+    if (type === 'delete' || !wireId(key)) return this.#forward(message, type, () => {}, editText, revoked);
+    if (type === 'edit') {
+      const seen = this.#seenEdited.get(id);
+      if (seen?.key === key && await seen.delivered) return true;
+      return this.#forward(message, type, () => {}, editText);
+    }
+    let decide!: (delivered: boolean) => void;
+    const now = new Promise<boolean>(resolve => { decide = resolve; });
+    const seen = this.#seenEdited.get(id);
+    // A replay and a live callback can both bring the same message.
+    const delivered = seen?.key === key ? Promise.all([seen.delivered, now]).then(all => all.includes(true)) : now;
+    this.#seenEdited.set(id, { key, delivered });
+    try { return await this.#forward(message, type, () => decide(true)); } finally { decide(false); }
+  }
+
+  // Resolves true when Core's result is final: no route, a final receipt, or
+  // a provider message that has no forwardable identity. `sending` runs once
+  // Core wants the content.
+  async #forward(message: ProviderMessage, type: 'message' | 'edit' | 'delete', sending: () => void, editText?: string, revoked?: ProviderMessage) {
     if (this.#state !== 'ready') return false;
     const chatId = message.fromMe ? message.to : message.from;
     const kind = chatKind(chatId);
@@ -587,6 +611,7 @@ export class WhatsAppTransport implements ReplaySession {
     if (!route) return true;
     // Core already holds this event's outcome. A held event can still need its media.
     if (route.settled) return true;
+    sending();
     const { scope } = route;
     const fail = (code: FailureCode) => { this.#failure({ operation: 'inbound', scope, event_id: eventId }, code); };
     if (!wireId(senderId) || missingMutationKey || (type !== 'delete' && message.type !== 'chat' && !mediaKind)) {

@@ -117,7 +117,8 @@ The gap report lists changes made while the leaf was away:
   replays it as an initial message with its current text and waits for Core's
   final result before advancing the cursor. A message behind the cursor that
   Core never confirmed counts as new. If Core already has the message, the
-  unchanged event ID keeps the replay from starting anything.
+  unchanged event ID keeps the replay from starting anything. A live
+  callback for the same edit is dropped when the replay already carried it.
 
 Each pass logs `whatsapp_leaf recovery_changes chats=<n> edited=<n> deleted=<n> edited_before_replay=<n>`.
 The counts carry no identifiers. When a pass finds a change, the leaf writes

@@ -16,7 +16,7 @@ import type { CorePort, Frame } from '../src/core-peer.mjs';
 import { chromeArgs, createProvider, type Provider, type ProviderEvents, type ProviderMessage } from '../src/provider.mjs';
 import { InboundRecovery } from '../src/recovery.mjs';
 import { WhatsAppTransport, type SessionObserver } from '../src/transport.mjs';
-import { MAX_CONTROL_BYTES, record, sha256, validateEnvelope } from '../src/wire.mjs';
+import { MAX_CONTROL_BYTES, record, sha256, stableId, validateEnvelope } from '../src/wire.mjs';
 import { FakeCore, temporaryDirectory } from './harness.mjs';
 
 const scope: Scope = { account_id: 'fixture-account', chat_id: '100-200@g.us', chat_kind: 'group', binding_id: 'fixture-binding' };
@@ -776,6 +776,45 @@ test('an edited replay uses the settled Core event when the leaf cursor is behin
     after_ms: sentAt, boundary_ids: [original.id._serialized], edits_checked_ms: edited.latestEditSenderTimestampMs,
   });
 });
+
+for (const settled of [false, true]) {
+  test(`a live edit during the replay ${settled ? 'still reaches Core when Core had the old text' : 'is not sent again when the replay carried it'}`, async t => {
+    const recovery = await InboundRecovery.open({
+      accountId: scope.account_id, stateDirectory: await temporaryDirectory(t), cutCursor: null, maxMessagesPerChat: 5, log() {},
+    });
+    const original = message();
+    await recovery.bound(scope.chat_id, original);
+    await recovery.flush();
+    const core = new FakeCore([]);
+    const connection = core.port();
+    const provider = new MockProvider();
+    const sentAt = original.timestamp * 1000;
+    const editKey = (id: string) => ({ latestEditMsgKey: { ...original.id, _serialized: id }, latestEditSenderTimestampMs: sentAt + 1_000 });
+    const edited = { ...original, body: 'edited text', ...editKey('edit-1') };
+    let read!: (history: ProviderMessage[]) => void;
+    provider.fetchRecent = () => new Promise(resolve => { read = resolve; });
+    const transport = new WhatsAppTransport(connection.port, provider, { accountId: scope.account_id, epoch, ownId },
+      1000, () => {}, await AckCorrelations.open(await temporaryDirectory(t)), await GroupJournal.open(await temporaryDirectory(t)), recovery);
+    t.after(() => transport.close());
+    await ready({ provider, transport });
+    // Core got the message before the pause; only the leaf's cursor is behind.
+    if (settled) core.completed.add(stableId(scope.account_id, scope.chat_id, original.id._serialized, 'message', ''));
+    provider.emit('message_create', edited);
+    provider.emit('message_edit', edited, 'edited text');
+    await setImmediate();
+    read([edited]);
+    await recovery.lastPass;
+    await setImmediate();
+    provider.emit('message_edit', { ...edited, body: 'second edit', ...editKey('edit-2') }, 'second edit');
+    await setImmediate();
+    // The live callback repeats the message under its event ID, which Core takes once.
+    const events = new Map(connection.reports.filter(r => r.kind === 'inbound_event').map(r => [r.event_id, r]));
+    const sent = [...events.values()]
+      .map(r => record(r.change) ? [r.change.type, r.change.text] : []);
+    assert.deepEqual(sent, settled ? [['edit', 'edited text'], ['edit', 'second edit']]
+      : [['message', 'edited text'], ['edit', 'second edit']]);
+  });
+}
 
 // The pinned provider's trimming sort returns two messages of one second in
 // reverse. This needs no retry: a first read that sees both is enough.
