@@ -1483,7 +1483,7 @@ impl AppState {
     /// Connections made while they still had an end date lose it. A failure
     /// only waits for the next start.
     pub async fn remove_mcp_end_dates(&self) {
-        if self.store.mcp_remove_end_dates(now_ms()).await.is_err() {
+        if self.store.mcp_remove_end_dates(now_ms).await.is_err() {
             eprintln!("mcp oauth: end dates of earlier connections not removed; the next start tries again");
         }
     }

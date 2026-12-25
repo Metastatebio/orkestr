@@ -397,7 +397,7 @@ async fn a_start_removes_end_dates_of_live_connections_and_revives_nothing() {
         pairs.push((name, grant.agent_id, pair));
     }
     for _ in 0..2 {
-        store.mcp_remove_end_dates(start).await.unwrap();
+        store.mcp_remove_end_dates(|| start).await.unwrap();
     }
     let later = start + 1000 * DAY;
     let listed = store.mcp_connections(&owner, later).await.unwrap();
@@ -407,6 +407,35 @@ async fn a_start_removes_end_dates_of_live_connections_and_revives_nothing() {
         let refreshed = store.mcp_refresh(&pair.refresh_token, name, later).await;
         assert_eq!(refreshed.unwrap().is_some(), live, "{name}");
     }
+}
+
+#[tokio::test]
+async fn a_connection_with_only_an_access_token_is_listed_until_that_ends() {
+    let (store, owner) = store().await;
+    let (grant, _) = connected(&store, &owner, "client_a").await;
+    end_at(&store, &grant, NOW + DAY, NOW).await;
+    for (at, listed) in [(NOW, 1), (NOW + ACCESS_TTL_MS, 0)] {
+        let connections = store.mcp_connections(&owner, at).await.unwrap();
+        assert_eq!(connections.len(), listed);
+    }
+}
+
+#[tokio::test]
+async fn a_start_reads_the_time_once_it_may_write() {
+    let (store, owner) = store().await;
+    let (grant, _) = connected(&store, &owner, "client_a").await;
+    end_at(&store, &grant, NOW + 1, NOW + 1).await;
+    let writer = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let clock = std::sync::atomic::AtomicI64::new(NOW);
+    let ordering = std::sync::atomic::Ordering::SeqCst;
+    let (removed, ()) = tokio::join!(store.mcp_remove_end_dates(|| clock.load(ordering)), async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        clock.store(NOW + 1, ordering);
+        writer.commit().await.unwrap();
+    });
+    removed.unwrap();
+    let connections = store.mcp_connections(&owner, NOW + 1).await.unwrap();
+    assert!(connections.is_empty(), "it ended during the wait");
 }
 
 #[tokio::test]

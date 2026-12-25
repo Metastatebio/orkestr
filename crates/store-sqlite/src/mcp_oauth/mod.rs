@@ -813,9 +813,10 @@ impl Store {
 
     /// At every start: live grants and their live refresh tokens from before
     /// connections had no end date lose theirs. What is revoked or has ended
-    /// stays so.
-    pub async fn mcp_remove_end_dates(&self, now_ms: i64) -> Result<()> {
+    /// stays so. `now_ms` is asked once the write lock is held.
+    pub async fn mcp_remove_end_dates(&self, now_ms: impl FnOnce() -> i64) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let now_ms = now_ms();
         for update in [
             "UPDATE delegated_agent_grants SET expires_at_ms = ?1
               WHERE revoked_at_ms IS NULL AND expires_at_ms > ?2 AND expires_at_ms <> ?1",
@@ -834,15 +835,15 @@ impl Store {
         tx.commit().await.map_err(db)
     }
 
-    /// The owner's live connections, newest first. One without a live refresh
-    /// token is over: its client gave the token back or lost it.
+    /// The owner's live connections, newest first. One without a live token is
+    /// over: its client gave the token back or lost it.
     pub async fn mcp_connections(&self, owner_id: &str, now_ms: i64) -> Result<Vec<Connection>> {
         let rows = sqlx::query(
             "SELECT grant_id, agent_id, client_name, created_at_ms
                FROM delegated_agent_grants g
               WHERE owner_id = ?1 AND revoked_at_ms IS NULL AND expires_at_ms > ?2
                 AND EXISTS (SELECT 1 FROM mcp_oauth_tokens t
-                             WHERE t.grant_id = g.grant_id AND t.kind = 'refresh'
+                             WHERE t.grant_id = g.grant_id
                                AND t.status = 'active' AND t.expires_at_ms > ?2)
               ORDER BY created_at_ms DESC, grant_id",
         )
