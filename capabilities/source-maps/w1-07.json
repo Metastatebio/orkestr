@@ -72,7 +72,7 @@
       "desk-idle-stop.mjs": {
        "host": "ops/desk-idle-stop/desk-idle-stop.mjs",
        "host_sha256": "a31bbf264efe4961a30dc508b9579d66e2bcc1eaabbd7e79aacbcd62f0ae9f63",
-       "product_sha256": "81bcfbc08c90e8f6ad7421045c2e6b7a3b6fdc3329967750b8702defce9f25fb",
+       "product_sha256": "be261cc6c03909bbd7a866ff4cb2db86a70a5ca578713161a149dbb8b8d2ee9b",
        "transform": "label-scrub"
       },
       "tests/desk-idle-stop.test.mjs": {

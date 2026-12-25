@@ -35,20 +35,17 @@
 // and then starts the desk again, instead of losing the desk mid-run. Without
 // the marker the stop does not happen.
 //
-// Desk reservations (2026-11-27). This unit stopped pa-4 at 2026-11-26
-// 20:53:06Z and 2026-11-27 10:53:28Z (Chat A's Instagram sign-up)
-// after about 31 idle minutes, looking only at leases and connections. A desk
-// can stay a chat's between steps for longer than that: `desk-form reserve
-// --minutes N` (up to 120) and a desk handed to the owner (`handoff`, `desk-login-auto
-// --share`) hold no lease meanwhile. A reservation now counts like a lease: the
-// desk is kept and its idle clock starts again, so it gets its full idle time
-// after the reservation ends. The module is loaded from
-// ORKESTR_DESK_IDLE_STOP_RESERVE_MODULE (default: the installed desk-reserve.mjs)
-// only when it belongs to this process's user (root) and nobody else can write
-// it; if it cannot be loaded or the reservations cannot be read from V2, nothing
-// is stopped and the run fails, as for the leases. The desk is checked again
-// right before the stop. Since 2026-11-27 the reservations are kept in V2
-// Core; the module reads them with the desktop grant of
+// Desk reservations: a desk can stay a chat's between steps for longer than the
+// idle time: `desk-form reserve --minutes N` (up to 120) and a desk handed to
+// the owner (`handoff`, `desk-login-auto --share`) hold no lease meanwhile. A
+// reservation counts like a lease: the desk is kept and its idle clock starts
+// again, so it gets its full idle time after the reservation ends. The module is
+// loaded from ORKESTR_DESK_IDLE_STOP_RESERVE_MODULE (default: the installed
+// desk-reserve.mjs) only when it belongs to this process's user (root) and
+// nobody else can write it; if it cannot be loaded or the reservations cannot be
+// read, nothing is stopped and the run fails, as for the leases. The desk is
+// checked again right before the stop. Core keeps the reservations; the module
+// reads them with the desktop grant of
 // ORKESTR_DESK_IDLE_STOP_RESERVE_CONVERSATION, else of the first chat in
 // desk-form's conversations.json whose grant works (any chat's grant lists
 // every reservation by chat name).
