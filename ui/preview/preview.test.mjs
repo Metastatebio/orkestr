@@ -8,6 +8,7 @@ import {getEventListeners} from 'node:events';
 import {addressed} from './addressed.mjs';
 import {compute} from './compute.mjs';
 import {formatValue} from './number_format.mjs';
+import {tree} from './xml.mjs';
 import {letters,parseSheet,sharedStrings,sheetSource} from './sheet.mjs';
 import {numeric} from './view_table.mjs';
 import {blocksOf,decode,findAll} from './view_text.mjs';
@@ -143,4 +144,12 @@ test('a server file that turns out too large shows the beginning of its text',as
     const small=await load({url:'small'});assert.deepEqual([await small.blob.text(),small.part],['whole',undefined]);
     kind='binary';await assert.rejects(load({url:'file'}),/too large to be opened/);
   }finally{globalThis.fetch=native;}
+});
+test('XML: read once, in steps, and refused when it is not well-formed',async()=>{
+  let pauses=0;const root=await tree(`<?xml version="1.0"?><w:a xmlns:w="u">${'<w:b w:id="1" id=\'&lt;2\'>x&amp;y</w:b>'.repeat(3000)}<!-- <c> --><c/></w:a>`,async()=>{pauses++;});
+  assert.deepEqual([root.localName,root.children.length,pauses>1],['a',3001,true]);
+  assert.deepEqual([root.children[0].textContent,root.children[0].get('id'),root.children[0].get('missing')],['x&y','1',null]);
+  const start=performance.now();
+  for(const bad of ['','text','<a>','<a></b>','<a/><b/>','<a b=1/>','<!DOCTYPE a><a/>','<a>'+'<!--'.repeat(2e6),'<a '+' '.repeat(5e6),'<a>'+'<![CDATA['.repeat(1e6)])await assert.rejects(tree(bad,async()=>{}),/damaged/);
+  assert.ok(performance.now()-start<3000);
 });

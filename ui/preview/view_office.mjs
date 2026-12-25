@@ -1,5 +1,5 @@
 // Word as a readable page, Excel as tables, PowerPoint as the text and pictures of each slide.
-import {all,attribute,kid,kids,linkId,openPackage} from './office.mjs';
+import {attribute,inside,kid,kids,linkId,openPackage} from './office.mjs';
 import {detect,pixels} from './detect.mjs';
 import {breather,el,watchBlocks,webLink} from './dom.mjs';
 import {letters} from './sheet.mjs';
@@ -65,11 +65,11 @@ function numbering(root){
   };
 }
 async function word({stage,notice,pause,signal},file){
-  const files=await openPackage(file.blob,signal),root=await files.xml('word/document.xml');if(!root)throw Error('the document is damaged.');
+  const breathe=breather(pause),files=await openPackage(file.blob,signal,breathe),root=await files.xml('word/document.xml');if(!root)throw Error('the document is damaged.');
   const relations=await files.relations('word/document.xml'),styles=await files.xml('word/styles.xml'),label=numbering(await files.xml('word/numbering.xml'));
   const named=new Map(kids(styles,'style').map(item=>[attribute(item,'styleId'),{name:(attribute(kid(item,'name'),'val')??'').toLowerCase(),list:kid(item,'pPr','numPr'),mirrored:on(kid(item,'pPr','bidi'))}]));
-  const images=pictures(files,signal),breathe=breather(pause),notes=[],boxes=[];let written=0;
-  const inline=node=>[...node.children].flatMap(child=>{
+  const images=pictures(files,signal),notes=[],boxes=[];let written=0;
+  const inline=node=>node.children.flatMap(child=>{
     switch(child.localName){
       case 'r':{const props=kid(child,'rPr');if(on(kid(props,'vanish')))return [];const content=inline(child);return content.length?[styled(el('span',{},...content),props,on(kid(props,'b')),on(kid(props,'i')),on(kid(props,'strike')))]:[];}
       case 't':return [child.textContent];
@@ -81,9 +81,9 @@ async function word({stage,notice,pause,signal},file){
       case 'sdt':return inline(kid(child,'sdtContent')??child);
       case 'footnoteReference':case 'endnoteReference':notes.push([child.localName.slice(0,-9),attribute(child,'id')]);return [el('sup',{},String(notes.length))];
       case 'drawing':case 'pict':{
-        const box=all(child,'txbxContent')[0];if(box){const frame=el('span',{className:'fp-box'});boxes.push([box,frame]);return [frame];}
-        const target=relations.get(attribute(all(child,'blip')[0],'embed'))??relations.get(attribute(all(child,'imagedata')[0],'id'));
-        return target&&!target.external?[images.make(target.target,all(child,'extent')[0])]:[];
+        const box=inside(child,'txbxContent');if(box){const frame=el('span',{className:'fp-box'});boxes.push([box,frame]);return [frame];}
+        const target=relations.get(attribute(inside(child,'blip'),'embed'))??relations.get(attribute(inside(child,'imagedata'),'id'));
+        return target&&!target.external?[images.make(target.target,inside(child,'extent'))]:[];
       }
       default:return [];
     }
@@ -147,22 +147,22 @@ async function word({stage,notice,pause,signal},file){
   stage.replaceChildren(scroller);return images.watch(scroller);
 }
 async function slides({stage,notice,tools,pause,signal},file){
-  const files=await openPackage(file.blob,signal),root=await files.xml('ppt/presentation.xml');if(!root)throw Error('the presentation is damaged.');
+  const breathe=breather(pause),files=await openPackage(file.blob,signal,breathe),root=await files.xml('ppt/presentation.xml');if(!root)throw Error('the presentation is damaged.');
   const relations=await files.relations('ppt/presentation.xml'),order=kids(kid(root,'sldIdLst'),'sldId').map(item=>relations.get(linkId(item))?.target).filter(Boolean);
-  const images=pictures(files,signal),breathe=breather(pause),deck=el('div',{className:'fp-deck'});
+  const images=pictures(files,signal),deck=el('div',{className:'fp-deck'});
   const lines=(body,links)=>kids(body,'p').map(line=>{
     const props=kid(line,'pPr'),level=Number(attribute(props,'lvl')??0),bullet=kid(props,'buChar')||kid(props,'buAutoNum');
-    const content=[...line.children].flatMap(run=>run.localName==='br'?[el('br')]:run.localName==='r'||run.localName==='fld'?[(()=>{const format=kid(run,'rPr'),text=styled(el('span',{},kid(run,'t')?.textContent??''),null,yes(attribute(format,'b')),yes(attribute(format,'i')),false),click=kid(format,'hlinkClick');return click?link(links.get(attribute(click,'id')),text):text;})()]:[]);
+    const content=line.children.flatMap(run=>run.localName==='br'?[el('br')]:run.localName==='r'||run.localName==='fld'?[(()=>{const format=kid(run,'rPr'),text=styled(el('span',{},kid(run,'t')?.textContent??''),null,yes(attribute(format,'b')),yes(attribute(format,'i')),false),click=kid(format,'hlinkClick');return click?link(links.get(attribute(click,'id')),text):text;})()]:[]);
     if(!content.length)return null;
     const out=el('p',{},...(bullet?['\u2022 ']:[]),...content);if(level)out.style.marginInlineStart=`${Math.min(LEVELS,level)*1.3}rem`;if(yes(attribute(props,'rtl')))out.dir='rtl';return out;
   }).filter(Boolean);
-  const shapes=(tree,links)=>[...(tree?.children??[])].flatMap(shape=>{
+  const shapes=(tree,links)=>(tree?.children??[]).flatMap(shape=>{
     switch(shape.localName){
       case 'sp':{const kind=attribute(kid(shape,'nvSpPr','nvPr','ph'),'type'),text=lines(kid(shape,'txBody'),links);if(['sldNum','ftr','dt'].includes(kind)||!text.length)return [];return /^(title|ctrTitle)$/.test(kind??'')?[el('h2',{},...text.flatMap((line,i)=>[...(i?[el('br')]:[]),...line.childNodes]))]:[el('div',{className:'fp-shape'},...text)];}
-      case 'pic':{const target=links.get(attribute(all(shape,'blip')[0],'embed'));return target&&!target.external?[images.make(target.target,kid(shape,'spPr','xfrm','ext'))]:[];}
+      case 'pic':{const target=links.get(attribute(inside(shape,'blip'),'embed'));return target&&!target.external?[images.make(target.target,kid(shape,'spPr','xfrm','ext'))]:[];}
       case 'grpSp':return shapes(shape,links);
       case 'AlternateContent':return shapes(kid(shape,'Choice')??kid(shape,'Fallback'),links);
-      case 'graphicFrame':{const grid=all(shape,'tbl')[0];return grid?[el('div',{className:'fp-wide'},el('table',{},...kids(grid,'tr').map(row=>el('tr',{},...kids(row,'tc').filter(cell=>!yes(attribute(cell,'hMerge'))&&!yes(attribute(cell,'vMerge'))).map(cell=>el('td',{colSpan:Number(attribute(cell,'gridSpan'))||1,rowSpan:Number(attribute(cell,'rowSpan'))||1},...lines(kid(cell,'txBody'),links)))))))]:[el('p',{className:'fp-muted'},'[Chart or diagram]')];}
+      case 'graphicFrame':{const grid=inside(shape,'tbl');return grid?[el('div',{className:'fp-wide'},el('table',{},...kids(grid,'tr').map(row=>el('tr',{},...kids(row,'tc').filter(cell=>!yes(attribute(cell,'hMerge'))&&!yes(attribute(cell,'vMerge'))).map(cell=>el('td',{colSpan:Number(attribute(cell,'gridSpan'))||1,rowSpan:Number(attribute(cell,'rowSpan'))||1},...lines(kid(cell,'txBody'),links)))))))]:[el('p',{className:'fp-muted'},'[Chart or diagram]')];}
       default:return [];
     }
   });
@@ -182,7 +182,7 @@ async function slides({stage,notice,tools,pause,signal},file){
   const scroller=el('div',{className:'fp-scroll',tabIndex:0},deck);stage.replaceChildren(scroller);return images.watch(scroller);
 }
 async function workbook(view,file){
-  const sheets=await openWorkbook(file.blob,view.signal);let leave=()=>{};
+  const sheets=await openWorkbook(file.blob,view.signal,breather(view.pause));let leave=()=>{};
   const choose=el('select',{ariaLabel:'Sheet',onchange:()=>void show(choose.selectedIndex)},...sheets.map(sheet=>el('option',{},sheet.name)));
   /** Every sheet gets its own notes, stage and controls; the selector always stays. */
   async function show(i){

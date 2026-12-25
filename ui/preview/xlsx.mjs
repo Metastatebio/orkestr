@@ -16,8 +16,8 @@ function remarks({cut,merged,mirrored,raw},left){
   ].filter(Boolean);
 }
 /** [{name, load(signal) -> a source for tableView, plus `remarks`}] */
-export async function openWorkbook(blob,signal){
-  const files=await openPackage(blob,signal),book=await files.xml('xl/workbook.xml');if(!book)throw Error('the workbook is damaged.');
+export async function openWorkbook(blob,signal,breathe){
+  const files=await openPackage(blob,signal,breathe),book=await files.xml('xl/workbook.xml');if(!book)throw Error('the workbook is damaged.');
   const relations=await files.relations('xl/workbook.xml'),base1904=/^(1|true)$/.test(attribute(kid(book,'workbookPr'),'date1904')??'');
   const styles=await files.xml('xl/styles.xml'),codes=new Map(kids(kid(styles,'numFmts'),'numFmt').map(item=>[Number(attribute(item,'numFmtId')),attribute(item,'formatCode')??'']));
   const formats=kids(kid(styles,'cellXfs'),'xf').map(item=>{const id=Number(attribute(item,'numFmtId')??0);return codes.get(id)??builtIn(id);});

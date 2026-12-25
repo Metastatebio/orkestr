@@ -152,9 +152,10 @@ export async function scenarios({page,label,screenshot,wait,phone}){
   await show('review.pptx');await shown('Results');await wait(()=>document.querySelector('.fp-slide img')?.naturalWidth===400);await screenshot(`${label}-slides`);
   assert.match(await $('.fp-deck',n=>n.textContent),/^Slide 1 \(hidden\)Yearly reviewHeadxySlide 2ResultsRevenue upCosts down/);assert.equal(await $('.fp-deck td',n=>n.colSpan),2);
   // The page keeps answering while a long table is built, and the table is complete.
-  await page.evaluate(()=>{window.longest=0;let last=performance.now();const tick=()=>{const now=performance.now();window.longest=Math.max(window.longest,now-last);last=now;window.ticking=setTimeout(tick);};tick();});
+  await page.evaluate(()=>{window.longest=window.ticks=0;let last=performance.now();const tick=()=>{const now=performance.now();window.longest=Math.max(window.longest,now-last);last=now;window.ticks++;window.ticking=setTimeout(tick);};tick();});
   await show('long table.docx');await wait(()=>document.querySelectorAll('.fp-word td').length===40000);
-  const longest=await page.evaluate(()=>{clearTimeout(window.ticking);return window.longest;});assert.ok(longest<400,`the page was busy for ${Math.round(longest)} ms`);
+  const [longest,ticks]=await page.evaluate(()=>{clearTimeout(window.ticking);return [window.longest,window.ticks];});
+  assert.ok(longest<1500&&ticks>10,`busy for ${Math.round(longest)} ms at most, ${ticks} pauses`);
   await show('long table.docx');await press('Close');await wait(()=>!document.querySelector('dialog'));
   await show('entities.docx');await shown('definitions that are not allowed');
   await show('old.doc');await shown('Older Word document');

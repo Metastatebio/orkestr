@@ -11,8 +11,8 @@ server, with the folder's other files as previous and next. The server serves fi
 25 MiB; of a larger text only the beginning is shown.
 
 The browser's Back, or the back gesture of a phone, leaves an opened ZIP entry and then
-the viewer. PDF, JSON and Markdown are parsed in workers that end when the file is closed,
-so a slow file cannot block Close.
+the viewer. PDF, JSON, Markdown and Excel sheets are parsed in workers that end when the file is
+closed; Word and PowerPoint are read and drawn in small steps. A slow file cannot block Close.
 
 The first bytes of a file decide how it is shown, then its name, then its declared type.
 
