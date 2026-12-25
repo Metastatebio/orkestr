@@ -4,6 +4,7 @@
 // turn's reply reaches the group and its window watch keeps the dispatcher's credential current.
 
 use super::*;
+use crate::production_runtime::cut_turn::CONTINUATIONS_SQL;
 
 /// One admitted system continuation input, in the timer-input shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,16 +58,18 @@ impl Store {
         }
         let mut tx = self.ledger_owner_scope(credential, owner, false).await?;
         crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
-        let rows: Vec<InputRow> = sqlx::query_as("SELECT s.id,s.task_id,t.number,t.title,s.due_ms,m.id AS message_id,e.id AS event_id,m.sequence,m.request_key,
+        // A step's answer may also come from Core's continuation of its cut turn.
+        let rows: Vec<InputRow> = sqlx::query_as(&format!("SELECT s.id,s.task_id,t.number,t.title,s.due_ms,m.id AS message_id,e.id AS event_id,m.sequence,m.request_key,
  EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=e.id) OR coalesce((SELECT i.state='retired' FROM reasoning_inbox i WHERE i.message_id=m.id),0) AS held,
  (SELECT q.state FROM execution_window_queue q WHERE q.event_id=e.id) AS window_state,
  EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=e.id) AS windowed
  FROM ledger_system_continuations s
  JOIN ledger_tasks t ON t.id=s.task_id AND t.owner_id=s.owner_id
- JOIN messages m ON m.id=s.message_id AND m.owner_id=s.owner_id AND m.conversation_id=s.conversation_id
+ JOIN messages m ON m.owner_id=s.owner_id AND m.conversation_id=s.conversation_id
+  AND m.id IN (SELECT s.message_id UNION ALL SELECT k.message_id FROM ({CONTINUATIONS_SQL}) k WHERE k.first_message_id=s.message_id)
  JOIN events e ON e.message_id=m.id
- WHERE s.owner_id=? AND s.conversation_id=? AND s.state='admitted' AND m.sequence>?
- ORDER BY m.sequence LIMIT ?")
+ WHERE s.owner_id=?1 AND s.conversation_id=?2 AND s.state='admitted' AND m.sequence>?3
+ ORDER BY m.sequence LIMIT ?4"))
             .bind(owner.to_string()).bind(conversation.to_string()).bind(after_sequence).bind(i64::from(limit))
             .fetch_all(&mut *tx).await.map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;

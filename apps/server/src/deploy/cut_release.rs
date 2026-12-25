@@ -29,14 +29,16 @@ use crate::deploy_drain::DrainEpisode;
 use crate::release_interruption::{RecordedCut, ReleaseInterruptions};
 use orkestr_v2_contracts::{ConversationId, RunId};
 pub use orkestr_v2_store_sqlite::CUT_RELEASE_SLACK_MS as SLACK_MS;
-use orkestr_v2_store_sqlite::{CutCandidate, CutPassRule, Store, CUT_TIMER_TOO_LATE};
+use orkestr_v2_store_sqlite::{
+    CutCandidate, CutPassRule, CutTurn, ReleasedContinuation, Store, CUT_TIMER_TOO_LATE,
+};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 
-/// Longest wait for the cut turn's resume. The release train posts its own
-/// resume after 300 s by default when the adapter's did not land.
+/// Longest wait for the cut turn's resume, by the WhatsApp recovery or by
+/// Core itself (`Store::continue_cut_turn`).
 pub const RESUME_WAIT_MS: i64 = 6 * 60 * 1000;
 /// Inputs released per cut and pass.
 const BATCH: u32 = 200;
@@ -109,6 +111,9 @@ struct State {
     /// Parked input event -> its cut.
     parked: HashMap<String, String>,
     retries: HashMap<String, Retry>,
+    /// Cut runs Core continues itself, with the grant of their Root record and
+    /// until when (unix ms) it tries.
+    turns: Vec<(ReleasedContinuation, i64)>,
     /// (cut, input) blocks already logged.
     blocked: HashSet<(String, String)>,
 }
@@ -212,8 +217,82 @@ impl CutReleases {
         accepted
     }
 
-    /// One pass over every accepted cut. Returns how many inputs it released.
+    /// Take on the cut turns of `[since_ms, before_ms)` that no sender brings
+    /// back (`Store::cut_turn_candidates`), by the same rule as their holds.
+    async fn accept_turns(
+        &self,
+        store: &Store,
+        records: Option<&ReleaseInterruptions>,
+        source: Option<&str>,
+        episodes: &[DrainEpisode],
+        (since_ms, before_ms): (Option<i64>, i64),
+        now_ms: i64,
+    ) {
+        let Some(records) = records else { return };
+        let turns = match store
+            .cut_turn_candidates(since_ms, before_ms, CANDIDATES)
+            .await
+        {
+            Ok(turns) => turns,
+            Err(error) => {
+                eprintln!("ALERT orkestr-v2-server cut_turn_candidates_failed error={error:?}");
+                return;
+            }
+        };
+        for cut in &turns {
+            let record = record_of(Some(records), cut);
+            let Some(decision) = accept(cut, record.as_ref(), source, episodes, now_ms) else {
+                continue;
+            };
+            let (Ok(conversation), Ok(run)) = (cut.conversation_id.parse(), cut.run_id.parse())
+            else {
+                continue;
+            };
+            // None: the record has expired.
+            if let Some(grant) = records.grant(&ConversationId(conversation), &RunId(run), now_ms) {
+                if let Ok(mut state) = self.state.lock() {
+                    state.turns.push((grant, decision.resume_until_ms));
+                }
+            }
+        }
+    }
+
+    /// Continue the accepted cut turns, each once. Returns how many it queued.
+    async fn continue_turns(&self, store: &Store, now_ms: i64) -> usize {
+        let turns = self
+            .state
+            .lock()
+            .map(|mut state| std::mem::take(&mut state.turns))
+            .unwrap_or_default();
+        let (mut queued, mut later) = (0, Vec::new());
+        for (grant, until_ms) in turns {
+            let run = grant.source_run_id.clone();
+            match store.continue_cut_turn(&grant).await {
+                Ok(CutTurn::Continued(message)) => {
+                    queued += 1;
+                    eprintln!("orkestr-v2-server cut_turn_continued run={run} message={message}");
+                }
+                Ok(CutTurn::Over) => {
+                    eprintln!("orkestr-v2-server cut_turn_not_needed run={run}: a later turn has it, or the owner stopped it");
+                }
+                answer if now_ms >= until_ms => {
+                    eprintln!(
+                        "ALERT orkestr-v2-server cut_turn_not_continued run={run} last={answer:?}"
+                    );
+                }
+                _ => later.push((grant, until_ms)),
+            }
+        }
+        if let Ok(mut state) = self.state.lock() {
+            state.turns.extend(later);
+        }
+        queued
+    }
+
+    /// One pass over every accepted cut: its turn first, then its held inputs.
+    /// Returns how many inputs it queued or released.
     pub async fn pass(&self, store: &Store, now_ms: i64) -> usize {
+        let queued = self.continue_turns(store, now_ms).await;
         let (cuts, skip) = match self.state.lock() {
             Ok(state) => (
                 state
@@ -228,9 +307,9 @@ impl CutReleases {
                     .map(|(event, _)| event.clone())
                     .collect::<HashSet<_>>(),
             ),
-            Err(_) => return 0,
+            Err(_) => return queued,
         };
-        let mut total = 0;
+        let mut total = queued;
         for (cut, accepted) in cuts {
             if now_ms > accepted.until_ms {
                 self.drop_cut(&cut);
@@ -365,6 +444,16 @@ impl crate::AppState {
                 started_ms,
             )
             .await;
+        releases
+            .accept_turns(
+                &self.store,
+                self.release_interruptions.as_deref(),
+                source.as_deref(),
+                previous.as_slice(),
+                (None, started_ms),
+                started_ms,
+            )
+            .await;
         releases.pass(&self.store, started_ms).await;
         let (store, records, settled, wake) = (
             self.store.clone(),
@@ -384,6 +473,16 @@ impl crate::AppState {
                     let now = crate::deploy_drain::now_ms();
                     releases
                         .accept_from(
+                            &store,
+                            records.as_deref(),
+                            None,
+                            &[episode],
+                            (Some(episode.since_ms), episode.until_ms.saturating_add(1)),
+                            now,
+                        )
+                        .await;
+                    releases
+                        .accept_turns(
                             &store,
                             records.as_deref(),
                             None,

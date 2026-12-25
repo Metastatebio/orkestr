@@ -4,6 +4,7 @@
 //! Retires: W4-09 (timer import path)
 use super::detail::{detail_in, TimerDetail};
 use super::*;
+use crate::production_runtime::cut_turn::CONTINUATIONS_SQL;
 
 /// Where an imported timer belongs. Recorded once, immutable.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,9 +167,15 @@ impl Store {
         }
         let mut tx = self.history_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
-        let rows = sqlx::query("SELECT i.claim_id,i.namespace,i.generation,i.message_id,i.event_id,i.scope_sequence,c.due_ms,m.request_key,t.source_timer_id,g.label,EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id) AS held,(SELECT q.state FROM execution_window_queue q WHERE q.event_id=i.event_id) AS window_state,EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=i.event_id) AS windowed FROM dormant_timer_inputs i JOIN dormant_timer_claims c ON c.claim_id=i.claim_id JOIN messages m ON m.id=i.message_id JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace LEFT JOIN dormant_timer_targets g ON g.owner_id=i.owner_id AND g.namespace=i.namespace WHERE i.owner_id=? AND c.conversation_id=? AND m.conversation_id=? AND i.scope_sequence>? ORDER BY i.scope_sequence LIMIT ?")
+        let mut rows = sqlx::query("SELECT i.claim_id,i.namespace,i.generation,i.message_id,i.event_id,i.scope_sequence,c.due_ms,m.request_key,t.source_timer_id,g.label,EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id) AS held,(SELECT q.state FROM execution_window_queue q WHERE q.event_id=i.event_id) AS window_state,EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=i.event_id) AS windowed FROM dormant_timer_inputs i JOIN dormant_timer_claims c ON c.claim_id=i.claim_id JOIN messages m ON m.id=i.message_id JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace LEFT JOIN dormant_timer_targets g ON g.owner_id=i.owner_id AND g.namespace=i.namespace WHERE i.owner_id=? AND c.conversation_id=? AND m.conversation_id=? AND i.scope_sequence>? ORDER BY i.scope_sequence LIMIT ?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(conversation.to_string()).bind(after_sequence).bind(i64::from(limit))
             .fetch_all(&mut *tx).await.map_err(unavailable)?;
+        // The occurrence's answer may come from Core's continuation of its cut turn.
+        rows.extend(sqlx::query(&format!("SELECT i.claim_id,i.namespace,i.generation,m.message_id,m.event_id,m.sequence AS scope_sequence,c.due_ms,m.request_key,t.source_timer_id,g.label,EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=m.event_id) AS held,(SELECT q.state FROM execution_window_queue q WHERE q.event_id=m.event_id) AS window_state,EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=m.event_id) AS windowed FROM ({CONTINUATIONS_SQL}) m JOIN dormant_timer_inputs i ON i.message_id=m.first_message_id AND i.owner_id=?1 JOIN dormant_timer_claims c ON c.claim_id=i.claim_id AND c.conversation_id=?2 JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace LEFT JOIN dormant_timer_targets g ON g.owner_id=i.owner_id AND g.namespace=i.namespace ORDER BY m.sequence LIMIT ?4"))
+            .bind(owner.to_string()).bind(conversation.to_string()).bind(after_sequence).bind(i64::from(limit))
+            .fetch_all(&mut *tx).await.map_err(unavailable)?);
+        rows.sort_by_key(|row| row.get::<i64, _>("scope_sequence"));
+        rows.truncate(usize::from(limit));
         let parse = |value: String| Uuid::parse_str(&value).map_err(unavailable);
         let mut result = Vec::with_capacity(rows.len());
         for row in rows {

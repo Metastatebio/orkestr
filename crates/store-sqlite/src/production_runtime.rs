@@ -131,6 +131,9 @@ pub use parallel_deep_turns::{PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER};
 pub(crate) mod cut_release;
 #[path = "production_runtime/release_cut/cut_release_note.rs"]
 mod cut_release_note;
+#[path = "production_runtime/release_cut/cut_turn.rs"]
+pub(crate) mod cut_turn;
+pub use cut_turn::CutTurn;
 #[path = "production_runtime/release_cut/cut_timer_retry.rs"]
 pub(crate) mod cut_timer_retry;
 #[path = "production_runtime/fencing/fence.rs"]

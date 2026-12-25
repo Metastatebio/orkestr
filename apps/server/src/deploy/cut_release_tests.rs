@@ -236,3 +236,89 @@ async fn the_timer_controller_hands_the_accepted_cuts_to_the_ledger_pass() {
     store.close().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Core takes on a turn that nobody sends again, with the grant of its Root
+/// record, tries until its deadline, and then stops trying.
+#[tokio::test]
+async fn a_recorded_cut_turn_is_taken_on_until_its_deadline() {
+    use sqlx::Connection;
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("cut-release-{}", uuid::Uuid::new_v4()));
+    let dir = root.join("records");
+    std::fs::create_dir_all(&dir).unwrap();
+    for path in [&root, &dir] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o750)).unwrap();
+    }
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let store = Store::open(&root.join("core.sqlite3")).await.unwrap();
+    let (owner, conversation, run) = (
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4(),
+    );
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(root.join("core.sqlite3"))
+            .foreign_keys(false)
+            .pragma("ignore_check_constraints", "ON"),
+    )
+    .await
+    .unwrap();
+    for statement in [
+        "INSERT INTO messages(id,owner_id,conversation_id,request_key,payload_digest,text,actor_kind,sequence)
+         VALUES('message',?1,?2,'automatic-host-result-synthetic','','','system',1)",
+        "INSERT INTO events(id,owner_id,conversation_id,sequence,kind) VALUES('cut',?1,?2,2,'synthetic')",
+        "INSERT INTO production_runs(id,context_id,incarnation_id,owner_id,conversation_id,session_id,
+           native_session_id,provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,
+           request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state)
+         VALUES(?3,'','',?1,?2,'','','codex',1,'message','input',1,1,'','',1,1,0,1,'interrupted','')",
+        "INSERT INTO production_cancellations(run_id,event_id,request_key,lease_generation,dispatch_fence,
+           lease_deadline_ms,receipt_state,inflight_status,request_revision)
+         VALUES(?3,'cut','release-synthetic',1,1,0,'','',1)",
+    ] {
+        sqlx::query(statement)
+            .bind(owner.to_string())
+            .bind(conversation.to_string())
+            .bind(run.to_string())
+            .execute(&mut db)
+            .await
+            .unwrap();
+    }
+    db.close().await.unwrap();
+    let now = crate::deploy_drain::now_ms() + 1000;
+    let source = "a".repeat(40);
+    let path = dir.join(format!("{run}.json"));
+    let record = serde_json::json!({
+        "format": "orkestr-release-interruption-v1", "conversation_id": conversation, "run_id": run,
+        "release_source": source, "interrupted_at_ms": now - 2000, "provider_generation": 3,
+        "expires_at_ms": now + HOUR,
+    });
+    std::fs::write(&path, record.to_string()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o440)).unwrap();
+    let records = ReleaseInterruptions::bind_for_tests(&dir);
+    let releases = CutReleases::default();
+    let turns = || releases.state.lock().unwrap().turns.len();
+    for (records, source, taken) in [
+        (None, &source, 0),                   // No Root record, no grant.
+        (Some(&records), &"b".repeat(40), 0), // Another release's cut.
+        (Some(&records), &source, 1),
+    ] {
+        releases
+            .accept_turns(&store, records, Some(source), &[], (None, now), now)
+            .await;
+        assert_eq!(turns(), taken);
+    }
+    assert_eq!(
+        releases.state.lock().unwrap().turns[0]
+            .0
+            .provider_generation,
+        3
+    );
+    // Its binding is not released yet: tried again until the deadline.
+    assert_eq!(releases.pass(&store, now).await, 0);
+    assert_eq!(turns(), 1);
+    assert_eq!(releases.pass(&store, now + RESUME_WAIT_MS).await, 0);
+    assert_eq!(turns(), 0);
+    store.close().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
