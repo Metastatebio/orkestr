@@ -968,6 +968,20 @@ async fn principal_on(
         .filter(|p| p.grant.agent_id == agent_id_for_client(&p.client_id)))
 }
 
+/// The V1 thread of each conversation, one row per conversation, to use as
+/// `FROM {V1_THREADS} l`. A WhatsApp chat created for a V1 thread has a
+/// provision and no lineage. A chat created on Core has no V1 thread: its
+/// provision names the WhatsApp binding (`whatsapp-core:`) instead.
+const V1_THREADS: &str = "(
+    SELECT owner_id, conversation_id, source_thread_id, source_parent_thread_id
+      FROM conversation_lineage
+    UNION ALL
+    SELECT p.owner_id, p.conversation_id, p.v1_thread_id, NULL
+      FROM whatsapp_chat_provisions p
+     WHERE p.archived = 0 AND p.v1_thread_id NOT LIKE 'whatsapp-core:%'
+       AND NOT EXISTS (SELECT 1 FROM conversation_lineage o
+                        WHERE o.owner_id = p.owner_id AND o.conversation_id = p.conversation_id))";
+
 async fn bridge_conversations_on(
     conn: &mut sqlx::SqliteConnection,
     grant: &Grant,
@@ -977,7 +991,7 @@ async fn bridge_conversations_on(
         "{UNLISTED_CONVERSATIONS}
              SELECT d.conversation_id, l.source_thread_id, d.name
                FROM conversation_directory d
-               JOIN conversation_lineage l
+               JOIN {V1_THREADS} l
                  ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
               WHERE d.owner_id = ?1
                 AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)

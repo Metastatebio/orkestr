@@ -61,7 +61,7 @@ frozen candidate.
 
 ## 2. Test and freeze the candidate
 
-Follow [the contributing guide](../CONTRIBUTING.md) and
+Follow [the contributing guide](../.github/CONTRIBUTING.md) and
 [LLM-assisted release procedures](llm-assisted-release-procedures.md). Select
 checks for the changed surfaces and record what was tested or skipped and why.
 

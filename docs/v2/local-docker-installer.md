@@ -89,7 +89,7 @@ answer. Use your existing account at the same browser URL once it is healthy.
 If inspection says the container is missing but the helper reports existing
 data volumes, stop here and preserve those volumes. This first-install helper
 does not reconstruct a missing container or qualify a stopped-state restore.
-The [beta.6 release notes](../releases/v2.0.0-beta.6.md) describe the named-volume
+The [beta.6 release notes](https://github.com/otcan/orkestr/releases/tag/v2.0.0-beta.6) describe the named-volume
 layout and the release's recovery limitations. These commands do not change the
 real-install qualification status below.
 
