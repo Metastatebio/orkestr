@@ -972,6 +972,12 @@ async fn a_chat_is_reached_by_its_v1_thread_else_by_its_own_id() {
     ] {
         assert_eq!(store.mcp_thread_id(&owner, given).await.unwrap(), thread);
     }
+    // An id that also is another chat's thread id names that thread.
+    let twin = conversation(&store, &owner, Some(&chats[1])).await;
+    let named = store.mcp_thread_id(&owner, &chats[1]).await.unwrap();
+    assert_eq!(named, chats[1]);
+    let named = store.mcp_bridge_conversation(&grant, Access::Observe, &chats[1]);
+    assert_eq!(named.await.unwrap().unwrap().conversation_id, twin);
     let other = Grant {
         owner_id: "fixture-other-owner".into(),
         ..grant
