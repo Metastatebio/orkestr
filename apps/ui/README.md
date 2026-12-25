@@ -14,7 +14,7 @@ The web app: a Dioxus UI compiled to WebAssembly and served by Core. It is clien
 
 ## Depends on / used by
 
-Depends on: `orkestr-v2-contracts`. Talks to `apps/server` over HTTP. Rendered by the headless suites in `ci/` and `acceptance/browser/`.
+Depends on: `orkestr-v2-contracts`. Talks to `apps/server` over HTTP. Rendered by the headless suites in `ci/`.
 
 ## Invariants
 
