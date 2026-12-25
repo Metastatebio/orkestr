@@ -15,15 +15,17 @@ use std::path::PathBuf;
 pub(super) struct RustInbox {
     pub mailbox_id: String,
     pub owner_id: String,
-    profile: PathBuf,
+    pub profile: PathBuf,
+    #[serde(default)]
+    pub conversation_id: Option<uuid::Uuid>,
     pub inbox: PathBuf,
     pub raw: PathBuf,
 }
 
 impl RustInbox {
-    pub fn verify(&self, discovery: &profile::DiscoveryEnv) -> Result<(), DispatchError> {
+    pub fn verify(&self) -> Result<(), DispatchError> {
         self.archive_directory()?.open_cur()?;
-        self.directories(discovery)?.open_cur().map(|_| ())
+        self.directories()?.open_cur().map(|_| ())
     }
 
     fn archive_directory(&self) -> Result<Maildir, DispatchError> {
@@ -41,11 +43,12 @@ impl RustInbox {
             .publish(&format!("postfix-{key}"), raw)
     }
 
-    fn directories(&self, discovery: &profile::DiscoveryEnv) -> Result<Maildir, DispatchError> {
-        if !profile::discover(discovery)
-            .iter()
-            .any(|profile| profile.path == self.profile)
-            || profile::sent_folders(&self.profile).is_empty()
+    pub fn sent(&self) -> PathBuf {
+        self.inbox.with_file_name("Sent")
+    }
+
+    fn directories(&self) -> Result<Maildir, DispatchError> {
+        if !profile::sent_folders(&self.profile).contains(&MailFolder::Mbox(self.sent()))
             || !profile::inbox_folders(&self.profile, &[])
                 .contains(&MailFolder::Maildir(self.inbox.clone()))
             || std::fs::canonicalize(&self.inbox)? != self.inbox
@@ -57,12 +60,11 @@ impl RustInbox {
 
     pub fn deliver(
         &self,
-        discovery: &profile::DiscoveryEnv,
         key: &str,
         raw: &[u8],
         attachment_policy: AttachmentPolicy,
     ) -> Result<String, DispatchError> {
-        let maildir = self.directories(discovery)?;
+        let maildir = self.directories()?;
         let rendered = reader_mime(raw, key, attachment_policy);
         maildir.publish(&format!("postfix-{key}"), &rendered)?;
 
@@ -291,7 +293,6 @@ mod tests {
     const SYNTHETIC_MAIL: &[u8] = b"Subject: First\n\nMessage";
 
     struct ProvisionedInbox {
-        discovery: profile::DiscoveryEnv,
         route: RustInbox,
         root: PathBuf,
     }
@@ -318,20 +319,11 @@ mod tests {
                     .unwrap();
             }
             fs::write(account.join("Sent"), b"").unwrap();
-            fs::write(
-                root.join(".thunderbird/profiles.ini"),
-                "[Profile0]\nName=fixture\nIsRelative=1\nPath=fixture\nDefault=1\n",
-            )
-            .unwrap();
             Self {
-                discovery: profile::DiscoveryEnv {
-                    os: profile::Os::Linux,
-                    home: Some(root.clone()),
-                    appdata: None,
-                },
                 route: RustInbox {
                     mailbox_id: "synthetic-mailbox".into(),
                     owner_id: "synthetic-owner".into(),
+                    conversation_id: None,
                     profile,
                     inbox,
                     raw: root.join("raw"),
@@ -341,12 +333,8 @@ mod tests {
         }
 
         fn deliver(&self) -> Result<String, DispatchError> {
-            self.route.deliver(
-                &self.discovery,
-                "fixture",
-                SYNTHETIC_MAIL,
-                AttachmentPolicy::None,
-            )
+            self.route
+                .deliver("fixture", SYNTHETIC_MAIL, AttachmentPolicy::None)
         }
     }
 
@@ -359,7 +347,7 @@ mod tests {
     #[test]
     fn verifies_and_delivers_to_an_inbox_provisioned_without_cur() {
         let fixture = ProvisionedInbox::new();
-        fixture.route.verify(&fixture.discovery).unwrap();
+        fixture.route.verify().unwrap();
         let first = fixture.deliver().unwrap();
         let inbox = &fixture.route.inbox;
         let published = inbox.join("new/postfix-fixture");
@@ -382,7 +370,7 @@ mod tests {
         let inbox = &fixture.route.inbox;
         let cur = inbox.join("cur");
         DirBuilder::new().mode(0o700).create(&cur).unwrap();
-        fixture.route.verify(&fixture.discovery).unwrap();
+        fixture.route.verify().unwrap();
         let first = fixture.deliver().unwrap();
         let published = inbox.join("new/postfix-fixture");
         let matching = fs::read(&published).unwrap();
@@ -403,7 +391,7 @@ mod tests {
 
         fs::set_permissions(&cur, fs::Permissions::from_mode(0o750)).unwrap();
         assert!(matches!(
-            fixture.route.verify(&fixture.discovery),
+            fixture.route.verify(),
             Err(DispatchError::Configuration)
         ));
     }

@@ -35,39 +35,45 @@ struct Config {
     socket_dir: PathBuf,
     pipe_gid: u32,
     queue_namespace: String,
+    space_check_dir: PathBuf,
     mailboxes: std::collections::BTreeMap<String, super::RustInbox>,
 }
 
+impl Config {
+    fn load() -> Result<Self, DispatchError> {
+        let path = std::env::var_os("ORKESTR_V2_POSTFIX_CONFIG")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/etc/orkestr/postfix-dispatch.json"));
+        let meta = std::fs::symlink_metadata(&path)?;
+        if !path.is_absolute()
+            || !meta.is_file()
+            || meta.mode() & 0o022 != 0
+            || meta.len() > 8192
+            || (!matches!(meta.uid(), 0) && meta.uid() != rustix::process::geteuid().as_raw())
+        {
+            return Err(DispatchError::Configuration);
+        }
+        serde_json::from_slice(&std::fs::read(path)?).map_err(|_| DispatchError::Configuration)
+    }
+}
+
+pub(in crate::postfix) fn tracker_mailboxes() -> Vec<super::RustInbox> {
+    Config::load()
+        .map(|config| config.mailboxes.into_values().collect())
+        .unwrap_or_default()
+}
+
 impl PostfixService {
-    pub fn from_env(store: Store) -> Result<Option<Self>, &'static str> {
-        let explicit = std::env::var_os("ORKESTR_V2_POSTFIX_CONFIG");
-        let path = explicit
-            .as_deref()
-            .map(Path::new)
-            .unwrap_or_else(|| Path::new("/etc/orkestr/postfix-dispatch.json"));
-        let open = || -> Result<Option<Self>, DispatchError> {
-            let meta = match std::fs::symlink_metadata(path) {
-                Ok(meta) => meta,
-                Err(error)
-                    if explicit.is_none() && error.kind() == std::io::ErrorKind::NotFound =>
-                {
-                    return Ok(None);
-                }
-                Err(error) => return Err(error.into()),
-            };
-            if !path.is_absolute()
-                || !meta.is_file()
-                || meta.mode() & 0o022 != 0
-                || meta.len() > 8192
-                || !matches!(meta.uid(), 0) && meta.uid() != rustix::process::geteuid().as_raw()
-            {
-                return Err(DispatchError::Configuration);
+    pub fn from_env(store: Store) -> Option<Self> {
+        match Config::load().and_then(|config| Self::start(store, config)) {
+            Ok(service) => Some(service),
+            Err(_) => {
+                eprintln!(
+                    "orkestr-v2-server Postfix custody disabled: configuration or Maildirs unavailable"
+                );
+                None
             }
-            let config = serde_json::from_slice(&std::fs::read(path)?)
-                .map_err(|_| DispatchError::Configuration)?;
-            Self::start(store, config).map(Some)
-        };
-        open().map_err(|_| "Postfix custody configuration or sockets unavailable")
+        }
     }
 
     fn start(store: Store, config: Config) -> Result<Self, DispatchError> {
@@ -75,21 +81,30 @@ impl PostfixService {
             socket_dir,
             pipe_gid,
             queue_namespace,
+            space_check_dir,
             mailboxes,
         } = config;
-        if queue_namespace.is_empty() || queue_namespace.len() > 128 {
+        if queue_namespace.is_empty()
+            || queue_namespace.len() > 128
+            || !space_check_dir.is_absolute()
+        {
             return Err(DispatchError::Configuration);
         }
         let mut destinations = std::collections::BTreeSet::new();
-        let discovery = super::DiscoveryEnv::from_process();
+        let same_home = std::env::var_os("HOME").map(PathBuf::from);
         if mailboxes.is_empty() {
             return Err(DispatchError::Configuration);
         }
         for mailbox in mailboxes.values() {
-            if !destinations.insert(&mailbox.inbox) || !destinations.insert(&mailbox.raw) {
+            if !destinations.insert(&mailbox.inbox)
+                || !destinations.insert(&mailbox.raw)
+                || same_home
+                    .as_deref()
+                    .is_none_or(|home| !mailbox.profile.starts_with(home))
+            {
                 return Err(DispatchError::Configuration);
             }
-            mailbox.verify(&discovery)?;
+            mailbox.verify()?;
         }
         let directory = std::fs::symlink_metadata(&socket_dir)?;
         if !socket_dir.is_absolute()
@@ -115,6 +130,7 @@ impl PostfixService {
             dispatcher: Dispatcher {
                 store,
                 queue_namespace,
+                space_check_dir,
                 mailboxes,
             },
             delivery: Semaphore::new(1),

@@ -7,13 +7,33 @@ pub use service::PostfixService;
 
 use self::reader::RustInbox;
 use axum::body::Bytes;
-use orkestr_v2_mail_reader::{mime, profile::DiscoveryEnv};
+use orkestr_v2_mail_reader::{mime, MailFolder};
 use orkestr_v2_store_sqlite::postfix_mail::{Consumer, Delivery, Reservation};
 use orkestr_v2_store_sqlite::Store;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
+pub(crate) fn tracker_folders(
+    owner: uuid::Uuid,
+    conversation: uuid::Uuid,
+) -> Vec<(PathBuf, MailFolder, MailFolder)> {
+    service::tracker_mailboxes()
+        .into_iter()
+        .filter(|box_| match box_.conversation_id {
+            Some(id) => id == conversation,
+            None => box_.owner_id == owner.to_string(),
+        })
+        .filter(|box_| box_.verify().is_ok())
+        .map(|box_| {
+            let sent = MailFolder::Mbox(box_.sent());
+            (box_.profile, MailFolder::Maildir(box_.inbox), sent)
+        })
+        .collect()
+}
+
+const MIN_FREE_BYTES: u64 = 8_000_000_000;
 const MAX_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
 const MAX_ENVELOPE_BYTES: usize = 8192;
 
@@ -76,6 +96,7 @@ impl Envelope {
 struct Dispatcher {
     store: Store,
     queue_namespace: String,
+    space_check_dir: PathBuf,
     mailboxes: BTreeMap<String, RustInbox>,
 }
 
@@ -98,6 +119,7 @@ impl Dispatcher {
             &self.queue_namespace,
             &format!("{:x}", Sha256::digest(&raw)),
         );
+        check_space(&self.space_check_dir)?;
         let inspect = raw.clone();
         let attachment_count = tokio::task::spawn_blocking(move || {
             let (headers, body) = mime::split(&inspect);
@@ -132,9 +154,8 @@ impl Dispatcher {
         let mailbox = mailbox.clone();
         let publication_key = key.clone();
         let projection = tokio::task::spawn_blocking(move || {
-            let discovery = DiscoveryEnv::from_process();
             mailbox.archive(&publication_key, &raw)?;
-            mailbox.deliver(&discovery, &publication_key, &raw, attachment_policy)
+            mailbox.deliver(&publication_key, &raw, attachment_policy)
         })
         .await
         .map_err(|_| DispatchError::Configuration)??;
@@ -143,6 +164,33 @@ impl Dispatcher {
             .await?;
         Ok(())
     }
+}
+
+fn check_space(directory: &Path) -> Result<(), DispatchError> {
+    let fs = rustix::fs::statvfs(directory).map_err(|_| DispatchError::Custody)?;
+    let marker = directory.join(".postfix-low-space");
+    if fs.f_bavail.saturating_mul(fs.f_frsize) < MIN_FREE_BYTES {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker)
+        {
+            Ok(file) => {
+                eprintln!("Postfix custody alert: less than 8 GB free; deliveries deferred");
+                file.sync_all()?;
+                std::fs::File::open(directory)?.sync_all()?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        return Err(DispatchError::Custody);
+    }
+    match std::fs::remove_file(marker) {
+        Ok(()) => std::fs::File::open(directory)?.sync_all()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 
 #[cfg(test)]

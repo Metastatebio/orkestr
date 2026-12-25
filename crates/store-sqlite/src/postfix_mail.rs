@@ -226,7 +226,8 @@ impl Store {
             _ => return Err(StoreError::Invalid),
         };
         let changed = sqlx::query(
-            "UPDATE postfix_mail_acceptance SET state = 'accepted', reader_message = ?
+            "UPDATE postfix_mail_acceptance
+             SET state = 'accepted', reader_message = json_set(?, '$.rawAcceptedAt', unixepoch())
                WHERE delivery_key = ? AND consumer = ? AND state = 'pending'",
         )
         .bind(reader_message)
