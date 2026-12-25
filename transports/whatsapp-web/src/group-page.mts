@@ -116,3 +116,8 @@ export function browserPhoneNumberIds(ids: string[]): string[] {
     }
   });
 }
+
+/** Asks WhatsApp to end this device's link. */
+export async function browserLogout(): Promise<void> {
+  await (globalThis as unknown as PageModules).require('WAWebSocketModel').Socket.logout();
+}

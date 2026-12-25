@@ -36,12 +36,13 @@ One connection carries one Core grant. The public handle's `signal` aborts when 
 
 ### Linking the account again
 
-When WhatsApp has signed the account out, `main.mjs pair` links the same profile again. Stop the leaf first: both use one profile. It uses the leaf's configuration, never connects to Core and never deletes the profile. `ORKESTR_WA_PAIR_DIRECTORY` names an existing owner-only directory. There it keeps two files with mode 0600 while it runs:
+When WhatsApp has signed the account out, `main.mjs pair` links the same profile again. Stop the leaf first: both use one profile. It uses the leaf's configuration, never connects to Core and never deletes the profile. `ORKESTR_WA_PAIR_DIRECTORY` names an existing owner-only directory. There it keeps these files with mode 0600 while it runs:
 
-- `qr.svg`: the current QR. The file's time is renewed every 10 seconds while the QR is valid. The file goes away once the phone has linked.
-- `bridge.sock`: HTTP for the host's re-link helper. `GET /health` answers `{ok, authenticated, ready, hasQr}`. `POST /api/accounts/main/pair-code` answers `{ok, code}` with a pairing code for the number in `own_id`, whatever number the request names.
+- `qr.svg`: the current QR. The file's time is renewed every 10 seconds while the QR is valid. The file goes away once a phone has linked.
+- `bridge.sock`: HTTP for the host's re-link helper. `GET /health` answers `{ok, authenticated, ready, hasQr}`. `authenticated` and `ready` turn true only after the number is checked. `POST /api/accounts/main/pair-code` answers `{ok, code}` with a pairing code for the number in `own_id`, whatever number the request names.
+- `pair.lock`: lets only one process use the directory. A lock left by a crash does not block the next start.
 
-Another number than `own_id` is signed out again and never reported ready. After `ready`, stop the process with SIGTERM and start the leaf. Exit codes: 0 after SIGTERM or SIGINT, 78 for invalid configuration, a missing profile or another number, and 75 for any other failure. Logs never contain the QR, the code or a number.
+Another number than `own_id` is signed out again. The log says `wrong_number_signed_out` when WhatsApp Web confirms that. Otherwise it says `wrong_phone_still_linked`, and the link must be removed on that phone. The process ends by itself 10 seconds after a health request has seen `ready`, or after 60 seconds without one. Then start the leaf. Exit codes: 0 after the link or a SIGTERM or SIGINT, 78 for invalid configuration, a missing profile or another number, and 75 for any other failure. Logs never contain the QR, the code or a number.
 
 ## Depends on / used by
 

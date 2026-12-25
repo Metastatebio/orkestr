@@ -5,7 +5,7 @@ import type { LaunchOptions } from 'puppeteer';
 import type { Chat, GroupChat, Message, MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
 import { browserMarkRead, browserTyping } from './chat-page.mjs';
 import type { ChatSignalProvider } from './chat-signals.mjs';
-import { browserGroupCreate, browserPhoneNumberIds } from './group-page.mjs';
+import { browserGroupCreate, browserLogout, browserPhoneNumberIds } from './group-page.mjs';
 
 export const { ACK_SERVER, ACK_PLAYED } = whatsapp.MessageAck;
 
@@ -129,6 +129,12 @@ function createClient(profile: ExistingProfile, signal: AbortSignal, pairing: bo
   });
 }
 
+/** The phone number's ID without a device suffix, or undefined for any other kind of ID. */
+export function phoneWid(id: string | undefined): string | undefined {
+  const match = /^([0-9]{1,32})(?::[0-9]{1,5})?@(?:c\.us|s\.whatsapp\.net)$(?![\s\S])/.exec(id ?? '');
+  return match ? `${match[1]}@c.us` : undefined;
+}
+
 /** Starts the browser. A browser that closes by itself is reported as `BROWSER_CLOSED`. */
 async function initialize(client: InstanceType<typeof whatsapp.Client>) {
   await client.initialize();
@@ -138,9 +144,11 @@ async function initialize(client: InstanceType<typeof whatsapp.Client>) {
 }
 
 /** What linking an account needs. The profile must exist, but it may be signed out. */
-export interface PairingProvider extends Pick<Provider, 'on' | 'ownId' | 'initialize' | 'destroy'> {
+export interface PairingProvider extends Pick<Provider, 'on' | 'initialize' | 'destroy'> {
+  /** The linked phone number's `@c.us` ID, or undefined while WhatsApp names only another kind of ID. */
+  phoneId(): Promise<string | undefined>;
   requestPairingCode(phoneNumber: string): Promise<string>;
-  /** Ends this device's link on the phone. Keeps the profile directory. */
+  /** Asks WhatsApp to end this link. `disconnected` with `LOGOUT` confirms it. Keeps the profile. */
   logout(): Promise<void>;
 }
 
@@ -148,11 +156,16 @@ export function createPairingProvider(profile: ExistingProfile, signal: AbortSig
   const client = createClient(profile, signal, true);
   return {
     on: (event, handler) => { client.on(event, handler); },
-    ownId: () => client.info?.wid?._serialized,
+    phoneId: async () => {
+      const id = client.info?.wid?._serialized;
+      if (!id?.endsWith('@lid')) return phoneWid(id);
+      const [mapped] = await client.pupPage!.evaluate(browserPhoneNumberIds, [id]);
+      return phoneWid(mapped);
+    },
     initialize: () => initialize(client),
     destroy: () => client.destroy(),
     requestPairingCode: phoneNumber => client.requestPairingCode(phoneNumber),
-    logout: () => client.logout(),
+    logout: () => client.pupPage!.evaluate(browserLogout),
   };
 }
 
