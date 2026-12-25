@@ -37,7 +37,7 @@ directories and 0600 for files. Caller-created output parents must be private.
 ## Proposed interchange adapter edge (not a canonical Core contract)
 
 The concrete public example is
-`fixtures/migration-audit/snapshot-v1/snapshot.json`.
+`checks/fixtures/migration-audit/snapshot-v1/snapshot.json`.
 All document/record/manifest object fields are strict, with these required keys:
 
 | Object | Fields |
@@ -118,8 +118,8 @@ another explicit reviewed mapping refresh.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
-PYTHONDONTWRITEBYTECODE=1 python3 migration/migrate.py validate fixtures/migration-audit/snapshot-v1
-python3 fixtures/migration-audit/validate.py
+PYTHONDONTWRITEBYTECODE=1 python3 migration/migrate.py validate checks/fixtures/migration-audit/snapshot-v1
+python3 checks/fixtures/migration-audit/validate.py
 git diff --check
 ```
 

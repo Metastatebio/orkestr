@@ -14,7 +14,7 @@ performed by CI or by default commands; every writing command needs `--apply`.
 | Store | `crates/store-sqlite/src/conversation/archived_history/`, migration `0046_archived_history.sql` | Append-only archive tables linked to an owned conversation; no references to messages, events, inbox, outbox or runs |
 | HTTP | `apps/server/src/conversation/archived_history_http.rs` | `POST/GET /api/v2/conversations/{id}/archived-history`, `GET …/archived-history/status` (owner Bearer or browser cookie+CSRF; 8 MiB body limit) |
 | CLI | `migration/thread_history.py` | `v1-export`, `v2-import`, `v2-status`, `v2-export`, `v1-append` |
-| E2E | `acceptance/thread_history_e2e.py` | Real server, synthetic V1 home; run in CI after the locked build |
+| E2E | `checks/acceptance/thread_history_e2e.py` | Real server, synthetic V1 home; run in CI after the locked build |
 
 ## Semantics
 
