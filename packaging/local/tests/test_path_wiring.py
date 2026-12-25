@@ -41,7 +41,7 @@ class PathWiringTests(unittest.TestCase):
         self.assertEqual(result, self.target)
         self.guard.assert_called_once()
         self.assertIn(self.protected, self.guard.call_args.args[1])
-        self.assertIn(LOCAL.parent, self.guard.call_args.args[1])
+        self.assertIn(LOCAL.parents[1], self.guard.call_args.args[1])
         self.assertFalse(self.target.exists())
 
     def test_alias_and_ambiguous_mount_fail_before_destination_creation(self):
@@ -173,7 +173,7 @@ class PathWiringTests(unittest.TestCase):
             self.assertIn(self.protected / "launcher.lock", call.args[1])
 
     def test_package_inventory_includes_guard_dependency(self):
-        spec = importlib.util.spec_from_file_location("path_wiring_builder", LOCAL.parent / "packaging/package.py")
+        spec = importlib.util.spec_from_file_location("path_wiring_builder", LOCAL.parent / "package.py")
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
         self.assertIn("path_identity.py", builder.TOOLS)

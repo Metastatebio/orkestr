@@ -18,7 +18,7 @@ DOCKER = Path(__file__).resolve().parents[1]/'docker'
 sys.path.insert(0,str(DOCKER))
 import probe
 import recovery_probe
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'local-install'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local'))
 from helper import Client, smoke
 
 

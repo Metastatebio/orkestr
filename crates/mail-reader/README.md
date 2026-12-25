@@ -7,7 +7,7 @@ Read-only job-mail ingestion from a desktop mail client's local store (Thunderbi
 ## Entry points
 
 - `src/lib.rs` (`profile::discover`, `scan_folders`)
-- `recipes/job-tracker/rules.json` (rule pack)
+- `rules/job-tracker.json` (rule pack)
 
 ## Depends on / used by
 

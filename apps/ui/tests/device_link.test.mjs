@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import puppeteer from 'puppeteer';
 
-const assets = new URL('../../../ui/owner/whatsapp-device-link/', import.meta.url);
+const assets = new URL('../assets/owner/whatsapp-device-link/', import.meta.url);
 const api = '/api/v2/whatsapp-device-link';
 const csrf = 'fixture-browser-csrf';
 const first = '1'.repeat(32);
