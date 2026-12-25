@@ -108,6 +108,24 @@ async fn restart_keeps_the_wait_limit_for_a_queued_successor() {
     assert_eq!(step(&mut restarted, &evidence, until).await, next);
 }
 
+/// Its window did not become ready: Core closes the window and puts the message
+/// back in line, so it waits instead of failing after ten minutes.
+#[test]
+fn a_message_whose_window_never_got_ready_waits() {
+    let mut root = attempt(1, 1_000);
+    root.window_state = Some("reconciliation_required".into());
+    let mut evidence = evidence(vec![root]);
+    let ledger = EgressLedger::default();
+    assert_eq!(rebuild(&evidence, &ledger).phase, "waiting_for_window");
+    assert!(restore::waits_since(&evidence, 301_000));
+    // A turn of its own ran there: the recovery decides, as before.
+    evidence.runs.push(RecoveryRun {
+        run_id: ident(4, 1),
+        terminal_ms: Some(85_000),
+    });
+    assert_eq!(rebuild(&evidence, &ledger).phase, "running");
+}
+
 #[test]
 fn queue_age_starts_after_the_preceding_turn_stops() {
     let mut root = attempt(1, 1_000);
@@ -115,11 +133,11 @@ fn queue_age_starts_after_the_preceding_turn_stops() {
     root.queue_state = Some("queued".into());
     let mut evidence = evidence(vec![root]);
     evidence.waiting_behind = true;
-    assert!(!restore::pending_expired(&evidence, 120_000));
+    assert!(!restore::waits_since(&evidence, 120_000));
     evidence.waiting_behind = false;
     evidence.waited_until_ms = Some(120_000);
-    assert!(!restore::pending_expired(&evidence, 120_000));
-    assert!(restore::pending_expired(&evidence, 120_001));
+    assert!(!restore::waits_since(&evidence, 120_000));
+    assert!(restore::waits_since(&evidence, 120_001));
     let first = rebuild(&evidence, &EgressLedger::default());
     drop(first);
     assert_eq!(

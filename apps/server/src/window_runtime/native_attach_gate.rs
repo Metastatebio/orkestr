@@ -91,6 +91,9 @@ impl Controller {
         };
         let result = entry.process(browser, owner, conversation, input).await;
         drop(admitting);
+        if input.window_id.is_none() && result.as_ref().is_ok_and(|opened| !opened.duplicate) {
+            self.opening_started(conversation);
+        }
         if result.is_err() {
             // A refusal proving the manager never admitted this opening
             // closes it as a failed open now (no-op for any other error).

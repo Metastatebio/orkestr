@@ -42,6 +42,31 @@ fn retry_delay(attempt: u32) -> Duration {
         .min(RETRY_MAX)
 }
 
+/// How often the dispatcher looks for accepted inputs nobody opens a window for.
+const INPUT_SCAN: Duration = Duration::from_secs(30);
+/// Failed openings after which the wait between two attempts grows to
+/// `LONG_WAIT`. There is no last attempt.
+const MANY_FAILURES: u32 = 20;
+const LONG_WAIT: Duration = Duration::from_secs(300);
+
+/// When an input whose window failed to open `failed` times, the last time at
+/// `at_ms`, may open its next one. Both come from Core's durable rows.
+fn next_opening_ms(failed: u32, at_ms: i64) -> i64 {
+    let wait = if failed > MANY_FAILURES {
+        LONG_WAIT
+    } else {
+        retry_delay(failed)
+    };
+    at_ms.saturating_add(i64::try_from(wait.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[derive(Default)]
+struct InputScan {
+    last: Option<Instant>,
+    /// Events already reported as left alone.
+    reported: HashSet<String>,
+}
+
 /// Bounded work per dispatch pass; later rows wait for the next pass.
 const MAX_ROUNDS: usize = 32;
 /// A follow-up needs this much remaining work time, else it waits for close.
@@ -85,6 +110,7 @@ pub(crate) struct QueueState {
     last_pass: Mutex<Option<Instant>>,
     failures: Mutex<HashMap<String, (u32, Instant)>>,
     policy_backoff: Mutex<PolicyBackoff>,
+    input_scan: Mutex<InputScan>,
     #[cfg(test)]
     dispatch_passes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -108,6 +134,7 @@ impl Default for QueueState {
             last_pass: Mutex::new(None),
             failures: Mutex::new(HashMap::new()),
             policy_backoff: Mutex::default(),
+            input_scan: Mutex::default(),
             #[cfg(test)]
             dispatch_passes: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -258,6 +285,16 @@ impl QueueState {
         retry.1 = Instant::now() + retry_delay(retry.0);
         retry.0
     }
+    /// Whether to try now to close a window without a task in this process
+    /// that may have failed to open; tries are spaced like admissions.
+    pub(super) fn failed_open_due(&self, window: &ExecutionWindowStatus) -> bool {
+        let key = format!("failed-open:{}", window.window_id);
+        let due = self.retry_due(&key);
+        if due {
+            self.failed(&key);
+        }
+        due
+    }
     fn settled(&self, key: &str) {
         if let Ok(mut failures) = self.failures.lock() {
             failures.remove(key);
@@ -280,10 +317,11 @@ impl QueueState {
 enum Plan {
     Admit(ExecutionWindowRequest),
     Wait,
-    Withdraw(QueuedWindowWithdrawal),
 }
 
-/// Rebuild the request against the conversation's current durable window.
+/// Rebuild the request against the conversation's current durable window. An
+/// intent whose window awaits reconciliation waits for it, whoever sent it: a
+/// withdrawn one had nothing left that would open a window for it.
 fn plan(
     row: &ExecutionWindowQueued,
     status: Option<&ExecutionWindowStatus>,
@@ -310,46 +348,12 @@ fn plan(
                 ExecutionWindowState::Active if joinable(status, now_ms, max_lifetime_ms) => {
                     request.window_id = Some(status.window_id)
                 }
-                // Core's own intent has no sender who could send it again:
-                // it waits for the reconciliation instead of being withdrawn.
-                ExecutionWindowState::ReconciliationRequired if core_owned(&row.request_key) => {
-                    return Plan::Wait
-                }
-                ExecutionWindowState::ReconciliationRequired => {
-                    return Plan::Withdraw(QueuedWindowWithdrawal::ReconciliationRequired)
-                }
                 _ => return Plan::Wait,
             }
         }
     }
     Plan::Admit(request)
 }
-
-/// Intents Core queued itself: a timer firing (`timer-window:<event>`, and
-/// its one retry `…:retry1`), an automatic result
-/// (`source-continuation:<event>`, likewise) or a task ledger system
-/// continuation (`ledger-window:<event>`, ORK-896, likewise). Withdrawing one while the
-/// conversation's window awaits reconciliation lost it for good: nothing
-/// re-admits a result, and the adapter reopened a withdrawn timer firing
-/// under a fresh request key the manager refuses (`input_reused`), so that
-/// opening failed as well (2026-11-27). Waiting keeps the intent's own key,
-/// which Core and the manager both accept once the window is reconciled.
-///
-/// The same holds for a message Core took from WhatsApp itself
-/// (`whatsapp-ingress:<...>:window`): no client asks for its window again.
-fn core_owned(request_key: &str) -> bool {
-    [
-        "timer-window:",
-        "source-continuation:",
-        "ledger-window:",
-        WHATSAPP_INTENT,
-    ]
-    .iter()
-    .any(|prefix| request_key.starts_with(prefix))
-}
-
-/// The queue key of a message Core's WhatsApp intake admitted.
-const WHATSAPP_INTENT: &str = "whatsapp-ingress:";
 
 /// The retry record of an intent that waits for a reconciliation, apart from
 /// the record of its refused admissions.
@@ -466,7 +470,55 @@ impl Controller {
         self.queue.dispatch_passes.fetch_add(1, Ordering::Relaxed);
         self.sweep(&browser).await;
         self.reconcile_expired_locked(&browser).await;
+        self.requeue_waiting_inputs(&browser).await;
         self.drain_locked(&browser).await
+    }
+
+    /// Accepted inputs that have neither a window nor a place in the queue:
+    /// the durable state is the only record, so this also finds what an
+    /// earlier process left. Each input that must not start is reported once.
+    async fn requeue_waiting_inputs(&self, browser: &str) {
+        {
+            let Ok(mut scan) = self.queue.input_scan.lock() else {
+                return;
+            };
+            if scan.last.is_some_and(|at| at.elapsed() < INPUT_SCAN) {
+                return;
+            }
+            scan.last = Some(Instant::now());
+        }
+        if !self.still_lent(browser).await {
+            return;
+        }
+        let Ok(found) = self
+            .store
+            .requeue_waiting_inputs_authenticated(browser)
+            .await
+        else {
+            eprintln!("window dispatch deferred: waiting inputs unavailable");
+            return;
+        };
+        for (conversation, event) in &found.requeued {
+            eprintln!(
+                "orkestr-v2-server window_input_requeued conversation={conversation} event={event}"
+            );
+        }
+        let Ok(mut scan) = self.queue.input_scan.lock() else {
+            return;
+        };
+        let left: HashSet<String> = found.left.iter().map(|input| input.event.clone()).collect();
+        for input in &found.left {
+            if !scan.reported.contains(&input.event) {
+                eprintln!(
+                    "ALERT orkestr-v2-server window_input_left conversation={} event={} cause={}",
+                    input.conversation, input.event, input.cause
+                );
+            }
+        }
+        scan.reported = left;
+        if !found.requeued.is_empty() {
+            self.queue.pending.store(true, Ordering::Release);
+        }
     }
 
     /// Keep custody maintenance on its own cadence while dispatch is parked.
@@ -597,6 +649,10 @@ impl Controller {
             .into_iter()
             .map(|status| (status.conversation_id.clone(), status))
             .collect();
+        let retries = self
+            .store
+            .window_open_retries_authenticated(browser)
+            .await?;
         let mut full = false;
         let mut seen = HashSet::new();
         let mut progressed = false;
@@ -630,11 +686,8 @@ impl Controller {
                     if status.state != ExecutionWindowState::ReconciliationRequired {
                         continue;
                     }
-                    if core_owned(&row.request_key) {
-                        self.wait_for_reconciliation(browser, row, status).await;
-                        continue;
-                    }
-                    self.window_status(browser, conversation).await?
+                    self.wait_for_reconciliation(browser, row, status).await;
+                    continue;
                 }
                 None if full => continue,
                 _ => self.window_status(browser, conversation).await?,
@@ -642,21 +695,18 @@ impl Controller {
             let lifetime = self.config.window_max_lifetime_ms_for(conversation);
             let request = match plan(row, status.as_ref(), now_ms(), lifetime) {
                 Plan::Wait => continue,
-                Plan::Withdraw(reason) => {
-                    #[cfg(test)]
-                    self.before_write();
-                    if !self.still_lent(browser).await {
-                        self.queue.pending.store(true, Ordering::Release);
-                        return Ok((false, None));
-                    }
-                    self.withdraw(browser, row, reason).await?;
-                    progressed = true;
-                    continue;
-                }
                 Plan::Admit(request) => request,
             };
             let fresh = request.window_id.is_none();
-            if fresh && live >= self.capacity {
+            // Its last window failed to open: the next one follows after a
+            // growing wait. On a loaded host a fresh window waits its turn.
+            // Decided before an idle window would give up its slot for it.
+            let later = fresh
+                && (retries
+                    .get(&row.input_event_id)
+                    .is_some_and(|(failed, at)| now_ms() < next_opening_ms(*failed, *at))
+                    || !self.opening_has_room().await);
+            if fresh && !later && live >= self.capacity {
                 if full || !self.reclaim_idle(browser, &queued).await {
                     full = true;
                     continue;
@@ -689,6 +739,10 @@ impl Controller {
             }
             // Event identity is owner-wide; request keys may repeat across conversations.
             if !self.queue.retry_due(&retry_key) {
+                continue;
+            }
+            if later {
+                self.queue.pending.store(true, Ordering::Release);
                 continue;
             }
             let changes = self
@@ -750,6 +804,9 @@ impl Controller {
                     self.queue.settled(&retry_key);
                     self.queue.settled(&reconciliation_key(&retry_key));
                     live += u32::from(fresh);
+                    if fresh {
+                        self.opening_started(conversation);
+                    }
                     progressed = true;
                 }
                 Err(_) if self.queue.failed(&retry_key) == 3 => {
@@ -770,12 +827,10 @@ impl Controller {
         ))
     }
 
-    /// An intent waits for its conversation's window to be reconciled. A chat
-    /// message first tries to close a failed open, as a window request
-    /// (`process`) does; Core's intake makes no such request. Any other window
-    /// waits for its deadline. The alert names the window, so the operator can
-    /// release it. The chat's message expires with a notice of its own
-    /// (`expire_whatsapp_attempt`). Caller holds `opening`.
+    /// An intent waits for its conversation's window to be reconciled. It
+    /// first tries to close a failed open, as a window request (`process`)
+    /// does. Any other window waits for its deadline. The alert names the
+    /// window, so the operator can release it. Caller holds `opening`.
     async fn wait_for_reconciliation(
         &self,
         browser: &str,
@@ -794,10 +849,8 @@ impl Controller {
                 window.generation
             );
         }
-        if row.request_key.starts_with(WHATSAPP_INTENT) {
-            self.reconcile_failed_open_locked(browser, &row.conversation_id)
-                .await;
-        }
+        self.reconcile_failed_open_locked(browser, &row.conversation_id)
+            .await;
     }
 
     /// Free one slot by retiring the oldest idle live window: every role

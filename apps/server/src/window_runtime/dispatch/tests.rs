@@ -640,6 +640,51 @@ async fn a_whatsapp_message_waits_and_tries_the_failed_open_before_it() {
     controller.queue.close().await;
 }
 
+/// 2026-12-25 08:30Z: a note's window never became ready and nothing else
+/// waited in the chat. The dispatcher closes that window itself, and the note
+/// goes back in line without a second message.
+#[tokio::test]
+async fn an_input_whose_window_failed_to_open_is_back_in_line_without_a_new_message() {
+    let f = fixture().await;
+    let chat = f.conversation("note-alone").await;
+    let stuck = f.occupy(&chat, "note").await;
+    f.store
+        .reconcile_execution_window_authenticated(BROWSER, &chat, stuck.window_id, stuck.generation)
+        .await
+        .unwrap();
+    let controller = f.controller(8);
+    controller.queue.swept.store(true, Ordering::Release);
+    controller.reconcile_expired_locked(BROWSER).await;
+    let waiting = f
+        .store
+        .execution_window_queue_authenticated(BROWSER, Some(&chat))
+        .await
+        .unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].input_event_id, stuck.input_event_id);
+    assert_eq!(waiting[0].state, QueuedWindowState::Queued);
+    // The next opening waits first, counted from Core's durable rows.
+    let retries = f
+        .store
+        .window_open_retries_authenticated(BROWSER)
+        .await
+        .unwrap();
+    let (failed, at) = retries[&stuck.input_event_id];
+    assert_eq!(failed, 1);
+    assert_eq!(next_opening_ms(failed, at), at + 5_000);
+    controller.drain_locked(BROWSER).await;
+    assert_eq!(f.windows(&chat).await, 1, "not before the wait is over");
+    controller.queue.close().await;
+}
+
+#[test]
+fn attempts_are_spaced_further_apart_and_never_end() {
+    let waits: Vec<i64> = [1, 2, 3, 4, 5, 20, 21, 5_000]
+        .map(|failed| next_opening_ms(failed, 0) / 1_000)
+        .to_vec();
+    assert_eq!(waits, [5, 10, 20, 40, 60, 60, 300, 300]);
+}
+
 #[tokio::test]
 async fn saturated_capacity_queues_durably_then_dispatches_exactly_once() {
     let f = fixture().await;
@@ -904,14 +949,15 @@ fn queued_intent_is_rebuilt_against_current_window_state() {
             1_000,
             HOUR
         ),
-        Plan::Withdraw(QueuedWindowWithdrawal::ReconciliationRequired)
+        Plan::Wait
     ));
 }
 
 #[test]
-fn core_owned_intents_wait_for_a_reconciliation_instead_of_being_withdrawn() {
+fn every_intent_waits_for_a_reconciliation_instead_of_being_withdrawn() {
     // 2026-11-27: a timer firing's retry was withdrawn while its chat's window
-    // awaited reconciliation; reopened under a fresh key, it never ran.
+    // awaited reconciliation; reopened under a fresh key, it never ran. The
+    // same goes for an owner message or a note (2026-12-25).
     const HOUR: i64 = 3_600_000;
     let conversation = ConversationId(Uuid::new_v4());
     let event = Uuid::new_v4();
@@ -948,27 +994,15 @@ fn core_owned_intents_wait_for_a_reconciliation_instead_of_being_withdrawn() {
         format!("source-continuation:{event}:retry1"),
         format!("ledger-window:{event}"),
         format!("ledger-window:{event}:retry1"),
+        Uuid::new_v4().to_string(),
+        format!("adapter-readmit:{event}"),
+        "peer-note-window-synthetic-1".to_owned(),
+        format!("window-retry:{event}:retry12"),
     ] {
         assert!(
             matches!(
                 plan(&row(key.as_str()), Some(&blocked), 1_000, HOUR),
                 Plan::Wait
-            ),
-            "{key}"
-        );
-    }
-    // An input with a sender (an owner message, a relay) is still withdrawn:
-    // the sender admits it again once the window is reconciled.
-    for key in [
-        Uuid::new_v4().to_string(),
-        format!("adapter-readmit:{event}"),
-        "peer-note-window-synthetic-1".to_owned(),
-        format!("timer:{event}"),
-    ] {
-        assert!(
-            matches!(
-                plan(&row(key.as_str()), Some(&blocked), 1_000, HOUR),
-                Plan::Withdraw(QueuedWindowWithdrawal::ReconciliationRequired)
             ),
             "{key}"
         );

@@ -4,7 +4,7 @@ Describe the user-visible change and the reason for it.
 
 ## Verification
 
-List the checks you ran and their results. See [Contributing](../CONTRIBUTING.md) for workspace and workflow checks.
+List the checks you ran and their results. See [Contributing](https://github.com/Metastatebio/orkestr/blob/integration/.github/CONTRIBUTING.md) for workspace and workflow checks.
 
 ## Public Safety
 

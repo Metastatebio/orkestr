@@ -57,10 +57,11 @@ file says enabled), and `run`, update, pause/resume and delete are refused with
   occurrence that cannot be admitted (Stop boundary changed, conversation
   removed, window queue full) backs off 5 s doubling to 15 min per timer.
 - **Failed open.** When an occurrence's window fails to open before anything
-  of it ran, Core closes the window as `failed` and queues the intent once
-  more under its own key (`timer-window:<event>:retry1`). The manager admits
-  the same input again only because its earlier window retired as a failed
-  open with no run. A second failed open leaves the input released. A window
+  of it ran, Core closes the window as `failed` and queues the intent again
+  under a key of its own (`timer-window:<event>:retry<n>`), as often as that
+  happens (`window-intent-retries.md`). The manager admits the same input
+  again only because its earlier windows retired as failed opens with no
+  run. A window
   the manager never admitted (no acknowledgement, no credential) is closed by
   Core alone once the manager reports an earlier retired generation for the
   conversation; the manager accepts the successor across that generation gap.

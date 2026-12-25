@@ -7,8 +7,33 @@ from five to sixty seconds. They never create another input or silently withdraw
 the occurrence. FIFO order remains per conversation; other conversations can
 continue. A server restart rediscovers the original queued rows.
 
+The same holds for every accepted input (WhatsApp, web, a note, a timer, an
+automatic result). When its window fails to open, or ends without running it,
+Core puts it back in line under a new key (`...:retry<n>`), in its old place
+within the conversation. There is no last attempt: the next opening follows 5,
+10, 20, 40 and then 60 seconds after the last failure, and five minutes apart
+after the twentieth. The waits come from durable rows, so a restart keeps them.
+Every 30 seconds the dispatcher also takes back accepted inputs that have
+neither a window nor a place in the queue, when they are at least two minutes
+and at most 24 hours old. An older one, or one whose turn may have run, is only
+reported once per process: `window_input_left` with cause `too_old` or
+`may_have_run`. An input of which a turn began is never started again.
+
+Fresh windows open one after the other when the host is slow: while an opening
+takes longer than five seconds, or after one failed, the next one waits until
+the running one is ready, has failed, or is 15 seconds old. There is no fixed
+number of conversations (`window_runtime/opening_pace.rs`).
+
+`GET /api/v2/conversations/{id}/inputs/{message}` tells the owner's session what
+became of one input: `waiting`, `running`, `done`, `not_run` (it never runs:
+retired, withdrawn or too old, with the reason) or `failed`. It changes nothing.
+The peer-note tool asks it before it answers that a chat already has a note.
+
+A WhatsApp message that waits more than five minutes for nothing but Core gets
+one notice that it is delayed. It is never closed for its age.
+
 After three failures the server emits a value-free `window_queue_deferred` alert.
-Withdrawals required by an unavailable input or reconciliation emit
+Withdrawals required by an unavailable input emit
 `window_queue_withdrawn` alerts. These contain only conversation/event IDs and a
 closed cause vocabulary. Operators must inspect terminal withdrawals before
 deciding whether any business action may be retried; migration never requeues

@@ -39,8 +39,6 @@ pub struct BindingPolicy {
     pub reply_files_enabled: bool,
     /// `owner_label` (default `Owner`).
     pub owner_label: String,
-    /// Maximum idle queue age before refusing an input without a window.
-    pub max_input_age_s: f64,
     /// The relay's prefix, limit and footer settings for this group.
     pub relay: RelaySettings,
     /// The relay acknowledgement policy, kept opaque.
@@ -73,7 +71,6 @@ impl BindingPolicy {
             attachments: false,
             reply_files_enabled: true,
             owner_label: "Owner".to_owned(),
-            max_input_age_s: super::super::recovery::DEFAULT_MAX_INPUT_AGE_S,
             relay,
             acknowledgement: None,
             web_mirror: true,
@@ -102,11 +99,12 @@ impl BindingPolicy {
         };
         let mut policy = Self::new(relay, switched_sequence);
         if let Some(value) = object.get("max_input_age_seconds") {
-            let seconds = value
+            // The adapter closed an input this old. Core keeps it in line, so
+            // the value is only checked.
+            value
                 .as_u64()
                 .filter(|s| (60..=604800).contains(s))
                 .ok_or(PolicyError::Field("max_input_age_seconds"))?;
-            policy.max_input_age_s = seconds as f64;
         }
         policy.progress_updates = flag("progress_updates", None)?;
         policy.attachments = flag("attachments", None)?;

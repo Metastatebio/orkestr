@@ -410,7 +410,7 @@ impl ConfiguredExecution {
             )
         }
         .map_err(|_| "Claude broker setup refused")?;
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + super::PROVIDER_SETUP_TIMEOUT;
         loop {
             if *shutdown.borrow() {
                 return Ok(None);
