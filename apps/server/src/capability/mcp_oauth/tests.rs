@@ -196,6 +196,7 @@ impl Lab {
             .to_str()
             .unwrap()
             .ends_with("form-action 'none'"));
+        assert_eq!(headers["referrer-policy"], "no-referrer");
         let consent_url = format!("{}?{query}", super::CONSENT);
         assert!(continuation.contains(&super::escape(&consent_url)));
         let (status, _, text) = self.call("GET", &consent_url, None, None, None).await;
@@ -207,6 +208,7 @@ impl Lab {
         assert_eq!(headers["x-frame-options"], "DENY");
         assert_eq!(headers["content-security-policy"],
             "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://chatgpt.com");
+        assert_eq!(headers["referrer-policy"], "same-origin");
         assert!(page.contains("came from your earlier Orkestr threads"));
         assert!(!text.contains("mcc_"));
         page
@@ -485,6 +487,10 @@ async fn owner_page_lists_and_disconnects_assistants_with_a_session_bound_form()
     let policy = headers["content-security-policy"].to_str().unwrap();
     assert!(policy.contains("frame-ancestors 'none'"), "{policy}");
     assert!(policy.ends_with("form-action 'self'"), "{policy}");
+    assert_eq!(
+        headers["referrer-policy"], "same-origin",
+        "else browsers post the forms with Origin null"
+    );
     assert!(
         page.contains("&lt;b&gt;Fixture &amp; &quot;Co&quot;&lt;/b&gt;"),
         "{page}"
