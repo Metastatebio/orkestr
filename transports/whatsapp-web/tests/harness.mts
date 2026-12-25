@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type TLSSocket } from 'node:tls';
 import type { TestContext } from 'node:test';
+import type { CorePort } from '../src/core-peer.mjs';
 import { record } from '../src/wire.mjs';
 
 export const serverName = 'core.whatsapp.example.invalid';
@@ -64,6 +65,30 @@ export class FakeCore extends EventEmitter {
 
   constructor(readonly events: string[]) { super(); }
 
+  /** An in-process connection for tests of the transport's inbound path. */
+  port() {
+    const controller = new AbortController();
+    const requests: CoreConnection['requests'] = [];
+    const reports: CoreConnection['reports'] = [];
+    const port: CorePort = {
+      signal: controller.signal,
+      request: async (method, value) => {
+        controller.signal.throwIfAborted();
+        if (method !== 'observe_inbound' || !record(value)) throw new Error('unexpected_core_request');
+        requests.push({ method, value });
+        return { value: this.#observe(value), bytes: Buffer.alloc(0) };
+      },
+      report: value => {
+        controller.signal.throwIfAborted();
+        if (!record(value)) throw new Error('invalid_core_report');
+        reports.push(value);
+        this.#complete(value);
+      },
+      close: () => controller.abort(),
+    };
+    return { port, requests, reports };
+  }
+
   static async start(t: TestContext, directory: string, tls: Awaited<ReturnType<typeof syntheticTls>>, events: string[]) {
     const core = new FakeCore(events);
     const [ca, cert, key] = await Promise.all([tls.ca, tls.coreCert, tls.coreKey].map(path => readFile(path)));
@@ -101,7 +126,7 @@ export class FakeCore extends EventEmitter {
   #receive(connection: CoreConnection, value: Record<string, unknown>) {
     if (value.kind !== 'request') {
       connection.reports.push(value);
-      if (value.kind === 'inbound_event' && typeof value.event_id === 'string') this.completed.add(value.event_id);
+      this.#complete(value);
       this.emit(value.kind === 'provider_ack' ? 'ack' : 'report', value, connection);
       return;
     }
@@ -121,6 +146,10 @@ export class FakeCore extends EventEmitter {
       return;
     }
     connection.socket.write(frame({ kind: 'response', id, ok: true, value: result }));
+  }
+
+  #complete(report: Record<string, unknown>) {
+    if (report.kind === 'inbound_event' && typeof report.event_id === 'string') this.completed.add(report.event_id);
   }
 
   #observe(request: Record<string, unknown>) {

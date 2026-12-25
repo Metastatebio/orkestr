@@ -6,7 +6,7 @@ import type { ProviderMessage } from './provider.mjs';
 export const GAP_CHANGES_FORMAT = 'orkestr-whatsapp-gap-changes-v1';
 
 /**
- * A provider change that the replay cannot deliver to Core:
+ * A provider change found during recovery:
  * `edited` changes a message at or before the cursor, `deleted` revokes a
  * message from the cursor's `recent_ids`, and `edited_before_replay` marks a
  * new message whose original text is gone.

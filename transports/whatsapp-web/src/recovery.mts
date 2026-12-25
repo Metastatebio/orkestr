@@ -1,6 +1,6 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import timers from 'node:timers/promises';
 import { countChanges, editTime, writeGapReport, writePrivateFile, type GapChange, type GapChangeCounts } from './gap-changes.mjs';
 import type { ProviderMessage } from './provider.mjs';
 import { chatKind, type ReplaySession, type SessionObserver } from './transport.mjs';
@@ -10,7 +10,8 @@ export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
 export const CUT_CURSOR_FORMAT = 'orkestr-whatsapp-cut-cursor-v1';
 export const RECOVERY_STATE_FILE = 'inbound-cursor.json';
 const FETCH_CONCURRENCY = 4;
-const FETCH_RETRY_MS = 2_000;
+const FETCH_LIMIT = 2_000;
+const FETCH_RETRY_MS = [2_000, 10_000, 30_000];
 export const MAX_RECENT_IDS = 200;
 
 // Messages at or before `after` are settled. Of the messages carrying exactly
@@ -39,6 +40,7 @@ export interface RecoveryPass {
   replayed: number;
   settled: number;
   failed: number;
+  pendingMissing: number;
   windowExceeded: number;
   changes: GapChangeCounts;
 }
@@ -219,8 +221,10 @@ export class InboundRecovery implements SessionObserver {
     this.lastPass = pass;
     pass.then(result => {
       this.options.log(`whatsapp_leaf recovery chats=${result.chats} replayed=${result.replayed} ` +
-        `settled=${result.settled} failed=${result.failed} window_exceeded=${result.windowExceeded}`);
-      if (result.windowExceeded) this.options.log(`ALERT whatsapp_leaf recovery_window_exceeded chats=${result.windowExceeded}`);
+        `settled=${result.settled} failed=${result.failed} pending_missing=${result.pendingMissing} window_exceeded=${result.windowExceeded}`);
+      if (result.windowExceeded && !session.signal.aborted) {
+        this.options.log(`ALERT whatsapp_leaf recovery_window_exceeded chats=${result.windowExceeded}`);
+      }
       const { chats: changed, edited, deleted, editedBeforeReplay } = result.changes;
       this.options.log(`whatsapp_leaf recovery_changes chats=${changed} edited=${edited} deleted=${deleted} ` +
         `edited_before_replay=${editedBeforeReplay}`);
@@ -234,8 +238,9 @@ export class InboundRecovery implements SessionObserver {
   }
 
   async #replay(session: ReplaySession, chats: string[], tracked: Map<string, Tracked[]>): Promise<RecoveryPass> {
-    const limit = this.options.maxMessagesPerChat;
-    const pass = { chats: 0, replayed: 0, settled: 0, failed: 0, windowExceeded: 0 };
+    const firstLimit = this.options.maxMessagesPerChat;
+    const maxLimit = Math.max(firstLimit, FETCH_LIMIT);
+    const pass = { chats: 0, replayed: 0, settled: 0, failed: 0, pendingMissing: 0, windowExceeded: 0 };
     const outcomes: Promise<boolean>[] = [];
     const changes = new Map<string, ObservedChange[]>();
     let resolveReport!: (written: boolean) => void;
@@ -244,24 +249,46 @@ export class InboundRecovery implements SessionObserver {
     const replayChat = async (chat: string) => {
       const cursor = this.#chats.get(chat)!;
       const { after, recent, editsChecked } = cursor;
-      const messages = await session.fetchRecent(chat, limit).catch(() => undefined);
-      if (!messages) return false;
-      pass.chats += 1;
-      // Only a recent window reaching before the cursor proves coverage at
-      // capacity. An exact pending-ID lookup cannot fill a gap in that window.
-      if (messages.length >= limit && !messages.some(message => {
-        const time = providerTime(message);
-        return time !== undefined && time < after && wireId(message.id?._serialized) && chatOf(message) === chat;
-      })) {
-        pass.windowExceeded += 1;
-        return true;
+      let messages: ProviderMessage[];
+      for (let limit = firstLimit; ; limit = Math.min(limit * 2, maxLimit)) {
+        try {
+          messages = await session.fetchRecent(chat, limit);
+        } catch {
+          return false;
+        }
+        if (!messages || session.signal.aborted) return false;
+        // A full window needs to reach before the cursor. Exact pending-ID
+        // lookups cannot prove coverage for the gap.
+        if (messages.length < limit || messages.some(message => {
+          const time = providerTime(message);
+          return time !== undefined && time < after && wireId(message.id?._serialized) && chatOf(message) === chat;
+        })) break;
+        if (limit === maxLimit) {
+          pass.chats += 1;
+          pass.windowExceeded += 1;
+          return true;
+        }
       }
+      pass.chats += 1;
       const fetched = new Set(messages.map(message => message.id?._serialized));
       for (const id of cursor.pending) {
-        if (fetched.has(id) || !session.fetchById || session.signal.aborted) continue;
-        const message = await session.fetchById(id).catch(() => undefined);
-        if (message?.id?._serialized === id && chatOf(message) === chat) messages.push(message);
-        else if (!session.signal.aborted) pass.failed += 1;
+        if (session.signal.aborted) return false;
+        if (fetched.has(id) || !session.fetchById) continue;
+        try {
+          const message = await session.fetchById(id);
+          if (session.signal.aborted) return false;
+          if (message === undefined) {
+            cursor.pending.delete(id);
+            cursor.reportedEdits.delete(id);
+            pass.pendingMissing += 1;
+          } else if (message.id?._serialized === id && chatOf(message) === chat) {
+            messages.push(message);
+          } else {
+            pass.failed += 1;
+          }
+        } catch {
+          if (!session.signal.aborted) pass.failed += 1;
+        }
       }
       const seen = new Set<string>();
       const window = messages
@@ -279,13 +306,20 @@ export class InboundRecovery implements SessionObserver {
           version: wireId(key) ? key : change.edited_at_ms ?? 0,
         }) }];
       }));
-      if (session.signal.aborted) return true;
+      if (session.signal.aborted) return false;
       this.#awaitingHistory.delete(chat);
       for (const { message } of items) {
         // Self-sent messages are not owner input and are never replayed.
-        const edited = editTime(message) !== undefined || !!message.latestEditMsgKey;
-        const final = message.fromMe ? Promise.resolve(true) : edited ? reportWritten : session.replay(message);
-        if (!message.fromMe && !edited) pass.replayed += 1;
+        let final = Promise.resolve(true);
+        if (!message.fromMe) {
+          // An edited message is replayed with its current text. The event ID does not
+          // depend on the text, so Core starts nothing for a message it already has.
+          final = session.replay(message);
+          pass.replayed += 1;
+          const edited = editTime(message) !== undefined || !!message.latestEditMsgKey;
+          // Keep the edit eligible for the report until it is stored.
+          if (edited) final = Promise.all([final, reportWritten]).then(([confirmed, written]) => confirmed && written);
+        }
         this.#track(tracked, chat, message, final);
         outcomes.push(final);
       }
@@ -310,19 +344,18 @@ export class InboundRecovery implements SessionObserver {
       };
       await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, queue.length) }, worker));
     };
-    // Nothing else reads a chat's gap before the next ready session. A failed
-    // read is tried again once every other chat is done, and its live callbacks
-    // wait until then so that they do not overtake the gap.
+    // Retry only unread chats after the other reads in each round finish.
     let unread = 0;
-    const retry: string[] = [];
-    await round([...chats], retry);
-    if (retry.length) {
-      await delay(FETCH_RETRY_MS, undefined, { signal: session.signal }).catch(() => {});
-      await round(retry);
+    let queue = [...chats];
+    for (const [attempt, wait] of [0, ...FETCH_RETRY_MS].entries()) {
+      if (!queue.length) break;
+      if (wait) await timers.setTimeout(wait, undefined, { signal: session.signal }).catch(() => {});
+      const retry: string[] = [];
+      await round(queue, attempt < FETCH_RETRY_MS.length ? retry : undefined);
+      queue = retry;
     }
     pass.failed += unread;
-    // `failed` also counts pending IDs the provider no longer finds, so it cannot show this alone.
-    if (unread) this.options.log(`ALERT whatsapp_leaf recovery_history_unread chats=${unread}`);
+    if (unread && !session.signal.aborted) this.options.log(`ALERT whatsapp_leaf recovery_history_unread chats=${unread}`);
     // Consecutive sessions can finish fetching together. Compare against the latest report before writing.
     const reporting = this.#reporting.then(() => this.#report(session.epoch, changes));
     this.#reporting = reporting;

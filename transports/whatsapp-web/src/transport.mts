@@ -124,6 +124,7 @@ type Backpressure = { state: 'backpressure'; scope: Scope; retry_after_ms: numbe
 type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRoute | null> };
 
 export class WhatsAppTransport implements ReplaySession {
+  readonly fetchById?: (messageId: string) => Promise<ProviderMessage | undefined>;
   readonly #session = new AbortController();
   readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
   readonly #providerCalls = new Set<Promise<unknown>>();
@@ -150,6 +151,8 @@ export class WhatsAppTransport implements ReplaySession {
     groupJournal: GroupJournal,
     private readonly observer: SessionObserver = {},
   ) {
+    const fetchById = provider.fetchById?.bind(provider);
+    if (fetchById) this.fetchById = messageId => timed(() => fetchById(messageId), this.signal, timeoutMs);
     this.#groups = new GroupCommands({
       provider, journal: groupJournal, accountId: physical.accountId, ownId: physical.ownId, timeoutMs,
       track: call => {
@@ -326,10 +329,6 @@ export class WhatsAppTransport implements ReplaySession {
       if (!this.signal.aborted) this.core.close();
       return false;
     }
-  }
-
-  fetchById(messageId: string) {
-    return timed(() => this.provider.fetchById?.(messageId) ?? Promise.resolve(undefined), this.signal, this.timeoutMs);
   }
 
   fetchRecent(chatId: string, limit: number) {

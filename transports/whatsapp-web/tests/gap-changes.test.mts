@@ -24,17 +24,19 @@ function message(id: string, time: number, { fromMe = false, revoked = false, ed
   };
 }
 
-function session(history: ProviderMessage[], epoch: string) {
+function session(history: ProviderMessage[], epoch: string, settled = new Set<string>()) {
   const replayed: string[] = [];
+  const bodies: string[] = [];
   const replay: ReplaySession = {
     signal: new AbortController().signal, epoch, hold() {}, release() {},
     async replay(item) {
       replayed.push(item.id._serialized);
-      return false;
+      bodies.push(item.body);
+      return settled.has(item.id._serialized);
     },
     async fetchRecent(_chat, limit) { return history.slice(-limit); },
   };
-  return { replay, replayed };
+  return { replay, replayed, bodies };
 }
 
 async function fixture(t: TestContext, cursor: Record<string, unknown>) {
@@ -48,24 +50,26 @@ async function fixture(t: TestContext, cursor: Record<string, unknown>) {
   return { stateDirectory, options, lines };
 }
 
-test('gap edits, deletions of recent IDs and edited replays are reported once and never replayed as changes', async t => {
+test('a gap message replays with its edited text and waits for Core while older edits are only reported', async t => {
   const { stateDirectory, options, lines } = await fixture(t, { after_ms: cut, boundary_ids: ['L3'], recent_ids: ['L1', 'L2', 'L3'] });
   const recovery = await InboundRecovery.open(options);
   const history = [
     message('L0', T - 30, { revoked: true }), // older than recent_ids: its revoke time is unknown
     message('L1', T - 20, { revoked: true }), // the previous transport saw it, so the revoke came later
     message('L2', T - 10, { editedAt: cut + 5_000 }), // edited during the gap
-    message('L3', T, { editedAt: cut - 1_000 }), // edited before the cut
-    message('F1', T + 5, { editedAt: (T + 7) * 1000 }), // arrived and was edited during the gap
+    message('L3', T, { editedAt: cut + 6_000 }), // edited at the cursor boundary
+    { ...message('F1', T + 5, { editedAt: (T + 7) * 1000 }), body: 'current edited text' },
     message('S1', T + 6, { fromMe: true, editedAt: (T + 7) * 1000 }),
     message('F2', T + 8),
   ];
-  const first = session(history, '7');
+  const first = session(history, '7', new Set(['F2']));
   recovery.ready(first.replay);
   const pass = await recovery.lastPass;
-  assert.deepEqual(pass?.changes, { chats: 1, edited: 1, deleted: 1, editedBeforeReplay: 1 });
-  assert.deepEqual(first.replayed, ['F2']);
-  assert(lines.includes('whatsapp_leaf recovery_changes chats=1 edited=1 deleted=1 edited_before_replay=1'));
+  assert.deepEqual(pass?.changes, { chats: 1, edited: 2, deleted: 1, editedBeforeReplay: 1 });
+  assert.equal(pass?.replayed, 2);
+  assert.deepEqual(first.replayed, ['F1', 'F2']);
+  assert.deepEqual(first.bodies, ['current edited text', 'synthetic body']);
+  assert(lines.includes('whatsapp_leaf recovery_changes chats=1 edited=2 deleted=1 edited_before_replay=1'));
   assert(lines.every(line => !line.includes('@') && !line.includes('L1')));
 
   const reportFile = join(stateDirectory, 'gap-changes-7.json');
@@ -76,19 +80,21 @@ test('gap edits, deletions of recent IDs and edited replays are reported once an
       [group]: [
         { provider_message_id: 'L1', kind: 'deleted', from_me: false, sent_at_ms: (T - 20) * 1000 },
         { provider_message_id: 'L2', kind: 'edited', from_me: false, sent_at_ms: (T - 10) * 1000, edited_at_ms: cut + 5_000 },
+        { provider_message_id: 'L3', kind: 'edited', from_me: false, sent_at_ms: cut, edited_at_ms: cut + 6_000 },
         { provider_message_id: 'F1', kind: 'edited_before_replay', from_me: false, sent_at_ms: (T + 5) * 1000, edited_at_ms: (T + 7) * 1000 },
       ],
     },
   });
   assert.deepEqual(recovery.cursors().get(group), {
-    after_ms: (T + 6) * 1000, boundary_ids: ['S1'], recent_ids: ['L2', 'L3'], edits_checked_ms: (T + 7) * 1000,
+    after_ms: cut, boundary_ids: ['L3'], recent_ids: ['L2', 'L3'], edits_checked_ms: (T + 7) * 1000,
   });
 
-  // The same window again reports nothing and writes no report.
-  const second = session(history, '8');
+  // Core settles both messages on the next pass, with no repeat gap report.
+  const second = session(history, '8', new Set(['F1', 'F2']));
   recovery.ready(second.replay);
   assert.deepEqual((await recovery.lastPass)?.changes, { chats: 0, edited: 0, deleted: 0, editedBeforeReplay: 0 });
-  assert.deepEqual(second.replayed, ['F2']);
+  assert.deepEqual(second.replayed, ['F1', 'F2']);
+  assert.equal(recovery.cursors().get(group)?.after_ms, (T + 8) * 1000);
   assert.equal(lines.filter(line => line === 'whatsapp_leaf recovery_changes chats=0 edited=0 deleted=0 edited_before_replay=0').length, 1);
   assert.deepEqual((await readdir(stateDirectory)).filter(name => name.startsWith('gap-changes-')), ['gap-changes-7.json']);
 
@@ -102,7 +108,7 @@ test('gap edits, deletions of recent IDs and edited replays are reported once an
     ['gap-changes-7.json', 'gap-changes-9.json']);
 });
 
-test('a late pending edit is reported even behind a newer edit watermark', async t => {
+test('an unconfirmed late message replays with its edited text even behind a newer edit watermark', async t => {
   const { stateDirectory, options } = await fixture(t, {
     after_ms: cut, boundary_ids: [], pending_ids: ['older'],
   });
@@ -113,11 +119,11 @@ test('a late pending edit is reported even behind a newer edit watermark', async
   assert.equal((await first.lastPass)?.changes.editedBeforeReplay, 1);
 
   const reopened = await InboundRecovery.open(options);
-  const second = session([newer], '12');
+  const second = session([newer], '12', new Set(['older']));
   second.replay.fetchById = async id => id === 'older' ? older : undefined;
   reopened.ready(second.replay);
   assert.equal((await reopened.lastPass)?.changes.editedBeforeReplay, 1);
-  assert.deepEqual(second.replayed, []);
+  assert.deepEqual(second.replayed, ['older', 'newer']);
   const report = JSON.parse(await readFile(join(stateDirectory, 'gap-changes-12.json'), 'utf8'));
   assert.deepEqual(report.chats[group], [{
     provider_message_id: 'older', kind: 'edited_before_replay', from_me: false,
@@ -139,7 +145,7 @@ test('a later edit is reported once while an earlier replay remains unconfirmed'
     const attempt = session([waiting, item], epoch);
     recovery.ready(attempt.replay);
     assert.equal((await recovery.lastPass)?.changes.editedBeforeReplay, expected);
-    assert.deepEqual(attempt.replayed, ['waiting-for-body']);
+    assert.deepEqual(attempt.replayed, ['waiting-for-body', 'edited-once']);
     assert.equal(recovery.cursors().get(group)?.after_ms, cut);
   }
   assert.deepEqual((await readdir(stateDirectory)).filter(name => name.startsWith('gap-changes-')).sort(),

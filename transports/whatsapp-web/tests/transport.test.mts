@@ -17,6 +17,7 @@ import { chromeArgs, createProvider, type Provider, type ProviderEvents, type Pr
 import { InboundRecovery } from '../src/recovery.mjs';
 import { WhatsAppTransport, type SessionObserver } from '../src/transport.mjs';
 import { MAX_CONTROL_BYTES, record, sha256, validateEnvelope } from '../src/wire.mjs';
+import { FakeCore, temporaryDirectory } from './harness.mjs';
 
 const scope: Scope = { account_id: 'fixture-account', chat_id: '100-200@g.us', chat_kind: 'group', binding_id: 'fixture-binding' };
 const ownId = '123@c.us';
@@ -118,7 +119,7 @@ async function setup(core = new MockCore(), sessionEpoch = epoch, directory?: st
   return { core, provider, transport, directory };
 }
 
-async function ready({ transport, provider }: Awaited<ReturnType<typeof setup>>) {
+async function ready({ transport, provider }: { transport: WhatsAppTransport; provider: MockProvider }) {
   await transport.start();
   provider.emit('ready');
   await setImmediate();
@@ -483,8 +484,8 @@ test('byte-exact send forwards raw ack values and reports acceptance separately'
 });
 
 test('a send and its later ACK join when the message ID names the chat differently', async () => {
-  const { core, provider, transport, ...fixture } = await setup();
-  await ready({ core, provider, transport, ...fixture });
+  const { core, provider, transport } = await setup();
+  await ready({ provider, transport });
   const id = `true_777@lid_value_${ownId}`;
   const split = message({ fromMe: true, to: scope.chat_id, id: { ...message().id, fromMe: true, remote: '777@lid', _serialized: id } });
   provider.result = async () => split;
@@ -726,6 +727,56 @@ test('an ACK emitted inside a send call that returns no message settles the send
   await transport.close();
 });
 
+test('an edited replay uses the settled Core event when the leaf cursor is behind', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  const recovery = await InboundRecovery.open({
+    accountId: scope.account_id, stateDirectory, cutCursor: null, maxMessagesPerChat: 5, log() {},
+  });
+  const correlations = await AckCorrelations.open(await temporaryDirectory(t));
+  const journal = await GroupJournal.open(await temporaryDirectory(t));
+  const core = new FakeCore([]);
+  const open = async (sessionEpoch: string, history: ProviderMessage[]) => {
+    const connection = core.port();
+    const provider = new MockProvider();
+    provider.fetchRecent = async () => history;
+    const transport = new WhatsAppTransport(connection.port, provider, { accountId: scope.account_id, epoch: sessionEpoch, ownId },
+      1000, () => {}, correlations, journal, recovery);
+    t.after(() => transport.close());
+    await ready({ provider, transport });
+    return { ...connection, provider, transport };
+  };
+  const original = message();
+  await recovery.bound(scope.chat_id, original);
+  const first = await open(epoch, []);
+  await recovery.flush();
+  // Core records the completion before the leaf can confirm the receipt.
+  const report = first.port.report;
+  first.port.report = value => {
+    report(value);
+    if (record(value) && value.kind === 'inbound_event') first.port.close();
+  };
+  first.provider.emit('message_create', original);
+  await setImmediate();
+  assert(first.transport.signal.aborted);
+  await first.transport.close();
+  await recovery.flush();
+  const eventId = first.reports.find(r => r.kind === 'inbound_event')?.event_id;
+  assert(typeof eventId === 'string' && core.completed.has(eventId));
+  const sentAt = original.timestamp * 1000;
+  assert.deepEqual(recovery.cursors().get(scope.chat_id), { after_ms: sentAt - 1, boundary_ids: [] });
+
+  const edited = { ...original, body: 'edited while disconnected', latestEditSenderTimestampMs: sentAt + 1_000 };
+  const second = await open(nextEpoch, [edited]);
+  const pass = await recovery.lastPass;
+  assert.deepEqual(second.requests.map(({ value }) => [value.provider_message_id, value.event_id, value.change, value.replay_only]),
+    [[original.id._serialized, eventId, 'message', undefined]]);
+  assert.deepEqual(second.reports.filter(r => r.kind === 'inbound_event' || r.kind === 'failure'), []);
+  assert.deepEqual([pass?.replayed, pass?.settled, pass?.changes.editedBeforeReplay], [1, 1, 1]);
+  assert.deepEqual(recovery.cursors().get(scope.chat_id), {
+    after_ms: sentAt, boundary_ids: [original.id._serialized], edits_checked_ms: edited.latestEditSenderTimestampMs,
+  });
+});
+
 // The pinned provider's trimming sort returns two messages of one second in
 // reverse. This needs no retry: a first read that sees both is enough.
 test('live messages of one second keep their order when the first history read already holds them',
@@ -774,6 +825,15 @@ test('the pinned provider refuses a missing profile before trying to start Chrom
   } finally {
     await rm(directory, { recursive: true });
   }
+});
+
+test('the pinned provider normalizes a missing message ID to undefined', async t => {
+  const directory = await temporaryDirectory(t);
+  t.mock.method(whatsapp.Client.prototype, 'getMessageById', async () => null);
+  const provider = createProvider({ directory, clientId: 'fixture', chromeExecutable: join(directory, 'missing-browser') },
+    new AbortController().signal);
+  assert(provider.fetchById);
+  assert.equal(await provider.fetchById('missing'), undefined);
 });
 
 test('a provider start failure reports its code to Core and hands the error to the observer', async () => {

@@ -159,7 +159,7 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
     destroy: () => client.destroy(),
     sendMessage: (chat, content, options) => client.sendMessage(chat, content, options),
     fetchRecent: async (chat, limit) => (await client.getChatById(chat)).fetchMessages({ limit }),
-    fetchById: messageId => client.getMessageById(messageId),
+    fetchById: async messageId => (await client.getMessageById(messageId)) ?? undefined,
     currentAck: async messageId => (await client.getMessageById(messageId))?.ack,
     markRead: async (chatId, messageIds) => {
       if (!client.pupPage) throw new Error('whatsapp_page_unavailable');
