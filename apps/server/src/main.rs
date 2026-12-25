@@ -501,7 +501,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let mut timers = timer_supervisor
         .map(|(supervisor, bootstrap)| timer_state.start_timers(supervisor, bootstrap));
     #[cfg(target_os = "linux")]
-    let postfix = orkestr_v2_server::postfix::PostfixService::from_env(store.clone(), &home)?;
+    let postfix = orkestr_v2_server::postfix::PostfixService::from_env(store.clone())?;
     let (shutdown, mut requested) = tokio::sync::watch::channel(false);
     let mut serving = tokio::spawn(async move {
         // Peer addresses key the authentication limits per source.

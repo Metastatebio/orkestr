@@ -1,5 +1,5 @@
 //! Publish the Postfix projection into a tracker-readable, private Maildir.
-use super::{Binding, DispatchError};
+use super::DispatchError;
 use orkestr_v2_mail_reader::{envelope, mime, profile, MailFolder};
 use orkestr_v2_store_sqlite::postfix_mail::AttachmentPolicy;
 use rustix::fs::{open, openat, renameat_with, unlinkat, AtFlags, Dir, Mode, OFlags, RenameFlags};
@@ -13,21 +13,32 @@ use std::path::PathBuf;
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RustInbox {
-    mailbox_id: String,
-    owner_id: String,
+    pub mailbox_id: String,
+    pub owner_id: String,
     profile: PathBuf,
     pub inbox: PathBuf,
+    pub raw: PathBuf,
 }
 
 impl RustInbox {
-    pub fn matches(&self, binding: &Binding) -> bool {
-        binding.route == "main"
-            && binding.mailbox_id == self.mailbox_id
-            && binding.owner_id == self.owner_id
+    pub fn verify(&self, discovery: &profile::DiscoveryEnv) -> Result<(), DispatchError> {
+        self.archive_directory()?.open_cur()?;
+        self.directories(discovery)?.open_cur().map(|_| ())
     }
 
-    pub fn verify(&self, discovery: &profile::DiscoveryEnv) -> Result<(), DispatchError> {
-        self.directories(discovery)?.open_cur().map(|_| ())
+    fn archive_directory(&self) -> Result<Maildir, DispatchError> {
+        if !self.raw.is_absolute()
+            || self.raw.starts_with(&self.profile)
+            || std::fs::canonicalize(&self.raw)? != self.raw
+        {
+            return Err(DispatchError::Configuration);
+        }
+        Maildir::open(&self.raw)
+    }
+
+    pub fn archive(&self, key: &str, raw: &[u8]) -> Result<(), DispatchError> {
+        self.archive_directory()?
+            .publish(&format!("postfix-{key}"), raw)
     }
 
     fn directories(&self, discovery: &profile::DiscoveryEnv) -> Result<Maildir, DispatchError> {
@@ -41,10 +52,7 @@ impl RustInbox {
         {
             return Err(DispatchError::Configuration);
         }
-        let inbox = private_directory(open(&self.inbox, OPEN_DIRECTORY, Mode::empty())?)?;
-        let tmp = private_directory(openat(&inbox, "tmp", OPEN_DIRECTORY, Mode::empty())?)?;
-        let new = private_directory(openat(&inbox, "new", OPEN_DIRECTORY, Mode::empty())?)?;
-        Ok(Maildir { inbox, tmp, new })
+        Maildir::open(&self.inbox)
     }
 
     pub fn deliver(
@@ -85,6 +93,13 @@ const READ_PUBLICATION: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC);
 
 impl Maildir {
+    fn open(path: &std::path::Path) -> Result<Self, DispatchError> {
+        let inbox = private_directory(open(path, OPEN_DIRECTORY, Mode::empty())?)?;
+        let tmp = private_directory(openat(&inbox, "tmp", OPEN_DIRECTORY, Mode::empty())?)?;
+        let new = private_directory(openat(&inbox, "new", OPEN_DIRECTORY, Mode::empty())?)?;
+        Ok(Self { inbox, tmp, new })
+    }
+
     fn open_cur(&self) -> Result<Option<File>, DispatchError> {
         match openat(&self.inbox, "cur", OPEN_DIRECTORY, Mode::empty()) {
             Ok(fd) => private_directory(fd).map(Some),
@@ -253,8 +268,8 @@ fn reader_mime(raw: &[u8], key: &str, attachment_policy: AttachmentPolicy) -> Ve
         rendered.extend_from_slice(b"Precedence: bulk\n");
     }
     rendered.extend_from_slice(b"Content-Type: text/plain; charset=utf-8\n\n");
-    // Legacy inspection identifies attachments for custody but returns no part
-    // identities. With quarantine in force, publish headers only.
+    // Keep attachments in the private raw archive. The tracker sees headers only
+    // when quarantine applies.
     if attachment_policy == AttachmentPolicy::None {
         rendered.extend_from_slice(message.text.as_bytes());
         for link in &message.links {
@@ -290,7 +305,12 @@ mod tests {
             let profile = root.join(".thunderbird/fixture");
             let account = profile.join("Mail/local");
             let inbox = account.join("Inbox");
-            for path in [inbox.join("tmp"), inbox.join("new")] {
+            for path in [
+                inbox.join("tmp"),
+                inbox.join("new"),
+                root.join("raw/tmp"),
+                root.join("raw/new"),
+            ] {
                 DirBuilder::new()
                     .recursive(true)
                     .mode(0o700)
@@ -314,6 +334,7 @@ mod tests {
                     owner_id: "synthetic-owner".into(),
                     profile,
                     inbox,
+                    raw: root.join("raw"),
                 },
                 root,
             }
