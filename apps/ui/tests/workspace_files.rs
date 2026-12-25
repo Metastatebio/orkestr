@@ -1,4 +1,7 @@
-use orkestr_v2_contracts::{ConversationId, WorkspaceListing, WorkspaceRootKind, WorkspaceState};
+use orkestr_v2_contracts::{
+    ConversationId, WorkspaceEntry, WorkspaceEntryKind, WorkspaceListing, WorkspaceRootKind,
+    WorkspaceState, WORKSPACE_DOWNLOAD_MAX,
+};
 use orkestr_v2_ui::workspace_files::*;
 
 const CHAT: &str = "00000000-0000-4000-8000-000000000001";
@@ -47,13 +50,25 @@ fn urls_encode_the_path() {
         format!("/api/v2/conversations/{CHAT}/workspace/preview?path=a.md")
     );
     assert_eq!(
-        file_url(CHAT, "img/c.png", true),
-        format!("/api/v2/conversations/{CHAT}/workspace/file?path=img%2Fc.png&inline=true")
+        file_url(CHAT, "img/c.png"),
+        format!("/api/v2/conversations/{CHAT}/workspace/file?path=img%2Fc.png")
     );
-    assert_eq!(
-        file_url(CHAT, "c.png", false),
-        format!("/api/v2/conversations/{CHAT}/workspace/file?path=c.png")
-    );
+}
+
+#[test]
+fn a_file_over_the_download_limit_opens_with_its_beginning() {
+    let entry = |size| WorkspaceEntry {
+        name: "a b.log".into(),
+        kind: WorkspaceEntryKind::File,
+        size: Some(size),
+        modified_ms: 1,
+        target: None,
+    };
+    let whole = viewer_source(CHAT, "docs", &entry(WORKSPACE_DOWNLOAD_MAX));
+    assert_eq!(whole["url"], file_url(CHAT, "docs/a b.log"));
+    assert!(whole["head"].is_null());
+    let large = viewer_source(CHAT, "docs", &entry(WORKSPACE_DOWNLOAD_MAX + 1));
+    assert_eq!(large["head"], preview_url(CHAT, "docs/a b.log"));
 }
 
 #[test]

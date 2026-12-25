@@ -6,6 +6,10 @@ the same answer. The bytes are fetched, decrypted and verified in the browser by
 attachment clients; the viewer only sees the verified result. Seeking in a video
 therefore reads the local copy and needs no range requests to Core.
 
+The Files panel opens files of the chat's folder in the same viewer, straight from the
+server, with the folder's other files as previous and next. The server serves files up to
+25 MiB; of a larger text only the beginning is shown.
+
 The browser's Back, or the back gesture of a phone, leaves an opened ZIP entry and then
 the viewer. PDF, JSON and Markdown are parsed in workers that end when the file is closed,
 so a slow file cannot block Close.

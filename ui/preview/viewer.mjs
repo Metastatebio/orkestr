@@ -5,6 +5,7 @@ import {detect,extension} from './detect.mjs';
 import {button,el,size} from './dom.mjs';
 import {entered,left,trackBack} from './back.mjs';
 import {compute} from './compute.mjs';
+export {addressed} from './addressed.mjs';
 
 // Above this a file is only fetched after a tap, to protect a phone's memory.
 export const ASK_BYTES=100*1024*1024;
@@ -57,7 +58,8 @@ function save(file){
 /**
  * Shows sources[index]. A source is {name, type, size, load(signal, progress)} and may
  * add describe(signal), which returns verified {name, type, size} before the bytes are
- * fetched, and `refusal`, the reason it cannot be opened. Returns {close}.
+ * fetched, and `refusal`, the reason it cannot be opened. load may answer with `part`, a
+ * note that these bytes are only a part, which is then neither saved nor shared. Returns {close}.
  */
 export function openViewer(sources,index=0,{onclose=()=>{}}={}){
   const levels=[],title=el('strong'),detail=el('small'),stages=el('div',{className:'fp-stages'}),foot=el('footer');
@@ -74,8 +76,8 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
     const source=level.sources[level.index],shown=level.file??source,many=level.sources.length;
     title.textContent=shown.name||'File';
     detail.textContent=[shown.size==null?'':size(shown.size),many>1?`${(level.index+1).toLocaleString()} of ${many.toLocaleString()}`:''].filter(Boolean).join(' \u00b7 ');
-    back.hidden=levels.length<2;download.disabled=!level.file?.blob;
-    let can=false;try{can=Boolean(level.file?.blob&&navigator.canShare?.({files:[shared(level.file)]}));}catch{/* This browser shares no files. */}
+    back.hidden=levels.length<2;download.disabled=!level.file?.blob||Boolean(level.file.part);
+    let can=false;try{can=Boolean(level.file?.blob&&!level.file.part&&navigator.canShare?.({files:[shared(level.file)]}));}catch{/* This browser shares no files. */}
     share.hidden=!can;
     for(const other of levels){other.stage.classList.toggle('fp-under',other!==level);other.stage.inert=other!==level;}
     foot.replaceChildren(...(many>1?[button('\u2039',()=>move(-1),{ariaLabel:'Previous file',className:'fp-icon',disabled:level.index===0})]:[]),level.tools,...(many>1?[button('\u203a',()=>move(1),{ariaLabel:'Next file',className:'fp-icon',disabled:level.index===many-1})]:[]));
@@ -102,12 +104,12 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
         const loaded=await source.load(signal,(done,total)=>{const line=level.stage.querySelector('.fp-message p');if(line)line.textContent=`Loading\u2026 ${size(done)} of ${size(total)}`;});
         if(signal.aborted)return;
         const head=new Uint8Array(await loaded.blob.slice(0,4096).arrayBuffer());if(signal.aborted)return;
-        level.file={...loaded,...detect(head,loaded.name,loaded.type),declared:loaded.type,size:loaded.blob.size};
+        level.file={...loaded,...detect(head,loaded.name,loaded.type),declared:loaded.type,size:loaded.part?loaded.size:loaded.blob.size};
         header(level);
       }
-      if(!level.file.size){say('This file is empty.');return;}
+      if(!level.file.blob.size){say('This file is empty.');return;}
       const notes=el('div',{className:'fp-notes'}),stage=el('div',{className:'fp-view'});
-      level.stage.replaceChildren(notes,stage);
+      level.stage.replaceChildren(notes,stage);if(level.file.part)notes.append(el('p',{role:'status'},level.file.part));
       const cleanup=await(VIEWS[level.file.kind]??textual)({stage,tools:level.tools,signal,explain:say,pause:pause(signal),open:(files,at)=>{if(!signal.aborted)push(files,at);},...options,
         notice:(message,...more)=>notes.append(el('p',{role:'status'},message,...more)),reload:change=>{if(!signal.aborted)void show(level,{...options,...change});}},level.file);
       if(signal.aborted)cleanup?.();else level.cleanup=cleanup;
