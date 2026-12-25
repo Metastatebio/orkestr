@@ -1223,7 +1223,7 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
         }
         "refresh_token" => match state
             .store
-            .mcp_refresh(field(&fields, "refresh_token"), &client.client_id, now)
+            .mcp_refresh(field(&fields, "refresh_token"), &client.client_id, now_ms)
             .await
         {
             Ok(Some(pair)) => issued(pair),

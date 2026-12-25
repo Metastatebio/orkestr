@@ -62,6 +62,9 @@ struct FeedState {
     /// ORK-902: inputs this process released from a release cut's Stop
     /// boundary hold (`production_runtime::cut_release`), by event id.
     cut_released: Mutex<HashMap<String, CutReleaseMark>>,
+    /// What the WhatsApp recovery still follows, by conversation: when its
+    /// last whole pass began (unix ms) and the messages it had not closed.
+    recovery_open: Mutex<HashMap<String, (i64, Vec<String>)>>,
     /// Committed write transactions on the pooled connections.
     write_commits: AtomicU64,
     /// Explicit transaction rollbacks (of read or write transactions).
@@ -99,6 +102,7 @@ impl Default for ChangeFeed {
                 born: Instant::now(),
                 last: AtomicU64::default(),
                 cut_released: Mutex::default(),
+                recovery_open: Mutex::default(),
                 write_commits: AtomicU64::default(),
                 rollbacks: AtomicU64::default(),
             }),
@@ -169,6 +173,19 @@ impl ChangeFeed {
     /// Whether this process released `event` from a release cut's hold.
     pub(crate) fn cut_released(&self, event: &str) -> Option<CutReleaseMark> {
         self.state.cut_released.lock().ok()?.get(event).copied()
+    }
+    pub(crate) fn note_recovery_open(&self, conversation: String, at_ms: i64, open: Vec<String>) {
+        if let Ok(mut passes) = self.state.recovery_open.lock() {
+            passes.insert(conversation, (at_ms, open));
+        }
+    }
+    /// Whether the recovery looked after `since_ms` and has closed `message`.
+    pub(crate) fn recovery_closed(&self, conversation: &str, message: &str, since_ms: i64) -> bool {
+        self.state.recovery_open.lock().is_ok_and(|passes| {
+            passes
+                .get(conversation)
+                .is_some_and(|(at, open)| *at > since_ms && !open.iter().any(|m| m == message))
+        })
     }
     pub(crate) fn raised_signals(&self) -> &RaisedSignalCache {
         &self.state.raised_signals

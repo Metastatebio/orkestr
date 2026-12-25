@@ -116,7 +116,28 @@ async fn unstarted_follow_up_blocks_idle_switch_and_is_handed_to_the_successor_o
     follow.expected_generation = 1;
     follow.window_id = Some(a.status.window_id);
     f.store
+        .enqueue_execution_window_authenticated(&browser, &f.conversation, &follow)
+        .await
+        .unwrap();
+    f.store
         .admit_execution_window_authenticated(&browser, &f.conversation, &follow)
+        .await
+        .unwrap();
+    // One that joined directly has no queue row, and a session had claimed another.
+    let mut direct = input(&f, "join-direct").await;
+    let mut claimed = input(&f, "join-claimed").await;
+    for joined in [&mut direct, &mut claimed] {
+        joined.expected_generation = 1;
+        joined.window_id = Some(a.status.window_id);
+        f.store
+            .admit_execution_window_authenticated(&browser, &f.conversation, joined)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE reasoning_inbox SET state='claimed',claimant_session_id=?,claim_deadline_ms=9000000000000 WHERE event_id=?")
+        .bind(binding.session_id.to_string())
+        .bind(claimed.input_event_id.to_string())
+        .execute(&f.store.pool)
         .await
         .unwrap();
     // Not idle: an idle reclaim must not stop this window under it.
@@ -134,6 +155,18 @@ async fn unstarted_follow_up_blocks_idle_switch_and_is_handed_to_the_successor_o
         .retire_terminal_supervisor(cap.credential(), &p.run.run_id)
         .await
         .unwrap();
+    // Fast had answered both, which is no Deep turn.
+    for joined in [&direct, &claimed] {
+        sqlx::query("INSERT INTO production_runs(id,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state,role)
+ SELECT ?1,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,provider_kind,binding_generation,?2,?3,(SELECT sequence FROM events WHERE id=?3),0,?1,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,1,'succeeded',dispatch_state,'fast' FROM production_runs WHERE id=?4")
+            .bind(Uuid::new_v4().to_string())
+            .bind(joined.input_message_id.to_string())
+            .bind(joined.input_event_id.to_string())
+            .bind(p.run.run_id.to_string())
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+    }
     bound
         .retire_execution_window(
             cap.credential(),
@@ -148,9 +181,27 @@ async fn unstarted_follow_up_blocks_idle_switch_and_is_handed_to_the_successor_o
     assert_eq!(window_inputs(&f, &follow.input_event_id).await, 0);
     assert_eq!(window_inputs(&f, &request.input_event_id).await, 1);
 
+    // The manager knows the first key with the closed window and refuses it for another one.
+    let queue = f
+        .store
+        .execution_window_queue_authenticated(&browser, Some(&f.conversation))
+        .await
+        .unwrap();
+    // All three are back in line, in the order they came.
+    let order: Vec<_> = queue.iter().map(|row| &row.input_event_id).collect();
+    assert_eq!(
+        order,
+        [
+            &follow.input_event_id,
+            &direct.input_event_id,
+            &claimed.input_event_id
+        ]
+    );
+    assert!(queue.iter().all(|row| row.request_key.ends_with(":retry1")));
+
     // The same input now opens the successor window.
     let mut next = follow.clone();
-    next.request_key = "window:join-follow-up-successor".into();
+    next.request_key = queue[0].request_key.clone();
     next.window_id = None;
     next.predecessor_window_id = Some(a.status.window_id);
     let b = f

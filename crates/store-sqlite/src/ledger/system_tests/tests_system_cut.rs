@@ -27,7 +27,7 @@ const MESSAGE_NOTE: &str = "[Held during an Orkestr update: the message(s) below
 pub(super) async fn release_all(lab: &Lab, wait_for_resume: bool) -> Vec<CutReleasePass> {
     let rule = CutPassRule {
         wait_for_resume,
-        pass_blockers: false,
+        last: false,
     };
     release_all_by(lab, rule, &HashSet::new()).await
 }
@@ -223,7 +223,6 @@ async fn a_parked_system_continuation_runs_after_the_resume_with_the_scheduled_n
     assert_eq!(lab.case.running_run(&lab.c).await.1, newer);
     lab.case.finish_turn(&lab.c, "turn-2").await;
     let passes = release_all(&lab, true).await;
-    assert!(passes[0].resumed);
     assert_eq!(released(&passes), vec![(message.to_string(), false)]);
     let text = lab.case.start_turn_text(&lab.c, "turn-3").await;
     assert_eq!(lab.case.running_run(&lab.c).await.1, message);
@@ -273,10 +272,10 @@ async fn a_later_owner_stop_keeps_the_release_cuts_system_input_held() {
         .await;
     // Neither the end of the resume wait nor of the blocker wait releases or
     // passes it over: it stays held for the owner, and blocks nothing else.
-    for (wait_for_resume, pass_blockers) in [(true, false), (false, false), (false, true)] {
+    for (wait_for_resume, last) in [(true, false), (false, false), (false, true)] {
         let rule = CutPassRule {
             wait_for_resume,
-            pass_blockers,
+            last,
         };
         let passes = release_all_by(&lab, rule, &HashSet::new()).await;
         assert!(released(&passes).is_empty());
@@ -296,21 +295,20 @@ async fn a_later_owner_stop_keeps_the_release_cuts_system_input_held() {
     lab.finish().await;
 }
 
-/// The cut passes `message` over: its intent restore (the dispatcher
-/// withdrew it) still backs off when the wait for a blocker ends. It is
-/// retired with `cut-pass:`.
+/// The cut passes `message` over: the intent the dispatcher withdrew is not
+/// the one Core queued, so its restore is refused also when the wait for a
+/// blocker ends. It is retired with `cut-pass:`.
 pub(super) async fn pass_over(lab: &Lab, message: Uuid) {
-    let event: String =
-        sqlx::query_scalar("SELECT event_id FROM reasoning_inbox WHERE message_id=?")
-            .bind(message.to_string())
-            .fetch_one(&lab.store().pool)
-            .await
-            .unwrap();
+    sqlx::query("UPDATE execution_window_queue SET semantic_digest='changed' WHERE message_id=?")
+        .bind(message.to_string())
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
     let rule = CutPassRule {
         wait_for_resume: false,
-        pass_blockers: true,
+        last: true,
     };
-    let passes = release_all_by(lab, rule, &HashSet::from([event])).await;
+    let passes = release_all_by(lab, rule, &HashSet::new()).await;
     assert!(released(&passes).is_empty());
     let skipped: Vec<String> = passes[0]
         .skipped

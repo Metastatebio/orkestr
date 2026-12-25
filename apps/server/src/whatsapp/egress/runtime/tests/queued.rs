@@ -221,3 +221,47 @@ async fn a_status_line_that_is_no_longer_true_is_not_sent() {
     drop(leaf);
     route.shutdown().await;
 }
+
+/// Until 2026-12-25 a message without a window was closed after 30 minutes and
+/// its sender asked to send it again. It keeps its place now: the chat is told
+/// once that it is delayed, and nothing retires it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_waits_long_keeps_its_place_and_its_chat_is_told_once() {
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    receive(&h, "delayed-event-1", "What is the answer?").await;
+    sqlx::query(
+        "UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-40 minutes')
+         WHERE id IN (SELECT event_id FROM reasoning_inbox)",
+    )
+    .execute(&mut h.db().await)
+    .await
+    .unwrap();
+    let (effect, _) = wait_send_text(&h, "Your message is delayed").await;
+    assert!(
+        effect.starts_with("whatsapp-egress:continuation_notice:"),
+        "{effect}"
+    );
+    // Later passes add nothing and close nothing.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let notices: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM whatsapp_sends WHERE instr(action_json,'message is delayed')>0",
+    )
+    .fetch_one(&mut h.db().await)
+    .await
+    .unwrap();
+    assert_eq!(notices, 1);
+    let (inbox, queue, retired): (String, String, i64) = sqlx::query_as(
+        "SELECT i.state,q.state,(SELECT count(*) FROM owner_input_retirements)
+           FROM reasoning_inbox i JOIN execution_window_queue q ON q.event_id=i.event_id",
+    )
+    .fetch_one(&mut h.db().await)
+    .await
+    .unwrap();
+    assert_eq!(
+        (inbox.as_str(), queue.as_str(), retired),
+        ("queued", "queued", 0)
+    );
+    route.shutdown().await;
+}

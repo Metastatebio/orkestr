@@ -110,10 +110,10 @@ async fn pass(case: &LedgerCase, cut: &str, wait: bool) -> CutReleasePass {
         .unwrap()
 }
 
-fn rule(wait_for_resume: bool, pass_blockers: bool) -> CutPassRule {
+fn rule(wait_for_resume: bool, last: bool) -> CutPassRule {
     CutPassRule {
         wait_for_resume,
-        pass_blockers,
+        last,
     }
 }
 
@@ -165,7 +165,7 @@ async fn the_cut_turns_resume_runs_first_then_the_held_inputs_once_in_order() {
     let cut = boundary(&case, run).await;
     // The resume is still expected: nothing is released, the inputs park.
     let parked = pass(&case, &cut, true).await;
-    assert!(parked.released.is_empty() && !parked.resumed);
+    assert!(parked.released.is_empty());
     assert_eq!(parked.parked.len(), 2);
     assert_eq!(parked.remaining, 2);
     for input in inputs {
@@ -181,7 +181,6 @@ async fn the_cut_turns_resume_runs_first_then_the_held_inputs_once_in_order() {
     }
     // Then the held inputs are released, in arrival order, exactly once.
     let released = pass(&case, &cut, true).await;
-    assert!(released.resumed);
     assert_eq!(messages(&released), ids(&inputs));
     assert!(released.released.iter().all(|h| !h.restored_intent));
     assert_eq!((released.remaining, released.parked.len()), (0, 0));

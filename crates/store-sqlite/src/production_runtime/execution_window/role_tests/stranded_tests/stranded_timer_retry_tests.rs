@@ -182,10 +182,9 @@ async fn a_timer_released_by_a_turn_reconciliation_is_queued_again_once() {
     );
 }
 
-/// An owner's message released the same way is not requeued by Core: its
-/// sender (the adapter) decides, as after a failed open.
+/// An owner's message released the same way goes back in line too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_turn_reconciliation_requeues_only_timer_occurrences() {
+async fn a_turn_reconciliation_requeues_an_owner_message() {
     let p = pending().await;
     let w = &p.w;
     let mut follow_up = input(&w.f, "turn-released-follow-up").await;
@@ -214,9 +213,9 @@ async fn a_turn_reconciliation_requeues_only_timer_occurrences() {
     assert_eq!(
         queue(&fresh, &follow_up.input_event_id).await,
         (
-            "dispatched".into(),
-            follow_up.request_key.clone(),
-            Some(w.status.window_id.to_string())
+            "queued".into(),
+            format!("window-retry:{}:retry1", follow_up.input_event_id.0),
+            None
         )
     );
 }

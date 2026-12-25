@@ -473,6 +473,17 @@ mod occurrences {
 
     #[tokio::test]
     async fn fast_presentation_of_a_timer_never_carries_its_instructions() {
+        fast_reads_no_instructions_of("timer:synthetic-claim").await;
+    }
+
+    /// It is a message of its own that repeats the timer's request.
+    #[tokio::test]
+    async fn fast_presentation_of_a_cut_timers_continuation_never_carries_them_either() {
+        let (first, run) = (Uuid::new_v4(), Uuid::new_v4());
+        fast_reads_no_instructions_of(&format!("timer:release-continue:{first}:{run}")).await;
+    }
+
+    async fn fast_reads_no_instructions_of(key: &str) {
         let f = setup().await;
         let roles = f
             .handle
@@ -496,7 +507,7 @@ mod occurrences {
                 &f.owner,
                 &f.conversation,
                 &orkestr_v2_contracts::MessageInput {
-                    client_message_id: "timer:synthetic-claim".into(),
+                    client_message_id: key.into(),
                     text: "Synthetic scheduled task with side effects".into(),
                 },
             )
@@ -510,21 +521,23 @@ mod occurrences {
         .await
         .unwrap();
         let (event, message): (String, String) = (row.get("id"), row.get("message_id"));
-        // Mark it as a timer occurrence (provenance rows elided for this unit).
-        let mut connection = f.store.pool.acquire().await.unwrap();
-        sqlx::query("PRAGMA foreign_keys=OFF")
-            .execute(&mut *connection)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO dormant_timer_inputs(claim_id,owner_id,namespace,generation,input_digest,message_id,event_id,scope_sequence) VALUES(?,?,?,1,?,?,?,?)")
+        if key == "timer:synthetic-claim" {
+            // Mark it as a timer occurrence (provenance rows elided for this unit).
+            let mut connection = f.store.pool.acquire().await.unwrap();
+            sqlx::query("PRAGMA foreign_keys=OFF")
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO dormant_timer_inputs(claim_id,owner_id,namespace,generation,input_digest,message_id,event_id,scope_sequence) VALUES(?,?,?,1,?,?,?,?)")
             .bind(Uuid::new_v4().to_string()).bind(f.owner.to_string()).bind(Uuid::new_v4().to_string())
             .bind("0".repeat(64)).bind(&message).bind(&event).bind(row.get::<i64, _>("sequence"))
             .execute(&mut *connection).await.unwrap();
-        sqlx::query("PRAGMA foreign_keys=ON")
-            .execute(&mut *connection)
-            .await
-            .unwrap();
-        drop(connection);
+            sqlx::query("PRAGMA foreign_keys=ON")
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+            drop(connection);
+        }
         let admitted = f
             .handle
             .admit_fast(
@@ -617,7 +630,7 @@ mod retry {
     }
 
     /// A window for message A fails to open while message B waits. A keeps its
-    /// place and goes first in the next window, at most three times.
+    /// place and goes first in the next window, however often that happens.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_message_whose_window_failed_to_open_stays_ahead_of_the_next_one() {
         let f = setup().await;
@@ -658,7 +671,7 @@ mod retry {
         let [a, b] = [&requests[0], &requests[1]];
         let mut request = a.clone();
         let mut store = f.store.clone();
-        for attempt in 1..=4u64 {
+        for attempt in 1..=6u64 {
             let window = store
                 .admit_execution_window_authenticated(browser, &f.conversation, &request)
                 .await
@@ -676,14 +689,6 @@ mod retry {
                 .await
                 .unwrap();
             let keys: Vec<_> = waiting.iter().map(|row| row.request_key.clone()).collect();
-            if attempt == 4 {
-                assert_eq!(
-                    keys,
-                    std::slice::from_ref(&b.request_key),
-                    "left to the egress recovery"
-                );
-                break;
-            }
             let retry = format!("{}:retry{attempt}", a.request_key);
             assert_eq!(keys, [retry.clone(), b.request_key.clone()]);
             request = ExecutionWindowRequest {
@@ -713,9 +718,9 @@ mod retry {
 
     /// Production 04:43Z/05:43Z: a timer window failed to open (its Fast
     /// companion never became ready) and the occurrence was written off. Nothing
-    /// of it ran, so its Deep intent is queued again, exactly once.
+    /// of it ran, so its Deep intent is queued again, after every failure.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_timer_whose_window_failed_to_open_is_retried_once() {
+    async fn a_timer_whose_window_failed_to_open_is_retried() {
         use orkestr_v2_contracts::ExecutionWindowOpenFailureCause as Cause;
         let f = setup().await;
         let browser = "synthetic-browser-timer-retry";
@@ -845,15 +850,27 @@ mod retry {
             .bind_execution_window(bootstrap.credential(), &grant)
             .await
             .unwrap();
-        // The retry fails to open too: it is still closed and released (one
-        // archive row per failure), but never queued a third time.
+        // The retry fails to open too: one archive row per failure, and the
+        // occurrence waits for its next window.
         let again = fail_open(&f, browser, second.window_id, 2).await;
         assert_eq!(again.open_failure_cause, Some(Cause::SetupIncomplete));
         assert_eq!(again.released_input_event_ids, vec![event.clone()]);
+        assert_eq!(queue_row(&f).await, ("queued".into(), None));
+        let queued = f
+            .store
+            .execution_window_queue_authenticated(browser, Some(&f.conversation))
+            .await
+            .unwrap();
         assert_eq!(
-            queue_row(&f).await,
-            ("dispatched".into(), Some(second.window_id.to_string()))
+            queued[0].request_key,
+            format!("timer-window:{}:retry2", event.0)
         );
+        // The dispatcher spaces the attempts from durable evidence.
+        let retries = fresh
+            .window_open_retries_authenticated(browser)
+            .await
+            .unwrap();
+        assert_eq!(retries[&event].0, 2);
         assert_eq!(
             count(
                 &f,
@@ -869,9 +886,9 @@ mod retry {
     /// 2026-10-26: the retry window was refused by the manager before admission,
     /// so it never got a credential and stayed `reconciliation_required`. The
     /// server commits Core's failed open locally (the manager has nothing to
-    /// retire); the input stays released and is never queued a third time.
+    /// retire) and the input goes back in line.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_retry_window_the_manager_never_admitted_closes_and_stays_released() {
+    async fn a_retry_window_the_manager_never_admitted_closes_and_is_retried() {
         use orkestr_v2_contracts::{
             ExecutionWindowOpenFailureCause as Cause, ExecutionWindowReconciliationActor as Actor,
             ExecutionWindowReconciliationDecision as Decision, ExecutionWindowState,
@@ -1010,11 +1027,8 @@ mod retry {
             (status.generation, status.state),
             (2, ExecutionWindowState::Closed)
         );
-        // Released, not replayed: no third queue entry, no window input, no run.
-        assert_eq!(
-            queue_row(&f).await,
-            ("dispatched".into(), Some(second.window_id.to_string()))
-        );
+        // Back in line, not replayed: one queue entry, no window input, no run.
+        assert_eq!(queue_row(&f).await, ("queued".into(), None));
         assert_eq!(
             count(
                 &f,
@@ -1028,51 +1042,26 @@ mod retry {
             0
         );
         assert_eq!(count(&f, "SELECT count(*) FROM production_runs").await, 0);
-        assert!(restarted
+        let waiting = restarted
             .execution_status(&f.owner, &f.conversation)
             .await
             .unwrap()
-            .is_none());
+            .unwrap();
+        assert_eq!(waiting.phase, orkestr_v2_contracts::ExecutionPhase::Queued);
         f.store.close().await;
         std::fs::remove_dir_all(f.root).unwrap();
     }
 
-    /// A user input released by a failed open is never queued again by Core:
-    /// its sender (the adapter or the browser) decides.
+    /// 2026-12-25 08:30Z: the notes for four chats asked for their window
+    /// directly, it failed to open, and nothing opened the next one. A web
+    /// message and a note have no queue entry then; Core makes one.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_failed_open_requeues_only_timer_occurrences() {
-        use orkestr_v2_application::IntakeStore;
-        use orkestr_v2_contracts::MessageInput;
+    async fn an_input_that_opened_its_window_directly_is_queued_after_a_failed_open() {
         let f = setup().await;
         let browser = "synthetic-browser-user-open";
         f.store.save_session(browser, &f.owner).await.unwrap();
         ready(&f).await;
-        let receipt = f
-            .store
-            .admit(
-                &f.owner,
-                &f.conversation,
-                &MessageInput {
-                    client_message_id: "user-open".into(),
-                    text: "synthetic user input".into(),
-                },
-            )
-            .await
-            .unwrap()
-            .receipt;
-        let request = ExecutionWindowRequest {
-            request_key: "window:user-open".into(),
-            input_message_id: receipt.message_id,
-            input_event_id: receipt.event_id,
-            input_request_key: "user-open".into(),
-            expected_generation: 0,
-            window_id: None,
-            predecessor_window_id: None,
-        };
-        f.store
-            .enqueue_execution_window_authenticated(browser, &f.conversation, &request)
-            .await
-            .unwrap();
+        let request = user_input(&f, "user-open").await;
         let first = f
             .store
             .admit_execution_window_authenticated(browser, &f.conversation, &request)
@@ -1096,30 +1085,283 @@ mod retry {
             .await
             .unwrap();
         fail_open(&f, browser, first.window_id, 1).await;
-        assert_eq!(
-            queue_row(&f).await,
-            ("dispatched".into(), Some(first.window_id.to_string()))
-        );
-        let rows = f
+        assert_eq!(queue_row(&f).await, ("queued".into(), None));
+        let waiting = f
             .store
-            .conversation_statuses_authenticated(
-                browser,
+            .execution_window_queue_authenticated(browser, Some(&f.conversation))
+            .await
+            .unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].input_event_id, request.input_event_id);
+        assert_eq!(
+            waiting[0].request_key,
+            format!("window-retry:{}:retry1", request.input_event_id.0)
+        );
+        // The sender asks again under its own key: the same place in line.
+        let again = f
+            .store
+            .enqueue_execution_window_authenticated(browser, &f.conversation, &request)
+            .await
+            .unwrap();
+        assert_eq!(again.request_key, waiting[0].request_key);
+        assert_eq!(
+            count(&f, "SELECT count(*) FROM execution_window_queue").await,
+            1
+        );
+        let asked = f
+            .store
+            .queued_execution_window_authenticated(browser, &f.conversation, &request)
+            .await
+            .unwrap()
+            .expect("the sender sees Core's own retry");
+        assert_eq!(asked.request_key, waiting[0].request_key);
+        let state = f
+            .store
+            .input_state_for_browser(browser, &f.conversation, &request.input_message_id)
+            .await
+            .unwrap();
+        assert_eq!((state.state, state.reason), ("waiting", None));
+        // A scan leaves an input alone that already waits.
+        let scan = f
+            .store
+            .requeue_waiting_inputs_authenticated(browser)
+            .await
+            .unwrap();
+        assert_eq!(scan, WaitingInputs::default());
+        assert_eq!(count(&f, "SELECT count(*) FROM production_runs").await, 0);
+        f.store.close().await;
+        std::fs::remove_dir_all(f.root).unwrap();
+    }
+
+    async fn user_input(f: &Case, key: &str) -> ExecutionWindowRequest {
+        use orkestr_v2_application::IntakeStore;
+        let receipt = f
+            .store
+            .admit(
                 &f.owner,
-                std::slice::from_ref(&f.conversation),
-                true,
+                &f.conversation,
+                &orkestr_v2_contracts::MessageInput {
+                    client_message_id: key.into(),
+                    text: "synthetic user input".into(),
+                },
+            )
+            .await
+            .unwrap()
+            .receipt;
+        ExecutionWindowRequest {
+            request_key: format!("window:{key}"),
+            input_message_id: receipt.message_id,
+            input_event_id: receipt.event_id,
+            input_request_key: key.into(),
+            expected_generation: 0,
+            window_id: None,
+            predecessor_window_id: None,
+        }
+    }
+
+    async fn accepted_ago(f: &Case, request: &ExecutionWindowRequest, seconds: i64) {
+        sqlx::query(
+            "UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE id=?",
+        )
+        .bind(format!("-{seconds} seconds"))
+        .bind(request.input_event_id.to_string())
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    }
+
+    /// The turn's process claimed the input and died before it began the run.
+    async fn claim(f: &Case, request: &ExecutionWindowRequest, lapses_in_ms: i64) {
+        let changed = sqlx::query(
+            "UPDATE reasoning_inbox SET state='claimed',claim_generation=claim_generation+1,
+                 claim_deadline_ms=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)+?,
+                 claimant_session_id=(SELECT b.id FROM session_bindings b
+                     WHERE b.conversation_id=reasoning_inbox.conversation_id AND b.role='deep' LIMIT 1)
+             WHERE event_id=? AND state='queued'",
+        )
+        .bind(lapses_in_ms)
+        .bind(request.input_event_id.to_string())
+        .execute(&f.store.pool)
+        .await
+        .unwrap()
+        .rows_affected();
+        assert_eq!(changed, 1);
+    }
+
+    async fn inbox(f: &Case, request: &ExecutionWindowRequest) -> (String, Option<i64>, i64) {
+        sqlx::query_as(
+            "SELECT state,claim_deadline_ms,claim_generation FROM reasoning_inbox WHERE event_id=?",
+        )
+        .bind(request.input_event_id.to_string())
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap()
+    }
+
+    /// A crash between the claim and the run: the claim ends with the window,
+    /// or, if it has not lapsed by then, with the scan after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_input_claimed_by_a_turn_that_never_began_is_queued_again() {
+        for lapses_in_ms in [-1, 600_000] {
+            let f = setup().await;
+            let browser = "synthetic-browser-claimed";
+            f.store.save_session(browser, &f.owner).await.unwrap();
+            ready(&f).await;
+            let request = user_input(&f, "claimed").await;
+            accepted_ago(&f, &request, 3_600).await;
+            let state = async || {
+                let found = f
+                    .store
+                    .input_state_for_browser(browser, &f.conversation, &request.input_message_id)
+                    .await
+                    .unwrap();
+                found.state
+            };
+            let scan = async || {
+                let found = f.store.requeue_waiting_inputs_authenticated(browser).await;
+                found.unwrap().requeued.len()
+            };
+            let window = f
+                .store
+                .admit_execution_window_authenticated(browser, &f.conversation, &request)
+                .await
+                .unwrap()
+                .status;
+            let credential = f
+                .handle
+                .issue_execution_window_credential(
+                    &f.token,
+                    window.window_id,
+                    1,
+                    "claimed-boot",
+                    window.expires_at_ms,
+                    &"a".repeat(64),
+                )
+                .await
+                .unwrap();
+            f.handle
+                .bind_execution_window(&f.token, &credential)
+                .await
+                .unwrap();
+            claim(&f, &request, lapses_in_ms).await;
+            // The window may still begin the turn: nobody takes the claim back.
+            assert_eq!(scan().await, 0);
+            assert_eq!(inbox(&f, &request).await.0, "claimed");
+            assert_eq!(state().await, "running");
+            fail_open(&f, browser, window.window_id, 1).await;
+            if lapses_in_ms > 0 {
+                assert_eq!(scan().await, 0, "not before the claim has lapsed");
+                assert_eq!(state().await, "running");
+                sqlx::query("UPDATE reasoning_inbox SET claim_deadline_ms=1 WHERE event_id=?")
+                    .bind(request.input_event_id.to_string())
+                    .execute(&f.store.pool)
+                    .await
+                    .unwrap();
+                assert_eq!(state().await, "waiting");
+                assert_eq!(scan().await, 1);
+            }
+            assert_eq!(inbox(&f, &request).await, ("queued".into(), None, 1));
+            assert_eq!(queue_row(&f).await, ("queued".into(), None));
+            assert_eq!(state().await, "waiting");
+            assert_eq!(count(&f, "SELECT count(*) FROM production_runs").await, 0);
+            f.store.close().await;
+            std::fs::remove_dir_all(f.root).unwrap();
+        }
+    }
+
+    /// Inputs an earlier process of Core left without a window: started when
+    /// younger than a day, only reported when older, untouched while their
+    /// sender may still be asking for the window.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_scan_starts_waiting_inputs_of_the_last_day_and_reports_older_ones() {
+        let f = setup().await;
+        let browser = "synthetic-browser-scan";
+        f.store.save_session(browser, &f.owner).await.unwrap();
+        ready(&f).await;
+        let old = user_input(&f, "old").await;
+        accepted_ago(&f, &old, 86_400 + 60).await;
+        claim(&f, &old, -1).await;
+        let recent = user_input(&f, "recent").await;
+        accepted_ago(&f, &recent, 3_600).await;
+        let new = user_input(&f, "new").await;
+        accepted_ago(&f, &new, 30).await;
+        let scan = f
+            .store
+            .requeue_waiting_inputs_authenticated(browser)
+            .await
+            .unwrap();
+        let chat = f.conversation.to_string();
+        assert_eq!(
+            scan.requeued,
+            [(chat.clone(), recent.input_event_id.to_string())]
+        );
+        assert_eq!(
+            scan.left,
+            [LeftInput {
+                conversation: chat,
+                event: old.input_event_id.to_string(),
+                cause: "too_old",
+            }]
+        );
+        let again = f
+            .store
+            .requeue_waiting_inputs_authenticated(browser)
+            .await
+            .unwrap();
+        assert!(again.requeued.is_empty());
+        assert_eq!(
+            count(&f, "SELECT count(*) FROM execution_window_queue").await,
+            1
+        );
+        for (request, state, reason) in [
+            (&old, "not_run", Some("too_old")),
+            (&recent, "waiting", None),
+            (&new, "waiting", None),
+        ] {
+            let found = f
+                .store
+                .input_state_for_browser(browser, &f.conversation, &request.input_message_id)
+                .await
+                .unwrap();
+            assert_eq!((found.state, found.reason.as_deref()), (state, reason));
+        }
+        f.store
+            .retire_owner_input_for_browser(
+                browser,
+                &f.conversation,
+                &old.input_message_id,
+                &orkestr_v2_contracts::OwnerInputRetirementRequest {
+                    request_key: "settle-old".into(),
+                    reason: "synthetic retirement".into(),
+                },
             )
             .await
             .unwrap();
-        assert!(rows[0].execution.as_ref().unwrap().is_none());
+        let retired = f
+            .store
+            .input_state_for_browser(browser, &f.conversation, &old.input_message_id)
+            .await
+            .unwrap();
         assert_eq!(
-            rows[0]
-                .queue
-                .as_ref()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .queued_total,
-            0
+            (retired.state, retired.reason.as_deref()),
+            ("not_run", Some("synthetic retirement"))
         );
+        // Its window opened meanwhile by another way: the scan keeps off.
+        let window = f
+            .store
+            .admit_execution_window_authenticated(browser, &f.conversation, &new)
+            .await
+            .unwrap()
+            .status;
+        assert_eq!(window.generation, 1);
+        accepted_ago(&f, &new, 3_600).await;
+        let busy = f
+            .store
+            .requeue_waiting_inputs_authenticated(browser)
+            .await
+            .unwrap();
+        assert!(busy.requeued.is_empty());
+        f.store.close().await;
+        std::fs::remove_dir_all(f.root).unwrap();
     }
 }

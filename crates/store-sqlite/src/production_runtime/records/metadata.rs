@@ -343,15 +343,18 @@ impl Store {
         grant: BoundSessionMetadata,
         evidence: NativeSessionConfirmation,
     ) -> Result<ReadySessionTransition> {
+        // A resumed session takes its own workspace proof. Under a second one
+        // that proof is only borrowed, and a borrowed proof's handoff also runs
+        // while the operation queues for the writer (writer_handoff.rs).
+        if grant.resume.is_some() {
+            return self.confirm_resumed_metadata(grant, evidence).await;
+        }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         let checked = self.check_binding_before_writer(&grant.binding).await?;
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         let store = &*checked;
         #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
         let store = self;
-        if grant.resume.is_some() {
-            return store.confirm_resumed_metadata(grant, evidence).await;
-        }
         if evidence.session_id != grant.binding.session_id
             || evidence.expected_generation != grant.binding.generation
         {

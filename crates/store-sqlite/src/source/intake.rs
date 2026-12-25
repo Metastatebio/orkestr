@@ -415,7 +415,12 @@ mod reply_to_tests;
 /// admissions use fixed prefixes; the web composer sends a bare UUID; anything
 /// else came through the owner messages API (helpers, relays, scripts).
 pub(crate) fn message_origin(request_key: &str) -> &'static str {
-    const SYSTEM: [(&str, &str); 8] = [
+    const SYSTEM: [(&str, &str); 9] = [
+        // Core's continuation of a turn a release cut: before the timers.
+        (
+            crate::production_runtime::cut_turn::CONTINUATION_PREFIX,
+            "release",
+        ),
         (crate::message_revisions::NOTICE_KEY_PREFIX, "revision"),
         ("timer:", "timer"),
         ("timer-window:", "timer"),
@@ -467,6 +472,10 @@ mod message_origin_tests {
         assert_eq!(message_origin("thread-ask-reply:id"), "thread_ask");
         assert_eq!(message_origin("message-revision:id"), "revision");
         assert_eq!(message_origin("ledger-system:id"), "ledger");
+        assert_eq!(
+            message_origin("timer:release-continue:message:run"),
+            "release"
+        );
         // A web answer's input stays the owner's own (M1).
         assert_eq!(message_origin("ledger:id"), "api");
     }

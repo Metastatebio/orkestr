@@ -60,6 +60,7 @@ pub(crate) struct Controller {
     pub(super) cut_releases: Arc<crate::cut_release::CutReleases>,
     /// Spacing of automatic reconcile attempts the manager refused.
     pub(super) reconcile_backoff: stranded::backoff::ReconcileBackoff,
+    pub(super) opening_pace: super::opening_pace::OpeningPace,
 }
 
 impl Controller {
@@ -101,6 +102,7 @@ impl Controller {
             drain: Arc::default(),
             cut_releases: Arc::default(),
             reconcile_backoff: Default::default(),
+            opening_pace: Default::default(),
         })
     }
 
@@ -273,7 +275,13 @@ impl Controller {
             Err(error) => return Err(unavailable(error)),
         }
         let _opening = self.opening.lock().await;
-        if self.drain.is_draining() {
+        if self.drain.is_draining()
+            || self.cut_releases.holds_back(
+                conversation,
+                &input.input_event_id.to_string(),
+                &input.input_request_key,
+            )
+        {
             // Hold before policy handoff or any new execution authority.
             self.queue.remember(browser);
             return self.enqueue(browser, conversation, input).await;
@@ -335,7 +343,8 @@ impl Controller {
             room = self.reclaim_idle(browser, &keep).await
                 && self.live(browser).await? < self.capacity;
         }
-        if room && !self.waiting(browser, conversation).await? {
+        // On a loaded host the intent queues; the dispatcher opens it next.
+        if room && !self.waiting(browser, conversation).await? && self.opening_has_room().await {
             return self
                 .open_unless_held(&entry, browser, owner, conversation, input)
                 .await;

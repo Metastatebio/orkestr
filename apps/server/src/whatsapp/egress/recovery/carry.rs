@@ -57,7 +57,8 @@ impl<C: CoreView> Pass<'_, C> {
             if row.intake_message().is_none_or(str::is_empty) {
                 break;
             }
-            if mine {
+            // An expired one gets its own notice instead.
+            if mine && !super::recover::too_old(&row, self.now) {
                 found.push(row);
             }
         }

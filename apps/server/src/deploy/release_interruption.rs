@@ -33,8 +33,6 @@ struct Record {
 /// A release cut Root recorded (ORK-902, [`ReleaseInterruptions::recorded`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecordedCut {
-    /// The source commit the release deployed.
-    pub release_source: String,
     /// Until when Core honours the cut run's one continuation.
     pub expires_at_ms: i64,
 }
@@ -92,7 +90,6 @@ impl ReleaseInterruptions {
     ) -> Option<RecordedCut> {
         let record = self.valid(conversation, run)?;
         Some(RecordedCut {
-            release_source: record.release_source,
             expires_at_ms: record.expires_at_ms,
         })
     }
@@ -302,7 +299,6 @@ mod tests {
             .records
             .recorded(&case.conversation, &case.run)
             .unwrap();
-        assert_eq!(cut.release_source, "c".repeat(40));
         assert_eq!(cut.expires_at_ms, expiry);
         let other = ConversationId(Uuid::new_v4());
         assert!(case.records.recorded(&other, &case.run).is_none());

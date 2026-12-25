@@ -275,6 +275,34 @@ impl Fixture {
             assert!(done.success());
         })
     }
+    /// The input was retired after its intent was queued.
+    async fn retired(&self, request: &ExecutionWindowRequest) {
+        let mut db = sqlx::SqliteConnection::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new().filename(self.root.join("core.sqlite3")),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO owner_input_retirements(id,owner_id,conversation_id,message_id,event_id,
+                 scope_sequence,request_key,reason,retired_at_ms,receipt_json)
+             SELECT ?1,m.owner_id,i.conversation_id,i.message_id,i.event_id,i.sequence,
+                 'synthetic-retirement','synthetic',1,'{}'
+             FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id WHERE i.event_id=?2",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(request.input_event_id.to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+        let changed = sqlx::query("UPDATE reasoning_inbox SET state='retired' WHERE event_id=?")
+            .bind(request.input_event_id.to_string())
+            .execute(&mut db)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert_eq!(changed, 1);
+        db.close().await.unwrap();
+    }
     /// A queued intent nobody announces to the dispatcher.
     async fn queue(&self, conversation: &ConversationId, key: &str) -> ExecutionWindowRequest {
         let request = self.request(conversation, key).await;
@@ -383,17 +411,8 @@ async fn a_handback_between_two_withdrawals_keeps_the_second_row() {
     let mut rows = Vec::new();
     for name in ["withdraw-first", "withdraw-second"] {
         let chat = f.conversation(name).await;
-        let live = f.occupy(&chat, name).await;
-        f.store
-            .reconcile_execution_window_authenticated(
-                BROWSER,
-                &chat,
-                live.window_id,
-                live.generation,
-            )
-            .await
-            .unwrap();
-        let request = f.queue(&chat, &format!("{name}-behind")).await;
+        let request = f.queue(&chat, name).await;
+        f.retired(&request).await;
         rows.push((chat, request));
     }
     let controller = f.controller(8);
@@ -640,6 +659,14 @@ async fn a_whatsapp_message_waits_and_tries_the_failed_open_before_it() {
     controller.queue.close().await;
 }
 
+#[test]
+fn attempts_are_spaced_further_apart_and_never_end() {
+    let waits: Vec<i64> = [1, 2, 3, 4, 5, 20, 21, 5_000]
+        .map(|failed| next_opening_ms(failed, 0) / 1_000)
+        .to_vec();
+    assert_eq!(waits, [5, 10, 20, 40, 60, 60, 300, 300]);
+}
+
 #[tokio::test]
 async fn saturated_capacity_queues_durably_then_dispatches_exactly_once() {
     let f = fixture().await;
@@ -732,38 +759,118 @@ async fn saturated_capacity_queues_durably_then_dispatches_exactly_once() {
     controller.queue.close().await;
 }
 
+/// The held input is older than the newer one, and the cut turn goes on before both.
 #[tokio::test]
-async fn a_parked_cut_hold_keeps_its_intent_while_the_next_input_runs() {
-    // ORK-902: an input a release cut holds for the cut turn's resume.
+async fn only_the_continuation_starts_before_the_inputs_a_cut_still_holds() {
     let f = fixture().await;
-    let waiting = f.conversation("parked").await;
-    let parked = f.request(&waiting, "parked").await;
-    let resume = f.request(&waiting, "resume").await;
-    for request in [&parked, &resume] {
+    let chat = f.conversation("parked").await;
+    let parked = f.request(&chat, "parked").await;
+    let newer = f.request(&chat, "newer").await;
+    let resume = f.request(&chat, "timer:release-continue:synthetic").await;
+    for request in [&parked, &newer, &resume] {
         f.store
-            .enqueue_execution_window_authenticated(BROWSER, &waiting, request)
+            .enqueue_execution_window_authenticated(BROWSER, &chat, request)
             .await
             .unwrap();
     }
     let releases = Arc::new(crate::cut_release::CutReleases::default());
-    releases.park_for_tests(&parked.input_event_id.to_string(), "cut");
+    releases.park_for_tests(&chat, &parked.input_event_id.to_string(), "cut");
     let controller = f.controller(8).with_cut_releases(releases);
     controller.queue.swept.store(true, Ordering::Release);
+    // One sent now waits as well, instead of opening a window.
+    let last = f.request(&chat, "last").await;
+    assert!(matches!(
+        controller
+            .process(BROWSER, &f.owner, &chat, &last)
+            .await
+            .unwrap(),
+        WindowOutcome::Queued(_)
+    ));
     controller.drain_locked(BROWSER).await;
     let state = |request: ExecutionWindowRequest| {
-        let (store, waiting) = (f.store.clone(), waiting.clone());
+        let (store, chat) = (f.store.clone(), chat.clone());
         async move {
             store
-                .queued_execution_window_authenticated(BROWSER, &waiting, &request)
+                .queued_execution_window_authenticated(BROWSER, &chat, &request)
                 .await
                 .unwrap()
                 .unwrap()
                 .state
         }
     };
-    // Neither admitted nor withdrawn; the input behind it was dispatched.
-    assert_eq!(state(parked.clone()).await, QueuedWindowState::Queued);
-    assert_eq!(state(resume.clone()).await, QueuedWindowState::Dispatched);
+    // Neither admitted nor withdrawn.
+    for waits in [parked, newer, last] {
+        assert_eq!(state(waits).await, QueuedWindowState::Queued);
+    }
+    assert_eq!(state(resume).await, QueuedWindowState::Dispatched);
+    controller.queue.close().await;
+}
+
+/// A message sent during or right after an update stays behind the turn the
+/// update cut: it would take the session its continuation needs.
+#[tokio::test]
+async fn nothing_starts_in_a_chat_whose_cut_turn_has_no_continuation_yet() {
+    let f = fixture().await;
+    let (cut, other) = (f.conversation("cut").await, f.conversation("other").await);
+    let during = f.request(&cut, "during").await;
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &cut, &during)
+        .await
+        .unwrap();
+    let releases = Arc::new(crate::cut_release::CutReleases::default());
+    releases.await_turn_for_tests(&cut, true);
+    let controller = f.controller(8).with_cut_releases(releases.clone());
+    controller.queue.swept.store(true, Ordering::Release);
+    controller.drain_locked(BROWSER).await;
+    let after = f.request(&cut, "after").await;
+    assert!(matches!(
+        controller
+            .process(BROWSER, &f.owner, &cut, &after)
+            .await
+            .unwrap(),
+        WindowOutcome::Queued(_)
+    ));
+    assert_eq!(f.windows(&cut).await, 0);
+    // Other chats go on, and so does this one once the wait is over.
+    let free = f.request(&other, "free").await;
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &other, &free)
+        .await
+        .unwrap();
+    controller.drain_locked(BROWSER).await;
+    assert_eq!(f.windows(&other).await, 1);
+    releases.await_turn_for_tests(&cut, false);
+    controller.drain_locked(BROWSER).await;
+    assert_eq!(f.windows(&cut).await, 1);
+    controller.queue.close().await;
+}
+
+/// The wait of a chat ends while a round works on the queue it read before:
+/// the older input that comes back in line then is not in it.
+#[tokio::test]
+async fn a_wait_that_ends_during_a_round_lets_no_newer_input_go_first() {
+    let f = fixture().await;
+    let (free, cut) = (f.conversation("free").await, f.conversation("cut").await);
+    for (chat, key) in [(&free, "first"), (&cut, "newer")] {
+        let request = f.request(chat, key).await;
+        f.store
+            .enqueue_execution_window_authenticated(BROWSER, chat, &request)
+            .await
+            .unwrap();
+    }
+    let releases = Arc::new(crate::cut_release::CutReleases::default());
+    releases.await_turn_for_tests(&cut, true);
+    let controller = f.controller(8).with_cut_releases(releases.clone());
+    controller.queue.swept.store(true, Ordering::Release);
+    let ended = cut.clone();
+    *controller.queue.before_write.lock().unwrap() = Some(Box::new(move || {
+        releases.await_turn_for_tests(&ended, false)
+    }));
+    controller.drain_round(BROWSER).await.unwrap();
+    assert_eq!(f.windows(&free).await, 1);
+    assert_eq!(f.windows(&cut).await, 0, "only with a fresh look");
+    controller.drain_round(BROWSER).await.unwrap();
+    assert_eq!(f.windows(&cut).await, 1);
     controller.queue.close().await;
 }
 
@@ -904,14 +1011,15 @@ fn queued_intent_is_rebuilt_against_current_window_state() {
             1_000,
             HOUR
         ),
-        Plan::Withdraw(QueuedWindowWithdrawal::ReconciliationRequired)
+        Plan::Wait
     ));
 }
 
 #[test]
-fn core_owned_intents_wait_for_a_reconciliation_instead_of_being_withdrawn() {
+fn every_intent_waits_for_a_reconciliation_instead_of_being_withdrawn() {
     // 2026-11-27: a timer firing's retry was withdrawn while its chat's window
-    // awaited reconciliation; reopened under a fresh key, it never ran.
+    // awaited reconciliation; reopened under a fresh key, it never ran. The
+    // same goes for an owner message or a note (2026-12-25).
     const HOUR: i64 = 3_600_000;
     let conversation = ConversationId(Uuid::new_v4());
     let event = Uuid::new_v4();
@@ -948,27 +1056,15 @@ fn core_owned_intents_wait_for_a_reconciliation_instead_of_being_withdrawn() {
         format!("source-continuation:{event}:retry1"),
         format!("ledger-window:{event}"),
         format!("ledger-window:{event}:retry1"),
+        Uuid::new_v4().to_string(),
+        format!("adapter-readmit:{event}"),
+        "peer-note-window-synthetic-1".to_owned(),
+        format!("window-retry:{event}:retry12"),
     ] {
         assert!(
             matches!(
                 plan(&row(key.as_str()), Some(&blocked), 1_000, HOUR),
                 Plan::Wait
-            ),
-            "{key}"
-        );
-    }
-    // An input with a sender (an owner message, a relay) is still withdrawn:
-    // the sender admits it again once the window is reconciled.
-    for key in [
-        Uuid::new_v4().to_string(),
-        format!("adapter-readmit:{event}"),
-        "peer-note-window-synthetic-1".to_owned(),
-        format!("timer:{event}"),
-    ] {
-        assert!(
-            matches!(
-                plan(&row(key.as_str()), Some(&blocked), 1_000, HOUR),
-                Plan::Withdraw(QueuedWindowWithdrawal::ReconciliationRequired)
             ),
             "{key}"
         );

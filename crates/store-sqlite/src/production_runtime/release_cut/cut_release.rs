@@ -24,30 +24,27 @@
 //   timer stays held by its own rule). A task ledger system continuation is released like a
 //   timer occurrence: the timer supervisor admitted it with the same standing authority, and
 //   nothing else would ever run it again (its ledger continuation stays `queued`).
-// - While the cut turn's resume is still expected (the server says so), nothing is released
-//   until a later Deep turn of the conversation was admitted: that resume, or a newer
-//   message. The inputs stay held and are reported as parked, so the dispatcher leaves their
-//   intents queued.
+// - The cut turn goes on first: while the server still expects its continuation, or that
+//   continuation waits for its own turn, nothing is released. The inputs stay held and are
+//   reported as parked, so the dispatcher leaves their intents queued.
 // - An input another explicit Stop (the owner's, an operator's) covers ends the pass: the
 //   owner's Stop keeps holding.
-// - An input is released when it is still queued, unclaimed and never admitted, and it will
-//   run: its window intent is still queued, or its withdrawn intent is one Core queued itself
-//   (`RESTORABLE_KEYS`), which goes back in line once under its own key, or its windows
-//   failed to open (`requeue_whatsapp`). A task ledger answer
-//   whose continuation the observer already held is queued again for that, once
-//   (`ledger::rebind::queue_for_cut_release`, `continuation.rebound`). The first input that
-//   cannot be released (a joined-window message without an intent, an adapter intent the
-//   dispatcher withdrew, a refused restore) ends the pass, so a released input never
-//   overtakes an earlier one that stays held.
-// - A WhatsApp message of Core's intake that cannot be released was in a window the cut closed:
-//   the manager refuses it a second window. At the deadline it is passed over but not retired
-//   here: the egress recovery retires it in the transaction that writes its notice
-//   (`retired_inputs::close_cut_input`), so the chat always learns that it must send it again.
-// - Once the blocker deadline passes, a timer with a dispatched intent can go back in line
-//   once if its failed-open history proves it unstarted. Other dispatched inputs stay held.
-//
-// - A timer occurrence due more than an hour ago is not started late: it is retired at once,
-//   without a notice, and the later inputs follow.
+// - Every input that never started is released, whoever sent it: a message, a note between
+//   chats or a timer occurrence, however late. Its window intent is still queued; or it was
+//   withdrawn, and goes back in line once under its own key if Core queued it itself
+//   (`RESTORABLE_KEYS`); or its windows ended before its turn, or nobody ever queued it (the
+//   sender asked for the window itself), and Core queues it now (`requeue_unheld`). On 2026-12-25 ten notes of the last kind were retired instead. A
+//   task ledger answer whose continuation the observer already held is queued again for that,
+//   once (`ledger::rebind::queue_for_cut_release`, `continuation.rebound`). An input
+//   that cannot be released (it may have run, or its source refuses it) stays held and is tried
+//   again; it holds nobody else back. One a dead process had claimed is waited for until its
+//   claim runs out.
+// - One accepted more than 24 hours ago does not start any more (`TOO_OLD`, one alert), and
+//   of several waiting firings of one timer only the newest runs (`OUTDATED`). Both are
+//   retired at once and the later inputs follow.
+// - A WhatsApp message of Core's intake is never retired here: the egress recovery retires it
+//   in the transaction that writes its notice (`retired_inputs::close_cut_input`), so the
+//   chat always learns that it must send it again.
 //
 // A released hold is deleted in the same savepoint as the intent restore, so each input is
 // released exactly once. Nothing here launches anything: the existing dispatcher admits the
@@ -127,20 +124,16 @@ pub struct ReleasedHold {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CutReleasePass {
     pub released: Vec<ReleasedHold>,
-    pub retry_queued: Vec<ReleasedHold>,
     /// Kept held for the cut turn's resume (event ids): the dispatcher leaves
     /// their intents queued instead of withdrawing them.
     pub parked: Vec<String>,
     /// Inputs whose intent restore Core refused (or the queue was full) in
-    /// this pass (event ids); they end the pass.
+    /// this pass (event ids).
     pub refused: Vec<String>,
-    /// The first input kept held that ends the in-order release.
+    /// The first input a later explicit Stop holds; it ends the pass.
     pub blocked: Option<ReleasedHold>,
-    /// Inputs passed over once the wait for a blocker is over: they stay held
-    /// and never run.
+    /// Inputs the last pass passed over: they stay held and never run.
     pub skipped: Vec<ReleasedHold>,
-    /// A Deep turn of the conversation was admitted after the cut.
-    pub resumed: bool,
     /// The cut's person and timer inputs still held after this pass that a
     /// later pass may release (retired, covered and passed-over ones aside).
     pub remaining: usize,
@@ -174,13 +167,31 @@ fn candidates_sql() -> String {
 const RESUMED: &str = "SELECT EXISTS(SELECT 1 FROM production_stop_boundaries b JOIN production_runs n ON n.owner_id=b.owner_id AND n.conversation_id=b.conversation_id
  WHERE b.event_id=?1 AND n.role='deep' AND n.deep_slot=0 AND n.id<>b.run_id AND n.scope_sequence>b.through_scope_sequence)";
 
+/// The cut turn's continuation was admitted and waits for its own turn.
+const CONTINUES: &str = "SELECT EXISTS(SELECT 1 FROM production_stop_boundaries b JOIN source_admission_fences f ON f.source_run_id=b.run_id
+ JOIN messages m ON m.id=f.message_id JOIN reasoning_inbox i ON i.message_id=m.id
+ WHERE b.event_id=?1 AND i.state IN ('queued','claimed') AND (substr(m.request_key,1,length(?2))=?2 OR substr(m.request_key,1,length(?3))=?3)
+  AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
+  AND NOT EXISTS(SELECT 1 FROM execution_window_queue q WHERE q.event_id=i.event_id AND q.state='withdrawn'))";
+
+/// Whether `input_request_key` names the continuation of a turn that was cut: Core's own or the
+/// WhatsApp recovery's.
+pub fn continues_a_turn(input_request_key: &str) -> bool {
+    input_request_key.starts_with(super::cut_turn::CONTINUATION_PREFIX)
+        || input_request_key.starts_with(crate::whatsapp_ingress::READMIT_REQUEST_PREFIX)
+}
+
+/// SQL (`i`, a held input): the claim on it ran out.
+const LAPSED_CLAIM: &str = "(i.state='claimed' AND i.claim_deadline_ms<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER))";
+
 /// The retirement reason of an input passed over (review of ORK-902).
 pub(crate) const PASSED_OVER: &str = "held by a release cut and passed over; not replayed";
 
-/// How late a release cut may still start a timer occurrence.
-pub(super) const TIMER_LATE_MS: i64 = 60 * 60 * 1000;
-/// The retirement reason of a held timer occurrence that is later than that.
-pub const CUT_TIMER_TOO_LATE: &str = "timer occurrence was due too long before its release";
+/// Accepted more than a day before the release: the same limit as the scan for
+/// waiting inputs (`requeue.rs`).
+pub const TOO_OLD: &str = "accepted more than 24 hours ago; not started";
+/// Several firings of one timer waited: only the newest runs.
+pub const OUTDATED: &str = "covered by a newer firing of the same timer";
 
 /// Why the pass over a cut does not retire such an input itself.
 const LEFT_TO_RECOVERY: &str = "the WhatsApp recovery retires it together with its notice";
@@ -188,12 +199,12 @@ const LEFT_TO_RECOVERY: &str = "the WhatsApp recovery retires it together with i
 /// What one pass over a cut may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CutPassRule {
-    /// The cut turn's resume may still come: nothing is released before a
+    /// The cut turn has no continuation yet: nothing is released before a
     /// later Deep turn of the conversation was admitted.
     pub wait_for_resume: bool,
-    /// The wait for a blocker is over: an input that cannot be released is
-    /// passed over (it stays held and never runs), and the later ones follow.
-    pub pass_blockers: bool,
+    /// The last pass: it waits for no turn and no claim, and an input that
+    /// cannot be released is passed over (it stays held and never runs).
+    pub last: bool,
 }
 
 impl Store {
@@ -231,7 +242,7 @@ impl Store {
 
     /// One bounded pass over the holds of the accepted cut `boundary` (its
     /// Stop boundary event), under `rule`. `skip`: inputs whose restore is
-    /// backing off; each is a blocker like any input that cannot be released.
+    /// backing off.
     /// Restart-safe and idempotent; it takes the write lock only when a read
     /// found work.
     pub async fn release_cut_holds(
@@ -246,69 +257,43 @@ impl Store {
         }
         let limit = limit.clamp(1, 500) as usize;
         let mut conn = self.pool.acquire().await.map_err(db)?;
-        let resumed = self.cut_resumed(&mut conn, boundary).await?;
+        let waits = self.turn_goes_first(&mut conn, boundary, rule).await?;
         let rows = read_held(&mut conn, boundary).await?;
         drop(conn);
-        let (release, pass) = plan(&rows, rule, resumed, skip, limit);
+        let (release, pass) = plan(&rows, rule, waits, skip, limit);
         if release.is_empty() && pass.skipped.is_empty() {
             return Ok(with_remaining(pass, &rows, 0));
         }
         let mut tx = self.begin_writer().await?;
-        let resumed = self.cut_resumed(&mut tx, boundary).await?;
+        let waits = self.turn_goes_first(&mut tx, boundary, rule).await?;
         let rows = read_held(&mut tx, boundary).await?;
-        let (release, mut pass) = plan(&rows, rule, resumed, skip, limit);
+        let (release, mut pass) = plan(&rows, rule, waits, skip, limit);
         let mut released = Vec::new();
-        let mut retry_marks = Vec::new();
-        for (at, index) in release.iter().enumerate() {
-            let held = &rows[*index];
-            if held.cut_retry_candidate() {
-                let mut hold = held.hold.clone();
-                match super::cut_timer_retry::queue(&mut tx, &held.owner, &hold).await? {
-                    super::cut_timer_retry::Decision::Queued => {
-                        retry_marks.push(held);
-                        pass.retry_queued.push(hold);
-                    }
-                    super::cut_timer_retry::Decision::PassedOver(reason) => {
-                        hold.disposition = Some(reason);
-                        pass.skipped.push(hold);
-                    }
-                }
-                continue;
-            }
+        for index in release {
+            let held = &rows[index];
             if let Some(hold) = release_one(&mut tx, held).await? {
                 released.push((hold, held));
                 continue;
             }
-            // A refused restore keeps its hold. It and the later inputs stay
-            // parked (or, once blockers are passed over, it alone stays).
+            // A refused restore keeps its hold.
             pass.refused.push(held.hold.event_id.clone());
-            if rule.pass_blockers {
+            if rule.last {
                 pass.skipped.push(ReleasedHold {
                     disposition: held.recovered.then_some(LEFT_TO_RECOVERY),
                     ..held.hold.clone()
                 });
-                continue;
             }
-            pass.blocked = Some(held.hold.clone());
-            let later = release[at..].iter().map(|i| rows[*i].hold.event_id.clone());
-            pass.parked.splice(0..0, later);
-            break;
         }
         // Retire passed-over inputs and ask the owner of a ledger input once.
-        // A retry error already has a durable disposition and its hold stays
-        // in place, even when the input identity cannot form a retirement.
         if let Some(first) = rows.first() {
-            for hold in &mut pass.skipped {
-                if hold.disposition == Some(CUT_TIMER_TOO_LATE) {
-                    if !retire_late_timer(&mut tx, &first.owner, hold).await? {
-                        hold.disposition = Some("late timer occurrence could not be retired");
-                    }
-                    continue;
+            for hold in &pass.skipped {
+                let given_up = matches!(hold.disposition, Some(TOO_OLD | OUTDATED));
+                if given_up {
+                    take_out_of_line(&mut tx, &hold.event_id).await?;
                 }
-                if hold.disposition.is_some_and(|reason| {
-                    reason == LEFT_TO_RECOVERY
-                        || reason.starts_with(super::cut_timer_retry::ERROR_PREFIX)
-                }) {
+                if hold.disposition == Some(LEFT_TO_RECOVERY)
+                    || (given_up && left_to_recovery(&rows, hold))
+                {
                     continue;
                 }
                 let owner = OwnerId(first.owner.parse().map_err(db)?);
@@ -329,8 +314,11 @@ impl Store {
                 }
             }
         }
+        if let Some((hold, _)) = released.first() {
+            execution_window::keep_order(&mut tx, &hold.conversation_id).await?;
+        }
         tx.commit().await.map_err(db)?;
-        for held in released.iter().map(|(_, held)| *held).chain(retry_marks) {
+        for held in released.iter().map(|(_, held)| *held) {
             self.changes.mark_cut_released(
                 &held.hold.event_id,
                 CutReleaseMark {
@@ -339,11 +327,7 @@ impl Store {
                 },
             );
         }
-        if let Some(hold) = released
-            .first()
-            .map(|(hold, _)| hold)
-            .or(pass.retry_queued.first())
-        {
+        if let Some(hold) = released.first().map(|(hold, _)| hold) {
             if let Ok(id) = Uuid::parse_str(&hold.conversation_id) {
                 self.changes.wake_inbox(&ConversationId(id));
             }
@@ -353,62 +337,60 @@ impl Store {
         Ok(with_remaining(pass, &rows, count))
     }
 
-    async fn cut_resumed(&self, conn: &mut SqliteConnection, boundary: &str) -> Result<bool> {
-        sqlx::query_scalar(RESUMED)
+    /// Whether the held inputs still wait for the cut turn to go on.
+    async fn turn_goes_first(
+        &self,
+        conn: &mut SqliteConnection,
+        boundary: &str,
+        rule: CutPassRule,
+    ) -> Result<bool> {
+        if rule.last {
+            return Ok(false);
+        }
+        let resumed: bool = sqlx::query_scalar(RESUMED)
             .bind(boundary)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(db)?;
+        if resumed || rule.wait_for_resume {
+            return Ok(!resumed);
+        }
+        sqlx::query_scalar(CONTINUES)
+            .bind(boundary)
+            .bind(super::cut_turn::CONTINUATION_PREFIX)
+            .bind(crate::whatsapp_ingress::READMIT_REQUEST_PREFIX)
             .fetch_one(&mut *conn)
             .await
             .map_err(db)
     }
 }
 
-/// Retire a late timer occurrence with its hold and its queued intent. False:
-/// a run or an open window may have it, so nothing changes and it stays held.
-async fn retire_late_timer(
-    tx: &mut SqliteConnection,
-    owner: &str,
-    hold: &ReleasedHold,
-) -> Result<bool> {
-    let owner = OwnerId(owner.parse().map_err(db)?);
-    let conversation = ConversationId(hold.conversation_id.parse().map_err(db)?);
-    let message = orkestr_v2_contracts::MessageId(hold.message_id.parse().map_err(db)?);
-    let key = format!("cut-pass:{}:{message}", hold.boundary_event_id);
-    let mut point = sqlx::Connection::begin(&mut *tx).await.map_err(db)?;
+/// An input that will not start any more gives up its place in the queue.
+async fn take_out_of_line(tx: &mut SqliteConnection, event: &str) -> Result<()> {
     sqlx::query("UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable' WHERE event_id=? AND state='queued'")
-        .bind(&hold.event_id)
-        .execute(&mut *point)
+        .bind(event)
+        .execute(tx)
         .await
         .map_err(db)?;
-    // The retirement keeps it from running; without the Stop's hold the
-    // adapter sees that nothing will release it any more.
-    crate::whatsapp_egress::release_stop_hold(&mut point, &hold.event_id, &hold.boundary_event_id)
-        .await?;
-    let retired = super::retired_inputs::retire_if_unstarted(
-        &mut point,
-        &owner,
-        &conversation,
-        &message,
-        &key,
-        CUT_TIMER_TOO_LATE,
-    )
-    .await?;
-    if retired == InputRetirement::NotRetirable {
-        point.rollback().await.map_err(db)?;
-        return Ok(false);
-    }
-    point.commit().await.map_err(db)?;
-    Ok(true)
+    Ok(())
+}
+
+/// The WhatsApp recovery closes it with its notice.
+fn left_to_recovery(rows: &[Held], hold: &ReleasedHold) -> bool {
+    rows.iter()
+        .any(|held| held.recovered && held.hold.event_id == hold.event_id)
 }
 
 fn with_remaining(mut pass: CutReleasePass, rows: &[Held], released: usize) -> CutReleasePass {
     let held = rows.iter().filter(|h| h.pending()).count();
-    pass.remaining = held.saturating_sub(released + pass.retry_queued.len() + pass.skipped.len());
+    pass.remaining = held.saturating_sub(released + pass.skipped.len());
     pass
 }
 
-/// Release one hold in a savepoint: delete exactly that hold row, then put a
-/// withdrawn Core-owned intent back in line. If the intent cannot be
-/// restored (refused, or the queue is full), nothing changes: None.
+/// Release one hold in a savepoint: delete exactly that hold row, then give the
+/// input its place in line: its own restored intent, or a new one if nobody
+/// queued it. None, with nothing changed, when its source refuses it now or it
+/// may have run.
 async fn release_one(tx: &mut SqliteConnection, held: &Held) -> Result<Option<ReleasedHold>> {
     let event = &held.hold.event_id;
     let boundary = &held.hold.boundary_event_id;
@@ -420,8 +402,26 @@ async fn release_one(tx: &mut SqliteConnection, held: &Held) -> Result<Option<Re
         point.rollback().await.map_err(db)?;
         return Ok(None);
     }
-    let restored = held.intent.as_deref() == Some("withdrawn");
-    if restored {
+    // A cancelled firing, or one of a timer the owner turned off or changed.
+    let held_still: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ordinary_input_holds WHERE event_id=?)")
+            .bind(event)
+            .fetch_one(&mut *point)
+            .await
+            .map_err(db)?;
+    if held_still {
+        point.rollback().await.map_err(db)?;
+        return Ok(None);
+    }
+    // Fences a late holder: it no longer has the claim.
+    sqlx::query(&format!("UPDATE reasoning_inbox AS i SET state='queued',claimant_session_id=NULL,claim_deadline_ms=NULL WHERE i.event_id=? AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND {LAPSED_CLAIM}"))
+        .bind(event)
+        .execute(&mut *point)
+        .await
+        .map_err(db)?;
+    let restored = held.intent.as_deref() != Some("queued");
+    let mut requeue = restored && !held.restorable;
+    if held.restorable {
         // A ledger answer's continuation must be queued for Core's fence.
         let clock = now(&mut point).await?;
         let ledger =
@@ -429,7 +429,9 @@ async fn release_one(tx: &mut SqliteConnection, held: &Held) -> Result<Option<Re
                 .await
                 .map_err(db)?;
         match restore_withdrawn_intent(&mut point, &owner, &conversation, event).await? {
-            Restore::Queued => {
+            // A full queue is no reason to lose an accepted input.
+            answer @ (Restore::Queued | Restore::Full) => {
+                requeue = answer == Restore::Full;
                 if let Some(continuation) = &ledger {
                     let key: String = sqlx::query_scalar(
                         "SELECT request_key FROM production_cancellations WHERE event_id=?",
@@ -449,24 +451,20 @@ async fn release_one(tx: &mut SqliteConnection, held: &Held) -> Result<Option<Re
                     .map_err(|_| RuntimeStoreError::Unavailable)?;
                 }
             }
-            Restore::Refused | Restore::Full => {
+            Restore::Refused => {
                 point.rollback().await.map_err(db)?;
                 return Ok(None);
             }
         }
     }
-    let requeued = if let Some(window) = &held.failed_open {
-        execution_window::requeue_whatsapp(&mut point, window, event).await?
-    } else {
-        true
-    };
+    let requeued = !requeue || execution_window::requeue_unheld(&mut point, event).await?;
     if !requeued {
         point.rollback().await.map_err(db)?;
         return Ok(None);
     }
     point.commit().await.map_err(db)?;
     Ok(Some(ReleasedHold {
-        restored_intent: restored || held.failed_open.is_some(),
+        restored_intent: restored,
         ..held.hold.clone()
     }))
 }

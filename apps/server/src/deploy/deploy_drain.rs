@@ -23,7 +23,9 @@
 // process lives (an aborted train), admission stays paused until the settle hook released the
 // holds of the cuts made during that drain ([`DrainEpisode`]). A drain the previous process
 // was stopped in is read from its last status before startup removes it
-// ([`DeployDrain::take_previous_episode`]).
+// ([`DeployDrain::take_previous_episode`]). The episode stays in `deploy-drain.previous.json` as
+// long as its cuts may be worked on, so a process that dies before it released their holds leaves
+// them to the next one. A cut that is released already has nothing left to release.
 use serde::Serialize;
 use std::{
     future::Future,
@@ -38,6 +40,7 @@ use std::{
 
 pub const REQUEST_FILE: &str = "deploy-drain.request";
 pub const STATUS_FILE: &str = "deploy-drain.status.json";
+const PREVIOUS_FILE: &str = "deploy-drain.previous.json";
 #[path = "deploy_drain_diagnostics.rs"]
 mod diagnostics;
 pub use diagnostics::{DrainDiagnostics, DrainWindowDiagnostic, DrainWindowOutcome};
@@ -47,7 +50,7 @@ const POLL: Duration = Duration::from_secs(1);
 const SETTLE_LIMIT: Duration = Duration::from_secs(30);
 
 /// One deploy drain, from its start to its end (unix ms).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct DrainEpisode {
     pub since_ms: i64,
     pub until_ms: i64,
@@ -85,7 +88,7 @@ pub struct DeployDrain {
     files: Mutex<Option<(PathBuf, PathBuf)>>,
     diagnostics: Mutex<DrainDiagnostics>,
     /// The drain the previous process was stopped in (from its last status).
-    previous: Mutex<Option<DrainEpisode>>,
+    previous: Mutex<Vec<DrainEpisode>>,
     /// A drain that ended in this process and still awaits its settle hook.
     ended: Mutex<Option<DrainEpisode>>,
     settling: AtomicBool,
@@ -167,15 +170,21 @@ impl DeployDrain {
         }
     }
 
-    /// The drain the previous process was stopped in, once.
-    pub fn take_previous_episode(&self) -> Option<DrainEpisode> {
-        self.previous.lock().ok()?.take()
+    /// The drains of earlier processes whose cuts may be unsettled, once.
+    pub fn take_previous_episodes(&self) -> Vec<DrainEpisode> {
+        self.previous
+            .lock()
+            .map(|mut slot| std::mem::take(&mut *slot))
+            .unwrap_or_default()
     }
 
     /// Settle a drain that ended: run the hook, then let admission resume.
     async fn settle_ended(&self) {
         let ended = self.ended.lock().ok().and_then(|mut e| e.take());
         if let Some(episode) = ended {
+            if let Some(request) = self.request_path() {
+                keep_episode(&request.with_file_name(PREVIOUS_FILE), episode);
+            }
             let hook = self.settle.lock().ok().and_then(|h| h.clone());
             if let Some(hook) = hook {
                 if tokio::time::timeout(SETTLE_LIMIT, hook(episode))
@@ -218,7 +227,11 @@ impl DeployDrain {
     pub fn bind(&self, home: &Path) {
         let request = home.join(REQUEST_FILE);
         let status = home.join(STATUS_FILE);
-        let previous = previous_episode(&status);
+        let kept = home.join(PREVIOUS_FILE);
+        let previous = match previous_episode(&status) {
+            Some(episode) => keep_episode(&kept, episode),
+            None => kept_episodes(&kept),
+        };
         if let Ok(mut slot) = self.previous.lock() {
             *slot = previous;
         }
@@ -345,10 +358,7 @@ impl DeployDrain {
         let Ok(body) = serde_json::to_vec(&self.status()) else {
             return;
         };
-        let pending = path.with_extension("json.pending");
-        if std::fs::write(&pending, body).is_ok() {
-            let _ = std::fs::rename(&pending, &path);
-        }
+        let _ = replace(&path, &body);
     }
 
     /// Poll the request every second; refresh the status while draining.
@@ -367,6 +377,36 @@ impl DeployDrain {
             }
         });
     }
+}
+
+fn replace(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    let pending = path.with_extension("json.pending");
+    std::fs::write(&pending, body)?;
+    std::fs::rename(&pending, path)
+}
+
+/// Keep `episode` beside the ones kept before: the cuts of each may be unsettled. What
+/// happened between two drains belongs to neither.
+fn keep_episode(path: &Path, episode: DrainEpisode) -> Vec<DrainEpisode> {
+    let mut episodes = kept_episodes(path);
+    episodes.push(episode);
+    let kept = serde_json::to_vec(&episodes)
+        .map_err(std::io::Error::other)
+        .and_then(|body| replace(path, &body));
+    if let Err(error) = kept {
+        eprintln!("ALERT orkestr-v2-server deploy_drain_episode_not_kept error={error}");
+    }
+    episodes
+}
+
+/// The kept drains whose cuts may still be worked on.
+fn kept_episodes(path: &Path) -> Vec<DrainEpisode> {
+    let mut episodes: Vec<DrainEpisode> = std::fs::read(path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or_default();
+    episodes.retain(|episode| now_ms() - episode.until_ms < crate::cut_release::SLACK_MS);
+    episodes
 }
 
 /// The drain a previous process left in its last status: it was stopped

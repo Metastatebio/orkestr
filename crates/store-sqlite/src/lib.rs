@@ -95,8 +95,8 @@ mod preflight;
 mod production_runtime;
 pub use production_runtime::MetadataFenceDiagnostics;
 pub use production_runtime::{
-    CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
-    CUT_TIMER_TOO_LATE,
+    continues_a_turn, CutCandidate, CutPassRule, CutReleasePass, CutTurn, ReleasedHold,
+    CUT_INPUT_OUTDATED, CUT_RELEASE_SLACK_MS,
 };
 mod runtime;
 pub use production_runtime::DeskLoginSetup;
@@ -106,17 +106,17 @@ pub use production_runtime::{
     BoundSessionMetadata, ClaudeProcessInitialization, ClosedExecutionWindowRetirement,
     CompletedToolDelivery, ConsumedOfflinePython, ConsumedProviderDispatch, ExecutionConsumption,
     ExecutionWindowBootstrap, ExecutionWindowCredential, ExecutionWindowRetirement,
-    FastAdmissionInput, FastSource, LedgerSystemTick, OfflinePythonAdmission,
-    OfflinePythonConsumption, OfflinePythonDelegation, OfflinePythonNativeCall,
-    OfflinePythonNativeRequestId, OfflinePythonOutcome, OfflinePythonOutput, OfflinePythonParent,
-    OfflinePythonReceipt, OfflinePythonResultConsumption, OfflinePythonResultPreparation,
-    OfflinePythonResultReservation, OfflinePythonState, OperatorProviderPolicy,
-    ProductionSupervisorStore, ReadySessionTransition, RenewalRefusalInfo, RenewalStage,
-    RetiredExecutionWindowContext, RunLeaseTransition, RunRenewalAuthority,
+    FastAdmissionInput, FastSource, InputState, LedgerSystemTick, LeftInput,
+    OfflinePythonAdmission, OfflinePythonConsumption, OfflinePythonDelegation,
+    OfflinePythonNativeCall, OfflinePythonNativeRequestId, OfflinePythonOutcome,
+    OfflinePythonOutput, OfflinePythonParent, OfflinePythonReceipt, OfflinePythonResultConsumption,
+    OfflinePythonResultPreparation, OfflinePythonResultReservation, OfflinePythonState,
+    OperatorProviderPolicy, ProductionSupervisorStore, ReadySessionTransition, RenewalRefusalInfo,
+    RenewalStage, RetiredExecutionWindowContext, RunLeaseTransition, RunRenewalAuthority,
     StrandedExecutionWindow, StrandedExecutionWindowPlan, ThreadAskCursor, ThreadAskTick,
-    TimerSchedulerIssuer, WorkerAdmissionInput, WorkerDelegation, WorkerDelegationReceipt,
-    WorkerDelegationResult, WorkerDelegationState, WorkerTaskClaim, DEFAULT_DEEP_BURST_QUIET_MS,
-    EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
+    TimerSchedulerIssuer, WaitingInputs, WorkerAdmissionInput, WorkerDelegation,
+    WorkerDelegationReceipt, WorkerDelegationResult, WorkerDelegationState, WorkerTaskClaim,
+    DEFAULT_DEEP_BURST_QUIET_MS, EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
     EXECUTION_WINDOW_MAX_LIFETIME_MS, FAST_INPUT_BUDGET, FAST_NOTE_RESERVE,
     MAX_AUXILIARY_FAST_SLOTS, MAX_DEEP_BURST_QUIET_MS, MAX_PARALLEL_DEEP_SLOTS,
     PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER,

@@ -397,9 +397,10 @@ impl<C: CoreView> Pass<'_, C> {
         Ok(self.own_window_state_now(data).await?.as_deref() == Some("reconciliation_required"))
     }
 
-    /// `Worker.continue_after_deadline`: re-queue the input once when a
-    /// window deadline, a Root-recorded release or a server interruption
-    /// stopped its Deep turn. True when re-queued (or waiting for the
+    /// `Worker.continue_after_deadline`: re-queue the input when a window
+    /// deadline, a Root-recorded release or a server interruption stopped its
+    /// Deep turn: once, but after every release that cut it (each cut run has
+    /// its own record and its own continuation). True when re-queued (or waiting for the
     /// stopped turn's window to close).
     async fn continue_after_deadline(
         &mut self,
@@ -411,11 +412,14 @@ impl<C: CoreView> Pass<'_, C> {
             return Ok(false);
         };
         if data.accepted_deep()
-            || data.continued()
-            || data.readmitted()
             || data.timer()
             || !DEADLINE_STOP_PHASES.contains(&text(Some(deep), "phase").unwrap_or_default())
         {
+            return Ok(false);
+        }
+        let run = text(Some(deep), "run_id").unwrap_or_default().to_owned();
+        let released = self.binding.release_interruptions && self.core.release_recorded(&run).await;
+        if !released && (data.continued() || data.readmitted()) {
             return Ok(false);
         }
         if data.deep_stop_seen_ms.is_none() {
@@ -423,8 +427,6 @@ impl<C: CoreView> Pass<'_, C> {
             data.stop_window_state = Some(self.own_window_state_now(data).await?);
             self.save(data);
         }
-        let run = text(Some(deep), "run_id").unwrap_or_default().to_owned();
-        let released = self.binding.release_interruptions && self.core.release_recorded(&run).await;
         let mut server = false;
         if !released && !self.deadline_stopped(data).await? {
             if !self.server_interrupted(data).await? {
@@ -441,7 +443,18 @@ impl<C: CoreView> Pass<'_, C> {
         } else {
             Vec::new()
         };
-        let text = self.group_carry(data, data.turn_text()).await;
+        let mut text = data.turn_text();
+        for prefix in [
+            super::RELEASE_PREFIX,
+            super::SERVER_PREFIX,
+            super::CONTINUE_PREFIX,
+        ] {
+            // The turn that is cut now continued an earlier one.
+            if let Some(rest) = text.strip_prefix(prefix) {
+                text = rest.to_owned();
+            }
+        }
+        let text = self.group_carry(data, text).await;
         let text = self.steer_carry(data, text).await;
         let text = carry::text(text, &carried);
         let previous = data.intake_message().map(str::to_owned);

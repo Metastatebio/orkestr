@@ -4,9 +4,8 @@
 // `source_admission_fences`) that a window released when it ended can be left behind in two
 // shapes:
 //
-// - claimed by a Deep session whose claim lapsed while its window closed. Reconciliation
-//   releases the input but keeps it `claimed`; Core claims only inputs of the current window
-//   and only a `queued` result is queued again, so it never runs and is never retired;
+// - claimed by a Deep session whose claim lapsed after its window closed. Core's scan for
+//   waiting inputs queues it again; until then, or when the scan refuses it, it is settled here;
 // - still queued after its own Fast run finished. A result with any run is never queued again.
 //
 // This route settles both automatic-result shapes, including the lapsed claim, with the

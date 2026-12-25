@@ -30,7 +30,7 @@ fn survives(r: &str) -> String {
 /// continuation of the same owner and conversation. It stays one after the
 /// ledger retires or replaces it (pause, cancel, completion, a retry), when
 /// the continuation no longer points at it.
-fn answer(id: &str) -> String {
+pub(crate) fn answer(id: &str) -> String {
     format!("EXISTS(SELECT 1 FROM messages lm JOIN message_authors la ON la.message_id=lm.id AND la.author='owner' JOIN ledger_continuations lk ON lk.id=substr(lm.request_key,8,36) AND lk.owner_id=lm.owner_id AND lk.conversation_id=lm.conversation_id WHERE lm.id={id} AND substr(lm.request_key,1,7)='ledger:')")
 }
 

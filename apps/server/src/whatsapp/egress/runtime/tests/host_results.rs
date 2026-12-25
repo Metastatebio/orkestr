@@ -3,13 +3,13 @@
 use super::*;
 use orkestr_v2_application::runtime::{
     DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig, ProductionTakeover,
-    ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
+    ProviderAdmission, ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
 };
 use orkestr_v2_contracts::{
-    ConversationPostAuthor, ConversationPostRequest, ExecutionAcceptanceRequest, InputAuthor,
-    MessageInput, OwnerId, RunId,
+    ConversationPostAuthor, ConversationPostRequest, EventId, ExecutionAcceptanceRequest,
+    ExecutionControlRequest, InputAuthor, MessageInput, OwnerId, RunId,
 };
-use orkestr_v2_store_sqlite::ProductionSupervisorStore;
+use orkestr_v2_store_sqlite::{CutTurn, ProductionSupervisorStore, ReleasedContinuation};
 
 /// The host tool broker's service session, and another service's.
 const BROKER: &str = "browser:fixture-host-tools";
@@ -209,8 +209,8 @@ impl<'a> Deep<'a> {
         .unwrap();
     }
 
-    /// Run the next input to an accepted answer.
-    pub(super) async fn answer(&self, text: &str) -> RunId {
+    /// Dispatch the next input to its provider.
+    async fn begin(&self) -> ProviderAdmission {
         let session = self
             .store
             .ensure_role_bindings(&self.owner, &self.conversation)
@@ -243,31 +243,74 @@ impl<'a> Deep<'a> {
             panic!("fresh dispatch");
         };
         self.store.consume_execution(&dispatch).await.unwrap();
-        let run = run.provider.run.clone();
-        let mut completion = None;
-        for (sequence, event) in [
-            (1, ProviderEvent::Started),
-            (2, ProviderEvent::Progress(text.into())),
-            (3, ProviderEvent::CompletedProposal { synthetic: false }),
-        ] {
-            completion = Some(
-                self.store
-                    .append_provider_event(
-                        &self.owner,
-                        &dispatch.provider,
-                        &ProviderEventInput {
-                            run_id: run.run_id.clone(),
-                            session_id: run.session_id.clone(),
-                            lease_generation: run.lease_generation,
-                            dispatch_fence: run.dispatch_fence,
-                            sequence,
-                            event,
-                        },
-                    )
-                    .await
-                    .unwrap(),
-            );
-        }
+        self.report(&dispatch.provider, 1, ProviderEvent::Started)
+            .await;
+        dispatch.provider
+    }
+
+    async fn report(
+        &self,
+        provider: &ProviderAdmission,
+        sequence: u64,
+        event: ProviderEvent,
+    ) -> EventId {
+        let run = &provider.run;
+        self.store
+            .append_provider_event(
+                &self.owner,
+                provider,
+                &ProviderEventInput {
+                    run_id: run.run_id.clone(),
+                    session_id: run.session_id.clone(),
+                    lease_generation: run.lease_generation,
+                    dispatch_fence: run.dispatch_fence,
+                    sequence,
+                    event,
+                },
+            )
+            .await
+            .unwrap()
+            .event_id
+    }
+
+    /// A release stops the running turn.
+    async fn cut_by_a_release(&self, provider: &ProviderAdmission) {
+        let run = &provider.run.run_id;
+        let status = self
+            .store
+            .execution_run_status_authenticated(&self.h.token, &self.conversation, run)
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, cancel) = self
+            .store
+            .stop_execution_control_authenticated_holding(
+                &self.h.token,
+                &self.conversation,
+                &ExecutionControlRequest {
+                    run_id: run.clone(),
+                    expected_revision: status.revision,
+                    expected_control_revision: status.control_revision,
+                    request_key: format!("release-0123456789ab-{run}"),
+                },
+                true,
+            )
+            .await
+            .unwrap();
+        let mut stopped = provider.clone();
+        stopped.run = cancel.new_fenced_admission;
+        self.report(&stopped, 2, ProviderEvent::Stopped).await;
+    }
+
+    /// Run the next input to an accepted answer.
+    pub(super) async fn answer(&self, text: &str) -> RunId {
+        let provider = self.begin().await;
+        let run = provider.run.clone();
+        let key = run.run_id.to_string();
+        self.report(&provider, 2, ProviderEvent::Progress(text.into()))
+            .await;
+        let done = ProviderEvent::CompletedProposal { synthetic: false };
+        let completion = self.report(&provider, 3, done).await;
         let revision = self
             .h
             .store
@@ -283,7 +326,7 @@ impl<'a> Deep<'a> {
                 &self.conversation,
                 &ExecutionAcceptanceRequest {
                     run_id: run.run_id.clone(),
-                    completion_event_id: completion.unwrap().event_id,
+                    completion_event_id: completion,
                     expected_revision: revision,
                     request_key: format!("accept:{key}"),
                 },
@@ -460,6 +503,40 @@ async fn a_host_result_answer_is_sent_once_and_nothing_old_is() {
         }
         route.shutdown().await;
     }
+}
+
+/// A release cuts the turn of a host result. The chat keeps awaiting its
+/// answer while nothing runs, and gets the answer of Core's continuation once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_answer_of_a_release_cut_turn_arrives_once_from_its_continuation() {
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, run) = cut(&h).await;
+    deep.result(&run).await;
+    let turn = deep.begin().await;
+    deep.settled("marker-running").await;
+    deep.cut_by_a_release(&turn).await;
+    deep.settled("marker-cut").await;
+    route.shutdown().await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    deep.settled("marker-restarted").await;
+    let grant = ReleasedContinuation {
+        source_run_id: turn.run.run_id.clone(),
+        provider_generation: 0,
+    };
+    let continued = h.store.continue_cut_turn(&grant).await.unwrap();
+    assert!(matches!(continued, CutTurn::Continued(_)), "{continued:?}");
+    deep.settled("marker-queued").await;
+    deep.answer("Continued and done.").await;
+    let (effect, _) = wait_send_text(&h, "Continued and done.").await;
+    assert!(
+        effect.starts_with("whatsapp-egress:host_result_answer:"),
+        "{effect}"
+    );
+    let texts = deep.settled("marker-after").await;
+    assert_eq!(count(&texts, "Continued and done."), 1);
+    assert_eq!(count(&texts, "An Orkestr update stopped"), 0, "{texts:?}");
+    route.shutdown().await;
 }
 
 /// Only the broker's own service and an operation Core recorded qualify, and

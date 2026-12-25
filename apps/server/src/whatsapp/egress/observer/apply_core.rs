@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 /// The execution authority and release evidence available to the observer.
 pub struct CoreEffects<'a> {
-    store: &'a Store,
+    pub(super) store: &'a Store,
     app: Option<&'a AppState>,
     pub(super) window: Option<&'a Controller>,
     pub(super) releases: Option<&'a ReleaseInterruptions>,

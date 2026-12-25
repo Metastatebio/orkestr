@@ -100,62 +100,116 @@ async fn an_owner_stop_after_the_release_cut_keeps_the_hold() {
     case.finish().await;
 }
 
+async fn withdraw(case: &LedgerCase, c: &ConversationId, message: Uuid) {
+    let (key, _) = intent(case, message).await;
+    case.store()
+        .withdraw_queued_execution_window_authenticated(
+            case.browser(),
+            c,
+            &key,
+            QueuedWindowWithdrawal::InputUnavailable,
+        )
+        .await
+        .unwrap();
+}
+
+/// N19, 2026-12-25: ten notes between chats waited behind a busy turn. Their
+/// sender opens the window itself, so none had a place in Core's queue, and
+/// the release retired them. Every input that never started runs after the
+/// cut, once and in its order, whoever sent it and wherever its intent was.
 #[tokio::test]
-async fn an_earlier_input_that_stays_held_keeps_the_later_ones_and_retired_never_run() {
-    let (case, c, run) = busy().await;
-    let withdrawn = owner_input(&case, &c, "withdrawn").await;
-    let retired = owner_input(&case, &c, "retired").await;
-    let later = owner_input(&case, &c, "later").await;
-    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
-    let cut = boundary(&case, run).await;
-    for key in ["window:withdrawn", "window:retired"] {
-        case.store()
-            .withdraw_queued_execution_window_authenticated(
-                case.browser(),
-                &c,
+async fn every_input_that_never_started_runs_once_and_in_order_after_the_cut() {
+    let (mut case, c, run) = busy().await;
+    let note = |key: &'static str| {
+        let (case, c) = (&case, &c);
+        async move {
+            case.message(
+                c,
                 key,
-                QueuedWindowWithdrawal::InputUnavailable,
+                &format!("Says {key}"),
+                Some(InputAuthor::V1Agent),
+                true,
             )
             .await
-            .unwrap();
-    }
-    let retire = |message: Uuid, key: &'static str| {
-        let case = &case;
-        let c = &c;
-        async move {
-            case.store()
-                .retire_owner_input_for_browser(
-                    case.browser(),
-                    c,
-                    &MessageId(message),
-                    &OwnerInputRetirementRequest {
-                        request_key: key.into(),
-                        reason: "Carried into the continuation".into(),
-                    },
-                )
-                .await
-                .unwrap();
         }
     };
-    retire(retired, "adapter-carry:retired").await;
-    // The adapter's withdrawn intent is not Core's to restore: that input
-    // stays held, and the later one does not overtake it.
-    let kept = pass(&case, &cut, false).await;
-    assert!(kept.released.is_empty());
-    assert_eq!(kept.blocked.unwrap().message_id, withdrawn.to_string());
-    assert!(held(&case, later).await);
-    // The later input stays parked meanwhile: the dispatcher leaves its
-    // queued intent alone (review P2-A).
-    assert!(kept.parked.contains(&event_of(&case, later).await));
-    assert_eq!(intent(&case, later).await.1, "queued");
-    // Once that input is carried (retired), the later one follows; the
-    // retired ones are never released.
-    retire(withdrawn, "adapter-carry:withdrawn").await;
+    let first = note("peer-note-first").await;
+    let withdrawn = owner_input(&case, &c, "withdrawn").await;
+    let retired = owner_input(&case, &c, "retired").await;
+    let timer = case.timer_input(&c, "late").await;
+    sql(
+        &case,
+        "UPDATE dormant_timer_claims SET due_ms=unixepoch()*1000-18000000 WHERE claim_id=(SELECT claim_id FROM dormant_timer_inputs WHERE message_id=?)",
+        timer,
+    )
+    .await;
+    let web = case
+        .message(&c, "web", "Says web", Some(InputAuthor::Owner), true)
+        .await;
+    let last = note("peer-note-last").await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    // The dispatcher withdraws what it finds held; the owner retires one.
+    for message in [withdrawn, retired] {
+        withdraw(&case, &c, message).await;
+    }
+    case.store()
+        .retire_owner_input_for_browser(
+            case.browser(),
+            &c,
+            &MessageId(retired),
+            &OwnerInputRetirementRequest {
+                request_key: "adapter-carry:retired".into(),
+                reason: "Carried into the continuation".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let waiting = [first, withdrawn, timer, web, last];
     let released = pass(&case, &cut, false).await;
-    assert_eq!(messages(&released), ids(&[later]));
+    assert_eq!(messages(&released), ids(&waiting));
+    assert!(released.skipped.is_empty() && released.blocked.is_none());
     assert_eq!(released.remaining, 0);
-    assert!(held(&case, withdrawn).await && held(&case, retired).await);
+    let line: Vec<String> = sqlx::query_scalar(
+        "SELECT message_id FROM execution_window_queue WHERE state='queued' ORDER BY position",
+    )
+    .fetch_all(&case.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(line, ids(&waiting));
+    // Nothing is released or queued a second time.
+    case.restart().await;
+    assert!(messages(&pass(&case, &cut, true).await).is_empty());
     assert!(messages(&pass(&case, &cut, false).await).is_empty());
+    let places: i64 = sqlx::query_scalar("SELECT count(*) FROM execution_window_queue")
+        .fetch_one(&case.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(places, 6, "one place each, and the retired one's");
+    // Each runs exactly once.
+    for turn in ["turn-2", "turn-3", "turn-4", "turn-5", "turn-6"] {
+        let mut open = false;
+        for message in waiting {
+            open |= run_of(&case, message).await.is_none();
+        }
+        if !open {
+            break;
+        }
+        case.start_turn(&c, turn).await;
+        case.finish_turn(&c, turn).await;
+    }
+    for message in waiting {
+        assert!(run_of(&case, message).await.is_some());
+        let runs: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM production_runs WHERE message_id=?")
+                .bind(message.to_string())
+                .fetch_one(&case.store().pool)
+                .await
+                .unwrap();
+        assert!(runs <= 1);
+    }
+    assert_eq!(run_of(&case, retired).await, None);
     case.finish().await;
 }
 
@@ -259,13 +313,13 @@ async fn a_refused_restore_keeps_the_hold_and_is_reported_then_skipped() {
         .unwrap();
     let event = event_of(&case, timer).await;
     let refused = pass(&case, &cut, false).await;
-    assert!(refused.released.is_empty());
+    // It holds nobody else back.
+    assert_eq!(messages(&refused), ids(&[later]));
     assert_eq!(refused.refused, vec![event.clone()]);
-    assert_eq!(refused.blocked.unwrap().message_id, timer.to_string());
-    assert!(held(&case, timer).await && held(&case, later).await);
-    // Both stay parked, so the later intent is never withdrawn meanwhile.
-    assert!(refused.parked.contains(&event_of(&case, later).await));
-    // While it backs off, the pass names it as the block without retrying.
+    assert!(refused.parked.is_empty() && refused.blocked.is_none());
+    assert_eq!(refused.remaining, 1);
+    assert!(held(&case, timer).await && !held(&case, later).await);
+    // While it backs off it is not tried.
     let skip = HashSet::from([event]);
     let skipped = case
         .store()
@@ -273,67 +327,17 @@ async fn a_refused_restore_keeps_the_hold_and_is_reported_then_skipped() {
         .await
         .unwrap();
     assert!(skipped.refused.is_empty() && skipped.released.is_empty());
-    assert_eq!(skipped.blocked.unwrap().message_id, timer.to_string());
-    assert!(skipped.parked.contains(&event_of(&case, later).await));
-    // Once the wait for a blocker is over, it is passed over and stays held;
-    // the later input follows (review P2-B).
+    assert_eq!(skipped.remaining, 1);
+    // The last pass tries it once more and passes over it; it stays held.
     let over = case
         .store()
         .release_cut_holds(&cut, rule(false, true), &skip, 50)
         .await
         .unwrap();
-    assert_eq!(messages(&over), ids(&[later]));
+    assert!(over.released.is_empty());
     assert_eq!(over.skipped[0].message_id, timer.to_string());
-    assert_eq!(
-        over.skipped[0].disposition,
-        Some("intent restore was still backing off at the cut deadline")
-    );
-    assert!(over.parked.is_empty() && over.blocked.is_none());
     assert_eq!(over.remaining, 0);
-    assert!(held(&case, timer).await && !held(&case, later).await);
-    case.finish().await;
-}
-
-#[tokio::test]
-async fn a_joined_input_blocks_until_the_deadline_then_is_passed_over() {
-    let (case, c, run) = busy().await;
-    let joined = owner_input(&case, &c, "joined").await;
-    let later = owner_input(&case, &c, "later").await;
-    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
-    let cut = boundary(&case, run).await;
-    // The joined message has no intent of its own (its window took it).
-    sqlx::query("DELETE FROM execution_window_queue WHERE message_id=?")
-        .bind(joined.to_string())
-        .execute(&case.store().pool)
-        .await
-        .unwrap();
-    let kept = pass(&case, &cut, false).await;
-    assert_eq!(kept.blocked.unwrap().message_id, joined.to_string());
-    assert!(kept.parked.contains(&event_of(&case, later).await));
-    let over = case
-        .store()
-        .release_cut_holds(&cut, rule(false, true), &HashSet::new(), 50)
-        .await
-        .unwrap();
-    assert_eq!(messages(&over), ids(&[later]));
-    assert_eq!(over.skipped[0].message_id, joined.to_string());
-    assert!(held(&case, joined).await);
-    // It is retired: visible, and never run, even when a restart accepts the
-    // cut again and a fresh pass would otherwise release it.
-    let state: String = sqlx::query_scalar("SELECT state FROM reasoning_inbox WHERE message_id=?")
-        .bind(joined.to_string())
-        .fetch_one(&case.store().pool)
-        .await
-        .unwrap();
-    assert_eq!(state, "retired");
-    case.start_turn(&c, "turn-2").await;
-    assert_eq!(case.running_run(&c).await.1, later);
-    let mut case = case;
-    case.restart().await;
-    let again = pass(&case, &cut, false).await;
-    assert!(again.released.is_empty() && again.blocked.is_none());
-    assert_eq!(again.remaining, 0);
-    assert_eq!(run_of(&case, joined).await, None);
+    assert!(held(&case, timer).await);
     case.finish().await;
 }
 
@@ -402,6 +406,110 @@ async fn sql(case: &LedgerCase, statement: &str, message: Uuid) {
         .unwrap();
 }
 
+/// The window that took `message` closed without a run of it. `opened`: the
+/// message had opened that window, else it had joined it.
+async fn archive(case: &LedgerCase, message: Uuid, opened: bool) {
+    let window = Uuid::new_v4().to_string();
+    let mut db = case.store().pool.acquire().await.unwrap();
+    sqlx::query("PRAGMA foreign_keys=OFF")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    let opener = if opened {
+        "event_id"
+    } else {
+        "'another-event'"
+    };
+    for statement in [
+        format!("INSERT INTO execution_windows(id,owner_id,conversation_id,generation,state,input_message_id,input_event_id,opened_at_ms,work_deadline_ms,expires_at_ms)
+         SELECT ?2,owner_id,conversation_id,900+position,'closed',message_id,{opener},0,870000,900000 FROM execution_window_queue WHERE message_id=?1"),
+        "INSERT INTO execution_window_released_inputs(event_id,reconciliation_id,window_id,owner_id,conversation_id,request_key,semantic_digest,message_id,input_request_key,receipt_json)
+         SELECT event_id,'synthetic',?2,owner_id,conversation_id,request_key,semantic_digest,message_id,input_request_key,'{}' FROM execution_window_queue WHERE message_id=?1".into(),
+        "UPDATE execution_window_queue SET state='dispatched',withdrawal=NULL,window_id=?2 WHERE message_id=?1".into(),
+    ] {
+        sqlx::query(&statement)
+            .bind(message.to_string())
+            .bind(&window)
+            .execute(&mut *db)
+            .await
+            .unwrap();
+    }
+    sqlx::query("PRAGMA foreign_keys=ON")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+}
+
+/// A message, a note and a timer had joined the window the cut closed, and no
+/// turn of them began: each gets a second window, in order.
+#[tokio::test]
+async fn inputs_that_had_only_joined_the_closed_window_run_after_the_cut() {
+    let (case, c, run) = busy().await;
+    let whatsapp = whatsapp_input(&case, &c, "a").await;
+    let note = input_by(&case, &c, "note", InputAuthor::V1Agent).await;
+    let timer = case.timer_input(&c, "joined").await;
+    let last = owner_input(&case, &c, "last").await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    for message in [whatsapp, note, timer] {
+        archive(&case, message, false).await;
+    }
+    let released = pass(&case, &cut, false).await;
+    assert_eq!(messages(&released), ids(&[whatsapp, note, timer, last]));
+    for message in [whatsapp, note, timer] {
+        let (key, state) = intent(&case, message).await;
+        assert!(
+            key.ends_with(":retry1") && state == "queued",
+            "{key} {state}"
+        );
+    }
+    case.finish().await;
+}
+
+/// The same age limit as the scan for waiting inputs: one that is a day old
+/// does not start any more, whoever sent it, and the later ones follow.
+#[tokio::test]
+async fn an_input_accepted_more_than_a_day_ago_does_not_start() {
+    let (case, c, run) = busy().await;
+    let old = owner_input(&case, &c, "old").await;
+    let recent = owner_input(&case, &c, "recent").await;
+    let whatsapp = whatsapp_input(&case, &c, "a").await;
+    for (message, hours) in [(old, 25), (recent, 23), (whatsapp, 25)] {
+        sql(&case, &format!("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-{hours} hours') WHERE message_id=?"), message).await;
+    }
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    let released = pass(&case, &cut, false).await;
+    assert_eq!(messages(&released), ids(&[recent]));
+    let skipped: Vec<_> = released
+        .skipped
+        .iter()
+        .map(|hold| (hold.message_id.clone(), hold.disposition))
+        .collect();
+    let too_old = Some(crate::production_runtime::cut_release::TOO_OLD);
+    assert_eq!(
+        skipped,
+        [(old.to_string(), too_old), (whatsapp.to_string(), too_old)]
+    );
+    for (message, state) in [(old, "retired"), (whatsapp, "queued")] {
+        assert_eq!(intent(&case, message).await.1, "withdrawn");
+        let now: String =
+            sqlx::query_scalar("SELECT state FROM reasoning_inbox WHERE message_id=?")
+                .bind(message.to_string())
+                .fetch_one(&case.store().pool)
+                .await
+                .unwrap();
+        assert_eq!(now, state);
+    }
+    // The recovery closes the WhatsApp message together with its notice.
+    assert!(case
+        .store()
+        .cut_input_closable(case.browser(), &c, &MessageId(whatsapp))
+        .await
+        .unwrap());
+    case.finish().await;
+}
+
 /// Every window of the first message failed to open, so its intent is
 /// dispatched to a closed one when the release cut holds it. The second one's
 /// intent is withdrawn under the hold. Both run, in order.
@@ -460,29 +568,24 @@ async fn whatsapp_messages_no_window_ever_ran_for_run_after_the_release() {
     case.finish().await;
 }
 
-/// A message the closed window had taken cannot get a second window. The cut
-/// pass lets the later ones go ahead and leaves it to the WhatsApp recovery,
+/// A message that opened the closed window cannot get a second one: a turn ran
+/// in it, so the message is not proven unstarted. The cut pass lets the later ones go ahead and leaves it to the WhatsApp recovery,
 /// which retires it together with its notice.
 #[tokio::test]
-async fn a_joined_whatsapp_message_is_left_to_the_recovery() {
+async fn a_whatsapp_message_whose_window_ran_is_left_to_the_recovery() {
     let (case, c, run) = busy().await;
     let joined = whatsapp_input(&case, &c, "a").await;
     let later = whatsapp_input(&case, &c, "b").await;
     case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
     let cut = boundary(&case, run).await;
-    sql(
-        &case,
-        "DELETE FROM execution_window_queue WHERE message_id=?",
-        joined,
-    )
-    .await;
-    assert!(pass(&case, &cut, false).await.released.is_empty());
+    archive(&case, joined, true).await;
+    assert_eq!(messages(&pass(&case, &cut, false).await), ids(&[later]));
     let over = case
         .store()
         .release_cut_holds(&cut, rule(false, true), &HashSet::new(), 50)
         .await
         .unwrap();
-    assert_eq!(messages(&over), ids(&[later]));
+    assert!(over.released.is_empty());
     assert_eq!(over.skipped[0].message_id, joined.to_string());
     assert_eq!(over.remaining, 0);
     assert!(held(&case, joined).await);
@@ -514,5 +617,98 @@ async fn a_joined_whatsapp_message_is_left_to_the_recovery() {
     assert!(closable(joined).await);
     assert_eq!(state(joined).await, "queued", "asking writes nothing");
     assert!(!closable(later).await, "released: it runs");
+    case.finish().await;
+}
+
+/// A process died between the claim and the turn. Nobody may start a held input, so once its
+/// claim has run out it is released, also while the chat has an open window.
+#[tokio::test]
+async fn a_held_input_whose_claim_ran_out_runs_after_the_cut() {
+    let (case, c, run) = busy().await;
+    let claimed = owner_input(&case, &c, "claimed").await;
+    let later = owner_input(&case, &c, "later").await;
+    let claim = |ms: i64| {
+        let case = &case;
+        async move {
+            sql(case, &format!("UPDATE reasoning_inbox SET state='claimed',claimant_session_id=(SELECT session_id FROM production_runs LIMIT 1),claim_generation=1,claim_deadline_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)+{ms} WHERE message_id=?"), claimed).await;
+        }
+    };
+    claim(60_000).await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    let waits = pass(&case, &cut, false).await;
+    assert!(waits.released.is_empty());
+    assert_eq!(waits.parked.len(), 2, "both keep their places");
+    claim(-1).await;
+    let released = pass(&case, &cut, false).await;
+    assert_eq!(messages(&released), ids(&[claimed, later]));
+    case.start_turn(&c, "turn-2").await;
+    assert!(run_of(&case, claimed).await.is_some());
+    case.finish().await;
+}
+
+/// The continuation that waits for its turn is enough: the server knows about the cut turn only
+/// until it is admitted.
+#[tokio::test]
+async fn held_inputs_wait_for_a_continuation_that_has_not_started() {
+    let (case, c, run) = busy().await;
+    let input = owner_input(&case, &c, "held").await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    let grant = ReleasedContinuation {
+        source_run_id: RunId(run),
+        provider_generation: 0,
+    };
+    let crate::CutTurn::Continued(message) = case.store().continue_cut_turn(&grant).await.unwrap()
+    else {
+        panic!("not continued");
+    };
+    assert_eq!(pass(&case, &cut, false).await.parked.len(), 1);
+    // Taken out of line, for example because its timer was turned off: nothing to wait for.
+    sql(&case, "UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable' WHERE message_id=?", message.0).await;
+    assert_eq!(messages(&pass(&case, &cut, false).await), ids(&[input]));
+    case.finish().await;
+}
+
+/// 200 held inputs go before 256 newer ones, twenty in one transaction.
+#[tokio::test]
+async fn many_held_inputs_go_ahead_of_a_full_queue_in_small_steps() {
+    let (case, c, run) = busy().await;
+    for n in 0..200 {
+        owner_input(&case, &c, &format!("held-{n}")).await;
+    }
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    sqlx::query("UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable',position=position+100000")
+        .execute(&case.store().pool)
+        .await
+        .unwrap();
+    for n in 0..256 {
+        owner_input(&case, &c, &format!("newer-{n}")).await;
+    }
+    let mut released = 0;
+    let mut longest = std::time::Duration::ZERO;
+    while released < 200 {
+        let at = std::time::Instant::now();
+        let pass = case
+            .store()
+            .release_cut_holds(&cut, rule(false, false), &HashSet::new(), 20)
+            .await
+            .unwrap();
+        assert!(!pass.released.is_empty());
+        released += pass.released.len();
+        longest = longest.max(at.elapsed());
+    }
+    // About 50 ms on a busy machine in an unoptimized build; all 200 at once took over 3 s.
+    assert!(longest < std::time::Duration::from_secs(1), "{longest:?}");
+    let order: Vec<String> = sqlx::query_scalar("SELECT input_request_key FROM execution_window_queue WHERE state='queued' ORDER BY position")
+        .fetch_all(&case.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(order.len(), 456);
+    assert_eq!(
+        (order[0].as_str(), order[200].as_str()),
+        ("held-0", "newer-0")
+    );
     case.finish().await;
 }

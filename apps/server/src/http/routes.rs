@@ -150,6 +150,11 @@ pub async fn message(
     {
         request.owner_input_source = Some(orkestr_v2_contracts::OwnerInputSource::WebComposer);
     }
+    if s.release_interruptions.is_some()
+        && crate::cut_release::posted_by_the_train(&request.client_message_id)
+    {
+        return Err(orkestr_v2_application::StoreError::SourceSuperseded.into());
+    }
     let continuation_source_run_id = request.continuation_source_run_id.clone();
     // The caller states the author it verified: the web composer sends
     // `owner`, a delivery adapter the sender it checked. A session (cookie or

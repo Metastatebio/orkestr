@@ -138,7 +138,6 @@ async fn a_release_cut_carries_host_results_in_order_once_per_operation() {
     assert_eq!(
         deadline_pass(&case, &cut).await,
         CutReleasePass {
-            resumed: true,
             ..CutReleasePass::default()
         }
     );
@@ -164,7 +163,7 @@ async fn an_owner_stop_keeps_a_held_host_result_out_of_future_turns() {
 }
 
 #[tokio::test]
-async fn the_deadline_still_passes_over_owner_messages_agent_notes_and_timers() {
+async fn messages_and_notes_that_look_like_host_results_run_after_the_cut() {
     let (case, c, source) = busy().await;
     // Even an owner message with the host-result key and header retains its
     // ordinary cut semantics. An agent's peer note keeps those semantics too.
@@ -200,8 +199,8 @@ async fn the_deadline_still_passes_over_owner_messages_agent_notes_and_timers() 
     let timer = case.timer_input(&c, "sample").await;
     case.stop_turn(&c, &release_key(source), Cut::Guarded).await;
     let cut = boundary(&case, source).await;
-    // Model an adapter join without its own intent, and a timer whose intent
-    // could not be restored. The previous cut pass retires all three.
+    // The sender of the three queued no intent. The timer's intent is not the
+    // one Core queued, so it cannot be restored and is passed over.
     let (timer_key, _) = intent(&case, timer).await;
     case.store()
         .withdraw_queued_execution_window_authenticated(
@@ -223,9 +222,10 @@ async fn the_deadline_still_passes_over_owner_messages_agent_notes_and_timers() 
             .iter()
             .map(|h| h.message_id.clone())
             .collect::<Vec<_>>(),
-        ids(&[owner, participant, note, timer])
+        ids(&[timer])
     );
-    for id in [owner, participant, note, timer] {
+    assert_eq!(messages(&pass), ids(&[owner, participant, note]));
+    for id in [timer] {
         assert!(held(&case, id).await);
         assert_eq!(
             retirement(&case, id).await,
@@ -237,8 +237,7 @@ async fn the_deadline_still_passes_over_owner_messages_agent_notes_and_timers() 
     }
     resume(&case, &c, source).await;
     let text = case.start_turn_text(&c, "resumed").await;
-    assert!(!text.contains("Host tool result for operation"), "{text}");
-    assert!(!text.contains("Status update"), "{text}");
+    assert!(!text.contains("Synthetic scheduled task"), "{text}");
     case.finish().await;
 }
 

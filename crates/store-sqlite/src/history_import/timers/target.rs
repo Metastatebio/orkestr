@@ -42,7 +42,7 @@ pub struct TimerInputRecord {
     pub held: bool,
     /// Server window intent for this input: queued, dispatched, withdrawn or none.
     pub window: Option<String>,
-    /// A guarded cut is holding a dispatched timer with exact failed-open evidence.
+    /// A release cut holds it and has not decided about it yet.
     pub cut_retry_pending: bool,
 }
 
@@ -166,7 +166,14 @@ impl Store {
         }
         let mut tx = self.history_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
-        let rows = sqlx::query("SELECT i.claim_id,i.namespace,i.generation,i.message_id,i.event_id,i.scope_sequence,c.due_ms,m.request_key,t.source_timer_id,g.label,EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id) AS held,(SELECT q.state FROM execution_window_queue q WHERE q.event_id=i.event_id) AS window_state,EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=i.event_id) AS windowed FROM dormant_timer_inputs i JOIN dormant_timer_claims c ON c.claim_id=i.claim_id JOIN messages m ON m.id=i.message_id JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace LEFT JOIN dormant_timer_targets g ON g.owner_id=i.owner_id AND g.namespace=i.namespace WHERE i.owner_id=? AND c.conversation_id=? AND m.conversation_id=? AND i.scope_sequence>? ORDER BY i.scope_sequence LIMIT ?")
+        // Until the release's own pass decides about it, it may still run.
+        let cut_waiting = format!(
+            "EXISTS(SELECT 1 FROM production_held_inputs h JOIN production_cancellations sc ON sc.event_id=h.boundary_event_id
+              JOIN reasoning_inbox r ON r.event_id=h.event_id AND r.state='queued'
+              WHERE h.event_id=i.event_id AND {})",
+            crate::production_runtime::cut_release::release_stop("sc")
+        );
+        let rows = sqlx::query(&format!("SELECT i.claim_id,i.namespace,i.generation,i.message_id,i.event_id,i.scope_sequence,c.due_ms,m.request_key,t.source_timer_id,g.label,EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id) AS held,{cut_waiting} AS cut_waiting,(SELECT q.state FROM execution_window_queue q WHERE q.event_id=i.event_id) AS window_state,EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=i.event_id) AS windowed FROM dormant_timer_inputs i JOIN dormant_timer_claims c ON c.claim_id=i.claim_id JOIN messages m ON m.id=i.message_id JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace LEFT JOIN dormant_timer_targets g ON g.owner_id=i.owner_id AND g.namespace=i.namespace WHERE i.owner_id=? AND c.conversation_id=? AND m.conversation_id=? AND i.scope_sequence>? ORDER BY i.scope_sequence LIMIT ?"))
             .bind(owner.to_string()).bind(conversation.to_string()).bind(conversation.to_string()).bind(after_sequence).bind(i64::from(limit))
             .fetch_all(&mut *tx).await.map_err(unavailable)?;
         let parse = |value: String| Uuid::parse_str(&value).map_err(unavailable);
@@ -174,17 +181,6 @@ impl Store {
         for row in rows {
             let window: Option<String> = row.get("window_state");
             let held = row.get::<i64, _>("held") == 1;
-            let cut_retry_pending = held
-                && window.as_deref() == Some("dispatched")
-                && crate::production_runtime::cut_timer_retry::is_cut_retry_pending(
-                    &mut tx,
-                    owner,
-                    conversation,
-                    row.get("message_id"),
-                    row.get("event_id"),
-                )
-                .await
-                .map_err(unavailable)?;
             result.push(TimerInputRecord {
                 namespace: parse(row.get("namespace"))?,
                 claim_id: parse(row.get("claim_id"))?,
@@ -197,7 +193,7 @@ impl Store {
                 label: row.get("label"),
                 source_timer_id: row.get("source_timer_id"),
                 held,
-                cut_retry_pending,
+                cut_retry_pending: held && row.get("cut_waiting"),
                 window: window.or_else(|| {
                     (row.get::<i64, _>("windowed") == 1).then(|| "dispatched".to_owned())
                 }),

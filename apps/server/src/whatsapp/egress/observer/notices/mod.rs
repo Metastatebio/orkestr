@@ -31,8 +31,13 @@ use orkestr_v2_store_sqlite::whatsapp_egress::EXPIRED_RETIREMENT;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Inputs one pass lists.
+const INPUTS_PAGE: u16 = 50;
 /// Journal pages one observation reads (`worker.OBSERVE_PAGES`).
 const OBSERVE_PAGES: usize = 20;
+/// How long a message waits for a turn that nothing but Core holds up before
+/// its chat is told, once.
+const DELAY_NOTICE_MS: i64 = 5 * 60_000;
 /// Completed rows kept for steered and grouped lookups.
 const KEPT_COMPLETED: usize = 64;
 
@@ -59,6 +64,8 @@ pub struct State {
     pub rows: Vec<InputState>,
     /// The last listed input sequence.
     pub after_sequence: i64,
+    /// The last listing reached the newest input.
+    pub listed: bool,
     pub local_after: i64,
     pub local_inputs: BTreeMap<String, orkestr_v2_store_sqlite::whatsapp_egress::LocalInput>,
     /// The chat language memory (`notices.remember`).
@@ -72,6 +79,17 @@ pub struct State {
 }
 
 impl State {
+    /// The inputs not closed yet, once every input was listed.
+    pub(super) fn open_inputs(&self) -> Option<Vec<String>> {
+        self.listed.then(|| {
+            self.rows
+                .iter()
+                .filter(|row| row.phase != "completed")
+                .map(|row| row.remote_id.clone())
+                .collect()
+        })
+    }
+
     /// The caller admitted `input` again: Core's receipt and, when known,
     /// the window it was admitted to.
     pub fn admitted(
@@ -113,16 +131,14 @@ fn view_error(error: super::ViewError) -> recovery::CoreError {
     }
 }
 
-/// A message behind `first` that waited too long for its turn. It closes with
-/// its own notice, whatever still holds the first one: a window nobody can
-/// close would keep every later message without a word.
-async fn expired_behind<V: CoreView, E: Effects>(
+/// A message behind `first` that needs a word of its own, whatever still
+/// holds the first one: it was closed as expired by an earlier release of
+/// Core, or it waits long and its chat was not told yet.
+async fn waiting_behind<V: CoreView>(
     pass: &Pass<'_, V>,
     state: &State,
-    effects: &mut E,
     first: usize,
 ) -> Result<Option<usize>, ObserverError> {
-    let cutoff_ms = pass.now_ms - (pass.binding.policy.max_input_age_s * 1000.0) as i64;
     for (index, row) in state.rows.iter().enumerate().skip(first + 1) {
         if row.phase == "completed" {
             continue;
@@ -137,13 +153,46 @@ async fn expired_behind<V: CoreView, E: Effects>(
         };
         if waiting.phase == "waiting_for_window"
             && (latest.retirement.as_deref() == Some(EXPIRED_RETIREMENT)
-                || (restore::pending_expired(&evidence, cutoff_ms)
-                    && effects.expire(&latest.message_id, cutoff_ms).await?))
+                || delay_notice(pass, state, &waiting, &evidence)
+                    .await?
+                    .is_some())
         {
             return Ok(Some(index));
         }
     }
     Ok(None)
+}
+
+/// The one notice of a message that waits long for its turn. Core keeps the
+/// message in line and answers it; nothing closes it.
+async fn delay_notice<V: CoreView>(
+    pass: &Pass<'_, V>,
+    state: &State,
+    row: &InputState,
+    evidence: &orkestr_v2_store_sqlite::whatsapp_egress::RecoveryEvidence,
+) -> Result<Option<Output>, ObserverError> {
+    let since_ms = pass.now_ms - DELAY_NOTICE_MS;
+    if !restore::waits_since(evidence, since_ms) {
+        return Ok(None);
+    }
+    let lang = notices::language_for(row.text.as_deref(), row.origin.is_none(), &state.recent);
+    let source_key = format!("delayed:{}", row.remote_id);
+    let export = NoticeExport {
+        export_id: uuid5(NOTICE, &source_key),
+        input_id: row.remote_id.clone(),
+        kind: "progress",
+        source_key,
+        message: json!({"text": notices::delayed_text(lang)}),
+    };
+    let rendered = match state.local_inputs.get(&export.input_id) {
+        Some(input) => local::output(pass, input, &export, &state.recent).await?,
+        None => output(pass, &export),
+    };
+    Ok(rendered.filter(|output| {
+        !pass
+            .ledger
+            .contains(output.kind.id, &output.export_id.to_string())
+    }))
 }
 
 /// One pass of the notice slice.
@@ -165,9 +214,7 @@ pub async fn step_with<V: CoreView, E: Effects>(
     let Some(first) = state.rows.iter().position(|r| r.phase != "completed") else {
         return Ok(Vec::new());
     };
-    let index = expired_behind(pass, state, effects, first)
-        .await?
-        .unwrap_or(first);
+    let index = waiting_behind(pass, state, first).await?.unwrap_or(first);
     if let Some(admission) = state
         .admissions
         .iter()
@@ -196,13 +243,10 @@ pub async fn step_with<V: CoreView, E: Effects>(
         }
         if head.phase == "waiting_for_window" {
             expired = latest.retirement.as_deref() == Some(EXPIRED_RETIREMENT);
-            let cutoff_ms = pass.now_ms - (pass.binding.policy.max_input_age_s * 1000.0) as i64;
-            if !expired && restore::pending_expired(evidence, cutoff_ms) {
-                expired = effects.expire(&latest.message_id, cutoff_ms).await?;
-            }
             if !expired {
+                let delayed = delay_notice(pass, state, &head, evidence).await?;
                 state.rows[index] = head;
-                return Ok(Vec::new());
+                return Ok(delayed.map(Action::queue).into_iter().collect());
             }
         }
     }
@@ -312,8 +356,9 @@ async fn discover<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Result<
     let after = state
         .after_sequence
         .max(pass.binding.policy.switched_sequence);
-    let page = pass.view.whatsapp_inputs(after, 50).await?;
+    let page = pass.view.whatsapp_inputs(after, INPUTS_PAGE).await?;
     let inputs = page["inputs"].as_array().cloned().unwrap_or_default();
+    state.listed = inputs.len() < INPUTS_PAGE as usize;
     let current = pass.view.window().await.ok().flatten();
     for input in inputs {
         let (Some(message), Some(event), Some(sequence)) = (

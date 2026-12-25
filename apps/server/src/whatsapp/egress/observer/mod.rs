@@ -323,6 +323,12 @@ async fn drive_with_effects<V: ExtrasView>(
                 return Ok(report);
             }
             state.notices = notice_state;
+            // A chat a release cut waits no longer once this is decided.
+            if let Some(open) = state.notices.open_inputs() {
+                effects
+                    .store
+                    .note_whatsapp_recovery(&binding.conversation, now_ms, open);
+            }
         }
         Err(error) => report.errors.push(("notices", error)),
     }

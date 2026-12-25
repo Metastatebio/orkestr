@@ -123,6 +123,35 @@ async fn a_replaced_answer_after_the_cut_keeps_the_resume_and_both_run() {
 }
 
 #[tokio::test]
+async fn core_continues_the_cut_turn_after_the_owners_answer_ran_first() {
+    let lab = Lab::new().await;
+    let task = lab.task("report").await;
+    let r = lab.open("ask-1", ask("address", Some(task))).await;
+    lab.case
+        .stop_turn(&lab.c, &release_key(lab.run), Cut::Guarded)
+        .await;
+    let answer = answered(&lab, r.id).await;
+    lab.case.start_turn(&lab.c, "turn-2").await;
+    assert_eq!(lab.case.running_run(&lab.c).await.1, answer);
+    let grant = crate::source_context::ReleasedContinuation {
+        source_run_id: orkestr_v2_contracts::RunId(lab.run),
+        provider_generation: 0,
+    };
+    let first = lab.store().continue_cut_turn(&grant).await.unwrap();
+    let crate::CutTurn::Continued(message) = first else {
+        panic!("{first:?}");
+    };
+    lab.case.finish_turn(&lab.c, "turn-2").await;
+    lab.case.start_turn(&lab.c, "turn-3").await;
+    assert_eq!(lab.case.running_run(&lab.c).await.1, message.0);
+    assert_eq!(
+        lab.store().continue_cut_turn(&grant).await.unwrap(),
+        crate::CutTurn::Over
+    );
+    lab.finish().await;
+}
+
+#[tokio::test]
 async fn a_second_resume_is_refused_beside_the_answer() {
     let lab = Lab::new().await;
     let task = lab.task("report").await;

@@ -134,6 +134,24 @@ impl Controller {
                     if let Err(cause) = result {
                         warn_refused("released", &window, cause);
                     }
+                } else if window.state == ExecutionWindowState::ReconciliationRequired
+                    && self.queue.failed_open_due(&window)
+                {
+                    // Already marked as failed; a window that is still opening
+                    // is left alone. This process may still hold something of
+                    // it, so only an opening that never ran a turn of its own
+                    // is closed; Core's plan and the manager both prove it.
+                    let result = self
+                        .reconcile_planned(
+                            browser,
+                            &window,
+                            Decision::AbandonUnaccepted,
+                            Actor::Server,
+                            Scope::FailedOpenOnly,
+                            None,
+                        )
+                        .await;
+                    self.note_automatic(&window, result.as_ref().err().copied());
                 }
                 continue;
             }
@@ -286,7 +304,10 @@ impl Controller {
             .map_err(|_| ReconcileError::Refused)
     }
 
-    pub(super) async fn live_owner(&self, conversation: &ConversationId) -> bool {
+    pub(in crate::window_runtime) async fn live_owner(
+        &self,
+        conversation: &ConversationId,
+    ) -> bool {
         match self.existing(conversation) {
             Some(entry) => {
                 // Observe a task that already ended (for example after its

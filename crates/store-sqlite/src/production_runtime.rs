@@ -36,9 +36,10 @@ pub(crate) use execution_window::{
 mod historical_guard_fixture;
 pub use execution_window::{
     ClosedExecutionWindowRetirement, ExecutionWindowBootstrap, ExecutionWindowCredential,
-    ExecutionWindowRetirement, OperatorProviderPolicy, RetiredExecutionWindowContext,
-    StrandedExecutionWindow, StrandedExecutionWindowPlan, EXECUTION_WINDOW_BASE_LIFETIME_MS,
-    EXECUTION_WINDOW_CLEANUP_MS, EXECUTION_WINDOW_MAX_LIFETIME_MS,
+    ExecutionWindowRetirement, LeftInput, OperatorProviderPolicy, RetiredExecutionWindowContext,
+    StrandedExecutionWindow, StrandedExecutionWindowPlan, WaitingInputs,
+    EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
+    EXECUTION_WINDOW_MAX_LIFETIME_MS,
 };
 #[path = "production_runtime/acceptance_flow/acceptance.rs"]
 mod acceptance;
@@ -131,15 +132,20 @@ pub use parallel_deep_turns::{PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER};
 pub(crate) mod cut_release;
 #[path = "production_runtime/release_cut/cut_release_note.rs"]
 mod cut_release_note;
-#[path = "production_runtime/release_cut/cut_timer_retry.rs"]
-pub(crate) mod cut_timer_retry;
+#[path = "production_runtime/release_cut/cut_turn.rs"]
+pub(crate) mod cut_turn;
+pub(crate) use cut_turn::continues_revoked_firing;
+pub use cut_turn::CutTurn;
 #[path = "production_runtime/fencing/fence.rs"]
 mod fence;
 #[path = "production_runtime/inputs/held_inputs.rs"]
 mod held_inputs;
 pub(crate) use held_inputs::UNHELD_INPUT;
+#[path = "production_runtime/inputs/input_state.rs"]
+mod input_state;
 #[path = "production_runtime/stopping/native_attach_note.rs"]
 mod native_attach_note;
+pub use input_state::InputState;
 #[path = "production_runtime/inputs/retired_inputs.rs"]
 pub(crate) mod retired_inputs;
 #[path = "production_runtime/inputs/stale_inputs.rs"]
@@ -147,8 +153,8 @@ mod stale_inputs;
 #[path = "production_runtime/stopping/stop_origin.rs"]
 pub(crate) mod stop_origin;
 pub use cut_release::{
-    CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
-    CUT_TIMER_TOO_LATE,
+    continues_a_turn, CutCandidate, CutPassRule, CutReleasePass, ReleasedHold,
+    CUT_RELEASE_SLACK_MS, OUTDATED as CUT_INPUT_OUTDATED,
 };
 #[cfg(test)]
 #[path = "production_runtime/release_cut/cut_release_tests.rs"]

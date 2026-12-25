@@ -22,11 +22,11 @@ const RELEASE: &str = "release-0123456789ab-{run}";
 /// A pass that awaits no resume, and one that awaits the cut turn's resume.
 const RULE: CutPassRule = CutPassRule {
     wait_for_resume: false,
-    pass_blockers: false,
+    last: false,
 };
 const WAIT: CutPassRule = CutPassRule {
     wait_for_resume: true,
-    pass_blockers: false,
+    last: false,
 };
 
 fn now() -> i64 {
