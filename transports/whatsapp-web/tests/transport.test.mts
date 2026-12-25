@@ -169,6 +169,8 @@ test('duplicates retain stable identity and Core sequence across sessions', asyn
   const first = await setup();
   await ready(first);
   first.provider.emit('message_create', message());
+  first.provider.emit('message_create', message()); // while the first is still on its way: sent once
+  await setImmediate();
   first.provider.emit('message_create', message());
   await setImmediate();
   await first.transport.close();
@@ -807,9 +809,7 @@ for (const settled of [false, true]) {
     await setImmediate();
     provider.emit('message_edit', { ...edited, body: 'second edit', ...editKey('edit-2') }, 'second edit');
     await setImmediate();
-    // The live callback repeats the message under its event ID, which Core takes once.
-    const events = new Map(connection.reports.filter(r => r.kind === 'inbound_event').map(r => [r.event_id, r]));
-    const sent = [...events.values()]
+    const sent = connection.reports.filter(r => r.kind === 'inbound_event')
       .map(r => record(r.change) ? [r.change.type, r.change.text] : []);
     assert.deepEqual(sent, settled ? [['edit', 'edited text'], ['edit', 'second edit']]
       : [['message', 'edited text'], ['edit', 'second edit']]);
@@ -823,12 +823,21 @@ test('live changes that waited behind the history bring back no old text and no 
   const first = message();
   await recovery.bound(scope.chat_id, first);
   await recovery.flush();
-  const connection = new FakeCore([]).port();
+  const core = new FakeCore([]);
+  const connection = core.port();
   const provider = new MockProvider();
   const sentAt = first.timestamp * 1000;
   const version = (n: number) => ({ ...first, body: `edit ${n}`,
     latestEditMsgKey: { ...first.id, _serialized: `edit-${n}` }, latestEditSenderTimestampMs: sentAt + n * 1_000 });
   const deleted = message({ id: { ...first.id, id: 'deleted', _serialized: 'deleted' }, timestamp: first.timestamp + 5, body: 'deleted text' });
+  const reserved = message({ id: { ...first.id, id: 'reserved', _serialized: 'reserved' }, timestamp: first.timestamp + 6 });
+  const reservedEvent = stableId(scope.account_id, scope.chat_id, 'reserved', 'message', '');
+  core.reserve(reservedEvent);
+  const file = { ...message({ id: { ...first.id, id: 'file', _serialized: 'file' }, timestamp: first.timestamp + 7, hasMedia: true,
+    type: whatsapp.MessageTypes.IMAGE }), body: 'new caption', latestEditMsgKey: { ...first.id, _serialized: 'edit-file' } };
+  const fileEvent = stableId(scope.account_id, scope.chat_id, 'file', 'message', '');
+  core.reserve(fileEvent);
+  core.heldForMedia.add(fileEvent);
   let read!: (history: ProviderMessage[]) => void;
   provider.fetchRecent = () => new Promise(resolve => { read = resolve; });
   const transport = new WhatsAppTransport(connection.port, provider, { accountId: scope.account_id, epoch, ownId },
@@ -839,12 +848,16 @@ test('live changes that waited behind the history bring back no old text and no 
   provider.emit('message_create', deleted);
   await setImmediate();
   provider.emit('message_revoke_everyone', deleted, deleted);
+  provider.emit('message_revoke_everyone', reserved, reserved);
   await setImmediate();
-  read([version(2), deleted]);
+  read([version(2), deleted, reserved, file]);
   await recovery.lastPass;
   for (let turn = 0; turn < 5; turn += 1) await setImmediate();
   assert.deepEqual(connection.reports.filter(r => r.kind === 'inbound_event')
-    .map(r => record(r.change) ? [r.change.type, r.change.text] : []), [['message', 'edit 2'], ['delete', undefined]]);
+    .map(r => record(r.change) ? [r.change.type, r.change.text] : []), [['message', 'edit 2'], ['delete', undefined], ['delete', undefined]]);
+  // Both open reservations end, so that they do not block the chat.
+  assert.deepEqual(connection.reports.filter(r => r.kind === 'failure').map(r => record(r.failed) && [r.failed.event_id, r.code]),
+    [[reservedEvent, 'unsupported_message_class'], [fileEvent, 'unsupported_message_class']]);
 });
 
 // The pinned provider's trimming sort returns two messages of one second in

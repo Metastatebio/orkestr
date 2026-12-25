@@ -60,6 +60,7 @@ export interface CoreConnection {
 export class FakeCore extends EventEmitter {
   readonly connections: CoreConnection[] = [];
   readonly completed = new Set<string>();
+  readonly heldForMedia = new Set<string>();
   readonly #sequences = new Map<string, string>();
   #epoch = 0;
 
@@ -155,14 +156,18 @@ export class FakeCore extends EventEmitter {
   #observe(request: Record<string, unknown>) {
     if (request.from_me !== false || typeof request.sender_id !== 'string' || typeof request.event_id !== 'string') return null;
     const eventId = request.event_id;
+    if (request.replay_only && !this.#sequences.has(eventId)) return null;
     const sequence = this.#sequences.get(eventId) ?? String(this.#sequences.size + 1);
     this.#sequences.set(eventId, sequence);
     const scope = { account_id: request.account_id, chat_id: request.chat_id, chat_kind: request.chat_kind, binding_id: 'synthetic-binding' };
     const receipt = this.completed.has(eventId)
       ? { event_id: eventId, sequence, disposition: { state: 'admitted', event_id: eventId, message_id: `message-${sequence}` } }
-      : null;
+      : this.heldForMedia.has(eventId) ? { event_id: eventId, sequence, disposition: { state: 'held', reason: 'media_pending' } } : null;
     return { scope, sequence, media_limits: null, receipt };
   }
+
+  /** A reservation that an earlier session left without a completion. */
+  reserve(eventId: string) { this.#sequences.set(eventId, String(this.#sequences.size + 1)); }
 
   /** Resolves after the leaf closed the connection and every frame it wrote was read. */
   async drained(connection: CoreConnection) {

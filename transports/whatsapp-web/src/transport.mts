@@ -119,7 +119,7 @@ type InboundObservation = {
   sender_id: string | null; from_me: boolean; observed_at_ms: string;
   change: 'message' | 'edit' | 'delete'; provider_class: string; media_kind: MediaKind | null;
 };
-type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown; settled: boolean };
+type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown; settled: boolean; held: boolean };
 type Backpressure = { state: 'backpressure'; scope: Scope; retry_after_ms: number };
 type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRoute | null> };
 
@@ -129,6 +129,7 @@ export class WhatsAppTransport implements ReplaySession {
   // Messages first seen after an edit: the edit's key, and whether Core got that text as the message.
   readonly #seenEdited = new Map<string, { key: string; at: number; delivered: Promise<boolean> }>();
   readonly #revoked = new Set<string>();
+  readonly #running = new Map<string, Promise<boolean>>();
   readonly #pendingSends = new Map<string, Set<Promise<unknown>>>();
   readonly #providerCalls = new Set<Promise<unknown>>();
   readonly #earlyAcks = new Map<string, Map<number, string>>();
@@ -569,22 +570,31 @@ export class WhatsAppTransport implements ReplaySession {
     const id = message.id._serialized;
     const key = message.latestEditMsgKey?._serialized ?? message.latestEditMsgKey?.id;
     const at = message.latestEditSenderTimestampMs ?? 0;
-    // Deleted while it waited behind the history: nothing may start for it.
-    if (type !== 'delete' && this.#revoked.has(id)) return true;
-    if (type === 'delete' || !wireId(key)) return this.#forward(message, type, () => {}, editText, revoked);
-    if (type === 'edit') {
+    if (type === 'delete') return this.#forward(message, type, () => {}, editText, revoked);
+    if (type === 'message') {
+      // A replay and a live callback can both bring the same message, with different text after an edit.
+      const running = this.#running.get(id);
+      if (running) return running;
+      const run = this.#message(message, id, key, at).finally(() => this.#running.delete(id));
+      this.#running.set(id, run);
+      return run;
+    }
+    if (wireId(key)) {
       const seen = this.#seenEdited.get(id);
       // An edit that waited behind the history can be older than the text read there.
       if (seen && (seen.key === key || (at > 0 && at < seen.at)) && await seen.delivered) return true;
-      return this.#forward(message, type, () => {}, editText);
     }
+    return this.#forward(message, type, () => {}, editText);
+  }
+
+  async #message(message: ProviderMessage, id: string, key: unknown, at: number) {
+    if (!wireId(key)) return this.#forward(message, 'message', () => {});
     let decide!: (delivered: boolean) => void;
     const now = new Promise<boolean>(resolve => { decide = resolve; });
     const seen = this.#seenEdited.get(id);
-    // A replay and a live callback can both bring the same message.
     const delivered = seen?.key === key ? Promise.all([seen.delivered, now]).then(all => all.includes(true)) : now;
     this.#seenEdited.set(id, { key, at, delivered });
-    try { return await this.#forward(message, type, () => decide(true)); } finally { decide(false); }
+    try { return await this.#forward(message, 'message', () => decide(true)); } finally { decide(false); }
   }
 
   // Resolves true when Core's result is final: no route, a final receipt, or
@@ -612,15 +622,30 @@ export class WhatsAppTransport implements ReplaySession {
       sender_id: wireId(senderId) ? senderId : null, from_me: message.fromMe, observed_at_ms: observed, change: type,
       provider_class: message.type, media_kind: mediaKind ?? null,
     };
+    if (type !== 'delete' && this.#revoked.has(providerId)) {
+      // Deleted while it waited behind the history: nothing may start for it. A
+      // reservation left by an earlier session would block the chat, so end it.
+      const open = await this.#requestInboundRoute(observation, true, () => {});
+      if (open && 'sequence' in open && !open.settled) {
+        this.#failure({ operation: 'inbound', scope: open.scope, event_id: eventId }, 'unsupported_message_class');
+      }
+      return true;
+    }
     const route = await this.#routeInbound(observation, () => { if (type === 'message') this.observer.bound?.(chatId, message); });
     // An aborted session yields null without asking Core, so check it first.
     if (this.signal.aborted) return false;
     if (!route) return true;
     // Core already holds this event's outcome. A held event can still need its media.
     if (route.settled) return true;
-    sending();
     const { scope } = route;
     const fail = (code: FailureCode) => { this.#failure({ operation: 'inbound', scope, event_id: eventId }, code); };
+    if (type === 'message' && route.held && wireId(editKey)) {
+      // Core still waits for the file and may have the old caption. Another caption
+      // for the same event would close the connection, on every reconnect.
+      fail('unsupported_message_class');
+      return this.#confirmed(observation);
+    }
+    sending();
     if (!wireId(senderId) || missingMutationKey || (type !== 'delete' && message.type !== 'chat' && !mediaKind)) {
       fail('unsupported_message_class');
       return this.#confirmed(observation);
@@ -729,7 +754,7 @@ export class WhatsAppTransport implements ReplaySession {
     }
     if ('state' in value || !sequence(value.sequence)) throw new Error('invalid_core_inbound_route');
     const settled = finalReceipt(value.receipt, observation.event_id, value.sequence);
-    return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits, settled };
+    return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits, settled, held: !settled && record(value.receipt) };
   }
 
   async #quote(message: ProviderMessage, chat: string): Promise<Quote> {
