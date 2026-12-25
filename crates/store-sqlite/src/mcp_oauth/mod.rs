@@ -35,6 +35,8 @@ pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journa
 pub const SCOPES: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
 pub const CODE_TTL_MS: i64 = 5 * 60 * 1000;
 pub const ACCESS_TTL_MS: i64 = 60 * 60 * 1000;
+/// How long a refresh token may be used again: its answer may have been lost.
+const RETRY_MS: i64 = 60_000;
 /// Stored where a grant or refresh token needs an end date: 9999-12-31.
 const NO_END_MS: i64 = 253_402_300_799_000;
 pub const CONSENT_TTL_MS: i64 = 10 * 60 * 1000;
@@ -668,8 +670,10 @@ impl Store {
         Ok(pair)
     }
 
-    /// Rotate a refresh token and retain its spent hash. Reuse by the same
-    /// client revokes the family, including tokens issued by a later rotation.
+    /// Rotate a refresh token and retain its spent hash. The same client may
+    /// repeat the request for [`RETRY_MS`] and gets a pair of the same family.
+    /// Later reuse revokes the family, including tokens issued by a later
+    /// rotation. A spent token's end date holds the end of that time.
     pub async fn mcp_refresh(
         &self,
         refresh_token: &str,
@@ -692,20 +696,26 @@ impl Store {
             return Ok(None);
         };
         let family = row.get::<&str, _>("family_id");
+        let left = row.get::<i64, _>("expires_at_ms") - now_ms;
         match row.get::<&str, _>("status") {
+            "spent" if (1..=RETRY_MS).contains(&left) => {}
             "spent" => {
                 revoke_family(&mut tx, family).await?;
                 tx.commit().await.map_err(db)?;
                 return Ok(None);
             }
-            "active" if row.get::<i64, _>("expires_at_ms") > now_ms => {}
+            "active" if left > 0 => {}
             _ => return Ok(None),
         }
-        sqlx::query("UPDATE mcp_oauth_tokens SET status = 'spent' WHERE token_hash = ?")
-            .bind(hash)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
+        sqlx::query(
+            "UPDATE mcp_oauth_tokens SET status = 'spent', expires_at_ms = ?
+              WHERE token_hash = ? AND status = 'active'",
+        )
+        .bind(now_ms + RETRY_MS)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
         let scopes = json_strings(row.get("scopes"));
         let pair = match issue_pair(
             &mut tx,

@@ -103,10 +103,11 @@ connections keep working after an edge route flip.
   `/mcp` endpoint (`POST` tools,
   `GET` setup page with connections and revoke, `DELETE` 405).
 - **Rules carried over.** PKCE S256 only. Codes are single use for 5 minutes,
-  access tokens last 1 hour, refresh tokens rotate on use, consent ids last 10
-  minutes and are bound to the owner session. Unlike V1, neither a grant nor
-  its refresh token has an end date: a connection stays until it is revoked.
-  The consent id and the owner session are stored only as SHA-256 hashes.
+  access tokens last 1 hour, refresh tokens rotate on use and can be repeated by
+  the same client for one minute, consent ids last 10 minutes and are bound to
+  the owner session. Unlike V1, neither a grant nor its refresh token has an end
+  date: a connection stays until it is revoked. The consent id
+  and the owner session are stored only as SHA-256 hashes.
   DCR accepts 1 to 5 HTTPS redirect URIs on the allowed hosts (default
   `chatgpt.com`, `chat.openai.com`; loopback only when enabled). Client ID
   Metadata Documents are fetched without redirects from public addresses,
