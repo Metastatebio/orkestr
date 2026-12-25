@@ -934,12 +934,14 @@ mod review_regressions {
         // all of those are listed, also to a leaf that just started.
         let mut all = vec!["provider-a".to_owned()];
         for index in 0..40 {
-            let (event, provider) = (format!("event-{index}"), format!("provider-{index}"));
-            let next = input(&event, &provider, now);
+            // The closure above takes names of one lifetime only.
+            let event = format!("event-{index}").leak();
+            let provider = format!("provider-{index}").leak();
+            let next = input(event, provider, now);
             let reserved = reserve(&store, &session, &next).await;
             let taken = completion(&next, reserved.sequence, message("two"));
             complete(&store, &session, &taken).await.unwrap();
-            all.insert(0, provider);
+            all.insert(0, provider.to_owned());
         }
         let late = input("event-late", "provider-late", now);
         reserve(&store, &session, &late).await;
