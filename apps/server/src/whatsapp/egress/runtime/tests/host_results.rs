@@ -336,9 +336,21 @@ impl<'a> Deep<'a> {
         run.run_id
     }
 
-    /// Wait for a post created now: a producer pass after everything
-    /// admitted so far. Returns every send's text.
+    /// Wait for two posts, one after the other: a producer pass after
+    /// everything admitted so far. The pass that sends the first may have read
+    /// the messages before the last one was admitted; it reads the posts only
+    /// once, so the second needs a pass of its own. Returns every send's text.
     async fn settled(&self, marker: &str) -> Vec<String> {
+        self.post(&Uuid::new_v4().to_string()).await;
+        self.post(marker).await;
+        sqlx::query_scalar("SELECT json_extract(action_json,'$.text') FROM whatsapp_sends")
+            .fetch_all(&mut self.h.db().await)
+            .await
+            .unwrap()
+    }
+
+    /// Wait for the send of a post created now.
+    async fn post(&self, marker: &str) {
         self.h
             .store
             .create_conversation_post(
@@ -359,10 +371,6 @@ impl<'a> Deep<'a> {
             .await
             .unwrap();
         wait_send_text(self.h, marker).await;
-        sqlx::query_scalar("SELECT json_extract(action_json,'$.text') FROM whatsapp_sends")
-            .fetch_all(&mut self.h.db().await)
-            .await
-            .unwrap()
     }
 }
 
@@ -771,6 +779,59 @@ async fn an_answer_after_more_than_five_hours_still_arrives() {
     for n in 1..=3 {
         assert_eq!(count(&texts, &format!("Late answer {n}.")), 1, "{texts:?}");
     }
+    route.shutdown().await;
+}
+
+/// 2026-12-25: 119 results that had joined other turns were awaited while the
+/// chat's window stayed open, and an answer behind them waited four hours.
+/// Neither messages without a turn of their own nor silent answers hold back
+/// the answer that comes after them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_behind_many_joined_or_silent_ones_arrives_at_once() {
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, mut run) = cut(&h).await;
+    sqlx::query(
+        "INSERT INTO execution_windows(id,owner_id,conversation_id,generation,state,
+           input_message_id,input_event_id,opened_at_ms,work_deadline_ms,expires_at_ms)
+         SELECT 'window',owner_id,conversation_id,1,'active',message_id,id,unixepoch()*1000,
+           unixepoch()*1000+900000,unixepoch()*1000+930000
+         FROM events WHERE kind='message_accepted' LIMIT 1",
+    )
+    .execute(&mut h.db().await)
+    .await
+    .unwrap();
+    for _ in 0..12 {
+        deep.result(&run).await;
+    }
+    sqlx::query("UPDATE reasoning_inbox SET state='consumed' WHERE state='queued'")
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    deep.settled("joined").await;
+    deep.result(&run).await;
+    run = deep.answer("Answer behind the joined.").await;
+    wait_send_text(&h, "Answer behind the joined.").await;
+    route.shutdown().await;
+    // An open window alone would bring the next pass soon.
+    sqlx::query("UPDATE execution_windows SET state='closed'")
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+
+    for _ in 0..12 {
+        deep.result(&run).await;
+        run = deep.answer("NO_REPLY").await;
+    }
+    deep.result(&run).await;
+    deep.answer("Answer behind the silent.").await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    wait_send_text(&h, "Answer behind the silent.").await;
+    let texts = deep.settled("all-sent").await;
+    for text in ["Answer behind the joined.", "Answer behind the silent."] {
+        assert_eq!(count(&texts, text), 1, "{texts:?}");
+    }
+    assert_eq!(count(&texts, "NO_REPLY"), 0, "{texts:?}");
     route.shutdown().await;
 }
 
