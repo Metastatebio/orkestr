@@ -104,7 +104,7 @@ fn reserve_handoff_handback_and_unreserve_change_only_the_chats_own_claim() {
             reserved_until_ms: Some(until_ms),
         })
     };
-    // reserve: default 30 minutes; a longer own end is kept; another chat or a handoff refuses.
+    // reserve: default 30 minutes; a longer own end is kept, but not as reserved; another chat or a handoff refuses.
     assert_eq!(
         change(request(Reserve, None, None), None, false),
         reserved(NOW, NOW + 30 * MIN)
@@ -123,7 +123,23 @@ fn reserve_handoff_handback_and_unreserve_change_only_the_chats_own_claim() {
             Some(view(Task, true, NOW + 50 * MIN)),
             false
         ),
-        reserved(NOW - MIN, NOW + 50 * MIN)
+        Ok(ClaimChange::Write {
+            kind: Task,
+            since_ms: NOW - MIN,
+            until_ms: NOW + 50 * MIN,
+            reserved_until_ms: Some(NOW + MIN),
+        })
+    );
+    let mut longer = view(Task, true, NOW + 50 * MIN);
+    longer.reserved_until_ms = Some(NOW + 40 * MIN);
+    assert_eq!(
+        change(request(Reserve, None, None), Some(longer), false),
+        Ok(ClaimChange::Write {
+            kind: Task,
+            since_ms: NOW - MIN,
+            until_ms: NOW + 50 * MIN,
+            reserved_until_ms: Some(NOW + 40 * MIN),
+        })
     );
     assert_eq!(
         change(
@@ -293,23 +309,33 @@ fn a_heartbeat_only_extends_an_existing_task_and_a_release_cuts_it_back() {
     // Release: 10 minutes from now, or the explicit reserve's end, never longer.
     let lease_made = view(Task, true, NOW + 12 * MIN);
     assert_eq!(
-        released_task(Some(&lease_made), NOW),
+        released_task(Some(&lease_made), None, NOW),
         Some(NOW + DESK_TASK_GRACE_MS)
     );
     let mut reserved = view(Task, true, NOW + 90 * MIN);
     reserved.reserved_until_ms = Some(NOW + 90 * MIN);
-    assert_eq!(released_task(Some(&reserved), NOW), None);
+    assert_eq!(released_task(Some(&reserved), None, NOW), None);
     reserved.until_ms = NOW + 100 * MIN;
-    assert_eq!(released_task(Some(&reserved), NOW), Some(NOW + 90 * MIN));
     assert_eq!(
-        released_task(Some(&view(Task, true, NOW + 3 * MIN)), NOW),
+        released_task(Some(&reserved), None, NOW),
+        Some(NOW + 90 * MIN)
+    );
+    assert_eq!(
+        released_task(Some(&view(Task, true, NOW + 3 * MIN)), None, NOW),
         None
     );
     assert_eq!(
-        released_task(Some(&view(Task, false, NOW + 12 * MIN)), NOW),
+        released_task(Some(&view(Task, false, NOW + 12 * MIN)), None, NOW),
         None
     );
-    assert_eq!(released_task(None, NOW), None);
+    assert_eq!(released_task(None, None, NOW), None);
+    // While the owner views the desk the task lasts as long as his window.
+    let watched = view(Task, true, NOW + 60 * MIN);
+    assert_eq!(released_task(Some(&watched), Some(&viewer), NOW), None);
+    assert_eq!(
+        released_task(Some(&view(Task, true, NOW + 70 * MIN)), Some(&viewer), NOW),
+        Some(NOW + 60 * MIN)
+    );
 }
 
 #[test]

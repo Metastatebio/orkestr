@@ -74,10 +74,8 @@ impl Store {
             .await
             .map_err(unavailable)?;
         // The chat whose task holds the desk goes on working while the owner watches: its task lasts
-        // as long as the window. The window's end counts as an explicit reserve, so the release of
-        // its next step does not cut it back to 10 minutes.
-        sqlx::query("UPDATE desktop_reservations SET until_ms=MAX(until_ms,?),reserved_until_ms=MAX(COALESCE(reserved_until_ms,0),?),updated_at_ms=? WHERE owner_id=? AND desktop_slug=? AND kind='task'")
-            .bind(until)
+        // as long as the window (`released_task` does not cut it back meanwhile).
+        sqlx::query("UPDATE desktop_reservations SET until_ms=MAX(until_ms,?),updated_at_ms=? WHERE owner_id=? AND desktop_slug=? AND kind='task'")
             .bind(until)
             .bind(now)
             .bind(owner.to_string())
@@ -94,7 +92,7 @@ impl Store {
                     kind: DesktopReservationKind::Task,
                     since_ms: now,
                     until_ms: until,
-                    reserved_until_ms: Some(until),
+                    reserved_until_ms: None,
                 };
                 write_claim(&mut tx, owner, slug, claim, now).await?;
             }
@@ -153,8 +151,9 @@ impl Store {
         let mut tx = self.owner_only_scope(credential, owner, true).await?;
         let now = now_ms();
         sweep(&mut tx, owner, now).await?;
-        // A task that lasted as long as the window gets the normal time between two steps.
-        sqlx::query("UPDATE desktop_reservations SET until_ms=MIN(until_ms,?),reserved_until_ms=NULL,updated_at_ms=? WHERE owner_id=? AND desktop_slug=? AND kind='task' AND reserved_until_ms=(SELECT v.until_ms FROM desktop_reservations v WHERE v.owner_id=desktop_reservations.owner_id AND v.desktop_slug=desktop_reservations.desktop_slug AND v.kind='owner_viewer')")
+        // The task that lasted as long as the window gets the normal time between two steps, or what
+        // its chat reserved itself.
+        sqlx::query("UPDATE desktop_reservations SET until_ms=MIN(until_ms,MAX(?,COALESCE(reserved_until_ms,0))),updated_at_ms=? WHERE owner_id=? AND desktop_slug=? AND kind='task' AND EXISTS(SELECT 1 FROM desktop_reservations v WHERE v.owner_id=desktop_reservations.owner_id AND v.desktop_slug=desktop_reservations.desktop_slug AND v.kind='owner_viewer')")
             .bind(now + DESK_TASK_GRACE_MS)
             .bind(now)
             .bind(owner.to_string())

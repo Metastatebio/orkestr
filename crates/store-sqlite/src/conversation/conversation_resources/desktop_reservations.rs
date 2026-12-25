@@ -258,7 +258,7 @@ pub(crate) async fn release_touch(
 ) -> Result<()> {
     sweep(tx, owner, now).await?;
     let found = desk_reservations(tx, owner, slug, conversation, now).await?;
-    match released_task(found.claim.as_ref(), now) {
+    match released_task(found.claim.as_ref(), found.viewer.as_ref(), now) {
         Some(until) => set_task_end(tx, owner, slug, conversation, until, now).await,
         None => Ok(()),
     }
