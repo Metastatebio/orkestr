@@ -2,8 +2,9 @@
 //! although the message itself never does, from Core's own records: host tool
 //! results, and notes from another thread or the operator session.
 //!
-//! A note came through an owner's session as an agent's message, has the note
-//! tool's request key and starts with its header. A participant's message has
+//! A note came through an owner's own session as an agent's message, has the
+//! note tool's request key and starts with its header. A local input came
+//! through a service's session and has its own group copy. A participant's message has
 //! a WhatsApp ingress record and a person as its author, whatever it says.
 //!
 //! A host result starts a turn whose answer belongs in the chat, while the
@@ -96,6 +97,7 @@ impl Store {
              JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
              JOIN message_authors a ON a.message_id=m.id AND a.author='v1_agent'
              JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id
+              AND s.service_credential_id IS NULL
              WHERE m.owner_id=?1 AND m.conversation_id=?2
                AND m.request_key>='peer-note-' AND m.request_key<'peer-note.'
                AND unixepoch(e.occurred_at,'subsec')*1000>=?4
@@ -116,6 +118,31 @@ impl Store {
             },
         ));
         Ok(found)
+    }
+
+    /// Whether `message` is an input the chat is never shown: written by an
+    /// agent or by Core itself.
+    pub async fn whatsapp_internal_input(
+        &self,
+        owner: &str,
+        conversation: &str,
+        message: &str,
+    ) -> Result<bool> {
+        let input: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT m.request_key,a.author FROM messages m
+             LEFT JOIN message_authors a ON a.message_id=m.id
+             WHERE m.id=? AND m.owner_id=? AND m.conversation_id=?",
+        )
+        .bind(message)
+        .bind(owner)
+        .bind(conversation)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        Ok(input.is_some_and(|(key, author)| {
+            author.as_deref() == Some("v1_agent")
+                || !matches!(crate::intake::message_origin(&key), "web" | "api")
+        }))
     }
 
     /// Whether a part of this send's export already left Core: the rest of

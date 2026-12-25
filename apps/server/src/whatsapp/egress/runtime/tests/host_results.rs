@@ -108,7 +108,42 @@ impl<'a> Deep<'a> {
         self.agent_input(&key, text).await;
     }
 
+    /// The owner's reply in the web UI to the newest input.
+    async fn reply_to_newest(&self, text: &str) {
+        let newest: String =
+            sqlx::query_scalar("SELECT id FROM messages ORDER BY sequence DESC LIMIT 1")
+                .fetch_one(&mut self.h.db().await)
+                .await
+                .unwrap();
+        let request = serde_json::from_value(json!({
+            "client_message_id": Uuid::new_v4(), "text": text,
+            "reply_to": {"message_id": newest}, "author": "owner", "owner_input_source": "web_composer",
+        }))
+        .unwrap();
+        self.h
+            .store
+            .admit_message_request(
+                "browser:fixture-owner",
+                &self.owner,
+                &self.conversation,
+                request,
+                None,
+            )
+            .await
+            .unwrap();
+        let stored: String =
+            sqlx::query_scalar("SELECT text FROM messages ORDER BY sequence DESC LIMIT 1")
+                .fetch_one(&mut self.h.db().await)
+                .await
+                .unwrap();
+        assert!(stored.starts_with("[Replying to "), "{stored}");
+    }
+
     async fn agent_input(&self, key: &str, text: &str) {
+        self.agent_input_from(&self.h.token, key, text).await;
+    }
+
+    async fn agent_input_from(&self, session: &str, key: &str, text: &str) {
         let input = MessageInput {
             client_message_id: key.into(),
             text: text.into(),
@@ -116,7 +151,7 @@ impl<'a> Deep<'a> {
         self.h
             .store
             .admit_authenticated_attributed(
-                &self.h.token,
+                session,
                 &self.owner,
                 &self.conversation,
                 &input,
@@ -480,6 +515,9 @@ async fn a_note_answer_is_sent_once_and_nothing_else_is() {
     deep.note("No header. [Note from thread Example] Synthetic note body.")
         .await;
     deep.answer("Answer without a header.").await;
+    // A local input comes through a service's session.
+    deep.agent_input_from(OTHER, "peer-note-local", NOTE).await;
+    deep.answer("Answer to a local input.").await;
     // A participant can write the header. It stays an ordinary message.
     super::queued::receive(&h, "faked-event-1", NOTE).await;
     deep.answer("Answer to a person.").await;
@@ -511,10 +549,39 @@ async fn a_note_answer_is_sent_once_and_nothing_else_is() {
         ("Answer during the restart.", 1),
         ("Answer to another agent.", 0),
         ("Answer without a header.", 0),
+        ("Answer to a local input.", 0),
         ("Answer an older release missed.", 0),
         ("Synthetic note body", 0),
         ("Noted", 0),
         ("NO_REPLY", 0),
+    ] {
+        assert_eq!(count(&texts, text), times, "{text}: {texts:?}");
+    }
+    route.shutdown().await;
+}
+
+/// The owner's reply to a message the chat never saw goes out without its
+/// excerpt; a reply to an own question keeps it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_to_an_internal_message_keeps_its_excerpt_out() {
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, run) = cut(&h).await;
+    deep.note(NOTE).await;
+    deep.reply_to_newest("Reply to the note.").await;
+    deep.result(&run).await;
+    deep.reply_to_newest("Reply to the result.").await;
+    deep.reply_to_newest("Reply to my reply.").await;
+    let texts = deep.settled("after-the-replies").await;
+    for (text, times) in [
+        ("Reply to the note.", 1),
+        // The mirror, and the excerpt of the reply to it.
+        ("Reply to the result.", 2),
+        ("Reply to my reply.", 1),
+        ("[Replying to ", 1),
+        ("Synthetic note body", 0),
+        ("Note from thread", 0),
+        ("Synthetic tool output", 0),
+        (RESULT, 0),
     ] {
         assert_eq!(count(&texts, text), times, "{text}: {texts:?}");
     }

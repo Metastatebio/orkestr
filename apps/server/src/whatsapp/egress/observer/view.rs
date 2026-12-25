@@ -95,6 +95,11 @@ pub trait CoreView: Sync {
         async { Ok(Vec::new()) }
     }
 
+    /// Whether `message` is an input the chat is never shown.
+    fn internal_input(&self, _message: &str) -> impl Future<Output = ViewResult<bool>> + Send {
+        async { Ok(false) }
+    }
+
     /// What still becomes of `message`, for one awaited longer than
     /// [`super::answers::inputs::ANSWER_MAX_MS`]; `None` where Core cannot say.
     fn answer_state(

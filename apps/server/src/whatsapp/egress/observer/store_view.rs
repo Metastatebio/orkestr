@@ -109,6 +109,17 @@ impl CoreView for StoreView<'_> {
             .map_err(runtime)
     }
 
+    async fn internal_input(&self, message: &str) -> ViewResult<bool> {
+        self.store
+            .whatsapp_internal_input(
+                &self.owner.to_string(),
+                &self.conversation.to_string(),
+                message,
+            )
+            .await
+            .map_err(runtime)
+    }
+
     async fn answer_state(
         &self,
         message: &str,
