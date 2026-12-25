@@ -122,6 +122,7 @@ impl Ingress {
                     sender_id: sender,
                     from_me: false,
                     expects_media: false,
+                    placeholder: false,
                     kind: EventKind::Message,
                     observed_at_ms: 1,
                     replay_only: false,

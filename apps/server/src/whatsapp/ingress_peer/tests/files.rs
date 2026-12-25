@@ -19,6 +19,7 @@ impl Chat {
             link: None,
             refusals: None,
             egress: None,
+            copies: AgentCopies::default(),
         };
         let serving = tokio::spawn(serve_frames(server, peer));
         let grant = rpc("grant_session", json!({"account_id":"fixture-account"}));
@@ -51,6 +52,15 @@ impl Chat {
         file
     }
 
+    fn completion(&self, route: &Value, event: &str, sender: &str, change: Value) -> Value {
+        json!({
+            "schema_version":1,"kind":"inbound_event","scope":route["scope"],
+            "session_epoch":self.epoch,"event_id":event,"provider_message_id":event,
+            "observed_at_ms":"20","sender_id":sender,"from_me":false,
+            "sequence":route["sequence"],"change":change
+        })
+    }
+
     async fn complete(
         &mut self,
         route: &Value,
@@ -58,12 +68,7 @@ impl Chat {
         sender: &str,
         change: Value,
     ) -> String {
-        let completion = json!({
-            "schema_version":1,"kind":"inbound_event","scope":route["scope"],
-            "session_epoch":self.epoch,"event_id":event,"provider_message_id":event,
-            "observed_at_ms":"20","sender_id":sender,"from_me":false,
-            "sequence":route["sequence"],"change":change
-        });
+        let completion = self.completion(route, event, sender, change);
         let receipt = send(&mut self.client, rpc("complete_inbound", completion), &[]).await;
         assert_eq!(
             receipt["value"]["disposition"]["state"], "admitted",
@@ -73,6 +78,20 @@ impl Chat {
             .as_str()
             .unwrap()
             .to_owned()
+    }
+
+    /// The leaf reports that it cannot hand a file over, as older leaves do.
+    async fn fail(&mut self, route: &Value, event: &str, code: &str) {
+        let failure = json!({
+            "schema_version":1,"kind":"failure","account_id":"fixture-account",
+            "session_epoch":self.epoch,"observed_at_ms":"21","code":code,
+            "failed":{"operation":"inbound","scope":route["scope"],"event_id":event}
+        });
+        let receipt = send(&mut self.client, rpc("complete_inbound", failure), &[]).await;
+        assert_eq!(
+            receipt["value"]["disposition"]["reason"], "media_pending",
+            "{receipt}"
+        );
     }
 
     async fn close(self) {
@@ -97,13 +116,16 @@ async fn open(scratch: &Scratch) -> Store {
     store
 }
 
-async fn input(scratch: &Scratch, message: &str) -> String {
+async fn database(scratch: &Scratch) -> sqlx::SqliteConnection {
     use sqlx::Connection;
     let url = format!("sqlite:{}", scratch.0.join("core.sqlite").display());
-    let mut db = sqlx::SqliteConnection::connect(&url).await.unwrap();
+    sqlx::SqliteConnection::connect(&url).await.unwrap()
+}
+
+async fn input(scratch: &Scratch, message: &str) -> String {
     sqlx::query_scalar("SELECT text FROM messages WHERE id=?")
         .bind(message)
-        .fetch_one(&mut db)
+        .fetch_one(&mut database(scratch).await)
         .await
         .unwrap()
 }
@@ -200,6 +222,8 @@ async fn the_agent_gets_a_readable_copy_and_path_of_every_whatsapp_file() {
         .stage(&route, "event-2", picture, b"synthetic picture")
         .await;
     let copy = folder.join(format!("{:x}.heic", Sha256::digest(b"synthetic picture")));
+    // Core answers the next frame only after it has written the copy.
+    leaf.observe("event-2", "3000@c.us", "image", "image").await;
     std::fs::remove_file(&copy).unwrap();
     let change = json!({"type":"message","text":"look","attachments":[picture]});
     let message = leaf.complete(&route, "event-2", "3000@c.us", change).await;
@@ -226,4 +250,196 @@ async fn the_agent_gets_a_readable_copy_and_path_of_every_whatsapp_file() {
     );
     leaf.close().await;
     store.close().await;
+}
+
+#[tokio::test]
+async fn an_older_core_can_settle_every_stored_whatsapp_file_event() {
+    let scratch = Scratch::new();
+    let store = open(&scratch).await;
+    setup_peer(&store).await;
+    let mut leaf = Chat::connect(&store).await;
+    // The first video never finishes, so everything after it is held.
+    leaf.observe("event-1", "2000@c.us", "video", "video").await;
+    let route = leaf.observe("event-2", "2000@c.us", "video", "video").await;
+    let video = json!({"attachment_id":"file-1","media_kind":"video",
+        "filename":"a [1].mp4","media_type":"video/mp4; codecs=avc1"});
+    let video = leaf
+        .stage(&route, "event-2", video, b"synthetic video")
+        .await;
+    let held = leaf.completion(
+        &route,
+        "event-2",
+        "2000@c.us",
+        json!({"type":"message","text":"my video","attachments":[video]}),
+    );
+    let answer = send(&mut leaf.client, rpc("complete_inbound", held), &[]).await;
+    assert_eq!(answer["value"]["disposition"]["reason"], "earlier_input");
+    let route = leaf.observe("event-3", "2000@c.us", "audio", "audio").await;
+    let held = leaf.completion(
+        &route,
+        "event-3",
+        "2000@c.us",
+        json!({"type":"message","text":"my song","attachments":[],"skipped":[
+            {"filename":"song.mp3","media_type":"audio/mpeg","reason":"unavailable"}]}),
+    );
+    let answer = send(&mut leaf.client, rpc("complete_inbound", held), &[]).await;
+    assert_eq!(answer["value"]["disposition"]["reason"], "earlier_input");
+    leaf.close().await;
+
+    // What the older Core's strict types and checks need of each stored row.
+    let mut db = database(&scratch).await;
+    let rows: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT state,payload_json,expects_media FROM whatsapp_ingress_events ORDER BY sequence",
+    )
+    .fetch_all(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 3);
+    for (index, (state, payload, expects_media)) in rows.iter().enumerate() {
+        let payload: Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(state, "held");
+        assert!(payload.get("skipped").is_none(), "{payload}");
+        let files = payload["attachments"].as_array().unwrap();
+        assert_eq!(*expects_media, index == 1);
+        assert_eq!(files.len(), usize::from(index == 1));
+        if let [file] = files.as_slice() {
+            let stored: (String, String) =
+                sqlx::query_as("SELECT filename,media_type FROM whatsapp_ingress_media")
+                    .fetch_one(&mut db)
+                    .await
+                    .unwrap();
+            assert_eq!(file["filename"], stored.0);
+            assert_eq!(file["media_type"], stored.1);
+        }
+    }
+    // Without the record of an observed file this Core drains like the older
+    // one, which knows no placeholder: nothing may stay in the queue.
+    sqlx::query("UPDATE whatsapp_ingress_events SET metadata_sha256=?")
+        .bind("0".repeat(64))
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let (owner, _) = store.credentials("synthetic-owner").await.unwrap().unwrap();
+    let settled = store
+        .drain_whatsapp_ingress(&owner, "direct-binding")
+        .await
+        .unwrap();
+    assert_eq!(settled.len(), 3);
+    assert!(settled.iter().all(|receipt| matches!(
+        receipt.disposition,
+        orkestr_v2_contracts::whatsapp_transport::ingress::IngressDisposition::Admitted { .. }
+    )));
+    let texts: Vec<String> = sqlx::query_scalar("SELECT text FROM messages ORDER BY sequence")
+        .fetch_all(&mut db)
+        .await
+        .unwrap();
+    assert!(
+        texts[0].ends_with("[WhatsApp file not received.]"),
+        "{texts:?}"
+    );
+    assert!(texts[1].contains("my video\n\n[WhatsApp attachments imported"));
+    assert!(texts[2].contains("my song\n\n[WhatsApp file not received: song.mp3 (audio/mpeg)"));
+    store.close().await;
+}
+
+#[tokio::test]
+async fn an_older_leaf_keeps_the_caption_and_an_older_stored_file_is_taken() {
+    let scratch = Scratch::new();
+    let store = open(&scratch).await;
+    setup_peer(&store).await;
+    let mut leaf = Chat::connect(&store).await;
+    // An older leaf refuses the type, then reports the caption without a file.
+    for (event, class, kind) in [
+        ("event-1", "video", "video"),
+        ("event-2", "document", "document"),
+    ] {
+        let route = leaf.observe(event, "2000@c.us", class, kind).await;
+        leaf.fail(&route, event, "invalid_attachment").await;
+        let change = json!({"type":"message","text":"please read","attachments":[]});
+        let message = leaf.complete(&route, event, "2000@c.us", change).await;
+        let text = input(&scratch, &message).await;
+        assert!(
+            text.contains("please read\n\n[WhatsApp file not received: "),
+            "{text}"
+        );
+    }
+    // An older Core stored the sender's name as it came.
+    let route = leaf
+        .observe("event-3", "2000@c.us", "document", "document")
+        .await;
+    let file = json!({"attachment_id":"file-1","media_kind":"document",
+        "filename":"Report [final].pdf","media_type":"application/pdf"});
+    let stored = leaf
+        .stage(&route, "event-3", file.clone(), b"synthetic pdf")
+        .await;
+    sqlx::query("UPDATE whatsapp_ingress_media SET filename='Report [final].pdf'")
+        .execute(&mut database(&scratch).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        leaf.stage(&route, "event-3", file, b"synthetic pdf").await,
+        stored
+    );
+    let change = json!({"type":"message","text":"","attachments":[stored]});
+    let message = leaf.complete(&route, "event-3", "2000@c.us", change).await;
+    let text = input(&scratch, &message).await;
+    assert!(text.contains("- Report (final).pdf (application/pdf, 13 bytes, "));
+    assert!(text.contains(", local file "), "{text}");
+    leaf.close().await;
+    store.close().await;
+}
+
+#[tokio::test]
+async fn file_notes_give_way_to_a_very_long_caption() {
+    let scratch = Scratch::new();
+    let store = open(&scratch).await;
+    setup_peer(&store).await;
+    let mut leaf = Chat::connect(&store).await;
+    // The caption fits alone, with a short note, and with neither.
+    for (index, (length, path)) in [(32_500, true), (32_740, false)].into_iter().enumerate() {
+        let caption = "x".repeat(length);
+        let event = format!("file-{index}");
+        let route = leaf
+            .observe(&event, "2000@c.us", "document", "document")
+            .await;
+        let file = json!({"attachment_id":"file-1","media_kind":"document",
+            "filename":"a.pdf","media_type":"application/pdf"});
+        let file = leaf.stage(&route, &event, file, b"synthetic pdf").await;
+        let change = json!({"type":"message","text":caption,"attachments":[file]});
+        let message = leaf.complete(&route, &event, "2000@c.us", change).await;
+        let text = input(&scratch, &message).await;
+        assert!(text.contains(&caption));
+        assert_eq!(text.contains("[WhatsApp file: local file "), path);
+
+        let event = format!("lost-{index}");
+        let route = leaf.observe(&event, "2000@c.us", "video", "video").await;
+        let change = json!({"type":"message","text":caption,"attachments":[],"skipped":[
+            {"filename":"y".repeat(200),"media_type":"video/mp4","reason":"unavailable"}]});
+        let message = leaf.complete(&route, &event, "2000@c.us", change).await;
+        let text = input(&scratch, &message).await;
+        assert!(text.contains(&caption));
+        assert_eq!(text.contains("[WhatsApp file not received"), path);
+    }
+    leaf.close().await;
+    store.close().await;
+}
+
+#[tokio::test]
+async fn a_hanging_copy_holds_the_connection_once_and_only_for_its_limit() {
+    let limit = std::time::Duration::from_millis(50);
+    let mut copies = AgentCopies::default();
+    let (release, hang) = std::sync::mpsc::channel::<()>();
+    copies.write(move || hang.recv().is_ok(), limit).await;
+    // While it hangs, the next file is not started and nothing waits.
+    let long = std::time::Duration::from_secs(60);
+    copies
+        .write(|| panic!("started beside a hanging copy"), long)
+        .await;
+    release.send(()).unwrap();
+    while !copies.running.as_ref().unwrap().is_finished() {
+        tokio::task::yield_now().await;
+    }
+    let (done, finished) = std::sync::mpsc::channel();
+    copies.write(move || done.send(()).is_ok(), long).await;
+    finished.try_recv().unwrap();
 }

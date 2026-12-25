@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { isAbsolute } from 'node:path';
 import { connect, type ConnectionOptions, type TLSSocket } from 'node:tls';
 import { TextDecoder } from 'node:util';
@@ -25,7 +26,8 @@ export interface Frame {
 
 export interface CorePort {
   readonly signal: AbortSignal;
-  request(method: string, value: unknown, bytes?: Buffer): Promise<Frame>;
+  /** A request with bytes waits its turn. `signal` drops it while it waits. */
+  request(method: string, value: unknown, bytes?: Buffer, signal?: AbortSignal): Promise<Frame>;
   report(value: unknown): void;
   close(): void;
 }
@@ -98,6 +100,30 @@ class LocalCore implements CorePort {
     this.close();
   }
 
+  /** Media frames go one at a time, each once the socket has taken the one before. */
+  #mediaTurn: Promise<void> = Promise.resolve();
+
+  async #drained() {
+    while (!this.signal.aborted && this.socket.writableNeedDrain) {
+      await once(this.socket, 'drain', { signal: this.signal }).catch(() => {});
+    }
+  }
+
+  async request(method: string, value: unknown, bytes?: Buffer, signal?: AbortSignal): Promise<Frame> {
+    if (!bytes) return this.#request(method, value);
+    const turn = this.#mediaTurn.then(() => this.#drained());
+    let sent = () => {};
+    this.#mediaTurn = new Promise(resolve => { sent = resolve; });
+    try {
+      await turn;
+      // The caller may have given up while an earlier file was on its way.
+      signal?.throwIfAborted();
+      return this.#request(method, value, bytes);
+    } finally {
+      sent();
+    }
+  }
+
   #write(value: unknown, bytes: Buffer = Buffer.alloc(0)) {
     if (this.signal.aborted) throw new Error('core_peer_closed');
     const control = Buffer.from(JSON.stringify(value));
@@ -118,7 +144,7 @@ class LocalCore implements CorePort {
     }
   }
 
-  request(method: string, value: unknown, bytes?: Buffer): Promise<Frame> {
+  #request(method: string, value: unknown, bytes?: Buffer): Promise<Frame> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const finish = (frame: Frame | undefined) => {

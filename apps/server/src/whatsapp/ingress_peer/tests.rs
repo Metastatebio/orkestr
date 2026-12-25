@@ -113,6 +113,7 @@ async fn whatsapp_ingress_peer_handles_unverified_authors_and_replays_held_media
         link: None,
         refusals: None,
         egress: None,
+        copies: AgentCopies::default(),
     };
     let wrong = peer("other-authenticated-peer");
     let (mut denied_client, denied_server) = tokio::io::duplex(1024);
@@ -283,6 +284,7 @@ async fn whatsapp_ingress_peer_settles_68391_byte_completion_and_drains_fifo() {
             link: None,
             refusals: None,
             egress: None,
+            copies: AgentCopies::default(),
         },
     ));
     let session = send(
@@ -363,6 +365,7 @@ async fn whatsapp_ingress_peer_retries_a_full_binding_on_the_same_session() {
             link: None,
             refusals: None,
             egress: None,
+            copies: AgentCopies::default(),
         },
     ));
     let session = send(
@@ -462,6 +465,7 @@ async fn whatsapp_ingress_peer_keeps_the_grant_after_unmatched_provider_acks() {
             link: None,
             refusals: None,
             egress: None,
+            copies: AgentCopies::default(),
         },
     ));
     let session = send(
@@ -526,6 +530,7 @@ async fn whatsapp_ingress_peer_fences_provider_acks_to_the_granted_account_and_e
                 link: None,
                 refusals: None,
                 egress: None,
+                copies: AgentCopies::default(),
             },
         ));
         let session = send(
@@ -564,6 +569,7 @@ async fn whatsapp_ingress_peer_rejects_an_oversized_frame_before_receiving_paylo
             link: None,
             refusals: None,
             egress: None,
+            copies: AgentCopies::default(),
         },
     ));
     client
@@ -612,6 +618,7 @@ async fn a_granted_session_carries_group_commands_and_ends_them_on_close() {
             link: None,
             refusals: Some(refusals),
             egress: None,
+            copies: AgentCopies::default(),
         },
     ));
     let metadata = || GroupCommand::GroupMetadata {
@@ -715,6 +722,7 @@ async fn a_group_result_from_another_epoch_closes_the_connection() {
             link: None,
             refusals: None,
             egress: None,
+            copies: AgentCopies::default(),
         },
     ));
     send(
@@ -809,6 +817,7 @@ async fn granted_for_reports(
             link: None,
             refusals: None,
             egress: None,
+            copies: AgentCopies::default(),
         },
     ));
     let session = send(

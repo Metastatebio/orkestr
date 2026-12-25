@@ -127,3 +127,19 @@ fn directory_alias_or_writable_scope_does_not_authorize_deletion() {
     assert!(candidate.exists());
     assert!(c.folder.join(filename).exists());
 }
+
+#[test]
+fn an_interrupted_agent_copy_is_removed_and_a_finished_one_stays() {
+    let c = Case::new();
+    let folder = private_fs::directory(&c.folder, false).unwrap();
+    let sha256 = "ab".repeat(32);
+    let copy = format!("{sha256}.zip");
+    private_fs::create(&folder, &copy, 0o640).unwrap();
+    for mode in [0o600, 0o640] {
+        let filename = format!(".{sha256}.{}.tmp", Uuid::new_v4().simple());
+        private_fs::create(&folder, &filename, mode).unwrap();
+        assert_eq!(recover(&c.export).unwrap().removed, 1);
+        assert!(!c.folder.join(filename).exists());
+    }
+    assert!(c.folder.join(copy).exists());
+}

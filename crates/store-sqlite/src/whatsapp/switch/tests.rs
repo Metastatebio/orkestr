@@ -203,6 +203,7 @@ impl Inbound {
             sender_id: &self.sender,
             from_me: false,
             expects_media: false,
+            placeholder: false,
             kind: EventKind::Message,
             observed_at_ms: 1_000 + self.index as u64,
             replay_only: false,

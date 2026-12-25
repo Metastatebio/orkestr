@@ -14,7 +14,7 @@ pub use command::{
 };
 pub use completion::Completion;
 pub use grants::{AccountGrant, AliasGrant, BindingGrant, BindingState};
-pub use media::media_limits;
+pub use media::{media_limits, AgentCopy};
 pub use refused::IngressRefusal;
 pub use reservation::{Observation, Reservation};
 

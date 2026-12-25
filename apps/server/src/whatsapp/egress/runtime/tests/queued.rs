@@ -40,6 +40,7 @@ pub(super) async fn receive(h: &Harness, event_id: &str, text: &str) {
                 sender_id: "owner@c.us",
                 from_me: false,
                 expects_media: false,
+                placeholder: false,
                 kind: EventKind::Message,
                 observed_at_ms: 1,
                 replay_only: false,

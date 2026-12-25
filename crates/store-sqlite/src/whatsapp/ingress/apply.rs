@@ -48,10 +48,16 @@ pub(super) async fn commit_input(
         text,
         quote,
         attachments,
-        skipped,
+        ..
     } = change
     else {
         return apply_revision(tx, binding_id, &owner, &conversation, item, change, key).await;
+    };
+    let has_files = item.has_media()?;
+    let (text, lost) = if has_files && attachments.is_empty() {
+        media::split_lost(text)
+    } else {
+        (text.as_str(), "")
     };
     let author = if item.author_role == "owner" {
         InputAuthor::Owner
@@ -61,7 +67,6 @@ pub(super) async fn commit_input(
         }
         InputAuthor::Member
     };
-    let has_files = !(attachments.is_empty() && skipped.is_empty());
     if text.trim().is_empty() && !has_files {
         return refuse(RefusalReason::UnsupportedInput);
     }
@@ -83,23 +88,15 @@ pub(super) async fn commit_input(
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-    let files = media::notes(
+    let (files, short) = media::notes(
         tx,
         binding_id,
         &item.event_id,
         &conversation,
         rules.attachment_export.get(),
-        change,
+        attachments,
     )
     .await?;
-    let rendered = render(
-        &item.author_label,
-        author,
-        labelled,
-        text,
-        reply.as_ref(),
-        &files,
-    );
     // Compose once at admission. A committed replay returns the receipt and
     // both Fast and Deep see the same version even if the file is edited in between.
     let line = rules
@@ -110,9 +107,28 @@ pub(super) async fn commit_input(
             &conversation.to_string(),
         )
         .await?;
+    // The notes give way to a caption that fits without them.
+    let lost_short = if lost.is_empty() {
+        ""
+    } else {
+        media::LOST_SHORT
+    };
+    let mut words = String::new();
+    for notes in [
+        format!("{lost}{files}"),
+        format!("{lost_short}{short}"),
+        String::new(),
+    ] {
+        let label = &item.author_label;
+        let rendered = render(label, author, labelled, text, reply.as_ref(), &notes);
+        words = chat_rules::prefix(line.as_deref(), rendered);
+        if orkestr_v2_domain::message(&key, &words).is_ok() {
+            break;
+        }
+    }
     let input = MessageInput {
         client_message_id: key,
-        text: chat_rules::prefix(line.as_deref(), rendered),
+        text: words,
     };
     if orkestr_v2_domain::message(&input.client_message_id, &input.text).is_err() {
         return refuse(RefusalReason::UnsupportedInput);

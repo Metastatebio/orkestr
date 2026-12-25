@@ -7,6 +7,9 @@ use orkestr_v2_contracts::whatsapp_transport::{Decimal, FailureCode, InboundChan
 use sqlx::{Acquire, Sqlite, SqliteConnection, Transaction};
 
 const MAX_MEDIA_FAILURES: usize = 5;
+/// The retry record of a file given up on. An older Core reads it as four
+/// failures and refuses the message on the next one.
+const GAVE_UP: &str = "4:";
 
 pub struct Completion<'a> {
     pub event_id: &'a WireId,
@@ -39,7 +42,7 @@ impl Binding {
     }
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Clone, sqlx::FromRow)]
 pub(super) struct Event {
     pub event_id: String,
     pub provider_message_id: String,
@@ -54,6 +57,7 @@ pub(super) struct Event {
     pub kind: String,
     pub state: String,
     reason: Option<String>,
+    metadata_sha256: String,
     pub content_sha256: Option<String>,
     pub payload_json: Option<String>,
     pub receipt_json: Option<String>,
@@ -67,7 +71,36 @@ impl Event {
             && binding.state != "revoked"
     }
 
+    /// The leaf observed a file, whether or not one is stored or still awaited.
+    pub(super) fn has_media(&self) -> Result<bool> {
+        Ok(self.metadata_sha256
+            == super::reservation::metadata_digest(
+                &self.provider_message_id,
+                &self.sender_id,
+                self.from_me,
+                &self.kind,
+                true,
+            )?)
+    }
+
+    /// The payload only stands in for a file that is still awaited.
+    fn is_placeholder(&self) -> Result<bool> {
+        let pending = self
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with("media_pending"));
+        Ok(self.state == "held" && pending && !self.expects_media && self.has_media()?)
+    }
+
+    /// The leaf reported that it cannot hand the file over.
+    fn gave_up(&self) -> bool {
+        self.media_retry_suffix() == Some(GAVE_UP)
+    }
+
     fn payload(&self) -> Result<Option<InboundChange>> {
+        if self.is_placeholder()? {
+            return Ok(None);
+        }
         self.payload_json
             .as_deref()
             .map(serde_json::from_str)
@@ -76,11 +109,7 @@ impl Event {
     }
 
     fn has_complete_payload(&self, payload: Option<&InboundChange>) -> bool {
-        payload.is_some_and(|change| {
-            !self.expects_media
-                || !media::attachments(change).is_empty()
-                || !media::skipped(change).is_empty()
-        })
+        payload.is_some_and(|change| !self.expects_media || !media::attachments(change).is_empty())
     }
 
     fn media_retry_suffix(&self) -> Option<&str> {
@@ -111,7 +140,7 @@ impl Store {
         if binding.state == "revoked" {
             return Err(StoreError::NotFound);
         }
-        let event = event_by_id(&mut tx, scope.binding_id, input.event_id.as_str()).await?;
+        let mut event = event_by_id(&mut tx, scope.binding_id, input.event_id.as_str()).await?;
         if event.kind != kind(&input.change).as_str()
             || event.provider_message_id != input.provider_message_id.as_str()
             || event.sender_id != input.sender_id.as_str()
@@ -120,14 +149,15 @@ impl Store {
         {
             return Err(StoreError::Conflict);
         }
-        if event.state == "refused" && event.content_sha256.is_none() {
+        let has_media = event.has_media()?;
+        if event.state == "refused" && (has_media || event.content_sha256.is_none()) {
             return event.receipt()?.ok_or(StoreError::Unavailable);
         }
         // A W3-02 retry can lose its download after the original commit.
         // Return the existing receipt rather than reopening the completed input.
         if event.state == "admitted"
-            && event.expects_media
-            && media::attachments(&input.change).is_empty()
+            && has_media
+            && (!event.expects_media || media::attachments(&input.change).is_empty())
         {
             return event.receipt()?.ok_or(StoreError::Unavailable);
         }
@@ -140,7 +170,18 @@ impl Store {
         {
             quote.clone_from(saved);
         }
-        let mut payload = match bounded_payload(&input.change) {
+        let caption = words(&input.change).to_owned();
+        let lost = media::take_skipped(&mut input.change);
+        media::normalize(&mut input.change);
+        let no_file = has_media
+            && media::attachments(&input.change).is_empty()
+            && (!lost.is_empty() || event.gave_up());
+        let notes = match input.change {
+            // An edit changes the caption. The original names its own file.
+            InboundChange::Message { .. } if no_file => media::lost_notes(&lost),
+            _ => vec![String::new()],
+        };
+        let mut payload = match with_note(&mut input.change, &caption, &notes) {
             Ok(payload) => payload,
             Err(StoreError::Invalid) if event.state == "refused" => {
                 return event.receipt()?.ok_or(StoreError::Unavailable);
@@ -161,33 +202,57 @@ impl Store {
             Err(error) => return Err(error),
         };
         let mut digest = content_digest(&input.change)?;
-        if let Some(previous_digest) = &event.content_sha256 {
-            if previous_digest != &digest {
+        let mut kept = false;
+        if let Some(previous_digest) = event
+            .content_sha256
+            .as_ref()
+            .filter(|saved| *saved != &digest)
+        {
+            if !event.is_placeholder()? {
                 let Some((previous, saved)) = previous
-                    .filter(|_| event.expects_media)
+                    .filter(|_| has_media)
                     .zip(event.payload_json.as_ref())
                 else {
                     return Err(StoreError::Conflict);
                 };
-                let before = media::attachments(&previous);
-                let after = media::attachments(&input.change);
-                if words(&previous) != words(&input.change) {
+                let before = !media::attachments(&previous).is_empty();
+                let after = !media::attachments(&input.change).is_empty();
+                // A repeated message can come with or without its file. The
+                // first complete one stays.
+                kept = event.has_complete_payload(Some(&previous)) && !(before && after);
+                let same = if kept && !before {
+                    words(&previous).starts_with(&caption)
+                } else {
+                    words(&previous) == caption
+                };
+                if !same || (before && after) {
                     return Err(StoreError::Conflict);
                 }
-                if after.is_empty() && !before.is_empty() {
+                if kept {
                     input.change = previous;
                     payload.clone_from(saved);
                     digest.clone_from(previous_digest);
-                } else if !before.is_empty() || after.is_empty() {
-                    return Err(StoreError::Conflict);
                 }
             }
+        }
+        let has_file = !media::attachments(&input.change).is_empty();
+        let awaited = has_media && !has_file && !no_file && !kept;
+        // The stored row reads the same to an older Core: a message without a
+        // file expects none.
+        if has_media && !kept && !awaited {
+            event.expects_media = has_file;
         }
         if event.state == "admitted" || event.state == "refused" {
             if event.state == "admitted" {
                 media::verify_refs(&mut tx, scope.binding_id, &event, &input.change).await?;
             }
             return event.receipt()?.ok_or(StoreError::Unavailable);
+        }
+        if awaited && !event.expects_media {
+            write_placeholder(&mut tx, scope.binding_id, event.clone()).await?;
+            return self
+                .finish_ingress_event(tx, scope.binding_id, binding, &event)
+                .await;
         }
         let ready = media::verify_refs(&mut tx, scope.binding_id, &event, &input.change).await?;
         let earlier = next(&binding.settled_through)? != event.sequence;
@@ -239,32 +304,27 @@ impl Store {
             FailureCode::InvalidAttachment
             | FailureCode::TransportUnavailable
             | FailureCode::TransportTimeout
-                if item.expects_media =>
+                if item.has_media()? =>
             {
                 if item.has_complete_payload(item.payload()?.as_ref()) {
                     return item.receipt();
                 }
                 // The event and its attempt timestamp identify the failure
                 // across reconnects. Session verification still fences stale peers.
+                // The caption follows the failure. Once the file is given up,
+                // that completion settles the message without it.
                 let retry = if failure == FailureCode::InvalidAttachment {
-                    MediaRetry::Exhausted
+                    MediaRetry::Pending(GAVE_UP.into())
                 } else {
                     media_retry(item.media_retry_suffix(), observed_at_ms)?
                 };
                 match retry {
                     MediaRetry::Duplicate => return item.receipt(),
-                    MediaRetry::Exhausted => {
-                        refuse(
-                            &mut tx,
-                            scope.binding_id,
-                            &item,
-                            RefusalReason::UnsupportedInput,
-                        )
-                        .await?;
-                    }
                     MediaRetry::Pending(suffix) => {
                         let reason = match item.receipt()?.map(|found| found.disposition) {
-                            Some(IngressDisposition::Held { reason }) => reason,
+                            Some(IngressDisposition::Held { reason }) if suffix != GAVE_UP => {
+                                reason
+                            }
                             _ => HoldReason::MediaPending,
                         };
                         let found = receipt(&item, IngressDisposition::Held { reason })?;
@@ -427,7 +487,7 @@ fn bounded_payload(change: &InboundChange) -> Result<String> {
     let words = words(change);
     if words.len() > 32 * 1024
         || words.contains('\0')
-        || media::attachments(change).len() + media::skipped(change).len() > media::PER_INPUT
+        || media::attachments(change).len() > media::PER_INPUT
     {
         return Err(StoreError::Invalid);
     }
@@ -436,6 +496,53 @@ fn bounded_payload(change: &InboundChange) -> Result<String> {
         return Err(StoreError::Invalid);
     }
     Ok(payload)
+}
+
+/// The payload with the first of `notes` that fits after the caption.
+fn with_note(change: &mut InboundChange, caption: &str, notes: &[String]) -> Result<String> {
+    let mut payload = Err(StoreError::Invalid);
+    for note in notes {
+        if let InboundChange::Message { text, .. } | InboundChange::Edit { text, .. } = change {
+            *text = format!("{caption}{note}");
+        }
+        payload = bounded_payload(change);
+        if payload.is_ok() {
+            break;
+        }
+    }
+    payload
+}
+
+/// Hold `event` with a text an older Core can admit as it is. This Core waits
+/// for the file instead.
+pub(super) async fn write_placeholder(
+    tx: &mut SqliteConnection,
+    binding_id: &str,
+    mut event: Event,
+) -> Result<()> {
+    event.expects_media = false;
+    let change = match event.kind.as_str() {
+        "edit" => InboundChange::Edit {
+            text: "[An edited WhatsApp caption did not arrive.]".into(),
+            attachments: vec![],
+            skipped: vec![],
+        },
+        _ => InboundChange::Message {
+            text: media::LOST_SHORT.trim_start().into(),
+            attachments: vec![],
+            quote: None,
+            skipped: vec![],
+        },
+    };
+    write_hold(
+        tx,
+        binding_id,
+        &event,
+        HoldReason::MediaPending,
+        &bounded_payload(&change)?,
+        &content_digest(&change)?,
+    )
+    .await
 }
 
 fn content_digest(change: &InboundChange) -> Result<String> {
@@ -474,12 +581,13 @@ async fn write_hold(
     let receipt = receipt(item, IngressDisposition::Held { reason })?;
     sqlx::query(
         "UPDATE whatsapp_ingress_events SET state='held',reason=?,payload_json=?,
-             content_sha256=?,receipt_json=? WHERE binding_id=? AND event_id=?",
+             content_sha256=?,receipt_json=?,expects_media=? WHERE binding_id=? AND event_id=?",
     )
     .bind(held_reason(reason, item.media_retry_suffix())?)
     .bind(payload)
     .bind(digest)
     .bind(serde_json::to_string(&receipt).map_err(|_| StoreError::Unavailable)?)
+    .bind(item.expects_media)
     .bind(binding_id)
     .bind(&item.event_id)
     .execute(tx)
@@ -508,7 +616,6 @@ fn held_reason(reason: HoldReason, media_retry_suffix: Option<&str>) -> Result<S
 
 enum MediaRetry {
     Duplicate,
-    Exhausted,
     Pending(String),
 }
 
@@ -531,7 +638,7 @@ fn media_retry(suffix: Option<&str>, observed_at_ms: u64) -> Result<MediaRetry> 
         return Ok(MediaRetry::Duplicate);
     }
     if legacy_count + distinct + 1 >= MAX_MEDIA_FAILURES {
-        return Ok(MediaRetry::Exhausted);
+        return Ok(MediaRetry::Pending(GAVE_UP.into()));
     }
     attempts.extend_from_slice(&stamp);
     Ok(MediaRetry::Pending(format!(
@@ -579,6 +686,8 @@ pub(super) async fn drain(
             IngressDisposition::Refused {
                 reason: RefusalReason::GrantChanged,
             }
+        } else if item.is_placeholder()? {
+            break;
         } else if let (Some(payload), Some(digest)) = (&item.payload_json, &item.content_sha256) {
             let change: InboundChange =
                 serde_json::from_str(payload).map_err(|_| StoreError::Unavailable)?;
@@ -679,7 +788,7 @@ async fn persist_disposition(
     };
     sqlx::query(
         "UPDATE whatsapp_ingress_events SET state=?,reason=?,message_id=?,accepted_event_id=?,
-             revision_id=?,payload_json=NULL,receipt_json=? WHERE binding_id=? AND event_id=?",
+             revision_id=?,payload_json=NULL,receipt_json=?,expects_media=? WHERE binding_id=? AND event_id=?",
     )
     .bind(state)
     .bind(reason)
@@ -687,6 +796,7 @@ async fn persist_disposition(
     .bind(event_id)
     .bind(revision_id)
     .bind(serde_json::to_string(receipt).map_err(|_| StoreError::Unavailable)?)
+    .bind(item.expects_media || (state == "refused" && item.has_media()?))
     .bind(binding_id)
     .bind(&item.event_id)
     .execute(&mut *tx)

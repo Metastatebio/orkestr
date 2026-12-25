@@ -39,6 +39,8 @@ use tokio_rustls::server::TlsStream;
 const REPORT_RETRIES: u32 = 5;
 const REPORT_RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(50);
 const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long later frames wait for the agents' copy of a stored file.
+const COPY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const INGRESS_RETRY_MS: NonZeroU16 = NonZeroU16::new(1_000).unwrap();
 
 /// Serve one already authenticated TLS connection from the WhatsApp Web leaf.
@@ -101,6 +103,7 @@ where
             link: None,
             refusals,
             egress,
+            copies: AgentCopies::default(),
         },
     )
     .await
@@ -118,6 +121,43 @@ struct Peer {
     link: Option<Arc<LeafLink>>,
     refusals: Option<RefusalReports>,
     egress: Option<EgressHandle>,
+    copies: AgentCopies,
+}
+
+/// Copies of stored files for the agents. They are written after the answer to
+/// the leaf, outside the frame's deadline.
+#[derive(Default)]
+struct AgentCopies {
+    next: Option<intake::AgentCopy>,
+    running: Option<tokio::task::JoinHandle<bool>>,
+}
+
+impl AgentCopies {
+    /// Wait at most `limit` for the copy, so that the message completed next
+    /// can name it. While an earlier copy hangs on the disk, later files go
+    /// without one and nothing waits.
+    async fn write<F>(&mut self, copy: F, limit: std::time::Duration)
+    where
+        F: FnOnce() -> bool + Send + 'static,
+    {
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            eprintln!("ALERT whatsapp_attachment_copy_skipped");
+            return;
+        }
+        let mut task = tokio::task::spawn_blocking(copy);
+        match tokio::time::timeout(limit, &mut task).await {
+            Ok(Ok(true)) => {}
+            Ok(_) => eprintln!("ALERT whatsapp_attachment_copy_failed"),
+            Err(_) => {
+                eprintln!("ALERT whatsapp_attachment_copy_timeout");
+                self.running = Some(task);
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -175,7 +215,7 @@ impl Peer {
             "stage_attachment" => {
                 let inbound: StageInboundAttachment = decode(value)?;
                 let session = self.session(&inbound.scope.account_id, &inbound.session_epoch)?;
-                let content = self
+                let (content, copy) = self
                     .store
                     .stage_whatsapp_attachment(
                         &session,
@@ -185,6 +225,7 @@ impl Peer {
                         bytes,
                     )
                     .await?;
+                self.copies.next = copy;
                 Ok(Value::String(content))
             }
             // An acknowledged completion can be sent as an RPC. The original
@@ -313,6 +354,7 @@ impl Peer {
                     sender_id: sender.as_str(),
                     from_me: false,
                     expects_media: media.is_some(),
+                    placeholder: !matches!(media, Some(MediaKind::Image | MediaKind::Document)),
                     kind: match event.change {
                         ChangeKind::Message => EventKind::Message,
                         ChangeKind::Edit => EventKind::Edit,
@@ -697,6 +739,9 @@ async fn read_frames<R: AsyncRead + Unpin>(
         tokio::time::timeout(FRAME_TIMEOUT, process)
             .await
             .map_err(|_| io::Error::from(ErrorKind::TimedOut))??;
+        if let Some(copy) = peer.copies.next.take() {
+            peer.copies.write(|| copy.write(), COPY_TIMEOUT).await;
+        }
     }
 }
 

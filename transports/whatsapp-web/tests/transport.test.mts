@@ -72,11 +72,14 @@ class MockCore extends EventEmitter implements CorePort {
   requests: { method: string; value: unknown; bytes?: Buffer }[] = [];
   mediaLimits: { max_bytes: number; mime_types: string[] } | null = { max_bytes: 10, mime_types: ['image/png'] };
   download = bytes;
+  refuseStage = false;
   async request(method: string, value: unknown, payload?: Buffer): Promise<Frame> {
     this.requests.push({ method, value, ...(payload && { bytes: payload }) });
     switch (method) {
       case 'observe_inbound': return { value: { scope, sequence: epoch, media_limits: this.mediaLimits }, bytes: Buffer.alloc(0) };
-      case 'stage_attachment': return { value: 'synthetic-content', bytes: Buffer.alloc(0) };
+      case 'stage_attachment':
+        if (this.refuseStage) throw new Error('core_request_incomplete');
+        return { value: 'synthetic-content', bytes: Buffer.alloc(0) };
       case 'read_attachment': return { value: 'synthetic-content', bytes: this.download };
       default: throw new Error('unexpected_core_request');
     }
@@ -353,10 +356,10 @@ test('Core that takes every type also gets the name of a file the leaf cannot ha
   const { core, provider, transport } = fixture;
   core.mediaLimits = { max_bytes: 10, mime_types: ['image/png', '*/*'] };
   let downloads = 0;
-  const receive = async (id: string, rawData: object, media?: MessageMedia) => {
+  const receive = async (id: string, rawData: object, media?: MessageMedia, extra: Partial<ProviderMessage> = {}) => {
     provider.emit('message_create', message({
       id: { ...message().id, _serialized: id }, type: whatsapp.MessageTypes.DOCUMENT, hasMedia: true, rawData,
-      downloadMedia: async () => { downloads += 1; return media as MessageMedia; },
+      downloadMedia: async () => { downloads += 1; return media as MessageMedia; }, ...extra,
     }));
     for (;;) {
       const event = core.reports.find(r => r.kind === 'inbound_event' && r.provider_message_id === id);
@@ -378,7 +381,73 @@ test('Core that takes every type also gets the name of a file the leaf cannot ha
   const gone = await receive('gone', {});
   assert.equal(downloads, 4);
   assert.deepEqual(gone.skipped, [{ filename: '', media_type: '', reason: 'unavailable' }]);
+  // Without a download path the library shows no caption. The raw message has it.
+  const pathless = await receive('pathless', { filename: 'plan.docx', caption: 'the plan' }, undefined,
+    { hasMedia: false, body: 'thumbnail' });
+  assert.equal(pathless.text, 'the plan');
+  assert.equal(pathless.skipped?.[0]?.filename, 'plan.docx');
+  // Core refuses to store it: one download, and the name comes from the download.
+  downloads = 0;
+  core.refuseStage = true;
+  const refused = await receive('refused', { size: small.length }, zip);
+  assert.equal(downloads, 1);
+  assert.deepEqual(refused.skipped, [
+    { filename: 'a.zip', media_type: 'application/zip', size_bytes: '3', reason: 'unavailable' }]);
+  // An edit changes the caption only.
+  downloads = 0;
+  provider.emit('message_edit', message({ type: whatsapp.MessageTypes.DOCUMENT, hasMedia: true,
+    latestEditMsgKey: { ...message().id, _serialized: 'edit-1' },
+    downloadMedia: async () => { downloads += 1; return zip; } }), 'new caption');
+  await setImmediate();
+  const edit = core.reports.filter(r => r.kind === 'inbound_event').at(-1);
+  assert(edit?.kind === 'inbound_event' && edit.change.type === 'edit');
+  assert.equal(edit.change.text, 'new caption');
+  assert.equal(downloads, 0);
   assert(!core.reports.some(r => r.kind === 'failure'));
+  await transport.close();
+});
+
+test('a burst downloads few files at a time and a stuck one holds its chat for a fixed time', async () => {
+  const fixture = await setup(new MockCore(), epoch, undefined, 200);
+  await ready(fixture);
+  const { core, provider, transport } = fixture;
+  core.mediaLimits = { max_bytes: 10, mime_types: ['*/*'] };
+  const zip = new whatsapp.MessageMedia('application/zip', Buffer.from('zip').toString('base64'), 'a.zip');
+  let active = 0;
+  let most = 0;
+  let calls = 0;
+  const receive = (id: string, downloadMedia: ProviderMessage['downloadMedia']) => {
+    provider.emit('message_create', message({ id: { ...message().id, _serialized: id },
+      type: whatsapp.MessageTypes.DOCUMENT, hasMedia: true, downloadMedia }));
+  };
+  const changes = async (count: number) => {
+    for (;;) {
+      const found = core.reports.flatMap(r => r.kind === 'inbound_event' && r.change.type === 'message' ? [r.change] : []);
+      if (found.length >= count) return found;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+  };
+  for (let index = 0; index < 9; index += 1) {
+    receive(`burst-${index}`, async () => {
+      active += 1;
+      most = Math.max(most, active);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      active -= 1;
+      return zip;
+    });
+  }
+  const burst = await changes(9);
+  assert.equal(most, 3);
+  assert(burst.every(change => change.attachments.length === 1));
+  const started = Date.now();
+  for (let index = 0; index < 9; index += 1) {
+    receive(`stuck-${index}`, () => { calls += 1; return new Promise(() => {}); });
+  }
+  const stuck = (await changes(18)).slice(9);
+  assert(stuck.every(change => change.skipped?.[0]?.reason === 'unavailable'));
+  // Two provider timeouts of 200 ms, including the wait for a slot. No file is tried twice.
+  assert(Date.now() - started < 1000);
+  assert(calls <= 9);
   await transport.close();
 });
 

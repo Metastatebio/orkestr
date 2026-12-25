@@ -5,6 +5,7 @@
 //! file name never becomes part of the path, except for a short extension.
 
 use orkestr_v2_contracts::{ConversationId, MessageAttachmentSummary};
+use rustix::fs::OFlags;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::{Read, Write};
@@ -106,7 +107,7 @@ fn path(
 fn open(path: &Path) -> Option<(File, std::fs::Metadata)> {
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
