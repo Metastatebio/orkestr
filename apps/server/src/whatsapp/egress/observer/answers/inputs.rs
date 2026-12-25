@@ -301,8 +301,7 @@ async fn compose<V: CoreView>(
     identity: ExportIdentity,
 ) -> Result<Emit, ObserverError> {
     let binding = pass.binding;
-    let prepared = accepted::prepare_files(binding, text).await?;
-    let mut body = prepared.text;
+    let (mut body, files) = accepted::answer_parts(binding, text).await?;
     let footer = accepted::needs_you(pass.view, &body).await;
     append_needs_you(&mut body, footer.as_ref(), binding.routine);
     let mut body = scrub_twice(&body, binding.audience);
@@ -319,14 +318,10 @@ async fn compose<V: CoreView>(
             ),
             text: body,
             identity,
-            files: prepared
-                .files
-                .into_iter()
-                .map(|file| file.reference)
-                .collect(),
+            files,
         }),
         Some(parent) => Ok(Emit::Pseudo {
-            files: Vec::new(),
+            files,
             kind,
             export: PseudoExport {
                 id: Uuid::parse_str(acceptance).map_err(|_| refused("acceptance_receipt"))?,

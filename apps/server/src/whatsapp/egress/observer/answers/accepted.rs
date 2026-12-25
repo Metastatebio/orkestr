@@ -3,11 +3,12 @@
 //! reply settings, the Needs-you footer and reply-file markers.
 
 use super::super::super::adapter_exports::{ExportIdentity, NeedsYouFooter};
-use super::super::super::reply_files::{self, CoreStaging, FilePolicy, Prepared};
+use super::super::super::reply_files::{self, FilePolicy, Prepared};
 use super::super::super::text::py_strip;
 use super::super::view::{identity_of, matching_run_ids};
 use super::super::{Binding, CoreView, ObserverError, Pass};
 use super::inputs::ANSWER_MAX_MS;
+use orkestr_v2_contracts::AttachmentReference;
 use serde_json::{Map, Value};
 
 /// `worker.OBSERVE_PAGES` of `journal.PAGE` events.
@@ -198,6 +199,20 @@ pub async fn render_final<V: CoreView>(
     view: &V,
     text: &str,
 ) -> Result<Option<String>, ObserverError> {
+    let (text, markers) = reply_files::set_aside(text);
+    if markers.is_empty() {
+        return render_text(view, &text).await;
+    }
+    if text.is_empty() {
+        // Files alone: `answer_parts` names them.
+        return Ok(Some(markers));
+    }
+    Ok(render_text(view, &text)
+        .await?
+        .map(|text| format!("{text}\n{markers}")))
+}
+
+async fn render_text<V: CoreView>(view: &V, text: &str) -> Result<Option<String>, ObserverError> {
     let value = match view.render_reply(text).await {
         Ok(value) => value,
         Err(error) if error.status == Some(404) => {
@@ -275,21 +290,20 @@ pub async fn provider_identity<V: CoreView>(
 
 /// Prepare reply files after reply settings have rendered the final.
 pub async fn prepare_files(binding: &Binding<'_>, text: &str) -> Result<Prepared, ObserverError> {
-    let mut staging = CoreStaging {
-        store: binding.store,
-        credential: binding.credential,
-        owner: &binding.owner,
-        conversation: &binding.conversation,
-        export_root: binding.export_root,
+    let policy = FilePolicy {
+        enabled: binding.policy.reply_files_enabled,
+        attachments: binding.policy.attachments,
     };
-    Ok(reply_files::prepare(
-        text,
-        &binding.conversation,
-        FilePolicy {
-            enabled: binding.policy.reply_files_enabled,
-            attachments: binding.policy.attachments,
-        },
-        &mut staging,
-    )
-    .await?)
+    Ok(binding
+        .reply_files(binding.export_root, policy, text)
+        .await?)
+}
+
+/// The text of an answer and the files that go with it. Every answer shown
+/// in the chat takes both, whatever started its turn.
+pub async fn answer_parts(
+    binding: &Binding<'_>,
+    text: &str,
+) -> Result<(String, Vec<AttachmentReference>), ObserverError> {
+    Ok(prepare_files(binding, text).await?.into_parts())
 }

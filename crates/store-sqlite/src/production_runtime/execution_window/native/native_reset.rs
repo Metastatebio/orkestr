@@ -63,7 +63,9 @@ impl Store {
 
     /// The caller has already proved no task/manager custody. Core repeats all
     /// durable fences atomically: current owner, exact latest CLOSED window,
-    /// fully retired scopes, no unfinished run or queued window intent.
+    /// fully retired scopes, no unfinished run or queued window intent. An input
+    /// that only waits for its next attempt may be there: the failed resume left
+    /// it, and the reset is what lets that attempt succeed.
     pub async fn reset_claude_native_authenticated(
         &self,
         browser: &str,
@@ -106,7 +108,7 @@ impl Store {
             None,
         )
         .await?;
-        let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM execution_window_queue WHERE owner_id=? AND conversation_id=? AND state='queued'")
+        let queued: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM execution_window_queue q WHERE q.owner_id=? AND q.conversation_id=? AND q.state='queued' AND NOT ({NEXT_ATTEMPT})"))
             .bind(owner.to_string()).bind(conversation.to_string())
             .fetch_one(&mut *tx).await.map_err(db)?;
         let unsafe_bindings = has_unsafe_bindings(

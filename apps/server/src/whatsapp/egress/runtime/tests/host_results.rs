@@ -16,11 +16,11 @@ const BROKER: &str = "browser:fixture-host-tools";
 const OTHER: &str = "browser:fixture-other-service";
 const RESULT: &str = "Host tool result for operation";
 
-struct Deep<'a> {
+pub(super) struct Deep<'a> {
     h: &'a Harness,
     store: ProductionSupervisorStore,
-    owner: OwnerId,
-    conversation: ConversationId,
+    pub(super) owner: OwnerId,
+    pub(super) conversation: ConversationId,
 }
 
 impl<'a> Deep<'a> {
@@ -87,12 +87,12 @@ impl<'a> Deep<'a> {
     }
 
     /// The owner's own question.
-    async fn ask(&self) {
+    pub(super) async fn ask(&self) {
         self.admit(&self.h.token, None, Uuid::new_v4()).await;
     }
 
     /// The broker's result of an operation that `source` asked for.
-    async fn result(&self, source: &RunId) {
+    pub(super) async fn result(&self, source: &RunId) {
         let operation = Uuid::new_v4();
         self.record(operation, source).await;
         self.admit(BROKER, Some(source), operation).await;
@@ -238,7 +238,7 @@ impl<'a> Deep<'a> {
     }
 
     /// Run the next input to an accepted answer.
-    async fn answer(&self, text: &str) -> RunId {
+    pub(super) async fn answer(&self, text: &str) -> RunId {
         let provider = self.begin().await;
         let run = provider.run.clone();
         let key = run.run_id.to_string();
@@ -332,7 +332,7 @@ async fn second_chat(h: &Harness, table: &str) {
     .unwrap();
 }
 
-async fn deep(h: &Harness) -> Deep<'_> {
+pub(super) async fn deep(h: &Harness) -> Deep<'_> {
     let (_, owner, conversation) = h
         .store
         .whatsapp_egress_route_scope(BINDING)

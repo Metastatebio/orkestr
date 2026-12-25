@@ -33,7 +33,8 @@ pub struct BindingPolicy {
     pub work_notices: bool,
     /// The binding names participants other than the owner.
     pub participants: bool,
-    /// `attachments`: files are named and sent.
+    /// `attachments`: files are named and sent. Always, unless an adapter
+    /// document says otherwise: the stored settings have no such switch.
     pub attachments: bool,
     /// Whether the operator allows staging reply files.
     pub reply_files_enabled: bool,
@@ -68,7 +69,7 @@ impl BindingPolicy {
             goal_footer: false,
             work_notices: false,
             participants: false,
-            attachments: false,
+            attachments: true,
             reply_files_enabled: true,
             owner_label: "Owner".to_owned(),
             relay,
