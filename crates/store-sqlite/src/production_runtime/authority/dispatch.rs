@@ -138,12 +138,14 @@ impl Store {
         // A timer occurrence executes in Deep only. Its Fast presentation keeps
         // the window's Fast lifecycle but never receives the scheduled
         // instructions, so they cannot run (or cause side effects) twice. A
-        // task ledger system continuation (ORK-896) is Deep-only the same way.
+        // task ledger system continuation (ORK-896) is Deep-only the same way, and so is the
+        // continuation of a turn a release cut, whose message repeats the request.
         let text = if claim.provider.run.role == orkestr_v2_contracts::runtime::Role::Fast
             && sqlx::query_scalar::<_, i64>(
-                "SELECT (SELECT count(*) FROM dormant_timer_inputs WHERE message_id=?1)+(SELECT count(*) FROM ledger_system_continuations WHERE message_id=?1)",
+                "SELECT (SELECT count(*) FROM dormant_timer_inputs WHERE message_id=?1)+(SELECT count(*) FROM ledger_system_continuations WHERE message_id=?1)+(SELECT count(*) FROM messages WHERE id=?1 AND substr(request_key,1,length(?2))=?2)",
             )
             .bind(&message_id)
+            .bind(super::cut_turn::CONTINUATION_PREFIX)
             .fetch_one(&mut *tx)
             .await
             .map_err(db)?

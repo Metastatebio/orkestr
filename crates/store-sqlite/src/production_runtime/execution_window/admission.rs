@@ -183,25 +183,24 @@ impl Store {
 /// window's own opening input) to ordinary admission: drop its window
 /// membership and put a dispatched queue intent back in line for the
 /// successor. `false` when a run already took it (nothing changes).
-pub(super) async fn release_unstarted(
+async fn release_unstarted(tx: &mut SqliteConnection, window: Uuid, event: &str) -> Result<bool> {
+    if !leave_unstarted(tx, window, event).await? {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE execution_window_queue SET state='queued',window_id=NULL WHERE event_id=? AND window_id=? AND state='dispatched'")
+        .bind(event).bind(window.to_string()).execute(&mut *tx).await.map_err(db)?;
+    Ok(true)
+}
+
+/// Drop the window membership of an input no run took. `false`: nothing changes.
+pub(super) async fn leave_unstarted(
     tx: &mut SqliteConnection,
     window: Uuid,
     event: &str,
 ) -> Result<bool> {
-    let unstarted: i64 = sqlx::query_scalar("SELECT count(*) FROM execution_window_inputs wi JOIN reasoning_inbox i ON i.event_id=wi.event_id JOIN execution_windows w ON w.id=wi.window_id WHERE wi.window_id=? AND wi.event_id=? AND i.state='queued' AND w.input_event_id!=wi.event_id AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=wi.event_id)")
-        .bind(window.to_string()).bind(event).fetch_one(&mut *tx).await.map_err(db)?;
-    if unstarted != 1 {
-        return Ok(false);
-    }
-    sqlx::query("DELETE FROM execution_window_inputs WHERE window_id=? AND event_id=?")
-        .bind(window.to_string())
-        .bind(event)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-    sqlx::query("UPDATE execution_window_queue SET state='queued',window_id=NULL WHERE event_id=? AND window_id=? AND state='dispatched'")
-        .bind(event).bind(window.to_string()).execute(&mut *tx).await.map_err(db)?;
-    Ok(true)
+    let left = sqlx::query("DELETE FROM execution_window_inputs AS wi WHERE wi.window_id=? AND wi.event_id=? AND EXISTS(SELECT 1 FROM reasoning_inbox i WHERE i.event_id=wi.event_id AND i.state='queued') AND NOT EXISTS(SELECT 1 FROM execution_windows w WHERE w.id=wi.window_id AND w.input_event_id=wi.event_id) AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=wi.event_id)")
+        .bind(window.to_string()).bind(event).execute(&mut *tx).await.map_err(db)?;
+    Ok(left.rows_affected() == 1)
 }
 
 pub(in crate::production_runtime) async fn source_in(

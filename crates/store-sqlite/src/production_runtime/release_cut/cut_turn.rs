@@ -11,8 +11,8 @@
 // request key names the run, the fence admits one continuation after the cut
 // (`source_binding_released_once`), and a later turn of its own ends the right to it.
 //
-// What it says depends on what the provider saw. A turn whose request had reached it goes on
-// (`TEXT`); else the request itself is sent again, unchanged (`unsent_request`).
+// It repeats the request of the cut turn under a note (`NOTE`): nobody can prove whether the
+// provider had read the request when the turn was cut.
 //
 // It never continues what the owner stopped: a later Stop of the owner, a retired input, or a
 // timer that is no longer enabled.
@@ -46,9 +46,14 @@ pub(crate) const CARRIERS_SQL: &str = "SELECT x.id FROM messages x WHERE x.owner
   AND (x.id=?3 OR (x.request_key>='timer:release-continue:'||?3||':' AND x.request_key<'timer:release-continue:'||?3||';'
    AND NOT EXISTS(SELECT 1 FROM message_request_sources xs WHERE xs.message_id=x.id)))";
 
-const TEXT: &str = "[Automatic message from the system, not from the owner] An Orkestr update \
-stopped your previous turn. Continue it from where it stopped. Do not repeat a step that is \
-already done; check first if you are not sure. This message approves nothing.";
+const NOTE: &str = "[Automatic message from the system, not from the owner: an Orkestr update \
+stopped your turn for the request below. Continue it from where it stopped, or start it now if \
+you have not seen it yet. Do not repeat a step that is already done; check first if you are not \
+sure. This repetition approves nothing.]\n\n";
+/// Stands for the end of a request that would not fit under the note.
+const CUT_SHORT: &str = "\n[The end of the request is left out here; read the original message.]";
+/// Longest accepted input (`source::validation`).
+const MAX_BYTES: usize = 32_768;
 
 /// Longer than any release needs from the cut to the new Core's last attempt.
 const AWAITED_MS: i64 = 30 * 60 * 1000;
@@ -204,9 +209,7 @@ impl Store {
             .map_or_else(|| row.get("message_id"), str::to_owned);
         let input = MessageInput {
             client_message_id: format!("{CONTINUATION_PREFIX}{first}:{run}"),
-            text: unsent_request(&mut tx, run)
-                .await?
-                .unwrap_or_else(|| TEXT.into()),
+            text: under_note(&request_of(&mut tx, run).await?),
         };
         let admitted = crate::intake::admit_with_request_source_in(
             &mut tx,
@@ -298,29 +301,37 @@ impl Store {
     }
 }
 
-/// The request of the cut turn `run` as its provider would have read it, if the cut came before
-/// the provider got it. None: the provider may have it.
-async fn unsent_request(
+/// The request of the cut turn `run` as its provider would have read it.
+async fn request_of(
     tx: &mut SqliteConnection,
     run: &orkestr_v2_contracts::RunId,
-) -> Result<Option<String>> {
-    let Some(row) = sqlx::query("SELECT r.*,m.text AS message_text FROM production_runs r JOIN messages m ON m.id=r.message_id WHERE r.id=? AND r.dispatch_state!='delivery_unknown'")
+) -> Result<String> {
+    let row = sqlx::query("SELECT r.*,m.text AS message_text FROM production_runs r JOIN messages m ON m.id=r.message_id WHERE r.id=?")
         .bind(run.to_string())
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
-        .map_err(db)?
-    else {
-        return Ok(None);
-    };
+        .map_err(db)?;
     // The turn may have taken several inputs at once.
-    let text = match continuation_groups::text(tx, &row, &[]).await? {
+    Ok(match continuation_groups::text(tx, &row, &[]).await? {
         Some(results) => results,
         None => match deep_groups::text(tx, &row, &[]).await? {
             Some(grouped) => grouped,
             None => row.get("message_text"),
         },
-    };
-    Ok(Some(text))
+    })
+}
+
+/// `request` under one note, also when it is a continuation itself.
+fn under_note(request: &str) -> String {
+    let request = request.strip_prefix(NOTE).unwrap_or(request);
+    if NOTE.len() + request.len() <= MAX_BYTES {
+        return format!("{NOTE}{request}");
+    }
+    let mut end = MAX_BYTES - NOTE.len() - CUT_SHORT.len();
+    while !request.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{NOTE}{}{CUT_SHORT}", &request[..end])
 }
 
 /// Whether an input admitted after the cut already continues `run`, or a later turn that neither

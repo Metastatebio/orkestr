@@ -614,6 +614,9 @@ impl Controller {
         // Consume the wake before taking the snapshot. A producer racing an
         // empty read then leaves its newer wake armed.
         let was_pending = self.queue.begin_scan();
+        // Read before the snapshot too: an input released in between is not
+        // in it, and a newer one of its chat must not start first.
+        let waited = self.cut_releases.waiting_chats();
         let snapshot = self
             .store
             .execution_window_dispatch_queue_authenticated(browser)
@@ -664,7 +667,9 @@ impl Controller {
                 &row.conversation_id,
                 &row.input_event_id.to_string(),
                 &row.input_request_key,
-            ) {
+            ) || (waited.contains(&row.conversation_id.to_string())
+                && !orkestr_v2_store_sqlite::continues_a_turn(&row.input_request_key))
+            {
                 continue;
             }
             if !seen.insert(row.conversation_id.clone()) {

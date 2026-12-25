@@ -154,15 +154,18 @@ async fn a_drain_survives_a_crash_before_its_holds_are_released() {
     let first = start().unwrap();
     assert_eq!(first.since_ms, since);
     assert_eq!(start(), Some(first), "the same drain, not a longer one");
-    // One that ended while its process lived is kept as well before its hook runs.
+    // One that ended while its process lived is kept as well before its hook runs. The cuts of
+    // the first may still be unfinished: the next start works on both.
     let drain = Arc::new(DeployDrain::default());
     drain.bind(&dir);
     drain.set_settle_hook(Arc::new(|_| Box::pin(async {})));
     drain.set(true);
-    let since = drain.since_ms.load(Ordering::Acquire);
+    let second = drain.since_ms.load(Ordering::Acquire);
     drain.set(false);
     drain.settle_ended().await;
-    assert_eq!(start().unwrap().since_ms, since);
+    let both = start().unwrap();
+    assert_eq!(both.since_ms, since);
+    assert!(both.until_ms >= second);
     // Long past: its cuts are not worked on any more.
     let old = DrainEpisode {
         since_ms: 1,

@@ -72,7 +72,10 @@ fn next_key(last: Option<&str>, event: &str) -> String {
 }
 
 /// Put the inputs a window released back in line (caller's transaction).
-pub(super) async fn requeue_released(tx: &mut SqliteConnection, release: &[String]) -> Result<()> {
+pub(in crate::production_runtime::execution_window) async fn requeue_released(
+    tx: &mut SqliteConnection,
+    release: &[String],
+) -> Result<()> {
     let mut last = None;
     for event in release {
         last = requeue(tx, event).await?.or(last);
@@ -82,27 +85,6 @@ pub(super) async fn requeue_released(tx: &mut SqliteConnection, release: &[Strin
         Some(conversation) => keep_order(tx, &conversation).await,
         None => Ok(()),
     }
-}
-
-/// A new request key for the queued intent of an input that had joined a window: the manager
-/// keeps the first key with that window and takes the input into another one only under a key of
-/// Core's own retry.
-pub(crate) async fn renew_key(tx: &mut SqliteConnection, event: &str) -> Result<()> {
-    let Some(row) = sqlx::query("SELECT request_key,message_id,input_request_key FROM execution_window_queue WHERE event_id=? AND state='queued'")
-        .bind(event).fetch_optional(&mut *tx).await.map_err(db)?
-    else {
-        return Ok(());
-    };
-    let (retry, digest) = retry_of(
-        row.get("request_key"),
-        event,
-        row.get("message_id"),
-        row.get("input_request_key"),
-    )?;
-    sqlx::query("UPDATE execution_window_queue SET request_key=?,semantic_digest=? WHERE event_id=? AND state='queued'")
-        .bind(&retry.request_key).bind(digest).bind(event)
-        .execute(&mut *tx).await.map_err(db)?;
-    Ok(())
 }
 
 /// An input's next attempt after the one under `last`, and its digest.

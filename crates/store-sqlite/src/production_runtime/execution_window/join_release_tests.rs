@@ -123,6 +123,23 @@ async fn unstarted_follow_up_blocks_idle_switch_and_is_handed_to_the_successor_o
         .admit_execution_window_authenticated(&browser, &f.conversation, &follow)
         .await
         .unwrap();
+    // One that joined directly has no queue row, and a session had claimed another.
+    let mut direct = input(&f, "join-direct").await;
+    let mut claimed = input(&f, "join-claimed").await;
+    for joined in [&mut direct, &mut claimed] {
+        joined.expected_generation = 1;
+        joined.window_id = Some(a.status.window_id);
+        f.store
+            .admit_execution_window_authenticated(&browser, &f.conversation, joined)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE reasoning_inbox SET state='claimed',claimant_session_id=?,claim_deadline_ms=9000000000000 WHERE event_id=?")
+        .bind(binding.session_id.to_string())
+        .bind(claimed.input_event_id.to_string())
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
     // Not idle: an idle reclaim must not stop this window under it.
     assert!(!f
         .store
@@ -158,8 +175,17 @@ async fn unstarted_follow_up_blocks_idle_switch_and_is_handed_to_the_successor_o
         .execution_window_queue_authenticated(&browser, Some(&f.conversation))
         .await
         .unwrap();
-    assert_eq!(queue.len(), 1);
-    assert!(queue[0].request_key.ends_with(":retry1"));
+    // All three are back in line, in the order they came.
+    let order: Vec<_> = queue.iter().map(|row| &row.input_event_id).collect();
+    assert_eq!(
+        order,
+        [
+            &follow.input_event_id,
+            &direct.input_event_id,
+            &claimed.input_event_id
+        ]
+    );
+    assert!(queue.iter().all(|row| row.request_key.ends_with(":retry1")));
 
     // The same input now opens the successor window.
     let mut next = follow.clone();

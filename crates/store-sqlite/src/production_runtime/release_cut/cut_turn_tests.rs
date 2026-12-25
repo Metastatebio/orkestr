@@ -389,7 +389,7 @@ async fn a_whatsapp_turn_the_recovery_decided_about_is_waited_for_no_longer() {
 /// The provider never got the request of a turn cut that early: a general "continue" would name
 /// something it has not seen.
 #[tokio::test]
-async fn a_turn_cut_before_the_provider_got_it_sends_its_request_again() {
+async fn a_continuation_repeats_the_request_whether_or_not_the_provider_got_it() {
     let case = LedgerCase::new().await;
     for early in [true, false] {
         let c = case.conversation(&format!("Cut{early}")).await;
@@ -407,10 +407,23 @@ async fn a_turn_cut_before_the_provider_got_it_sends_its_request_again() {
         assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
         assert_eq!(go(&case, run).await, CutTurn::Over);
         let text = case.start_turn_text(&c, "turn-2").await;
-        assert_eq!(text.contains("synthetic input turn-1"), early, "{text}");
-        assert_eq!(text.contains("stopped your previous turn"), !early);
+        assert!(text.contains("synthetic input turn-1"), "{text}");
+        assert!(text.contains("approves nothing"), "{text}");
+        // Cut once more: still one note over the first request.
+        let (run, _) = case.running_run(&c).await;
+        case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+        assert_eq!(case.start_turn_text(&c, "turn-3").await, text);
     }
     case.finish().await;
+}
+
+#[test]
+fn the_longest_request_still_fits_under_the_note() {
+    let long = "\u{e4}".repeat(MAX_BYTES / 2);
+    let text = under_note(&long);
+    assert!(text.len() <= MAX_BYTES && text.ends_with(CUT_SHORT));
+    assert_eq!(under_note(&text), text);
 }
 
 /// The sender asks what became of its input: it follows the turn that carries it now.

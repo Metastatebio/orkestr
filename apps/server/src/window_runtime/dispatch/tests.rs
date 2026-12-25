@@ -845,6 +845,35 @@ async fn nothing_starts_in_a_chat_whose_cut_turn_has_no_continuation_yet() {
     controller.queue.close().await;
 }
 
+/// The wait of a chat ends while a round works on the queue it read before:
+/// the older input that comes back in line then is not in it.
+#[tokio::test]
+async fn a_wait_that_ends_during_a_round_lets_no_newer_input_go_first() {
+    let f = fixture().await;
+    let (free, cut) = (f.conversation("free").await, f.conversation("cut").await);
+    for (chat, key) in [(&free, "first"), (&cut, "newer")] {
+        let request = f.request(chat, key).await;
+        f.store
+            .enqueue_execution_window_authenticated(BROWSER, chat, &request)
+            .await
+            .unwrap();
+    }
+    let releases = Arc::new(crate::cut_release::CutReleases::default());
+    releases.await_turn_for_tests(&cut, true);
+    let controller = f.controller(8).with_cut_releases(releases.clone());
+    controller.queue.swept.store(true, Ordering::Release);
+    let ended = cut.clone();
+    *controller.queue.before_write.lock().unwrap() = Some(Box::new(move || {
+        releases.await_turn_for_tests(&ended, false)
+    }));
+    controller.drain_round(BROWSER).await.unwrap();
+    assert_eq!(f.windows(&free).await, 1);
+    assert_eq!(f.windows(&cut).await, 0, "only with a fresh look");
+    controller.drain_round(BROWSER).await.unwrap();
+    assert_eq!(f.windows(&cut).await, 1);
+    controller.queue.close().await;
+}
+
 #[tokio::test]
 async fn restart_sweep_reconciles_every_orphaned_window_and_frees_capacity() {
     let f = fixture().await;

@@ -473,6 +473,17 @@ mod occurrences {
 
     #[tokio::test]
     async fn fast_presentation_of_a_timer_never_carries_its_instructions() {
+        fast_reads_no_instructions_of("timer:synthetic-claim").await;
+    }
+
+    /// It is a message of its own that repeats the timer's request.
+    #[tokio::test]
+    async fn fast_presentation_of_a_cut_timers_continuation_never_carries_them_either() {
+        let (first, run) = (Uuid::new_v4(), Uuid::new_v4());
+        fast_reads_no_instructions_of(&format!("timer:release-continue:{first}:{run}")).await;
+    }
+
+    async fn fast_reads_no_instructions_of(key: &str) {
         let f = setup().await;
         let roles = f
             .handle
@@ -496,7 +507,7 @@ mod occurrences {
                 &f.owner,
                 &f.conversation,
                 &orkestr_v2_contracts::MessageInput {
-                    client_message_id: "timer:synthetic-claim".into(),
+                    client_message_id: key.into(),
                     text: "Synthetic scheduled task with side effects".into(),
                 },
             )
@@ -510,21 +521,23 @@ mod occurrences {
         .await
         .unwrap();
         let (event, message): (String, String) = (row.get("id"), row.get("message_id"));
-        // Mark it as a timer occurrence (provenance rows elided for this unit).
-        let mut connection = f.store.pool.acquire().await.unwrap();
-        sqlx::query("PRAGMA foreign_keys=OFF")
-            .execute(&mut *connection)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO dormant_timer_inputs(claim_id,owner_id,namespace,generation,input_digest,message_id,event_id,scope_sequence) VALUES(?,?,?,1,?,?,?,?)")
+        if key == "timer:synthetic-claim" {
+            // Mark it as a timer occurrence (provenance rows elided for this unit).
+            let mut connection = f.store.pool.acquire().await.unwrap();
+            sqlx::query("PRAGMA foreign_keys=OFF")
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO dormant_timer_inputs(claim_id,owner_id,namespace,generation,input_digest,message_id,event_id,scope_sequence) VALUES(?,?,?,1,?,?,?,?)")
             .bind(Uuid::new_v4().to_string()).bind(f.owner.to_string()).bind(Uuid::new_v4().to_string())
             .bind("0".repeat(64)).bind(&message).bind(&event).bind(row.get::<i64, _>("sequence"))
             .execute(&mut *connection).await.unwrap();
-        sqlx::query("PRAGMA foreign_keys=ON")
-            .execute(&mut *connection)
-            .await
-            .unwrap();
-        drop(connection);
+            sqlx::query("PRAGMA foreign_keys=ON")
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+            drop(connection);
+        }
         let admitted = f
             .handle
             .admit_fast(

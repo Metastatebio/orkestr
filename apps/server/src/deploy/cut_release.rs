@@ -170,6 +170,18 @@ impl CutReleases {
         })
     }
 
+    /// The chats that wait for a cut turn or a parked input now.
+    pub fn waiting_chats(&self) -> HashSet<String> {
+        self.state.lock().map_or_else(
+            |_| HashSet::new(),
+            |state| {
+                let turns = state.turns.iter().map(|turn| &turn.conversation);
+                let parked = state.parked.values().filter_map(|cut| state.chats.get(cut));
+                turns.chain(parked).cloned().collect()
+            },
+        )
+    }
+
     /// For the release train: cut turns still without a continuation, and
     /// those this process gave up.
     pub fn turns_open(&self) -> (usize, usize) {

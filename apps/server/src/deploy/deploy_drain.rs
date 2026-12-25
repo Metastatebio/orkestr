@@ -226,10 +226,7 @@ impl DeployDrain {
         let status = home.join(STATUS_FILE);
         let kept = home.join(PREVIOUS_FILE);
         let previous = match previous_episode(&status) {
-            Some(episode) => {
-                keep_episode(&kept, episode);
-                Some(episode)
-            }
+            Some(episode) => Some(keep_episode(&kept, episode)),
             None => kept_episode(&kept),
         };
         if let Ok(mut slot) = self.previous.lock() {
@@ -385,13 +382,18 @@ fn replace(path: &Path, body: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&pending, path)
 }
 
-fn keep_episode(path: &Path, episode: DrainEpisode) {
+/// Keep `episode`, from the start of the one kept before: the cuts of both may be unsettled.
+fn keep_episode(path: &Path, mut episode: DrainEpisode) -> DrainEpisode {
+    if let Some(earlier) = kept_episode(path) {
+        episode.since_ms = episode.since_ms.min(earlier.since_ms);
+    }
     let kept = serde_json::to_vec(&episode)
         .map_err(std::io::Error::other)
         .and_then(|body| replace(path, &body));
     if let Err(error) = kept {
         eprintln!("ALERT orkestr-v2-server deploy_drain_episode_not_kept error={error}");
     }
+    episode
 }
 
 /// The last drain an earlier process kept, while its cuts may still be worked on.
