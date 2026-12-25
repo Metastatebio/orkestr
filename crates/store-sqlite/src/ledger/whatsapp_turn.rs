@@ -7,7 +7,11 @@ fn marker(number: i64) -> String {
 
 /// Preserve the admitted source text and leave room for the marker.
 pub(super) fn fits(text: &str, number: i64) -> bool {
-    orkestr_v2_domain::message("whatsapp-answer", &format!("{text}\n\n{}", marker(number))).is_ok()
+    crate::source::validation::message(
+        "whatsapp-answer",
+        &format!("{text}\n\n{}", marker(number)),
+    )
+    .is_ok()
 }
 
 /// Bind the inputs of this dispatch in sequence before looking up the
