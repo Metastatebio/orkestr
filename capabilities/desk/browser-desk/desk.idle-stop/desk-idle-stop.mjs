@@ -14,10 +14,10 @@
 //   - it is a managed plain browser desk (Xvfb + browser units, no VM unit),
 //     not in ORKESTR_DESK_IDLE_STOP_EXCLUDE and not in ORKESTR_DESK_IDLE_STOP_VMS;
 //   - it is running;
-//   - V2 Core has no running lease on it (deskLeases() of the reservation
+//   - Core has no running lease on it (deskLeases() of the reservation
 //     module, below) and session.leased is not true;
 //   - nobody is connected to its noVNC port or its CDP port;
-//   - it has no reservation that still holds in V2 Core (task, owner handoff,
+//   - it has no reservation that still holds in Core (task, owner handoff,
 //     or the owner's viewing link), read through the reservation
 //     module's listReservations() (ops/desk-reserve/desk-reserve.mjs) with a
 //     chat's desktop grant;
