@@ -2,7 +2,8 @@
 
 Explicit root fixture. By default the Claude native is the fixed synthetic peer
 `service_claude_native.py`; `--executable`/`--account` select an installed CLI
-and an existing account directory by reference (never read or copied). The
+and an existing account directory by reference (never read or copied); without
+an account the installed CLI gets an empty directory. The
 service identity may then be set with ORKESTR_FIXTURE_SERVICE_UID/GID.
 """
 import json
@@ -47,9 +48,10 @@ class ClaudeWindowCase(ServiceRolesCase):
             # Outside the closed package inventory, like an installed CLI.
             native = f.root / "claude-native"
             packager.write(native, PEER.read_bytes(), GID, 0o555)
-            account = f.directory("claude-account")
         else:
-            native, account = Path(self.executable), Path(self.account_reference)
+            native = Path(self.executable)
+        account = (Path(self.account_reference) if self.executable and self.account_reference
+                   else f.directory("claude-account"))
         broker = f.package / "broker"
         for name in CLAUDE_BROKER:
             assert (broker / name).read_bytes() == (ordinary.broker / name).read_bytes(), \
