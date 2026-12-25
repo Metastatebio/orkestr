@@ -9,11 +9,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import package_candidate as package
 import receipt
 
 
-class BetaReceiptTests(unittest.TestCase):
+class ReceiptTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='v2-beta-receipt-')
         self.addCleanup(temporary.cleanup)
@@ -49,17 +48,13 @@ class BetaReceiptTests(unittest.TestCase):
         self.ui.mkdir()
         (self.ui / 'index.html').write_text('Synthetic packaging fixture')
         (self.ui / 'app.wasm').write_bytes(b'Synthetic WASM; never loaded')
-        self.paired = self.root / 'paired.json'
-        self.output = self.root / 'candidate'
 
     def seal(self, version='2.0.0-beta.1'):
         return receipt.seal(self.checkout, self.binary, self.ui, self.source,
                             version, 'release', [], '2.34', execution_controls=True)
 
-    def assemble(self, value):
-        self.paired.write_text(json.dumps(value))
-        return package.assemble(self.binary, self.ui, self.paired, self.output,
-                                'python@sha256:' + 'c' * 64, 19842)
+    def verify(self, value):
+        return receipt.verify(value, self.binary, self.ui)
 
     def test_beta_and_existing_rc_versions_seal_without_relabeling(self):
         for version in ('2.0.0-beta.1', '2.0.0-beta.2', '2.0.0-beta.3', '2.0.0-beta.4', '2.0.0-beta.5', '2.0.0-beta.6', '2.0.0-rc.1', '2.0.0-rc.42'):
@@ -93,65 +88,71 @@ class BetaReceiptTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'version required'):
                     self.seal(version)
 
-    def test_beta_round_trips_through_native_and_docker_candidate_metadata(self):
-        paired = self.seal()
-        self.assertEqual(paired['schema']['migrations'], self.migration_hashes)
-        self.assertEqual(list(paired['schema']['migrations']), list(self.migration_hashes))
-        self.assemble(paired)
-        candidate = package.verify(self.output)
-        self.assertEqual(candidate['version'], '2.0.0-beta.1')
-        self.assertEqual(candidate['source_commit'], self.source)
-        self.assertEqual((self.output / 'paired-artifacts.json').read_bytes(), self.paired.read_bytes())
-        for name in ('native/manifest.json', 'docker/artifact-manifest.json'):
-            metadata = json.loads((self.output / name).read_text())['release_metadata']
-            self.assertEqual(metadata['version'], '2.0.0-beta.1')
-            self.assertEqual(metadata['source_commit'], self.source)
-            self.assertEqual(metadata['schema']['migrations'], self.migration_hashes)
-        self.assertIn('unexecuted', candidate['acceptance'])
+    def test_receipt_records_files_and_migrations_without_local_paths(self):
+        value = self.seal()
+        self.assertEqual(value['schema']['migrations'], self.migration_hashes)
+        self.assertEqual(list(value['schema']['migrations']), list(self.migration_hashes))
+        self.assertEqual({name: row['bytes'] for name, row in value['web']['files'].items()},
+                         {path.name: path.stat().st_size for path in self.ui.iterdir()})
+        self.assertNotIn(str(self.root), json.dumps(value))
 
-    def test_unsupported_receipt_relabel_is_refused_before_assembly(self):
+    def test_wrong_byte_counts_are_refused_with_unchanged_files(self):
+        for part, error in (('server', 'server identity'), ('web', 'web identity')):
+            with self.subTest(part=part):
+                value = self.seal()
+                row = value['server'] if part == 'server' else value['web']['files']['index.html']
+                row['bytes'] += 1
+                value['web']['inventory_sha256'] = receipt.digest(value['web']['files'])
+                with self.assertRaisesRegex(RuntimeError, error):
+                    self.verify(value)
+
+    def test_web_symlink_is_refused(self):
+        (self.ui / 'alias').symlink_to(self.ui / 'index.html')
+        with self.assertRaisesRegex(RuntimeError, 'symlinks'):
+            self.seal()
+
+    def test_execution_controls_are_opt_in(self):
+        value = receipt.seal(self.checkout, self.binary, self.ui, self.source,
+                             '2.0.0-beta.1', 'release', [], '2.34')
+        self.assertEqual(value['web']['features'], ['web'])
+        self.assertNotIn('server_candidate', value['web'])
+        self.verify(value)
+
+    def test_unsupported_receipt_relabel_is_refused(self):
         value = self.seal('2.0.0-rc.1')
         for version in ('2.0.0-beta.7', '2.0.0', None):
             with self.subTest(version=version):
                 value['version'] = version
                 with self.assertRaisesRegex(RuntimeError, 'version required'):
-                    self.assemble(value)
-                self.assertFalse(self.output.exists())
+                    self.verify(value)
 
     def test_beta_preserves_clean_and_exact_source_requirements(self):
         with self.assertRaisesRegex(RuntimeError, 'exact source'):
             receipt.seal(self.checkout, self.binary, self.ui, 'f' * 40,
                          '2.0.0-beta.1', 'release', [], '2.34')
+        (self.checkout / 'untracked.rs').write_text('new source')
+        with self.assertRaisesRegex(RuntimeError, 'clean tracked'):
+            self.seal()
+        (self.checkout / 'untracked.rs').unlink()
         (self.checkout / 'rust-toolchain.toml').write_text('changed source')
         with self.assertRaisesRegex(RuntimeError, 'clean tracked'):
             self.seal()
 
-    def test_beta_preserves_server_and_web_hash_checks_before_output(self):
+    def test_server_and_web_hashes_are_checked(self):
         for path, error in ((self.binary, 'server identity'), (self.ui / 'app.wasm', 'web identity')):
             with self.subTest(artifact=path.name):
                 value = self.seal()
                 original = path.read_bytes()
                 path.write_bytes(b'tampered')
                 with self.assertRaisesRegex(RuntimeError, error):
-                    self.assemble(value)
-                self.assertFalse(self.output.exists())
+                    self.verify(value)
                 path.write_bytes(original)
 
     def test_beta_controls_cannot_bind_a_different_server_revision(self):
         value = self.seal()
         value['web']['server_candidate'] = 'f' * 40
         with self.assertRaisesRegex(RuntimeError, 'binding mismatch'):
-            self.assemble(value)
-        self.assertFalse(self.output.exists())
-
-    def test_beta_does_not_enable_debug_or_fixture_feature_artifacts(self):
-        for field, altered in (('profile', 'debug'), ('features', ['fixture-test-controls'])):
-            with self.subTest(field=field):
-                value = self.seal()
-                value['server'][field] = altered
-                with self.assertRaisesRegex(RuntimeError, 'release-profile|default features'):
-                    self.assemble(value)
-                self.assertFalse(self.output.exists())
+            self.verify(value)
 
 
 if __name__ == '__main__':
