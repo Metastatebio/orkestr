@@ -10,10 +10,6 @@
     "ORKESTR_DESK_IDLE_STOP_EXCLUDE_FILE": {
       "type": "string",
       "description": "Path of a file with one desk slug per line, added to the deny-list. Default: unset."
-    },
-    "ORKESTR_DESK_IDLE_STOP_LEASES_FILE": {
-      "type": "string",
-      "description": "Path of the desktop lease file (read only). Default: /var/lib/orkestr/desktop-leases.json."
     }
   },
   "additionalProperties": false

@@ -1,31 +1,20 @@
-//! Owner Start, Stop and Link for the global Virtual Desks page.
-//! Browser session only, so service credentials and chat agents cannot reach them.
-//! Retires: W4-04
+//! Owner Start, Stop and Link for the global Virtual Desks page, where a desk need not be
+//! connected to any chat. Browser session only, so service credentials and chat agents cannot
+//! reach them.
 
-// Owner Start, Stop and Link for the global Virtual Desks page, where a desk need not be
-// connected to any chat. Browser session only, so Bearer service credentials and chat agents
-// cannot reach these lifecycle actions.
-//
-// The older runtime is called with no thread scope and applies its own policy: desks under
-// enforcement refuse outright, and on every other desk it performs no lease check at all, so
-// Stop cannot rely on it. Stop re-reads the reservation itself just before acting and requires
-// a confirmation that matches what it finds. Lease state is never written from here: no force,
-// no break-glass. A desk reserved here between steps also needs the confirmation, and a link
-// opens the owner's viewing window ([`crate::desktop_reservation_http`]).
-use crate::conversation_resources_http::invalid;
-use crate::desktop_broker::Broker;
-use crate::desktop_inventory_http::{lease_view, project, text, unavailable, LeaseView};
-use crate::desktop_open_http::safe_share_url;
+// Stop re-reads who holds the desk just before acting and requires a confirmation that matches
+// what it finds. Leases are never changed from here. A desk reserved between steps also needs the
+// confirmation, and a link opens the owner's viewing window
+// ([`crate::desktop_reservation_http`]).
+use crate::conversation_resources_http::{failure, invalid};
+use crate::desktop_host::{Verb, RECENT};
+use crate::desktop_http::idle_cutoff;
+use crate::desktop_inventory_http::resource;
 use crate::*;
 use axum::extract::{rejection::JsonRejection, Path};
-use axum::http::HeaderValue;
 use orkestr_v2_contracts::{stop_needs_confirmation, DesktopResource, DesktopRuntime};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::time::Duration;
-
-/// Below the route's 60 s allowance even with the surrounding V1 reads.
-const ACTION_DEADLINE: Duration = Duration::from_secs(40);
-const V1_BODY_CAP: usize = 1024 * 1024;
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -37,76 +26,21 @@ pub(crate) fn router() -> Router<AppState> {
 fn conflict(code: &'static str, message: &'static str) -> Error {
     Error(StatusCode::CONFLICT, code, message)
 }
-fn not_found() -> Error {
-    Error(
-        StatusCode::NOT_FOUND,
-        "desktop_not_found",
-        "This desk is no longer listed; refresh the list",
-    )
-}
-fn denied() -> Error {
-    Error(
-        StatusCode::FORBIDDEN,
-        "desktop_action_denied",
-        "V1 only allows this from a chat that has reserved this desk; nothing was changed",
-    )
-}
-fn outcome_unknown() -> Error {
-    Error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "desktop_action_unknown",
-        "The outcome is unknown; refresh before taking another action",
-    )
-}
-fn failed() -> Error {
-    Error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "desktop_action_failed",
-        "V1 did not complete this action; refresh before trying again",
-    )
-}
-fn broker(state: &AppState) -> Result<&Broker, Error> {
-    state.desktop_broker.as_deref().ok_or_else(unavailable)
-}
 
-async fn inventory_row(broker: &Broker, slug: &str) -> Result<DesktopResource, Error> {
-    let (status, value) = broker
-        .read("/api/browser-sessions?inventory=owner", V1_BODY_CAP)
+/// The desk as the host and Core see it now: runtime state and the live lease's holder.
+async fn current(
+    state: &AppState,
+    owner: &OwnerId,
+    credential: &str,
+    slug: &str,
+) -> Result<DesktopResource, Error> {
+    let desk = state.desktop_host.desk(slug, Duration::ZERO).await?;
+    let leases = state
+        .store
+        .owner_desktop_leases(credential, owner, idle_cutoff())
         .await
-        .map_err(|_| unavailable())?;
-    if status != 200 {
-        return Err(unavailable());
-    }
-    project(&value)?
-        .into_iter()
-        .find(|desk| desk.slug == slug)
-        .ok_or_else(not_found)
-}
-
-/// V1's per-desk lease read. Unlike the inventory, whose lease join reports a
-/// store error as "no lease", any failure here surfaces as `unknown`.
-async fn read_lease(broker: &Broker, slug: &str) -> LeaseView {
-    match broker
-        .read(&format!("/api/desktops/{slug}/lease"), V1_BODY_CAP)
-        .await
-    {
-        Ok((200, body)) if body.get("ok") == Some(&Value::Bool(true)) => {
-            lease_view(body.get("lease"))
-        }
-        _ => lease_view(None),
-    }
-}
-
-/// Only a desk both reads report as free counts as free.
-fn merged_reservation(fresh: LeaseView, row: &DesktopResource) -> LeaseView {
-    if fresh.state == "unreserved" && row.lease_state != "unreserved" {
-        return LeaseView {
-            state: row.lease_state.clone(),
-            holder: row.holder.clone(),
-            expires_at: row.expires_at.clone(),
-        };
-    }
-    fresh
+        .map_err(failure)?;
+    Ok(resource(&desk, &leases))
 }
 
 #[derive(serde::Deserialize)]
@@ -131,88 +65,28 @@ enum StopCheck {
     ConfirmationRequired,
 }
 
-fn check_stop(runtime: DesktopRuntime, lease: &LeaseView, request: &StopRequest) -> StopCheck {
+fn check_stop(desk: &DesktopResource, request: &StopRequest) -> StopCheck {
+    let runtime = DesktopRuntime::from_state(&desk.state);
     if !runtime.can_stop() {
         return StopCheck::AlreadyStopped;
     }
     // The confirmation covers what the owner was shown, and nothing newer.
-    if lease.state != request.expected_lease_state || lease.holder != request.expected_holder {
+    if desk.lease_state != request.expected_lease_state || desk.holder != request.expected_holder {
         return StopCheck::ReservationChanged;
     }
-    if stop_needs_confirmation(&lease.state, runtime) && !request.confirm_interruption {
+    if stop_needs_confirmation(&desk.lease_state, runtime) && !request.confirm_interruption {
         return StopCheck::ConfirmationRequired;
     }
     StopCheck::Proceed
 }
 
-/// V1 lifecycle verb with an empty body: never a thread, token or force flag.
-async fn act(broker: &Broker, slug: &str, action: &'static str) -> Result<Value, Error> {
-    let (status, value) = broker
-        .write_within(
-            ACTION_DEADLINE,
-            "POST",
-            &format!("/api/browsers/{slug}/{action}"),
-            json!({}),
-            V1_BODY_CAP,
-        )
-        .await
-        .map_err(|_| outcome_unknown())?;
-    match status {
-        200 | 201 => {}
-        401 | 403 => return Err(denied()),
-        404 => return Err(not_found()),
-        409 => {
-            return Err(conflict(
-                "desktop_action_conflict",
-                "V1 refused because this desk changed; refresh before trying again",
-            ))
-        }
-        _ => return Err(failed()),
-    }
-    let browser = value.get("browser").cloned().unwrap_or(Value::Null);
-    if browser.get("ok") == Some(&Value::Bool(false))
-        || text(&browser, "stopError").is_some()
-        || text(&browser, "launchError").is_some()
-    {
-        return Err(failed());
-    }
-    Ok(browser)
-}
-
-/// Whether V2 holds a reservation or the owner's viewing window on the desk;
-/// one that cannot be read counts as held.
-async fn reserved_in_v2(state: &AppState, headers: &HeaderMap, slug: &str) -> Result<bool, Error> {
-    let owner = browser::owner(state, headers).await?;
-    let credential = browser::credential(headers)?;
-    match state
-        .store
-        .owner_desktop_reservations(&credential, &owner)
-        .await
-    {
-        Ok(held) => Ok(held.iter().any(|r| r.desk == slug)),
-        Err(_) => Ok(true),
-    }
-}
-
-fn runtime_after(browser: &Value) -> String {
-    text(browser, "status")
-        .or_else(|| text(browser, "state"))
-        .unwrap_or_else(|| "unknown".into())
-}
-
-/// V1 has no compare-and-stop, so a chat can still reserve the desk between
-/// the last read and the stop. That window cannot be closed from here; report
-/// it rather than let it pass silently.
-fn interrupted_holder(before: &LeaseView, after: &LeaseView) -> Option<String> {
-    if after.state != "reserved" || (before.state == "reserved" && before.holder == after.holder) {
-        return None;
-    }
-    Some(
-        after
-            .holder
-            .clone()
-            .unwrap_or_else(|| "another chat".into()),
-    )
+/// A chat can still reserve the desk between the last read and the stop; report it rather than
+/// let it pass silently.
+fn interrupted_holder(before: &DesktopResource, after: &DesktopResource) -> Option<String> {
+    after
+        .holder
+        .clone()
+        .filter(|_| before.holder != after.holder)
 }
 
 async fn start(
@@ -223,21 +97,15 @@ async fn start(
 ) -> Result<Response, Error> {
     browser::owner(&state, &headers).await?;
     let Json(_) = request.map_err(|_| invalid())?;
-    if !desktop_slug_valid(&slug) {
-        return Err(invalid());
-    }
-    let broker = broker(&state)?;
-    let row = inventory_row(broker, &slug).await?;
-    if !DesktopRuntime::from_state(&row.state).can_start() {
-        broker.inventory.invalidate();
+    let desk = state.desktop_host.desk(&slug, Duration::ZERO).await?;
+    if !DesktopRuntime::from_state(&desk.state).can_start() {
         return Err(conflict(
             "desktop_start_not_applicable",
             "This desk is not stopped; refresh the list",
         ));
     }
-    let browser = act(broker, &slug, "start").await?;
-    browser::owner(&state, &headers).await?;
-    Ok(Json(json!({"started":true,"state":runtime_after(&browser)})).into_response())
+    let after = state.desktop_host.act(&slug, Verb::Start).await?;
+    Ok(Json(json!({"started": true, "state": after})).into_response())
 }
 
 async fn stop(
@@ -246,165 +114,67 @@ async fn stop(
     Path(slug): Path<String>,
     request: Result<Json<StopRequest>, JsonRejection>,
 ) -> Result<Response, Error> {
-    browser::owner(&state, &headers).await?;
+    let owner = browser::owner(&state, &headers).await?;
+    let credential = browser::credential(&headers)?;
     let Json(request) = request.map_err(|_| invalid())?;
-    if !desktop_slug_valid(&slug) {
-        return Err(invalid());
-    }
-    let broker = broker(&state)?;
-    let row = inventory_row(broker, &slug).await?;
-    // Last read before acting, so the unguarded window is as short as possible.
-    let lease = merged_reservation(read_lease(broker, &slug).await, &row);
-    match check_stop(DesktopRuntime::from_state(&row.state), &lease, &request) {
+    let before = current(&state, &owner, &credential, &slug).await?;
+    let confirm = || {
+        conflict(
+            "desktop_stop_confirmation_required",
+            "This desk is reserved or unverified; confirm the interruption to stop it",
+        )
+    };
+    match check_stop(&before, &request) {
         StopCheck::Proceed => {}
         StopCheck::AlreadyStopped => {
-            broker.inventory.invalidate();
             return Err(conflict(
                 "desktop_stop_not_applicable",
                 "This desk is already stopped; refresh the list",
-            ));
+            ))
         }
         StopCheck::ReservationChanged => {
-            broker.inventory.invalidate();
             return Err(conflict(
                 "desktop_reservation_changed",
                 "This desk's reservation changed since the list was loaded; review it and confirm again",
-            ));
-        }
-        StopCheck::ConfirmationRequired => {
-            return Err(conflict(
-                "desktop_stop_confirmation_required",
-                "This desk is reserved or unverified; confirm the interruption to stop it",
             ))
         }
+        StopCheck::ConfirmationRequired => return Err(confirm()),
     }
-    // V1 holds no lease between a chat's steps: its V2 reservation (or the
-    // owner's viewing window) still means the desk is in use.
-    if !request.confirm_interruption && reserved_in_v2(&state, &headers, &slug).await? {
-        return Err(conflict(
-            "desktop_stop_confirmation_required",
-            "This desk is reserved or unverified; confirm the interruption to stop it",
-        ));
+    // Between a chat's steps no lease is held: its reservation, or the owner's viewing window,
+    // still means the desk is in use.
+    if !request.confirm_interruption {
+        let held = state
+            .store
+            .owner_desktop_reservations(&credential, &owner)
+            .await
+            .map_err(failure)?;
+        if held.iter().any(|r| r.desk == slug) {
+            return Err(confirm());
+        }
     }
-    let browser = act(broker, &slug, "stop").await?;
-    browser::owner(&state, &headers).await?;
-    let after = read_lease(broker, &slug).await;
+    let stopped = state.desktop_host.act(&slug, Verb::Stop).await?;
+    let after = current(&state, &owner, &credential, &slug).await.ok();
     Ok(Json(json!({
         "stopped": true,
-        "state": runtime_after(&browser),
-        "reservation_after_verified": after.state != "unknown",
-        "interrupted_holder": interrupted_holder(&lease, &after),
+        "state": stopped,
+        "reservation_after_verified": after.is_some(),
+        "interrupted_holder": after.and_then(|after| interrupted_holder(&before, &after)),
     }))
     .into_response())
 }
 
+/// The address of the desk's view for this owner's own session; it opens for nobody else.
 async fn link(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(slug): Path<String>,
     request: Result<Json<EmptyRequest>, JsonRejection>,
 ) -> Result<Response, Error> {
-    browser::owner(&state, &headers).await?;
-    let Json(_) = request.map_err(|_| invalid())?;
-    if !desktop_slug_valid(&slug) {
-        return Err(invalid());
-    }
-    // A desk the host routes to Core is viewed through Core's own proxy with the owner's
-    // session: no share link is minted elsewhere.
-    if state
-        .desk_routing
-        .authority(&slug)
-        .map_err(|e| e.error())?
-        .is_core()
-    {
-        let owner = browser::owner(&state, &headers).await?;
-        let viewer_until_ms = match browser::credential(&headers) {
-            Ok(credential) => {
-                crate::desktop_reservation_http::record_owner_viewer(
-                    &state,
-                    &owner,
-                    &credential,
-                    &slug,
-                    &json!({}),
-                    None,
-                )
-                .await
-            }
-            Err(_) => None,
-        };
-        let mut response = Json(json!({"url":crate::desktop_proxy_http::view_url(&slug),
-            "challenge_required":false,"expires_at":null,
-            "viewer_until_ms":viewer_until_ms,"viewer_recorded":viewer_until_ms.is_some()}))
-        .into_response();
-        response
-            .headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        return Ok(response);
-    }
-    // `start:false` keeps this from starting or repairing the desk. `ifAbsent`
-    // keeps it from cancelling a link that someone is already using.
-    let (status, value) = broker(&state)?
-        .write_within(
-            ACTION_DEADLINE,
-            "POST",
-            &format!("/api/desktops/{slug}/share"),
-            json!({"start":false,"ifAbsent":true}),
-            V1_BODY_CAP,
-        )
-        .await
-        .map_err(|_| outcome_unknown())?;
-    match status {
-        200 | 201 => {}
-        401 | 403 => return Err(denied()),
-        404 | 405 => return Err(not_found()),
-        409 => {
-            return Err(conflict(
-                "desktop_link_exists",
-                "A link for this desk is still active. Use it, or wait for it to expire",
-            ))
-        }
-        503 => {
-            return Err(Error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "desktop_link_not_ready",
-                "This desk is not ready to share; refresh the list",
-            ))
-        }
-        _ => return Err(failed()),
-    }
-    let url = value
-        .get("url")
-        .and_then(Value::as_str)
-        .filter(|url| safe_share_url(url))
-        .ok_or_else(failed)?;
-    // Never publish a newly minted link on authorization that has since lapsed.
     let owner = browser::owner(&state, &headers).await?;
-    let expires_at = value
-        .get("share")
-        .and_then(|share| text(share, "expiresAt"));
-    let viewer_until_ms = match browser::credential(&headers) {
-        Ok(credential) => {
-            crate::desktop_reservation_http::record_owner_viewer(
-                &state,
-                &owner,
-                &credential,
-                &slug,
-                &value,
-                None,
-            )
-            .await
-        }
-        Err(_) => None,
-    };
-    let mut response = Json(
-        json!({"url":url,"challenge_required":true,"expires_at":expires_at,
-        "viewer_until_ms":viewer_until_ms,"viewer_recorded":viewer_until_ms.is_some()}),
-    )
-    .into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(response)
+    let credential = browser::credential(&headers)?;
+    let Json(_) = request.map_err(|_| invalid())?;
+    state.desktop_host.desk(&slug, RECENT).await?;
+    Ok(crate::desktop_open_http::opened(&state, &owner, &credential, &slug, None).await)
 }
 
 #[cfg(test)]

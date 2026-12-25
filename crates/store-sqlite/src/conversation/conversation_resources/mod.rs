@@ -28,7 +28,7 @@ pub(crate) mod tests_settings;
 #[cfg(test)]
 mod tests_workers;
 
-pub use desktops::{CoreLease, DesktopCaller, DesktopFence, PreparedAcquire, V1LeaseGrant};
+pub use desktops::{DesktopCaller, DesktopFence, NewLease, PreparedAcquire};
 
 use crate::Store;
 use orkestr_v2_contracts::{ConversationId, OwnerId};

@@ -39,9 +39,8 @@ pub const DESK_RESERVE_MAX_MS: i64 = 120 * 60_000;
 pub const DESK_LEASE_TASK_MAX_MS: i64 = 120 * 60_000;
 pub const DESK_HANDOFF_DEFAULT_MS: i64 = 30 * 60_000;
 pub const DESK_HANDOFF_MAX_MS: i64 = 120 * 60_000;
-/// An owner link whose expiry V1 did not state lasts V1's default lifetime.
+/// The owner's viewing window lasts this long from the last opening.
 pub const DESK_VIEWER_DEFAULT_MS: i64 = 60 * 60_000;
-pub const DESK_VIEWER_MAX_MS: i64 = 120 * 60_000;
 pub const DESK_FREE_DESKS_MAX: usize = 3;
 /// Desks a client may name as preferred free-desk candidates.
 pub const DESK_CANDIDATES_MAX: usize = 16;
@@ -333,6 +332,16 @@ pub struct DesktopReservationState {
     /// Desks the chat may use instead; filled when refused or asked for.
     #[serde(default)]
     pub free_desks: Vec<String>,
+    /// The desk's latest lease, from any chat; only in the answer to a read. The host's idle
+    /// stop counts from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<DesktopLeaseActivity>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopLeaseActivity {
+    pub active: bool,
+    pub last_activity_ms: i64,
 }
 
 /// Every reservation of the owner that still holds, as the caller sees it.

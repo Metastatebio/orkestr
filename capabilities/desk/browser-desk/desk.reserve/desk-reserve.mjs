@@ -207,7 +207,7 @@ const candidatesFor = (ownDesks) => [...(Array.isArray(ownDesks) ? ownDesks : []
 
 // The gate before (parent) and inside (held child, shorter gap) a run: V2's verdict, then the owner's connection on the
 // host. { allow, reservation, owner } or { allow: false, error, extra } with extra = { desk, holder, free_desks, hint }.
-// Free desks are asked for only on a refusal (V2 then also reads V1's desks).
+// Free desks are asked for only on a refusal (V2 then also reads the host's desks).
 export async function gate({ desk, conv, op, ownDesks = [] }, opts = {}) {
   const st = await v2State({ desk, conv }, opts);
   let error, holder, hint;
@@ -271,8 +271,7 @@ export async function status({ desk, conv, ownDesks = [] }, opts = {}) {
 // with the grant of opts.conversation, else of the first chat in desk-form's conversations.json whose grant works (a
 // chat's grant lists every reservation by chat name).
 export async function listReservations(opts = {}) {
-  const convs = opts.conversation ? [opts.conversation] : Object.keys(chatConfig(opts)?.conversations || {}).filter((c) => UUID.test(c));
-  for (const conv of convs) {
+  for (const conv of listingChats(opts)) {
     // A chat whose grant file cannot be read is skipped (nothing was asked); V2 not answering stops the listing.
     let grant;
     try { grant = grantFor(conv, opts); } catch { continue; }
@@ -285,6 +284,26 @@ export async function listReservations(opts = {}) {
       const list = out.get(r.desk) || [];
       list.push({ kind: r.kind, ...(r.chat ? { chat: String(r.chat) } : {}), until: iso(Number(r.until_ms) || 0) });
       out.set(r.desk, list);
+    }
+    return out;
+  }
+  throw reserveError("reservation_state_unavailable");
+}
+
+const listingChats = (opts) => (opts.conversation ? [opts.conversation]
+  : Object.keys(chatConfig(opts)?.conversations || {}).filter((c) => UUID.test(c)));
+
+// The latest lease of each desk, of any chat, for desk-idle-stop: Map desk -> { active, lastActivityMs } or null when the
+// desk was never leased. Read with the same choice of grant as listReservations; any unreadable answer throws.
+export async function deskLeases(desks, opts = {}) {
+  for (const conv of listingChats(opts)) {
+    let grant;
+    try { grant = grantFor(conv, opts); } catch { continue; }
+    const out = new Map();
+    for (const desk of desks) {
+      const { lease } = await v2State({ desk, conv }, { ...opts, grant });
+      if (lease && (typeof lease.active !== "boolean" || !Number.isFinite(lease.last_activity_ms))) throw reserveError("reservation_state_unavailable");
+      out.set(desk, lease ? { active: lease.active, lastActivityMs: lease.last_activity_ms } : null);
     }
     return out;
   }

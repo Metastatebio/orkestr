@@ -2,7 +2,7 @@
 //
 //   node --test ops/desk-autostart/tests/desk-ensure.test.mjs
 //
-// Everything runs unprivileged against a fake browserctl, lease file and clock: no desk is touched.
+// Everything runs unprivileged against a fake browserctl, lease check and clock: no desk is touched.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -15,6 +15,7 @@ const m = await import(pathToFileURL(SCRIPT).href);
 
 const CDP = "http://127.0.0.1:19354";
 const THREAD = "00000001-1111-4111-8111-111111111111";
+const TOKEN = "a".repeat(64);
 const T0 = Date.parse("2026-11-12T09:00:00.000Z");
 const CFG = { ...m.DEFAULTS, exclude: new Set(["whatsapp-bridge", "example-private-desk"]), budgetMs: 90_000, markerWaitMs: 45_000, pollMs: 1_000, visualPollMs: 2_000 };
 
@@ -31,10 +32,11 @@ const stopped = (slug, extra = {}) => session(slug, { status: "inactive", cdp_ok
 // A fake desk: `running` flips when "start" is called; CDP comes up `cdpAfter` ms later and the
 // framebuffer `visualAfter` ms later. Time only moves through sleep() and the cost of each call.
 function fakeHost({ slug = "pa-4", running = false, base = {}, cdpAfter = 4_000, visualAfter = 8_000, startOk = true,
-  leases = null, marker = null, markerUntil = 0, version = 3090 } = {}) {
+  lease = { ok: true }, marker = null, markerUntil = 0 } = {}) {
   let now = T0;
   let startedAt = running ? -1e12 : null;
   const calls = [];
+  const checks = [];
   const logs = [];
   const live = () => startedAt !== null;
   const state = (withVisual) => {
@@ -63,9 +65,7 @@ function fakeHost({ slug = "pa-4", running = false, base = {}, cdpAfter = 4_000,
       }
       throw new Error("unexpected " + args.join(" "));
     },
-    readLeases: () => leases ?? { desktopLeases: [
-      { desktopSlug: slug, threadId: THREAD, fencingVersion: version, acquiredAt: "x", expiresAt: new Date(now + 120_000).toISOString() },
-    ] },
+    checkCoreLease: async (input) => { checks.push(input); return lease; },
     readMarker: () => (marker && now < markerUntil ? marker : null),
     alive: () => true,
     isRoot: () => true,
@@ -73,10 +73,10 @@ function fakeHost({ slug = "pa-4", running = false, base = {}, cdpAfter = 4_000,
     now: () => now,
     log: (e) => logs.push(e),
   };
-  return { deps, calls, logs, get now() { return now; } };
+  return { deps, calls, checks, logs, get now() { return now; } };
 }
 
-const ensure = (h, extra = {}) => m.ensureDesk({ slug: "pa-4", thread: THREAD, version: "3090", ...extra }, h.deps, CFG);
+const ensure = (h, extra = {}) => m.ensureDesk({ slug: "pa-4", thread: THREAD, version: "3090", token: TOKEN, ...extra }, h.deps, CFG);
 
 test("importing the module for tests does not run it", () => {
   assert.equal(typeof m.ensureDesk, "function");
@@ -147,39 +147,30 @@ test("the WhatsApp desks, VMs and service browsers are never started", async () 
   ];
   for (const [slug, base] of cases) {
     const h = fakeHost({ slug, base });
-    const r = await m.ensureDesk({ slug, thread: THREAD, version: "3090" }, h.deps, CFG);
+    const r = await m.ensureDesk({ slug, thread: THREAD, version: "3090", token: TOKEN }, h.deps, CFG);
     assert.equal(r.ok, false, slug);
     assert.equal(r.error, "desk_start_refused", slug);
     assert.ok(!h.calls.some((c) => c.startsWith("start")), slug);
   }
   // Even a WhatsApp desk dressed up as a plain browser desk.
   const h = fakeHost({ slug: "whatsapp-bridge" });
-  const r = await m.ensureDesk({ slug: "whatsapp-bridge", thread: THREAD, version: "3090" }, h.deps, CFG);
+  const r = await m.ensureDesk({ slug: "whatsapp-bridge", thread: THREAD, version: "3090", token: TOKEN }, h.deps, CFG);
   assert.deepEqual([r.ok, r.reason], [false, "excluded"]);
   assert.ok(!h.calls.some((c) => c.startsWith("start")));
 });
 
-test("no start without the caller's own active lease (other thread, other version, released, expired, unreadable)", async () => {
-  const lease = (extra) => ({ desktopLeases: [{ desktopSlug: "pa-4", threadId: THREAD, fencingVersion: 3090, expiresAt: "2999-01-01T00:00:00Z", ...extra }] });
-  const cases = [
-    lease({ threadId: "someone-else" }),
-    lease({ fencingVersion: 3089 }),
-    lease({ releasedAt: "2026-11-12T08:00:00Z" }),
-    lease({ expiresAt: "2026-01-01T00:00:00Z" }),
-    lease({ desktopSlug: "pa-3" }),
-    { nothing: true },
-  ];
-  for (const leases of cases) {
-    const h = fakeHost({ leases });
-    const r = await ensure(h);
-    assert.equal(r.ok, false, JSON.stringify(leases));
-    assert.equal(r.error, "desk_start_refused");
-    assert.ok(!h.calls.some((c) => c.startsWith("start")));
+test("a start needs Core's confirmation of the hold's lease; the token is never logged", async () => {
+  const h = fakeHost();
+  assert.equal((await ensure(h)).started, true);
+  assert.deepEqual(h.checks, [{ slug: "pa-4", token: TOKEN, version: "3090" }]);
+  assert.ok(!JSON.stringify(h.logs).includes(TOKEN));
+  // Another holder, ended, idle or expired; or Core not answering.
+  for (const reason of ["no_active_lease_for_caller", "core_lease_check_unavailable"]) {
+    const refused = fakeHost({ lease: { ok: false, reason } });
+    const r = await ensure(refused);
+    assert.deepEqual([r.ok, r.error, r.reason], [false, "desk_start_refused", reason]);
+    assert.ok(!refused.calls.some((c) => c.startsWith("start")));
   }
-  const h = fakeHost({ leases: lease({}) });
-  h.deps.readLeases = () => { throw new SyntaxError("truncated"); };
-  const r = await ensure(h);
-  assert.deepEqual([r.ok, r.reason], [false, "lease_state_unreadable"]);
 });
 
 test("while idle-stop is stopping the desk, CDP is not trusted until the stop is over", async () => {
@@ -202,7 +193,7 @@ test("a stale or dead idle-stop marker is ignored", async () => {
 
 test("an unknown desk or a failed inventory is reported, not started", async () => {
   const h = fakeHost();
-  const r = await m.ensureDesk({ slug: "nope", thread: THREAD, version: "3090" }, h.deps, CFG);
+  const r = await m.ensureDesk({ slug: "nope", thread: THREAD, version: "3090", token: TOKEN }, h.deps, CFG);
   assert.deepEqual([r.ok, r.error], [false, "desk_cdp_unavailable"]);
   assert.ok(!h.calls.some((c) => c.startsWith("start")));
 });
@@ -213,8 +204,9 @@ test("main: needs the hold's context, hides the CDP URL unless asked", async () 
   process.stdout.write = (s) => { outs.push(String(s)); return true; };
   try {
     const h = fakeHost({ running: true, cdpAfter: 0 });
-    const env = { ORKESTR_DESKTOP_SLUG: "pa-4", ORKESTR_DESKTOP_THREAD_ID: THREAD, ORKESTR_DESKTOP_FENCING_VERSION: "3090" };
+    const env = { ORKESTR_DESKTOP_SLUG: "pa-4", ORKESTR_DESKTOP_THREAD_ID: THREAD, ORKESTR_DESKTOP_FENCING_VERSION: "3090", ORKESTR_DESKTOP_FENCING_TOKEN: TOKEN };
     assert.equal(await m.main([], {}, h.deps), 64);
+    assert.equal(await m.main([], { ...env, ORKESTR_DESKTOP_FENCING_TOKEN: "not a token" }, h.deps), 64);
     assert.equal(await m.main(["--slug", "pa-3"], env, h.deps), 64);
     assert.equal(await m.main(["--budget-ms", "1"], env, h.deps), 64);
     assert.equal(await m.main([], env, h.deps), 0);
@@ -222,9 +214,9 @@ test("main: needs the hold's context, hides the CDP URL unless asked", async () 
   } finally { process.stdout.write = write; }
   const parsed = outs.map((s) => JSON.parse(s));
   assert.equal(parsed[0].error, "held_desktop_context_invalid");
-  assert.equal(parsed[3].ok, true);
-  assert.equal(parsed[3].cdp_url, undefined);
-  assert.equal(parsed[4].cdp_url, CDP);
+  assert.equal(parsed[4].ok, true);
+  assert.equal(parsed[4].cdp_url, undefined);
+  assert.equal(parsed[5].cdp_url, CDP);
 });
 
 test("a non-root caller keeps the read-only check but cannot start a desk", async () => {
@@ -242,7 +234,7 @@ test("main --target-json: the browserctl target shape the held-CDP templates rea
   const outs = [];
   const write = process.stdout.write;
   process.stdout.write = (s) => { outs.push(String(s)); return true; };
-  const env = { ORKESTR_DESKTOP_SLUG: "pa-4", ORKESTR_DESKTOP_THREAD_ID: THREAD, ORKESTR_DESKTOP_FENCING_VERSION: "3090" };
+  const env = { ORKESTR_DESKTOP_SLUG: "pa-4", ORKESTR_DESKTOP_THREAD_ID: THREAD, ORKESTR_DESKTOP_FENCING_VERSION: "3090", ORKESTR_DESKTOP_FENCING_TOKEN: TOKEN };
   let codes;
   try {
     codes = [await m.main(["--target-json"], env, fakeHost().deps), await m.main(["--target-json"], env, fakeHost({ startOk: false }).deps)];
@@ -256,55 +248,17 @@ test("main --target-json: the browserctl target shape the held-CDP templates rea
   assert.equal(bad.error, "desk_start_failed");
 });
 
-test("the deny-list and lease file come from host configuration; the packaged default is empty", () => {
+test("the deny-list comes from host configuration; the packaged default is empty", () => {
   assert.equal(m.EXCLUDED.size, 0);
   assert.equal(m.autostartConfig({}).exclude.size, 0);
-  const cfg = m.autostartConfig({ ORKESTR_DESK_AUTOSTART_EXCLUDE: "Example-A, example-b", ORKESTR_DESK_IDLE_STOP_LEASES_FILE: "/tmp/x/leases.json" });
+  const cfg = m.autostartConfig({ ORKESTR_DESK_AUTOSTART_EXCLUDE: "Example-A, example-b" });
   assert.deepEqual([...cfg.exclude].sort(), ["example-a", "example-b"]);
-  assert.equal(cfg.leasesFile, "/tmp/x/leases.json");
-  assert.equal(m.autostartConfig({}).leasesFile, m.DEFAULTS.leasesFile);
   const dir = mkdtempSync(join(tmpdir(), "deny-"));
   writeFileSync(join(dir, "deny.txt"), "example-c\nexample-d\n");
   const fromFile = m.autostartConfig({ ORKESTR_DESK_AUTOSTART_EXCLUDE: "example-a", ORKESTR_DESK_AUTOSTART_EXCLUDE_FILE: join(dir, "deny.txt") });
   assert.deepEqual([...fromFile.exclude].sort(), ["example-a", "example-c", "example-d"]);
   assert.equal(m.startable(session("example-c"), fromFile.exclude).reason, "excluded");
   assert.equal(m.startable(session("example-x"), fromFile.exclude).reason === "excluded", false);
-});
-
-test("a desk routed to Core starts under the hold's Core lease, confirmed by Core's lease check", async () => {
-  const none = { desktopLeases: [] };
-  const TOKEN = "a".repeat(64);
-  const checks = [];
-  const core = (answer) => async (input) => { checks.push(input); return answer; };
-  // Core confirms the hold's token and version: started; the token is never logged.
-  let h = fakeHost({ leases: none });
-  h.deps.checkCoreLease = core({ ok: true });
-  let r = await ensure(h, { token: TOKEN });
-  assert.deepEqual([r.ok, r.started], [true, true]);
-  assert.deepEqual(checks.at(-1), { slug: "pa-4", token: TOKEN, version: "3090" });
-  assert.equal(h.logs.at(-1).lease_authority, "core");
-  assert.ok(!JSON.stringify(h.logs).includes(TOKEN));
-  // Core says no (another holder, ended, idle or expired): refused, nothing started.
-  h = fakeHost({ leases: none });
-  h.deps.checkCoreLease = core({ ok: false, reason: "no_active_lease_for_caller" });
-  r = await ensure(h, { token: TOKEN });
-  assert.deepEqual([r.ok, r.error, r.reason], [false, "desk_start_refused", "no_active_lease_for_caller"]);
-  assert.ok(!h.calls.some((c) => c.startsWith("start")));
-  // V1's file is gone (V1 retired) but Core confirms: started; Core unreachable: refused.
-  h = fakeHost({ leases: none });
-  h.deps.readLeases = () => { throw new Error("ENOENT"); };
-  h.deps.checkCoreLease = core({ ok: true });
-  assert.equal((await ensure(h, { token: TOKEN })).ok, true);
-  h = fakeHost({ leases: none });
-  h.deps.readLeases = () => { throw new Error("ENOENT"); };
-  h.deps.checkCoreLease = core({ ok: false, reason: "core_lease_check_unavailable" });
-  assert.deepEqual([(r = await ensure(h, { token: TOKEN })).ok, r.reason], [false, "core_lease_check_unavailable"]);
-  // Without the hold's token, Core is not asked.
-  const before = checks.length;
-  h = fakeHost({ leases: none });
-  h.deps.checkCoreLease = core({ ok: true });
-  assert.equal((await ensure(h)).ok, false);
-  assert.equal(checks.length, before);
 });
 
 test("the real Core lease check posts only the token to Core's loopback lease-check route", async () => {
@@ -331,6 +285,7 @@ test("the real Core lease check posts only the token to Core's loopback lease-ch
   // Only a loopback Core URL is used.
   const remote = m.realDeps({ ...m.DEFAULTS, coreUrl: "http://10.0.0.1:19822" });
   assert.deepEqual(await remote.checkCoreLease({ slug: "pa-4", token: "b".repeat(64) }), { ok: false, reason: "core_lease_check_unconfigured" });
+  assert.deepEqual(await deps.checkCoreLease({ slug: "pa-4", token: "" }), { ok: false, reason: "core_lease_check_unconfigured" }, "no start without a token");
   server.close();
   assert.equal(m.autostartConfig({ ORKESTR_DESK_AUTOSTART_CORE_URL: "http://127.0.0.1:1" }).coreUrl, "http://127.0.0.1:1");
 });

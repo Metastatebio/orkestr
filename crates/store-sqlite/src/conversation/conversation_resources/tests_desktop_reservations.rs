@@ -46,17 +46,15 @@ async fn share_all(case: &Case) {
         .unwrap();
 }
 
-fn grant(desk: &str, version: i64) -> V1LeaseGrant {
-    V1LeaseGrant {
+fn grant(desk: &str, version: i64) -> NewLease {
+    NewLease {
         lease_id: format!("{desk}:owner:thread:{version}"),
         fencing_token: format!("fence-{desk}-{version:04}"),
-        fencing_version: version,
-        expires_at: None,
     }
 }
 
-/// One tool step through the store, as the server runs it: prepare, (V1),
-/// record, then release.
+/// One tool step through the store, as the server runs it: prepare, record,
+/// then release.
 async fn step(case: &Case, chat: &Chat, desk: &str, version: i64) -> Result<()> {
     let prepared = case
         .store
@@ -234,7 +232,7 @@ async fn a_renewing_heartbeat_extends_the_task_with_the_lease() {
         .unwrap();
     let hour = 3_600_000;
     case.store
-        .record_desktop_heartbeat(first.caller(), &first.id, &fence, Some((None, hour)))
+        .desktop_heartbeat(first.caller(), &first.id, &fence, 0, Some(hour))
         .await
         .unwrap();
     let after = verdict(&case, &first, "desk-a")
@@ -248,7 +246,7 @@ async fn a_renewing_heartbeat_extends_the_task_with_the_lease() {
     );
     // A plain heartbeat leaves the task as it is.
     case.store
-        .record_desktop_heartbeat(first.caller(), &first.id, &fence, None)
+        .desktop_heartbeat(first.caller(), &first.id, &fence, 0, None)
         .await
         .unwrap();
     assert_eq!(
@@ -270,7 +268,7 @@ async fn a_renewing_heartbeat_extends_the_task_with_the_lease() {
         1
     );
     case.store
-        .record_desktop_heartbeat(first.caller(), &first.id, &fence, Some((None, hour)))
+        .desktop_heartbeat(first.caller(), &first.id, &fence, 0, Some(hour))
         .await
         .unwrap();
     assert!(verdict(&case, &first, "desk-a").await.reservation.is_none());
@@ -308,7 +306,7 @@ async fn while_the_owner_views_a_heartbeat_extends_nothing_and_a_release_cuts_th
         "{made:?}"
     );
     case.store
-        .record_owner_viewer(t, o, "desk-a", (Some(now_ms() + 30 * 60_000), None), None)
+        .record_owner_viewer(t, o, "desk-a", None)
         .await
         .unwrap();
     let fence = case
@@ -317,7 +315,7 @@ async fn while_the_owner_views_a_heartbeat_extends_nothing_and_a_release_cuts_th
         .await
         .unwrap();
     case.store
-        .record_desktop_heartbeat(first.caller(), &first.id, &fence, Some((None, eight_hours)))
+        .desktop_heartbeat(first.caller(), &first.id, &fence, 0, Some(eight_hours))
         .await
         .unwrap();
     assert_eq!(
@@ -487,26 +485,17 @@ async fn while_the_owner_views_a_desk_only_the_chat_holding_its_task_goes_on() {
     step(&case, &first, "desk-a", 1).await.unwrap();
     let window = case
         .store
-        .record_owner_viewer(
-            t,
-            o,
-            "desk-a",
-            (Some(now_ms() + 20 * 60_000), Some("share-1")),
-            None,
-        )
+        .record_owner_viewer(t, o, "desk-a", None)
         .await
         .unwrap();
     assert_eq!(window.kind, DesktopReservationKind::OwnerViewer);
-    // A longer window is kept when the owner opens it again.
+    // Opening it again only ever extends the window.
     case.store
-        .record_owner_viewer(t, o, "desk-a", (Some(now_ms() + 60_000), None), None)
+        .record_owner_viewer(t, o, "desk-a", None)
         .await
         .unwrap();
     let state = verdict(&case, &second, "desk-a").await;
-    assert_eq!(
-        state.owner_viewer.as_ref().map(|v| v.until_ms),
-        Some(window.until_ms)
-    );
+    assert!(state.owner_viewer.as_ref().unwrap().until_ms >= window.until_ms);
     step(&case, &first, "desk-a", 2).await.unwrap();
     // Without a task the desk is the owner's while the window lasts.
     case.store
@@ -592,21 +581,15 @@ async fn while_the_owner_views_a_desk_only_the_chat_holding_its_task_goes_on() {
         "the owner's viewing stays"
     );
     // End viewing drops the window and names the V1 link to revoke.
-    assert_eq!(
-        case.store.end_owner_viewer(t, o, "desk-a").await.unwrap(),
-        (true, Some("share-1".to_string()))
-    );
-    assert_eq!(
-        case.store.end_owner_viewer(t, o, "desk-a").await.unwrap(),
-        (false, None)
-    );
+    assert!(case.store.end_owner_viewer(t, o, "desk-a").await.unwrap());
+    assert!(!case.store.end_owner_viewer(t, o, "desk-a").await.unwrap());
     step(&case, &second, "desk-a", 5).await.unwrap();
     // Opened from a chat, the owner watches that chat: it goes on, others
     // do not; a desk another chat holds stays that chat's.
     expire_all(&case).await;
     let window = case
         .store
-        .record_owner_viewer(t, o, "desk-a", (None, None), Some(&first.id))
+        .record_owner_viewer(t, o, "desk-a", Some(&first.id))
         .await
         .unwrap();
     let state = verdict(&case, &first, "desk-a").await;
@@ -635,7 +618,7 @@ async fn while_the_owner_views_a_desk_only_the_chat_holding_its_task_goes_on() {
     );
     step(&case, &first, "desk-a", 7).await.unwrap();
     case.store
-        .record_owner_viewer(t, o, "desk-a", (None, None), Some(&second.id))
+        .record_owner_viewer(t, o, "desk-a", Some(&second.id))
         .await
         .unwrap();
     let state = verdict(&case, &second, "desk-a").await;
@@ -659,7 +642,7 @@ async fn free_desks_leave_out_held_viewed_and_leased_desks_and_ids_stay_with_the
     expire_all(&case).await;
     step(&case, &first, "desk-c", 10).await.unwrap(); // the first chat's task
     case.store
-        .record_owner_viewer(t, o, "desk-d", (None, None), None)
+        .record_owner_viewer(t, o, "desk-d", None)
         .await
         .unwrap();
     let prepared = case
@@ -678,7 +661,7 @@ async fn free_desks_leave_out_held_viewed_and_leased_desks_and_ids_stay_with_the
         )
         .await
         .unwrap(); // active lease of the first chat
-    let (thread, free) = case
+    let free = case
         .store
         .desktop_free_candidates(
             second.caller(),
@@ -688,10 +671,9 @@ async fn free_desks_leave_out_held_viewed_and_leased_desks_and_ids_stay_with_the
         )
         .await
         .unwrap();
-    assert_eq!(thread, "v1-second");
     assert_eq!(free, vec!["desk-z".to_string(), "desk-b".to_string()]);
     // Its own task never makes a desk unfree for the chat itself.
-    let (_, free) = case
+    let free = case
         .store
         .desktop_free_candidates(
             first.caller(),

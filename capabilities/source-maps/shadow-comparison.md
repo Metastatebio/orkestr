@@ -6,7 +6,7 @@ row can map to several capabilities. The map pins 21 manifests in Product
 source and 15 proposed manifests in [draft #43](https://github.com/Metastatebio/orkestr/pull/43).
 The catalog's `review_pending_source_commit` identifies the exact tree for
 verifying the proposed manifest hashes.
-Three rows require a separate authority or ownership decision and one is retired.
+Three rows require a separate authority or ownership decision and two are retired.
 Desk autostart and idle-stop are on provenance hold. Their Product configuration
 changes after the source map was recorded require refreshed payload parity and
 review of the private deny-list and lease-path overlay.

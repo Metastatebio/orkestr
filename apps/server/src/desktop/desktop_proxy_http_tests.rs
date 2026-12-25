@@ -1,12 +1,9 @@
-//! Core desk authority behind the host's per-desk switch: leases Core issues itself, the view
-//! proxy over HTTP and WebSocket, and their behaviour while the switch moves.
+//! Desk leases, the view proxy over HTTP and WebSocket, and restart under a lease.
 use super::*;
 use crate::conversation_resources_http::tests::{case, send, Case};
-use crate::desktop_authority::tests::write;
-use crate::desktop_http::tests::{fake_v1, FakeV1, V1_TOKEN};
+use crate::desktop_host::tests::{serve as serve_host, FakeHost};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::{Arc as StdArc, Mutex as StdMutex};
 
 const HOST: &str = "127.0.0.1:19882";
@@ -96,27 +93,11 @@ struct Fixture {
     case: Case,
     addr: SocketAddr,
     desk: FakeDesk,
-    other_desk: FakeDesk,
-    routing: PathBuf,
-    revision: i64,
+    host: StdArc<StdMutex<FakeHost>>,
     a: Chat,
     b: Chat,
 }
 impl Fixture {
-    /// Rewrites the routing file at the next revision.
-    fn route(&mut self, mode: &str, core: &[&str], idle_release_ms: Option<i64>) {
-        self.revision += 1;
-        let desks = json!({
-            PROBE: {"web_port": self.desk.port, "core": core.contains(&PROBE)},
-            OTHER: {"web_port": self.other_desk.port, "core": core.contains(&OTHER)},
-        });
-        let mut body = json!({"schema_version":1,"revision":self.revision,
-            "core_authority":mode,"desks":desks});
-        if let Some(ms) = idle_release_ms {
-            body["idle_release_ms"] = json!(ms);
-        }
-        write(&self.routing, &body);
-    }
     async fn acquire(&self, chat: &Chat, slug: &str) -> (u16, Value) {
         send(
             &self.case.state,
@@ -161,29 +142,26 @@ impl Fixture {
     }
     /// Lets the desk's reservations (the usual grace after a step) end now.
     async fn end_reservations(&self) {
-        let pool = sqlx::SqlitePool::connect(&format!(
-            "sqlite://{}",
-            self.case.root.join("core.sqlite3").display()
-        ))
-        .await
-        .unwrap();
-        sqlx::query("UPDATE desktop_reservations SET since_ms=1,until_ms=2,reserved_until_ms=NULL")
-            .execute(&pool)
-            .await
-            .unwrap();
-        pool.close().await;
+        self.sql("UPDATE desktop_reservations SET since_ms=1,until_ms=2,reserved_until_ms=NULL")
+            .await;
     }
     async fn expire_active_leases(&self) {
+        self.sql("UPDATE desktop_leases SET expires_at_ms=1 WHERE state='active'")
+            .await;
+    }
+    /// Lets the active leases go without a heartbeat for longer than the idle window.
+    async fn idle_active_leases(&self) {
+        self.sql("UPDATE desktop_leases SET heartbeat_at_ms=1 WHERE state='active'")
+            .await;
+    }
+    async fn sql(&self, statement: &'static str) {
         let pool = sqlx::SqlitePool::connect(&format!(
             "sqlite://{}",
             self.case.root.join("core.sqlite3").display()
         ))
         .await
         .unwrap();
-        sqlx::query("UPDATE desktop_leases SET expires_at_ms=1 WHERE state='active'")
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(statement).execute(&pool).await.unwrap();
         pool.close().await;
     }
     fn desk_requests(&self) -> usize {
@@ -237,41 +215,33 @@ async fn chat_bound(c: &Case, name: &str, thread: &str, slugs: &[&str]) -> Chat 
     }
 }
 
-/// Two chats bound to both synthetic desks; `PROBE` routed to Core at revision 1.
-async fn fixture(v1: Option<StdArc<StdMutex<FakeV1>>>) -> Fixture {
+/// Two chats bound to both synthetic desks.
+async fn fixture() -> Fixture {
     let mut case = case().await;
     let a = chat(&case, "chat-a", "v1-a").await;
     let b = chat(&case, "chat-b", "v1-b").await;
-    if let Some(v1) = v1 {
-        let url = fake_v1(v1).await;
-        case.state.desktop_broker = Some(Arc::new(
-            crate::desktop_broker::Broker::new(&url, V1_TOKEN.into()).unwrap(),
-        ));
-    }
-    let routing = case.root.join("routing");
-    std::fs::create_dir(&routing).unwrap();
-    case.state = case
-        .state
-        .clone()
-        .with_desk_routing(routing.join("desk-routing.json"));
+    let (desk, other_desk) = (fake_desk().await, fake_desk().await);
+    let (host, client) = serve_host(FakeHost::default().desk(PROBE, "active", desk.port).desk(
+        OTHER,
+        "active",
+        other_desk.port,
+    ))
+    .await;
+    case.state.desktop_host = client;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let app = crate::router(case.state.clone());
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    let mut fixture = Fixture {
+    Fixture {
         case,
         addr,
-        desk: fake_desk().await,
-        other_desk: fake_desk().await,
-        routing,
-        revision: 0,
+        host,
+        desk,
         a,
         b,
-    };
-    fixture.route("listed", &[PROBE], None);
-    fixture
+    }
 }
 
 /// One request on its own connection: status, head and body.
@@ -357,14 +327,14 @@ mod authorization {
 
     #[tokio::test]
     async fn core_desk_view_admits_the_owner_and_the_lease_holder_over_http_and_websocket() {
-        let f = fixture(None).await;
+        let f = fixture().await;
         let (status, granted) = f.acquire(&f.a, PROBE).await;
         assert_eq!(status, 201, "{granted}");
         let token = granted["fencing_token"].as_str().unwrap().to_owned();
         assert!(granted["lease"]["v1_lease_id"]
             .as_str()
             .unwrap()
-            .starts_with("core:r1:"));
+            .starts_with("core:"));
         assert_eq!(token.len(), 64);
         // Owner, machine bearer: the desk client page; the desk's own cookie is not passed on.
         let auth = f.case.auth();
@@ -419,7 +389,7 @@ mod authorization {
 
     #[tokio::test]
     async fn core_desk_view_refuses_every_caller_without_authority_before_the_desk() {
-        let mut f = fixture(None).await;
+        let f = fixture().await;
         let (status, granted) = f.acquire(&f.a, PROBE).await;
         assert_eq!(status, 201);
         let token = granted["fencing_token"].as_str().unwrap().to_owned();
@@ -471,15 +441,10 @@ mod authorization {
         }
         let (status, _) = send(&f.case.state, "POST", &page, &[&auth], "{}").await;
         assert_eq!(status, 405);
-        // A desk the switch leaves with the older runtime is not served here.
-        let (status, head, _) = http(f.addr, &view(OTHER, "/vnc.html"), &[&auth]).await;
+        // A desk the host does not have; a host service that does not answer.
+        let (status, head, _) = http(f.addr, &view("never-heard-of", "/vnc.html"), &[&auth]).await;
         assert_eq!(status, 404, "{head}");
-        // A misconfigured switch pauses the view instead of guessing.
-        std::fs::write(f.routing.join("desk-routing.json"), "{not json").unwrap();
-        let (status, head, _) = http(f.addr, &page, &[&auth]).await;
-        assert_eq!(status, 503, "{head}");
         assert!(head.contains("no-store"));
-        f.route("listed", &[PROBE], None);
         assert_eq!(
             f.desk_requests(),
             0,
@@ -491,8 +456,8 @@ mod authorization {
     }
 
     #[tokio::test]
-    async fn a_refused_caller_gets_the_same_answer_for_core_v1_and_unknown_desks() {
-        let f = fixture(None).await;
+    async fn a_refused_caller_gets_the_same_answer_for_a_known_and_an_unknown_desk() {
+        let f = fixture().await;
         let (status, granted) = f.acquire(&f.a, PROBE).await;
         assert_eq!(status, 201);
         let token = granted["fencing_token"].as_str().unwrap().to_owned();
@@ -512,24 +477,22 @@ mod authorization {
                 assert_eq!(status, expected, "{slug} WebSocket {headers:?}");
             }
         }
-        // The holder's token opens only its own Core desk; elsewhere it is refused like any token.
+        // The holder's token opens only its own desk; elsewhere it is refused like any token.
         for slug in [OTHER, "never-heard-of"] {
             let (status, _, _) = http(f.addr, &view(slug, "/vnc.html"), &holder).await;
             assert_eq!(status, 403, "{slug}");
         }
         // Only an authorized caller learns that a desk is not served here.
         let auth = f.case.auth();
-        for slug in [OTHER, "never-heard-of"] {
-            let (status, _, _) = http(f.addr, &view(slug, "/vnc.html"), &[&auth]).await;
-            assert_eq!(status, 404, "{slug}");
-        }
+        let (status, _, _) = http(f.addr, &view("never-heard-of", "/vnc.html"), &[&auth]).await;
+        assert_eq!(status, 404);
         assert_eq!(f.desk_requests(), 0);
         f.case.finish().await;
     }
 
     #[tokio::test]
     async fn the_lease_check_accepts_only_a_live_core_token() {
-        let f = fixture(None).await;
+        let f = fixture().await;
         let (status, granted) = f.acquire(&f.a, PROBE).await;
         assert_eq!(status, 201);
         let token = granted["fencing_token"].as_str().unwrap().to_owned();
@@ -596,12 +559,11 @@ mod lease_lifecycle {
 
     #[tokio::test]
     async fn an_idle_core_lease_is_released_and_its_holder_refused() {
-        let mut f = fixture(None).await;
-        f.route("listed", &[PROBE], Some(1_000));
+        let f = fixture().await;
         let (status, granted) = f.acquire(&f.a, PROBE).await;
         assert_eq!(status, 201);
         let token = granted["fencing_token"].as_str().unwrap().to_owned();
-        tokio::time::sleep(Duration::from_millis(1_300)).await;
+        f.idle_active_leases().await;
         let (status, value) = f.heartbeat(&f.a, PROBE, &token).await;
         assert_eq!(
             (status, value["code"].as_str()),
@@ -622,8 +584,7 @@ mod lease_lifecycle {
 
     #[tokio::test]
     async fn a_takeover_after_idle_release_is_fenced_and_closes_the_old_view() {
-        let mut f = fixture(None).await;
-        f.route("listed", &[PROBE], Some(1_000));
+        let f = fixture().await;
         let (status, first) = f.acquire(&f.a, PROBE).await;
         assert_eq!(status, 201);
         let old = first["fencing_token"].as_str().unwrap().to_owned();
@@ -638,7 +599,7 @@ mod lease_lifecycle {
             (409, Some("desktop_leased"))
         );
         assert!(echoes(&mut socket, b"before").await);
-        tokio::time::sleep(Duration::from_millis(1_300)).await;
+        f.idle_active_leases().await;
         // Idle: the lease ends; the silent chat keeps its usual grace after a step.
         let (status, value) = f.acquire(&f.b, PROBE).await;
         assert_eq!(
@@ -674,7 +635,7 @@ mod lease_lifecycle {
 
     #[tokio::test]
     async fn an_expired_core_lease_ends_frees_the_desk_and_closes_its_view() {
-        let f = fixture(None).await;
+        let f = fixture().await;
         let (status, granted) = f.acquire(&f.a, PROBE).await;
         assert_eq!(status, 201);
         let token = granted["fencing_token"].as_str().unwrap().to_owned();
@@ -713,57 +674,12 @@ mod lease_lifecycle {
     }
 
     #[tokio::test]
-    async fn core_acquire_needs_the_older_runtime_to_hold_no_lease_on_the_desk() {
-        let v1 = StdArc::new(StdMutex::new(FakeV1 {
-            grants: vec![PROBE.into()],
-            lease: Some((
-                PROBE.into(),
-                "v1-elsewhere".into(),
-                "fence-v1-0000-0001".into(),
-                9,
-            )),
-            ..Default::default()
-        }));
-        let f = fixture(Some(v1.clone())).await;
-        let (status, value) = f.acquire(&f.a, PROBE).await;
-        assert_eq!(
-            (status, value["code"].as_str()),
-            (409, Some("desktop_leased_by_v1"))
-        );
-        assert!(f.leases(&f.a).await.is_empty());
-        v1.lock().unwrap().lease = None;
-        let (status, value) = f.acquire(&f.a, PROBE).await;
-        assert_eq!(status, 201, "{value}");
-        // Core issued it: V1 was asked about its lease only, never to acquire.
-        assert!(!v1
-            .lock()
-            .unwrap()
-            .calls
-            .iter()
-            .any(|c| c.ends_with("/acquire")));
-        // An unreachable older runtime leaves the desk unverified.
-        let mut unreachable = fixture(None).await;
-        unreachable.case.state.desktop_broker = Some(Arc::new(
-            crate::desktop_broker::Broker::new("http://127.0.0.1:9", V1_TOKEN.into()).unwrap(),
-        ));
-        let (status, value) = unreachable.acquire(&unreachable.a, PROBE).await;
-        assert_eq!(
-            (status, value["code"].as_str()),
-            (503, Some("desktop_authority_unverified"))
-        );
-        unreachable.route("none", &[], None);
-        f.case.finish().await;
-        unreachable.case.finish().await;
-    }
-
-    #[tokio::test]
     async fn only_a_chat_bound_to_the_desk_can_release_an_idle_core_lease() {
-        let mut f = fixture(None).await;
-        f.route("listed", &[PROBE], Some(1_000));
+        let f = fixture().await;
         let elsewhere = chat_bound(&f.case, "chat-elsewhere", "v1-e", &[OTHER]).await;
         let (status, _) = f.acquire(&f.a, PROBE).await;
         assert_eq!(status, 201);
-        tokio::time::sleep(Duration::from_millis(1_300)).await;
+        f.idle_active_leases().await;
         let (status, value) = f.acquire(&elsewhere, PROBE).await;
         assert_eq!(
             (status, value["code"].as_str()),
@@ -777,302 +693,96 @@ mod lease_lifecycle {
 }
 
 #[tokio::test]
-async fn owner_can_open_core_view_but_reset_cannot_restart_a_core_leased_desk() {
-    let v1 = StdArc::new(StdMutex::new(FakeV1 {
-        grants: vec![PROBE.into()],
-        ..Default::default()
-    }));
-    let f = fixture(Some(v1.clone())).await;
+async fn a_lease_an_older_release_recorded_goes_on_under_core() {
+    let f = fixture().await;
+    let (status, granted) = f.acquire(&f.a, PROBE).await;
+    assert_eq!(status, 201);
+    let token = granted["fencing_token"].as_str().unwrap().to_owned();
+    // As the release before recorded it: the older runtime's id and a high fencing version.
+    f.sql("UPDATE desktop_leases SET v1_lease_id='probe:admin:v1-a:9000',fencing_version=9000")
+        .await;
+    let (status, value) = f.acquire(&f.b, PROBE).await;
+    assert_eq!(
+        (status, value["code"].as_str()),
+        (409, Some("desktop_leased"))
+    );
+    let (status, value) = f.heartbeat(&f.a, PROBE, &token).await;
+    assert_eq!(
+        (status, value["fencing_version"].as_i64()),
+        (200, Some(9000))
+    );
+    let check = json!({"fencing_token": token, "fencing_version": 9000}).to_string();
+    let path = format!("/api/v2/desktops/{PROBE}/lease-check");
+    assert_eq!(send(&f.case.state, "POST", &path, &[], &check).await.0, 200);
+    assert_eq!(f.release(&f.a, PROBE, &token).await.0, 200);
+    // The next lease fences above it.
+    let (status, next) = f.acquire(&f.a, PROBE).await;
+    assert_eq!(
+        (status, next["lease"]["fencing_version"].as_i64()),
+        (201, Some(9001))
+    );
+    f.case.finish().await;
+}
+
+#[tokio::test]
+async fn a_desk_the_host_does_not_have_is_never_leased() {
+    let f = fixture().await;
+    f.host.lock().unwrap().desks.pop();
+    let (status, value) = f.acquire(&f.a, OTHER).await;
+    assert_eq!(
+        (status, value["code"].as_str()),
+        (404, Some("desktop_not_found"))
+    );
+    assert!(f.leases(&f.a).await.is_empty());
+    f.case.finish().await;
+}
+
+#[tokio::test]
+async fn an_open_view_closes_when_the_desk_is_gone_or_changes_port() {
+    let f = fixture().await;
+    let (cookie, origin) = (owner_cookie(&f.case), format!("Origin: {ORIGIN}"));
+    for change in ["port", "gone"] {
+        let (status, mut socket) =
+            websocket(f.addr, &view(PROBE, "/websockify"), &[&cookie, &origin]).await;
+        assert_eq!(status, 101);
+        assert!(echoes(&mut socket, b"before").await);
+        let before = f.host.lock().unwrap().desks.clone();
+        match change {
+            "port" => f.host.lock().unwrap().desks[0]["web_port"] = json!(16001),
+            _ => drop(f.host.lock().unwrap().desks.remove(0)),
+        }
+        assert!(
+            closed(&mut socket, Duration::from_secs(3)).await,
+            "{change}"
+        );
+        f.host.lock().unwrap().desks = before;
+        tokio::time::sleep(crate::desktop_host::RECENT).await;
+    }
+    f.case.finish().await;
+}
+
+#[tokio::test]
+async fn the_owner_watches_a_working_chat_and_resets_the_desk_only_under_its_lease() {
+    let f = fixture().await;
     let (status, granted) = f.acquire(&f.a, PROBE).await;
     assert_eq!(status, 201);
     let token = granted["fencing_token"].as_str().unwrap().to_owned();
     let auth = f.case.auth();
-    v1.lock().unwrap().core_routed = vec![PROBE.into()];
-    let active_leases = f.leases(&f.a).await;
-    let reset = |token: String| {
-        let state = f.case.state.clone();
-        let path = f.a.path(&format!("/desktops/{PROBE}/reset"));
-        let auth = auth.clone();
-        async move {
-            send(
-                &state,
-                "POST",
-                &path,
-                &[&auth],
-                &json!({"fencing_token": token, "confirm": true}).to_string(),
-            )
-            .await
-        }
-    };
-    let (status, value) = reset(token.clone()).await;
-    assert_eq!(
-        (status, value["code"].as_str()),
-        (409, Some("desktop_reset_core_lease")),
-        "{value}"
-    );
-    assert_eq!(f.leases(&f.a).await, active_leases);
-    // The restart remains refused until the Core lease is released.
-    f.expire_active_leases().await;
-    let (status, value) = reset(token.clone()).await;
-    assert_eq!(
-        (status, value["code"].as_str()),
-        (409, Some("desktop_reset_core_lease"))
-    );
-    assert!(v1.lock().unwrap().restart_bodies.is_empty());
-    let (status, _) = f.release(&f.a, PROBE, &token).await;
-    assert_eq!(status, 200);
-    f.end_reservations().await;
-    let (status, value) = send(
-        &f.case.state,
-        "POST",
-        &f.a.path(&format!("/desktops/{PROBE}/open")),
-        &[&auth],
-        "{}",
-    )
-    .await;
+    let open = f.a.path(&format!("/desktops/{PROBE}/open"));
+    let (status, value) = send(&f.case.state, "POST", &open, &[&auth], "{}").await;
     assert_eq!(status, 200, "{value}");
     assert_eq!(value["url"], view_url(PROBE));
-    assert_eq!(value["challenge_required"], false);
-    assert!(!v1.lock().unwrap().calls.iter().any(|c| c.contains("share")));
+    assert_eq!(value["viewer_recorded"], true);
+    let reset = f.a.path(&format!("/desktops/{PROBE}/reset"));
+    for (token, header, expected) in [
+        ("f".repeat(64), &auth, 409),
+        (token.clone(), &f.a.grant(), 401),
+        (token.clone(), &auth, 200),
+    ] {
+        let body = json!({"fencing_token": token, "confirm": true}).to_string();
+        let (status, value) = send(&f.case.state, "POST", &reset, &[header], &body).await;
+        assert_eq!(status, expected, "{value}");
+    }
+    assert_eq!(f.host.lock().unwrap().actions, [format!("restart {PROBE}")]);
     f.case.finish().await;
-}
-
-mod routing_changes {
-    use super::*;
-
-    #[tokio::test]
-    async fn active_leases_keep_their_authority_while_the_switch_moves() {
-        let v1 = StdArc::new(StdMutex::new(FakeV1 {
-            grants: vec![PROBE.into(), OTHER.into()],
-            ..Default::default()
-        }));
-        let mut f = fixture(Some(v1.clone())).await;
-        f.route("listed", &[PROBE], Some(1_500));
-        // A Core lease and its open view.
-        let (status, granted) = f.acquire(&f.a, PROBE).await;
-        assert_eq!(status, 201, "{granted}");
-        let core_token = granted["fencing_token"].as_str().unwrap().to_owned();
-        let holder = f.a.view(&core_token);
-        let holder: Vec<&str> = holder.iter().map(String::as_str).collect();
-        let (status, mut socket) = websocket(f.addr, &view(PROBE, "/websockify"), &holder).await;
-        assert_eq!(status, 101);
-        // A brokered lease on the other desk.
-        let (status, brokered) = f.acquire(&f.b, OTHER).await;
-        assert_eq!(status, 201, "{brokered}");
-        let v1_token = brokered["fencing_token"].as_str().unwrap().to_owned();
-        assert!(!brokered["lease"]["v1_lease_id"]
-            .as_str()
-            .unwrap()
-            .starts_with("core:"));
-        // Switch both ways at once: PROBE back to the older runtime, OTHER to Core (V1's guard
-        // reads the same file).
-        f.route("listed", &[OTHER], Some(1_500));
-        v1.lock().unwrap().core_routed = vec![OTHER.into()];
-        let v1_calls = v1.lock().unwrap().calls.len();
-        // The view of a desk that left Core closes, the holder's included: V1 serves it again.
-        assert!(closed(&mut socket, Duration::from_secs(3)).await);
-        // Heartbeats within the idle window keep the Core lease past it, without asking V1.
-        for _ in 0..4 {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            let (status, value) = f.heartbeat(&f.a, PROBE, &core_token).await;
-            assert_eq!(status, 200, "{value}");
-            assert_eq!(value["state"], "active");
-        }
-        assert_eq!(v1.lock().unwrap().calls.len(), v1_calls);
-        // Nobody else gets the Core-held desk through the older runtime.
-        let (status, value) = f.acquire(&f.b, PROBE).await;
-        assert_eq!(
-            (status, value["code"].as_str()),
-            (409, Some("desktop_leased"))
-        );
-        // The brokered lease keeps going through V1; Core does not issue a second one.
-        let (status, value) = f.heartbeat(&f.b, OTHER, &v1_token).await;
-        assert_eq!(status, 200, "{value}");
-        assert!(v1
-            .lock()
-            .unwrap()
-            .calls
-            .iter()
-            .any(|c| c.ends_with("/heartbeat")));
-        // A heartbeat that extends the brokered lease renews it at V1 with a same-thread acquire,
-        // which V1's guard allows on a desk now routed to Core: the held lease survives the switch.
-        let (status, value) = send(
-            &f.case.state,
-            "POST",
-            &f.b.path(&format!("/desktops/{OTHER}/heartbeat")),
-            &[&f.b.grant()],
-            &json!({"fencing_token": v1_token, "extend_ttl_ms": 3_600_000}).to_string(),
-        )
-        .await;
-        assert_eq!(
-            (status, value["state"].as_str()),
-            (200, Some("active")),
-            "{value}"
-        );
-        assert!(v1
-            .lock()
-            .unwrap()
-            .calls
-            .iter()
-            .any(|c| c == &format!("POST /api/desktops/{OTHER}/acquire")));
-        let (status, value) = f.acquire(&f.a, OTHER).await;
-        assert_eq!(
-            (status, value["code"].as_str()),
-            (409, Some("desktop_leased"))
-        );
-        // Released at V1, the desk is Core's to lease, with a fence past V1's.
-        let (status, _) = f.release(&f.b, OTHER, &v1_token).await;
-        assert_eq!(status, 200);
-        f.end_reservations().await;
-        let (status, value) = f.acquire(&f.a, OTHER).await;
-        assert_eq!(status, 201, "{value}");
-        assert!(value["lease"]["v1_lease_id"]
-            .as_str()
-            .unwrap()
-            .starts_with("core:"));
-        assert!(
-            value["lease"]["fencing_version"].as_i64().unwrap()
-                > brokered["lease"]["fencing_version"].as_i64().unwrap()
-        );
-        // The Core lease ends only when its holder releases it.
-        let (status, value) = f.release(&f.a, PROBE, &core_token).await;
-        assert_eq!((status, value["state"].as_str()), (200, Some("released")));
-        f.case.finish().await;
-    }
-
-    #[tokio::test]
-    async fn owner_views_close_when_the_desk_leaves_core_or_changes_port() {
-        let mut f = fixture(None).await;
-        let cookie = owner_cookie(&f.case);
-        let origin = format!("Origin: {ORIGIN}");
-        let auth = f.case.auth();
-        let (status, mut browser) =
-            websocket(f.addr, &view(PROBE, "/websockify"), &[&cookie, &origin]).await;
-        assert_eq!(status, 101);
-        let (status, mut machine) = websocket(f.addr, &view(PROBE, "/websockify"), &[&auth]).await;
-        assert_eq!(status, 101);
-        // A routing rewrite that keeps the desk on Core keeps both views.
-        f.route("listed", &[PROBE], Some(900_000));
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        assert!(echoes(&mut browser, b"kept").await);
-        assert!(echoes(&mut machine, b"kept").await);
-        // Switch-back: both close; a new view is not served here.
-        f.route("none", &[], None);
-        assert!(closed(&mut browser, Duration::from_secs(3)).await);
-        assert!(closed(&mut machine, Duration::from_secs(3)).await);
-        let (status, _, _) = http(f.addr, &view(PROBE, "/vnc.html"), &[&auth]).await;
-        assert_eq!(status, 404);
-        // Back on Core but on another port (the desk moved): an open view does not follow it.
-        f.route("listed", &[PROBE], None);
-        let (status, mut again) = websocket(f.addr, &view(PROBE, "/websockify"), &[&auth]).await;
-        assert_eq!(status, 101);
-        let moved = fake_desk().await;
-        f.revision += 1;
-        write(
-            &f.routing,
-            &json!({"schema_version":1,"revision":f.revision,"core_authority":"listed",
-                "desks":{PROBE:{"web_port":moved.port,"core":true}}}),
-        );
-        assert!(closed(&mut again, Duration::from_secs(3)).await);
-        f.case.finish().await;
-    }
-
-    #[tokio::test]
-    async fn a_bad_routing_file_never_fails_a_held_core_lease() {
-        let f = fixture(None).await;
-        let (status, granted) = f.acquire(&f.a, PROBE).await;
-        assert_eq!(status, 201);
-        let token = granted["fencing_token"].as_str().unwrap().to_owned();
-        std::fs::write(f.routing.join("desk-routing.json"), "{not json").unwrap();
-        let (status, value) = f.heartbeat(&f.a, PROBE, &token).await;
-        assert_eq!(
-            (status, value["state"].as_str()),
-            (200, Some("active")),
-            "{value}"
-        );
-        // New acquires pause instead of guessing an authority.
-        let (status, value) = f.acquire(&f.b, OTHER).await;
-        assert_eq!(
-            (status, value["code"].as_str()),
-            (503, Some("desk_routing_invalid"))
-        );
-        let (status, value) = f.release(&f.a, PROBE, &token).await;
-        assert_eq!((status, value["state"].as_str()), (200, Some("released")));
-        f.case.finish().await;
-    }
-
-    /// A full Core period followed by a rollback: the fences listing gives Core's highest version,
-    /// the host writes it as the fence floor, and the older runtime's next lease fences above it.
-    /// Entering Core honours the floor the same way.
-    #[tokio::test]
-    async fn versions_never_go_backwards_across_a_core_period_and_its_rollback() {
-        let v1 = StdArc::new(StdMutex::new(FakeV1 {
-            grants: vec![PROBE.into(), OTHER.into()],
-            ..Default::default()
-        }));
-        let mut f = fixture(Some(v1.clone())).await;
-        // Before: V1 issued version 1 on the desk (and its global counter is at 1).
-        f.route("none", &[], None);
-        let (status, before) = f.acquire(&f.a, PROBE).await;
-        assert_eq!(status, 201, "{before}");
-        let token = before["fencing_token"].as_str().unwrap().to_owned();
-        assert_eq!(f.release(&f.a, PROBE, &token).await.0, 200);
-        // Enter Core with the host's floor from V1's counter elsewhere (V1 is global): 500.
-        f.revision += 1;
-        write(
-            &f.routing,
-            &json!({"schema_version":1,"revision":f.revision,"core_authority":"listed",
-                "desks":{PROBE:{"web_port":f.desk.port,"core":true,"fence_floor":500},
-                         OTHER:{"web_port":f.other_desk.port}}}),
-        );
-        v1.lock().unwrap().core_routed = vec![PROBE.into()];
-        let mut highest = 0;
-        for _ in 0..3 {
-            f.end_reservations().await;
-            let (status, lease) = f.acquire(&f.a, PROBE).await;
-            assert_eq!(status, 201, "{lease}");
-            let version = lease["lease"]["fencing_version"].as_i64().unwrap();
-            assert!(version > 500 && version > highest);
-            highest = version;
-            let token = lease["fencing_token"].as_str().unwrap().to_owned();
-            assert_eq!(f.release(&f.a, PROBE, &token).await.0, 200);
-        }
-        let auth = f.case.auth();
-        let (status, fences) =
-            send(&f.case.state, "GET", "/api/v2/desktop-fences", &[&auth], "").await;
-        assert_eq!(status, 200, "{fences}");
-        assert_eq!(fences["desks"][PROBE]["highest_fencing_version"], highest);
-        assert_eq!(fences["desks"][PROBE]["core_lease_active"], false);
-        let (status, _) = send(
-            &f.case.state,
-            "GET",
-            "/api/v2/desktop-fences",
-            &[&f.a.grant()],
-            "",
-        )
-        .await;
-        assert_eq!(status, 401);
-        // Rollback: the host writes Core's highest as the floor for V1 (which reads the same file).
-        f.revision += 1;
-        write(
-            &f.routing,
-            &json!({"schema_version":1,"revision":f.revision,"core_authority":"none",
-                "desks":{PROBE:{"web_port":f.desk.port,"fence_floor":highest},
-                         OTHER:{"web_port":f.other_desk.port}}}),
-        );
-        {
-            let mut v1 = v1.lock().unwrap();
-            v1.core_routed.clear();
-            v1.fence_floor = highest;
-        }
-        f.end_reservations().await;
-        let (status, after) = f.acquire(&f.a, PROBE).await;
-        assert_eq!(status, 201, "{after}");
-        assert!(!after["lease"]["v1_lease_id"]
-            .as_str()
-            .unwrap()
-            .starts_with("core:"));
-        assert!(after["lease"]["fencing_version"].as_i64().unwrap() > highest);
-        f.case.finish().await;
-    }
 }
