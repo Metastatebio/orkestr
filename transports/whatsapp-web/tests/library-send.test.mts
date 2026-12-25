@@ -162,22 +162,24 @@ test('in Chrome, a start waits until the page has run the socket module itself',
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--host-resolver-rules=MAP * ~NOTFOUND'],
   });
   try {
-    for (const map of ['present', 'missing']) {
+    for (const module of ['loading', 'unknown', 'never']) {
       const tab = await browser.newPage();
       // A page that is still loading. Any request for a module before the socket module ran is too early.
       await tab.evaluate(`
+        const module = ${JSON.stringify(module)};
         const socket = { factoryFinished: false };
+        const modulesMap = module === 'unknown' ? {} : { WAWebSocketModel: socket };
         window.asked = [];
         window.Debug = { VERSION: 'fixture' };
         window.require = name => {
-          if (name === '__debug') {
-            if (${JSON.stringify(map)} === 'missing') throw new Error('unknown module');
-            return { modulesMap: { WAWebSocketModel: socket } };
-          }
+          if (name === '__debug') return { modulesMap };
           window.asked.push(socket.factoryFinished);
           return { Socket: { state: 'UNPAIRED' } };
         };
-        setTimeout(() => { socket.factoryFinished = true; }, 500);
+        if (module !== 'never') setTimeout(() => {
+          modulesMap.WAWebSocketModel = socket;
+          socket.factoryFinished = true;
+        }, 500);
       `);
       let needed = false;
       const client = new whatsapp.Client({ deviceName: undefined } as never) as unknown as {
@@ -190,8 +192,8 @@ test('in Chrome, a start waits until the page has run the socket module itself',
       assert(needed);
       const asked = await tab.evaluate('asked') as boolean[];
       assert(asked.length > 0);
-      // Without WhatsApp's module list the start goes on as before.
-      assert.equal(asked.includes(false), map === 'missing');
+      // Without the sign from WhatsApp's page the start goes on as before, after 10 seconds.
+      assert.equal(asked.includes(false), module === 'never', module);
       await tab.close();
     }
   } finally {

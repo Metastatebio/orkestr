@@ -38,11 +38,12 @@ const PATCHES = [
     // the same chat differently (phone number or @lid).
     file: 'Client.js',
     before: '38555755f0ca880acb7d0bcbeb85917e75c557d965513481259ddc2a8caeeed1',
-    after: 'fa17e3f61efcf0f4512472e054cdb1730cdf610671f2dcaccb55383d5c0777e4',
+    after: 'd8a7b7ad83d2281a8648ebb02690e0b97e742bcde3f708cca12bc38881530047',
     changes: [
       // The library asks for WhatsApp's socket module as soon as the page has a version. Some
       // milliseconds too early, that breaks the module for good and the start hangs. Wait until
-      // the page has run the module by itself. Without that sign, go on as before.
+      // the page has run the module by itself. After 10 seconds without that sign go on as
+      // before, so that a change in WhatsApp's page cannot stop every start.
       [`                .waitForFunction('window.Debug?.VERSION != undefined', {
                     timeout: authTimeout,
                     signal: abort.signal,
@@ -50,13 +51,16 @@ const PATCHES = [
 `, `                .waitForFunction(
                     () => {
                         if (window.Debug?.VERSION == undefined) return false;
+                        window.orkestrVersionAt ??= Date.now();
+                        if (Date.now() - window.orkestrVersionAt > 10000)
+                            return true;
                         try {
                             return (
                                 window.require('__debug').modulesMap
-                                    .WAWebSocketModel.factoryFinished ?? true
+                                    .WAWebSocketModel.factoryFinished === true
                             );
                         } catch {
-                            return true;
+                            return false;
                         }
                     },
                     { timeout: authTimeout, signal: abort.signal },
