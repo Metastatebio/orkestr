@@ -129,7 +129,7 @@ connections keep working after an edge route flip.
   read accounts and the expiry. Revoking removes every token and code of the
   grant, effective on the next request.
 - **What `all` covers.** Exactly what it covers in V1: the grant owner's own
-  conversations that came from a V1 thread (Core's V1 lineage) and are not
+  conversations that came from a V1 thread (by lineage or WhatsApp provision) and are not
   hidden or archived in Core. It never covers a V2-only conversation (canary,
   test, coordinator or any conversation created in Core). A named list covers
   only listed threads within that same set. Reaching any other conversation

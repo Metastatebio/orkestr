@@ -29,6 +29,7 @@
   ],
   "web": [
     "acceptance/browser",
+    "apps/ui/assets",
     "apps/ui/tests",
     "capabilities/desk/browser-desk",
     "ci",
