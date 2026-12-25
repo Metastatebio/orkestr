@@ -277,17 +277,15 @@ impl<'a> Deep<'a> {
     async fn cut_by_a_release(&self, provider: &ProviderAdmission) {
         let run = &provider.run.run_id;
         let status = self
-            .h
             .store
-            .execution_run_status_authenticated("browser:fixture-owner", &self.conversation, run)
+            .execution_run_status_authenticated(&self.h.token, &self.conversation, run)
             .await
             .unwrap()
             .unwrap();
         let (_, cancel) = self
-            .h
             .store
             .stop_execution_control_authenticated_holding(
-                "browser:fixture-owner",
+                &self.h.token,
                 &self.conversation,
                 &ExecutionControlRequest {
                     run_id: run.clone(),

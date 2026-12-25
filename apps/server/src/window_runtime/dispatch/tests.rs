@@ -821,10 +821,11 @@ async fn nothing_starts_in_a_chat_whose_cut_turn_has_no_continuation_yet() {
     assert_eq!(f.windows(&cut).await, 0);
     // Other chats go on, and so does this one once the wait is over.
     let free = f.request(&other, "free").await;
-    controller
-        .process(BROWSER, &f.owner, &other, &free)
+    f.store
+        .enqueue_execution_window_authenticated(BROWSER, &other, &free)
         .await
         .unwrap();
+    controller.drain_locked(BROWSER).await;
     assert_eq!(f.windows(&other).await, 1);
     releases.await_turn_for_tests(&cut, false);
     controller.drain_locked(BROWSER).await;
