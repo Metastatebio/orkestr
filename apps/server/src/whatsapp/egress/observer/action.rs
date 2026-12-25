@@ -7,11 +7,12 @@
 use super::super::documents::DocumentStore;
 use super::super::kinds::Kind;
 use super::super::producer::{Output, PARTS_PER_INPUT};
-use super::Binding;
+use super::super::sources::Binding;
 use crate::whatsapp::automatic_reply_transport::prepared_file_part;
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::{AttachmentReference, MessageId};
 use orkestr_v2_store_sqlite::whatsapp_egress::{ExportGroup, ReplyPart};
+use std::path::Path;
 use uuid::Uuid;
 
 /// A Core-side consequence the adapter would have requested over HTTP. The
@@ -111,6 +112,7 @@ pub fn identities(export_id: Uuid, parts: usize) -> Vec<String> {
 /// group they land in, so a replay stages the same custody tokens.
 pub async fn enqueue_with_files(
     binding: &Binding<'_>,
+    export_root: Option<&Path>,
     output: &Output,
     files: &[AttachmentReference],
 ) -> Result<Vec<String>> {
@@ -151,7 +153,7 @@ pub async fn enqueue_with_files(
             } else {
                 let file = &files[index - texts.len() - documents];
                 parts.push(prepared_file_part(
-                    binding.export_root,
+                    export_root,
                     &effect,
                     &binding.conversation,
                     file,

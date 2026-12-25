@@ -558,12 +558,13 @@ async fn web_answer<V: CoreView>(
         let noted = notices::SILENT_FINAL_ACKNOWLEDGEMENT;
         return Ok(vec![answer(pass, watch, noted, None, identity, true).await]);
     };
-    // Files go with a route-path reply only; the markers still leave the text.
-    let text = accepted::prepare_files(pass.binding, &text).await?.text;
+    let (text, files) = accepted::answer_parts(pass.binding, &text).await?;
     let footer = accepted::needs_you(pass.view, &text).await;
-    Ok(vec![
-        answer(pass, watch, &text, footer, identity, false).await,
-    ])
+    let mut emit = answer(pass, watch, &text, footer, identity, false).await;
+    if let Emit::Pseudo { files: slot, .. } = &mut emit {
+        *slot = files;
+    }
+    Ok(vec![emit])
 }
 
 /// `Ledger.complete_web`.

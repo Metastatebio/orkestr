@@ -87,12 +87,12 @@ impl<'a> Deep<'a> {
     }
 
     /// The owner's own question.
-    async fn ask(&self) {
+    pub(super) async fn ask(&self) {
         self.admit(&self.h.token, None, Uuid::new_v4()).await;
     }
 
     /// The broker's result of an operation that `source` asked for.
-    async fn result(&self, source: &RunId) {
+    pub(super) async fn result(&self, source: &RunId) {
         let operation = Uuid::new_v4();
         self.record(operation, source).await;
         self.admit(BROKER, Some(source), operation).await;

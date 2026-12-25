@@ -202,6 +202,21 @@ pub struct Prepared {
     pub files: Vec<Descriptor>,
 }
 
+impl Prepared {
+    /// The text and its files. An answer of files alone gets a line naming
+    /// them: an output without text is a silent answer.
+    pub fn into_parts(self) -> (String, Vec<AttachmentReference>) {
+        let files: Vec<AttachmentReference> =
+            self.files.into_iter().map(|file| file.reference).collect();
+        let mut text = self.text;
+        if py_strip(&text).is_empty() && !files.is_empty() {
+            let names: Vec<&str> = files.iter().map(|file| file.filename.as_str()).collect();
+            text = format!("\u{1f4ce} {}", names.join(", "));
+        }
+        (text, files)
+    }
+}
+
 /// Core reads of the reply-file step.
 #[allow(async_fn_in_trait)]
 pub trait Staging {

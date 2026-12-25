@@ -375,3 +375,58 @@ async fn a_lost_delivery_mark_is_adopted_after_the_footer_changed() {
     assert!(queued[1].2.contains("Second status.") && queued[1].2.contains("load:11%"));
     c.cleanup().await;
 }
+
+/// A post or a timer digest with a file marker takes the file along; one that
+/// cannot go is named.
+#[tokio::test]
+async fn posts_and_digests_carry_their_files() {
+    use orkestr_v2_server::message_attachments::ExportDir;
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let marker = c.export_attachment().await;
+    post(
+        &c,
+        "with-file",
+        ConversationPostAuthor::Coordinator,
+        &format!("Post with a file.\n{marker}"),
+    )
+    .await;
+    let unknown = uuid::Uuid::new_v4();
+    let mut db = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(c.root.join("core.sqlite3"))
+            .foreign_keys(false),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO timer_digests(id,owner_id,namespace,conversation_id,slot_ms,text,item_count,
+           created_ms,delivered_ms) VALUES(?,?,?,?,1,?,1,1,NULL)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(c.owner.to_string())
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(c.conversation.to_string())
+    .bind(format!(
+        "Digest with files.\n{marker}\n[orkestr-attachment manifest={unknown} reference={unknown} name=\"lost.pdf\"]"
+    ))
+    .execute(&mut db)
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    let export = ExportDir {
+        dir: c.root.clone(),
+        gid: None,
+    };
+    let mut driver = binding(&c, scope);
+    driver.attachment_export = Some(&export);
+    assert_eq!(driver.drive_posts().await.unwrap(), 1);
+    assert_eq!(driver.drive_digests().await.unwrap(), 1);
+    let rows = sends(&c).await;
+    let texts: Vec<&str> = rows.iter().map(|row| row.2.as_str()).collect();
+    assert_eq!(texts.len(), 4, "{texts:?}");
+    assert!(texts[0].contains("Post with a file.") && texts[1].is_empty());
+    assert!(texts[2].contains("Digest with files.") && texts[3].is_empty());
+    assert!(texts[2].contains("Not sent on WhatsApp: lost.pdf (unavailable)."));
+    c.cleanup().await;
+}

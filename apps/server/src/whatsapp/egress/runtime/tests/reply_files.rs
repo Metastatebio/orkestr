@@ -1,6 +1,6 @@
 //! 2026-12-25: no file of an answer reached any chat after the switch. The
 //! stored egress policy has no word on files, and Core read that as "no".
-use super::host_results::deep;
+use super::host_results::{deep, Deep};
 use super::queued::receive;
 use super::*;
 use crate::message_attachments::{export, ExportDir};
@@ -117,8 +117,42 @@ async fn read_file(leaf: &mut Leaf, send: &Value) -> Vec<u8> {
     bytes
 }
 
+type File = (&'static str, &'static str, &'static str, Vec<u8>);
+
+async fn attach_all(h: &Harness, deep: &Deep<'_>, files: &[File]) -> String {
+    let stored: Vec<_> = files
+        .iter()
+        .map(|(filename, media_type, _, bytes)| (*filename, *media_type, bytes.clone()))
+        .collect();
+    attach(h, &deep.owner, &deep.conversation, &stored).await
+}
+
+/// The leaf gets the answer with `needle` and then exactly `files`.
+async fn delivered(leaf: &mut Leaf, needle: &str, files: Vec<File>) {
+    let answer = loop {
+        let send = next_send(leaf).await;
+        report(leaf, accepted(&send, send["send_id"].as_str().unwrap())).await;
+        let text = send["action"]["text"].as_str().unwrap();
+        if text.contains(needle) {
+            break text.to_owned();
+        }
+    };
+    assert!(!answer.contains("Not sent on WhatsApp"), "{answer}");
+    assert!(!answer.contains("orkestr-attachment"), "{answer}");
+    for (filename, media_type, kind, bytes) in files {
+        let send = next_send(leaf).await;
+        let file = &send["action"]["attachment"];
+        assert_eq!(file["filename"], filename);
+        assert_eq!(file["media_type"], media_type);
+        assert_eq!(file["media_kind"], kind);
+        assert!(read_file(leaf, &send).await == bytes, "{filename}");
+        report(leaf, accepted(&send, send["send_id"].as_str().unwrap())).await;
+    }
+}
+
 /// The policy is the one the switch enrolls in production. The files follow
-/// the answer's text in order, and the leaf gets their exact bytes.
+/// the answer's text in order, and the leaf gets their exact bytes, whether
+/// the question came from WhatsApp, the web or a host tool result.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_files_of_an_answer_reach_the_chat() {
     let h = Harness::with_manifest_policy(true).await;
@@ -126,7 +160,7 @@ async fn the_files_of_an_answer_reach_the_chat() {
     wait_authority(&route).await;
     receive(&h, "files-event-1", "Please send me the report.").await;
     let deep = deep(&h).await;
-    let files = [
+    let files: Vec<File> = vec![
         (
             "Prüfbericht für Größe R18.pdf",
             "application/pdf",
@@ -136,40 +170,27 @@ async fn the_files_of_an_answer_reach_the_chat() {
         ("report.zip", "application/zip", "document", vec![8; 2_000]),
         ("chart 1.png", "image/png", "image", vec![9; 1_000]),
     ];
-    let stored = files
-        .clone()
-        .map(|(filename, media_type, _, bytes)| (filename, media_type, bytes));
-    let markers = attach(&h, &deep.owner, &deep.conversation, &stored).await;
-    deep.answer(&format!("Here is the report.\n{markers}"))
-        .await;
-
+    let markers = attach_all(&h, &deep, &files).await;
+    let text = format!("Here is the report.\n{markers}");
+    let mut run = deep.answer(&text).await;
     let (mut leaf, _) = h.connect().await;
-    let answer = loop {
-        let send = next_send(&mut leaf).await;
-        report(
-            &mut leaf,
-            accepted(&send, send["send_id"].as_str().unwrap()),
-        )
-        .await;
-        let text = send["action"]["text"].as_str().unwrap();
-        if text.contains("Here is the report.") {
-            break text.to_owned();
+    delivered(&mut leaf, "Here is the report.", files).await;
+
+    for (question, answer) in [("web", "For the web."), ("host result", "For the result.")] {
+        if question == "web" {
+            deep.ask().await;
+        } else {
+            deep.result(&run).await;
         }
-    };
-    assert!(!answer.contains("Not sent on WhatsApp"), "{answer}");
-    assert!(!answer.contains("orkestr-attachment"), "{answer}");
-    for (filename, media_type, kind, bytes) in files {
-        let send = next_send(&mut leaf).await;
-        let file = &send["action"]["attachment"];
-        assert_eq!(file["filename"], filename);
-        assert_eq!(file["media_type"], media_type);
-        assert_eq!(file["media_kind"], kind);
-        assert!(read_file(&mut leaf, &send).await == bytes, "{filename}");
-        report(
-            &mut leaf,
-            accepted(&send, send["send_id"].as_str().unwrap()),
-        )
-        .await;
+        let files: Vec<File> = vec![(
+            "notes.zip",
+            "application/zip",
+            "document",
+            question.as_bytes().to_vec(),
+        )];
+        let marker = attach_all(&h, &deep, &files).await;
+        run = deep.answer(&format!("{answer}\n{marker}")).await;
+        delivered(&mut leaf, answer, files).await;
     }
     route.shutdown().await;
 }
