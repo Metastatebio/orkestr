@@ -7,6 +7,7 @@
 //! Grants that ended while they still had one stay ended.
 
 mod bridge_tools;
+mod chats;
 mod comments;
 mod import;
 pub(crate) mod journal;
@@ -25,6 +26,7 @@ pub(crate) use bridge_tools::js_trim;
 pub use bridge_tools::{
     identifier as valid_bridge_id, History, SendError, SendRequest, Sent, ThreadSummary,
 };
+pub use chats::Chat;
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
@@ -960,6 +962,21 @@ async fn bridge_conversations_on(
     grant: &Grant,
     access: Access,
 ) -> Result<Vec<BridgeConversation>> {
+    let permission = match access {
+        Access::Observe => &grant.observe,
+        Access::Reply => &grant.reply,
+        Access::Message => &grant.message,
+    };
+    let mut listed = listed_conversations_on(conn, &grant.owner_id).await?;
+    listed.retain(|c| permission.allows(&c.thread_id) || permission.allows(&c.conversation_id));
+    Ok(listed)
+}
+
+/// Every conversation of the owner that is neither hidden nor archived.
+async fn listed_conversations_on(
+    conn: &mut sqlx::SqliteConnection,
+    owner_id: &str,
+) -> Result<Vec<BridgeConversation>> {
     let rows = sqlx::query(&format!(
         "{UNLISTED_CONVERSATIONS}
              SELECT d.conversation_id, l.thread_id, d.name
@@ -970,15 +987,10 @@ async fn bridge_conversations_on(
                 AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
               ORDER BY d.row_sequence",
     ))
-    .bind(&grant.owner_id)
+    .bind(owner_id)
     .fetch_all(conn)
     .await
     .map_err(db)?;
-    let permission = match access {
-        Access::Observe => &grant.observe,
-        Access::Reply => &grant.reply,
-        Access::Message => &grant.message,
-    };
     Ok(rows
         .iter()
         .map(|row| BridgeConversation {
@@ -986,7 +998,6 @@ async fn bridge_conversations_on(
             thread_id: row.get("thread_id"),
             name: row.get("name"),
         })
-        .filter(|c| permission.allows(&c.thread_id) || permission.allows(&c.conversation_id))
         .collect())
 }
 

@@ -178,7 +178,17 @@ fn duplicate(row: &sqlx::sqlite::SqliteRow, thread: &str) -> Sent {
 }
 
 /// The visible timeline of one conversation, numbered in reading order.
-fn ordered_history() -> String {
+///
+/// Without `automation` it leaves out what the system put into the chat, above
+/// all the results of host tools. A note from another chat stays.
+fn ordered_history(automation: bool) -> String {
+    let system = if automation {
+        ""
+    } else {
+        "AND NOT (coalesce(a.author,'')='v1_agent' AND m.request_key NOT GLOB 'mcp:*'
+                    AND m.text NOT GLOB '[[]Note from thread *'
+                    AND m.text NOT GLOB '[[]Chat rules v*'||char(10)||'[[]Note from thread *')"
+    };
     format!(
             "WITH timeline AS (
                SELECT a.source_message_id AS id, a.text, coalesce(a.created_at,'') AS stamp,
@@ -197,6 +207,7 @@ fn ordered_history() -> String {
                   AND (m.request_key NOT GLOB 'mcp:*f' OR EXISTS(
                         SELECT 1 FROM reasoning_inbox i WHERE i.message_id=m.id))
                   AND NOT EXISTS(SELECT 1 FROM message_retries retry WHERE retry.retry_of=m.id)
+                  {system}
                UNION ALL
                SELECT a.completion_event_id, p.text, e.occurred_at, 'assistant', NULL, NULL, NULL, 1, e.sequence
                  FROM production_acceptances a
@@ -220,6 +231,126 @@ fn ordered_history() -> String {
              )",
             evidence=crate::production_runtime::ACCEPTED_RESULT_EVIDENCE
     )
+}
+
+/// What the thread list tells about each conversation, in the order given.
+pub(super) async fn summaries_on(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    threads: Vec<BridgeConversation>,
+) -> ToolResult<Vec<ThreadSummary>> {
+    let mut summaries = Vec::with_capacity(threads.len());
+    for thread in threads {
+        let row = sqlx::query(&format!(
+        "SELECT l.source_parent_thread_id,
+            max(coalesce((SELECT e.occurred_at FROM events e WHERE e.owner_id=l.owner_id AND e.conversation_id=l.conversation_id ORDER BY e.sequence DESC LIMIT 1),''),
+                coalesce((SELECT max(coalesce(m.updated_at,m.created_at)) FROM archived_history_sources s
+                 JOIN archived_history_messages m ON m.source_row=s.row_sequence
+                 WHERE s.owner_id=l.owner_id AND s.conversation_id=l.conversation_id AND s.source_thread_id=l.thread_id),''),
+                coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ',max(c.created_at_ms)/1000.0,'unixepoch') FROM mcp_bridge_comments c
+                 WHERE c.owner_id=l.owner_id AND c.conversation_id=l.conversation_id),'')
+            ) AS updated
+         FROM {THREADS} l WHERE l.owner_id=? AND l.conversation_id=?",
+    ))
+    .bind(owner)
+        .bind(&thread.conversation_id)
+    .fetch_one(&mut *conn).await.map_err(|_| FAILED)?;
+        let parent: Option<String> = row.get("source_parent_thread_id");
+        summaries.push(ThreadSummary {
+            id: thread.thread_id,
+            name: thread.name,
+            kind: if parent.is_some() { "worker" } else { "thread" },
+            parent_thread_id: parent,
+            updated_at: Some(row.get::<String, _>("updated")).filter(|stamp| !stamp.is_empty()),
+        });
+    }
+    Ok(summaries)
+}
+
+/// One page of a conversation's visible history: the newest messages, or those after `after`.
+pub(super) async fn history_on(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    target: &BridgeConversation,
+    after: &str,
+    limit: u32,
+    automation: bool,
+) -> ToolResult<History> {
+    let (conversation, thread) = (&target.conversation_id, target.thread_id.as_str());
+    let archive = selected_mcp_source(conn, owner, conversation, thread)
+        .await
+        .map_err(|_| FAILED)?;
+    let ordered = ordered_history(automation);
+    let query = format!(
+        "{ordered}
+         SELECT * FROM ordered WHERE ?3='' OR slot>(SELECT min(slot) FROM ordered WHERE id=?3)
+         ORDER BY CASE WHEN ?3='' THEN -slot ELSE slot END LIMIT ?4"
+    );
+    let mut rows = sqlx::query(&query)
+        .bind(owner)
+        .bind(conversation)
+        .bind(after)
+        .bind(limit + 1)
+        .bind(archive)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|_| FAILED)?;
+    if rows.is_empty() && !after.is_empty() {
+        let exists: bool = sqlx::query_scalar(&format!(
+            "{ordered} SELECT EXISTS(SELECT 1 FROM ordered WHERE id=?3)"
+        ))
+        .bind(owner)
+        .bind(conversation)
+        .bind(after)
+        .bind(limit + 1)
+        .bind(archive)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|_| FAILED)?;
+        if !exists {
+            return Err("bridge_history_reset_required");
+        }
+    }
+    let has_more = !after.is_empty() && rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    if after.is_empty() {
+        rows.reverse();
+    }
+    let messages: Vec<HistoryMessage> = rows.into_iter().map(|row| {
+        let role = if row.get::<&str,_>("role") == "assistant" { "assistant" } else { "user" };
+        let raw_source = row.get::<Option<&str>,_>("source").unwrap_or_default();
+        let archived = row.get::<i64, _>("lane") == 0;
+        let (source, agent) = if archived {
+            let (_, source, agent) = parse_v1_source_kind(raw_source).unwrap_or_default();
+            (source, agent)
+        } else {
+            (raw_source, row.get::<Option<&str>, _>("agent"))
+        };
+        let source = if archived {
+            std::borrow::Cow::Owned(js_trim(source).to_lowercase())
+        } else {
+            std::borrow::Cow::Borrowed(source)
+        };
+        let request_key = row.get::<Option<&str>,_>("request_key").unwrap_or_default();
+        let actor = if let Some(agent) = send_agent(request_key).or(agent) {
+            json!({"kind":"delegated-agent","agentId":agent})
+        } else if role == "assistant" { json!({"kind":"assistant"}) }
+        else if matches!(source.as_ref(),"whatsapp_inbound"|"whatsapp"|"ui"|"webui"|"web"|"manual"|"mobile"|"telegram_inbound")
+            || (!archived && matches!(source.as_ref(), "owner" | "v1_owner")) {
+            json!({"kind":"human"})
+        } else { json!({"kind":"automation","source":if source.is_empty() { "unknown" } else {source.as_ref()}}) };
+        HistoryMessage { id:row.get("id"),role,text:row.get("text"),created_at:row.get("stamp"),actor,context_only:true }
+    }).collect();
+    Ok(History {
+        thread_id: thread.into(),
+        after: messages
+            .last()
+            .map(|m| m.id.as_str())
+            .unwrap_or(after)
+            .into(),
+        messages,
+        has_more,
+    })
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -286,30 +417,7 @@ impl Store {
         let threads = bridge_conversations_on(&mut tx, &principal.grant, Access::Observe)
             .await
             .map_err(|_| FAILED)?;
-        let mut summaries = Vec::with_capacity(threads.len());
-        for thread in threads {
-            let row = sqlx::query(&format!(
-                "SELECT l.source_parent_thread_id,
-                    max(coalesce((SELECT e.occurred_at FROM events e WHERE e.owner_id=l.owner_id AND e.conversation_id=l.conversation_id ORDER BY e.sequence DESC LIMIT 1),''),
-                        coalesce((SELECT max(coalesce(m.updated_at,m.created_at)) FROM archived_history_sources s
-                         JOIN archived_history_messages m ON m.source_row=s.row_sequence
-                         WHERE s.owner_id=l.owner_id AND s.conversation_id=l.conversation_id AND s.source_thread_id=l.thread_id),''),
-                        coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ',max(c.created_at_ms)/1000.0,'unixepoch') FROM mcp_bridge_comments c
-                         WHERE c.owner_id=l.owner_id AND c.conversation_id=l.conversation_id),'')
-                    ) AS updated
-                 FROM {THREADS} l WHERE l.owner_id=? AND l.conversation_id=?",
-            ))
-            .bind(&principal.grant.owner_id).bind(&thread.conversation_id)
-            .fetch_one(&mut *tx).await.map_err(|_| FAILED)?;
-            let parent: Option<String> = row.get("source_parent_thread_id");
-            summaries.push(ThreadSummary {
-                id: thread.thread_id,
-                name: thread.name,
-                kind: if parent.is_some() { "worker" } else { "thread" },
-                parent_thread_id: parent,
-                updated_at: Some(row.get::<String, _>("updated")).filter(|stamp| !stamp.is_empty()),
-            });
-        }
+        let mut summaries = summaries_on(&mut tx, &principal.grant.owner_id, threads).await?;
         summaries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
         Ok(summaries)
     }
@@ -326,82 +434,15 @@ impl Store {
         }
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let target = target(&mut tx, principal, Access::Observe, thread).await?;
-        let owner = &principal.grant.owner_id;
-        let conversation = &target.conversation_id;
-        let archive = selected_mcp_source(&mut tx, owner, conversation, thread)
-            .await
-            .map_err(|_| FAILED)?;
-        let ordered = ordered_history();
-        let query = format!(
-            "{ordered}
-             SELECT * FROM ordered WHERE ?3='' OR slot>(SELECT min(slot) FROM ordered WHERE id=?3)
-             ORDER BY CASE WHEN ?3='' THEN -slot ELSE slot END LIMIT ?4"
-        );
-        let mut rows = sqlx::query(&query)
-            .bind(owner)
-            .bind(conversation)
-            .bind(after)
-            .bind(limit + 1)
-            .bind(archive)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|_| FAILED)?;
-        if rows.is_empty() && !after.is_empty() {
-            let exists: bool = sqlx::query_scalar(&format!(
-                "{ordered} SELECT EXISTS(SELECT 1 FROM ordered WHERE id=?3)"
-            ))
-            .bind(owner)
-            .bind(conversation)
-            .bind(after)
-            .bind(limit + 1)
-            .bind(archive)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| FAILED)?;
-            if !exists {
-                return Err("bridge_history_reset_required");
-            }
-        }
-        let has_more = !after.is_empty() && rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        if after.is_empty() {
-            rows.reverse();
-        }
-        let messages: Vec<HistoryMessage> = rows.into_iter().map(|row| {
-            let role = if row.get::<&str,_>("role") == "assistant" { "assistant" } else { "user" };
-            let raw_source = row.get::<Option<&str>,_>("source").unwrap_or_default();
-            let archived = row.get::<i64, _>("lane") == 0;
-            let (source, agent) = if archived {
-                let (_, source, agent) = parse_v1_source_kind(raw_source).unwrap_or_default();
-                (source, agent)
-            } else {
-                (raw_source, row.get::<Option<&str>, _>("agent"))
-            };
-            let source = if archived {
-                std::borrow::Cow::Owned(js_trim(source).to_lowercase())
-            } else {
-                std::borrow::Cow::Borrowed(source)
-            };
-            let request_key = row.get::<Option<&str>,_>("request_key").unwrap_or_default();
-            let actor = if let Some(agent) = send_agent(request_key).or(agent) {
-                json!({"kind":"delegated-agent","agentId":agent})
-            } else if role == "assistant" { json!({"kind":"assistant"}) }
-            else if matches!(source.as_ref(),"whatsapp_inbound"|"whatsapp"|"ui"|"webui"|"web"|"manual"|"mobile"|"telegram_inbound")
-                || (!archived && matches!(source.as_ref(), "owner" | "v1_owner")) {
-                json!({"kind":"human"})
-            } else { json!({"kind":"automation","source":if source.is_empty() { "unknown" } else {source.as_ref()}}) };
-            HistoryMessage { id:row.get("id"),role,text:row.get("text"),created_at:row.get("stamp"),actor,context_only:true }
-        }).collect();
-        Ok(History {
-            thread_id: thread.into(),
-            after: messages
-                .last()
-                .map(|m| m.id.as_str())
-                .unwrap_or(after)
-                .into(),
-            messages,
-            has_more,
-        })
+        history_on(
+            &mut tx,
+            &principal.grant.owner_id,
+            &target,
+            after,
+            limit,
+            true,
+        )
+        .await
     }
 
     pub async fn mcp_has_file_admission(
