@@ -296,21 +296,20 @@ async fn a_later_owner_stop_keeps_the_release_cuts_system_input_held() {
     lab.finish().await;
 }
 
-/// The cut passes `message` over: its intent restore (the dispatcher
-/// withdrew it) still backs off when the wait for a blocker ends. It is
-/// retired with `cut-pass:`.
+/// The cut passes `message` over: the intent the dispatcher withdrew is not
+/// the one Core queued, so its restore is refused also when the wait for a
+/// blocker ends. It is retired with `cut-pass:`.
 pub(super) async fn pass_over(lab: &Lab, message: Uuid) {
-    let event: String =
-        sqlx::query_scalar("SELECT event_id FROM reasoning_inbox WHERE message_id=?")
-            .bind(message.to_string())
-            .fetch_one(&lab.store().pool)
-            .await
-            .unwrap();
+    sqlx::query("UPDATE execution_window_queue SET semantic_digest='changed' WHERE message_id=?")
+        .bind(message.to_string())
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
     let rule = CutPassRule {
         wait_for_resume: false,
         pass_blockers: true,
     };
-    let passes = release_all_by(lab, rule, &HashSet::from([event])).await;
+    let passes = release_all_by(lab, rule, &HashSet::new()).await;
     assert!(released(&passes).is_empty());
     let skipped: Vec<String> = passes[0]
         .skipped

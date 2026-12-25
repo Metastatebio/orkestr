@@ -38,16 +38,14 @@ mod guard;
 mod lifecycle;
 mod live_map;
 pub use live_map::LiveMapConversationSnapshot;
-mod cut_retry;
 #[path = "inputs/queue.rs"]
 mod queue;
-pub(super) use cut_retry::replace_cut_timer_dispatch;
 #[path = "inputs/queue_snapshot.rs"]
 mod queue_snapshot;
 pub use conversation_status::{ConversationStatusSnapshot, WindowQueueSnapshot};
 pub(super) use queue::enqueue_timer_intent;
 pub(crate) use queue::enqueue_trusted_intent;
-pub(super) use stranded::requeue_whatsapp;
+pub(super) use stranded::{keep_order, requeue_unheld, SCAN_MAX_AGE_MS};
 #[path = "policy/operator_policy.rs"]
 pub(super) mod operator_policy;
 #[path = "policy/policy_successors.rs"]

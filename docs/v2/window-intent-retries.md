@@ -19,6 +19,13 @@ and at most 24 hours old. An older one, or one whose turn may have run, is only
 reported once per process: `window_input_left` with cause `too_old` or
 `may_have_run`. An input of which a turn began is never started again.
 
+A release cut keeps the same rule. After it, every held input that never started
+goes on in its old order, whoever sent it: one still in the queue keeps its
+place, and any other gets one back. Two kinds do not start: an input accepted
+more than 24 hours ago (one alert; a WhatsApp chat is asked to send it again),
+and an older firing of a timer whose newer firing waits as well (recorded as
+covered by it). An input whose turn may have begun is never started again.
+
 Fresh windows open one after the other when the host is slow: while an opening
 takes longer than five seconds, or after one failed, the next one waits until
 the running one is ready, has failed, or is 15 seconds old. There is no fixed

@@ -20,8 +20,8 @@
 // was admitted (that resume, or a newer message), at most [`RESUME_WAIT_MS`] and never past
 // the record's expiry, the cut's held inputs stay held and are parked: the window dispatcher
 // skips their queued intents instead of withdrawing them. Then they are released in queue
-// order, each once (`Store::release_cut_holds`). An input that cannot be released (a joined
-// message the adapter has not carried yet, a refused restore) keeps the later ones parked
+// order, each once (`Store::release_cut_holds`): every one that never started, whoever sent
+// it. An input that may have run, or whose source refuses it, keeps the later ones parked
 // until the same deadline; after it, it is passed over with an ALERT: it stays held and never
 // runs, and the rest follows in order. A refused restore is logged once and retried with a
 // growing backoff. A cut is dropped (and unparked) [`SLACK_MS`] after its record expired.
@@ -30,7 +30,7 @@ use crate::release_interruption::{RecordedCut, ReleaseInterruptions};
 use orkestr_v2_contracts::{ConversationId, RunId};
 pub use orkestr_v2_store_sqlite::CUT_RELEASE_SLACK_MS as SLACK_MS;
 use orkestr_v2_store_sqlite::{
-    CutCandidate, CutPassRule, CutTurn, ReleasedContinuation, Store, CUT_TIMER_TOO_LATE,
+    CutCandidate, CutPassRule, CutTurn, ReleasedContinuation, Store, CUT_INPUT_OUTDATED,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -337,13 +337,7 @@ impl CutReleases {
                     if hold.restored_intent { "restored" } else { "queued" }
                 );
             }
-            for hold in &pass.retry_queued {
-                eprintln!(
-                    "INFO orkestr-v2-server cut_hold_retry_queued conversation={} message={} event={} boundary={cut}",
-                    hold.conversation_id, hold.message_id, hold.event_id
-                );
-            }
-            total += pass.released.len() + pass.retry_queued.len();
+            total += pass.released.len();
             let Ok(mut state) = self.state.lock() else {
                 return total;
             };
@@ -351,7 +345,7 @@ impl CutReleases {
             for event in &pass.parked {
                 state.parked.insert(event.clone(), cut.clone());
             }
-            for hold in pass.released.iter().chain(&pass.retry_queued) {
+            for hold in &pass.released {
                 state.retries.remove(&hold.event_id);
             }
             for event in &pass.refused {
@@ -369,15 +363,9 @@ impl CutReleases {
                     .blocked
                     .insert((cut.clone(), format!("skip:{}", hold.event_id)))
                 {
-                    if hold.disposition == Some(CUT_TIMER_TOO_LATE) {
-                        eprintln!(
-                            "orkestr-v2-server cut_hold_timer_retired conversation={} message={} boundary={cut} reason={CUT_TIMER_TOO_LATE:?}",
-                            hold.conversation_id, hold.message_id
-                        );
-                        continue;
-                    }
                     eprintln!(
-                        "ALERT orkestr-v2-server cut_hold_passed_over conversation={} message={} boundary={cut} reason={:?}",
+                        "{}orkestr-v2-server cut_hold_passed_over conversation={} message={} boundary={cut} reason={:?}",
+                        if hold.disposition == Some(CUT_INPUT_OUTDATED) { "" } else { "ALERT " },
                         hold.conversation_id, hold.message_id,
                         hold.disposition.unwrap_or("input held after the release deadline")
                     );

@@ -37,7 +37,6 @@ pub(super) async fn release_inputs(
         if deleted != 1 {
             return Err(RuntimeStoreError::Fenced);
         }
-        super::super::cut_retry::finish_unrun(tx, window, event).await?;
     }
     Ok(())
 }

@@ -109,7 +109,7 @@ mod worker;
 use worker::{descendants_clear_except, failed_worker, Fail};
 mod commit;
 mod requeue;
-pub(crate) use requeue::requeue_whatsapp;
+pub(crate) use requeue::{keep_order, requeue_unheld, SCAN_MAX_AGE_MS};
 pub use requeue::{LeftInput, WaitingInputs};
 mod lapse;
 mod released_resume;

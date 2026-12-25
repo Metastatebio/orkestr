@@ -135,8 +135,6 @@ mod cut_release_note;
 #[path = "production_runtime/release_cut/cut_turn.rs"]
 pub(crate) mod cut_turn;
 pub use cut_turn::CutTurn;
-#[path = "production_runtime/release_cut/cut_timer_retry.rs"]
-pub(crate) mod cut_timer_retry;
 #[path = "production_runtime/fencing/fence.rs"]
 mod fence;
 #[path = "production_runtime/inputs/held_inputs.rs"]
@@ -155,7 +153,7 @@ mod stale_inputs;
 pub(crate) mod stop_origin;
 pub use cut_release::{
     CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
-    CUT_TIMER_TOO_LATE,
+    OUTDATED as CUT_INPUT_OUTDATED,
 };
 #[cfg(test)]
 #[path = "production_runtime/release_cut/cut_release_tests.rs"]

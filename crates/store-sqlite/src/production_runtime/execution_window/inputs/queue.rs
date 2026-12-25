@@ -308,9 +308,6 @@ impl Store {
             )
             .await?;
         }
-        if withdrawn == 1 && request_key.starts_with(super::super::cut_timer_retry::KEY_PREFIX) {
-            super::cut_retry::record_failure(&mut tx, &row).await?;
-        }
         let result = queued(&mut tx, &row).await?;
         tx.commit().await.map_err(db)?;
         Ok(result)

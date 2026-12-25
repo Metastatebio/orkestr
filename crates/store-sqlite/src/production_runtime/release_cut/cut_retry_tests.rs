@@ -1,12 +1,10 @@
 use super::*;
-use crate::history_import::timers::TimerSchedule;
-use crate::{ExecutionConsumption, Store, StrandedExecutionWindow};
-use orkestr_v2_application::runtime::{RuntimeStore, RuntimeStoreError};
+use crate::StrandedExecutionWindow;
+use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::{
     ExecutionWindowReconciliationActor as Actor, ExecutionWindowReconciliationDecision as Decision,
     ExecutionWindowStatus, ExecutionWindowTerminalOutcome as Outcome,
 };
-use std::time::Duration;
 
 struct Incident {
     case: LedgerCase,
@@ -17,26 +15,12 @@ struct Incident {
     next_due: Option<i64>,
     cut: String,
     cut_run: Uuid,
-    last_window: Uuid,
 }
 
 impl Incident {
     async fn new() -> Self {
-        Self::with_schedule(TimerSchedule::Interval { every_ms: 60_000 }).await
-    }
-
-    async fn with_schedule(schedule: TimerSchedule) -> Self {
-        Self::with_schedule_and_later_input(schedule, None).await.0
-    }
-
-    async fn with_schedule_and_later_input(
-        schedule: TimerSchedule,
-        later_key: Option<&str>,
-    ) -> (Self, Option<Uuid>) {
         let (case, conversation, cut_run) = busy().await;
-        let message = case
-            .timer_input_with_schedule(&conversation, "failed-opens", schedule)
-            .await;
+        let message = case.timer_input(&conversation, "failed-opens").await;
         let event: Uuid = event_of(&case, message).await.parse().unwrap();
         let (claim, namespace, next_due): (String, String, Option<i64>) = sqlx::query_as(
             "SELECT i.claim_id,i.namespace,t.next_due_ms FROM dormant_timer_inputs i
@@ -63,29 +47,21 @@ impl Incident {
         timer.predecessor_window_id = Some(first.window_id);
         let second = dispatch(&case, &conversation, &timer).await.unwrap();
         fail_open(&case, &conversation, &second, &timer.input_event_id).await;
-        assert_eq!(intent(&case, message).await.1, "dispatched");
-        let later = match later_key {
-            Some(key) => Some(owner_input(&case, &conversation, key).await),
-            None => None,
-        };
+        assert_eq!(intent(&case, message).await.1, "queued");
         case.stop_turn(&conversation, &release_key(cut_run), Cut::Guarded)
             .await;
         let cut = boundary(&case, cut_run).await;
         assert!(held(&case, message).await);
-        (
-            Self {
-                case,
-                conversation,
-                timer,
-                namespace: namespace.parse().unwrap(),
-                claim,
-                next_due,
-                cut,
-                cut_run,
-                last_window: second.window_id,
-            },
-            later,
-        )
+        Self {
+            case,
+            conversation,
+            timer,
+            namespace: namespace.parse().unwrap(),
+            claim,
+            next_due,
+            cut,
+            cut_run,
+        }
     }
 
     async fn pass(&self, wait: bool, deadline_passed: bool) -> CutReleasePass {
@@ -103,15 +79,6 @@ impl Incident {
             .await;
     }
 
-    fn retry(&self) -> ExecutionWindowRequest {
-        ExecutionWindowRequest {
-            request_key: format!("cut-retry:{}:{}", self.cut, self.claim),
-            expected_generation: 2,
-            predecessor_window_id: Some(self.last_window),
-            ..self.timer.clone()
-        }
-    }
-
     async fn run_count(&self) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM production_runs WHERE event_id=? OR message_id=?")
             .bind(self.timer.input_event_id.to_string())
@@ -127,38 +94,6 @@ impl Incident {
             .fetch_one(&self.case.store().pool)
             .await
             .unwrap()
-    }
-
-    async fn bind_retry(&self) -> Store {
-        let status = dispatch(&self.case, &self.conversation, &self.retry())
-            .await
-            .unwrap();
-        let supervisor = self.case.provider_supervisor();
-        let grant = supervisor
-            .issue_execution_window_credential(
-                self.case.token(),
-                status.window_id,
-                status.generation,
-                "synthetic-cut-retry",
-                status.expires_at_ms,
-                &"a".repeat(64),
-            )
-            .await
-            .unwrap();
-        let bound = supervisor
-            .bind_execution_window(self.case.token(), &grant)
-            .await
-            .unwrap();
-        bound
-            .activate_execution_window(
-                grant.credential(),
-                status.window_id,
-                status.generation,
-                "synthetic-cut-retry",
-            )
-            .await
-            .unwrap();
-        bound
     }
 }
 
@@ -216,313 +151,127 @@ async fn fail_open(
     );
 }
 
+/// It never started, so it runs after any number of cuts, once.
 #[tokio::test]
-async fn two_failed_opens_then_cut_and_late_resume_queue_one_retry_for_the_same_occurrence() {
+async fn a_timer_whose_windows_failed_to_open_survives_two_cuts() {
     let incident = Incident::new().await;
-    let message = incident.timer.input_message_id.0;
-    let timers = incident
-        .case
-        .store()
-        .conversation_timer_inputs(
-            incident.case.browser(),
-            incident.case.owner(),
-            &incident.conversation,
-            0,
-            10,
-        )
-        .await
-        .unwrap();
-    assert!(timers[0].cut_retry_pending);
-    assert_eq!(incident.run_count().await, 0);
-    // The server's six-minute blocker wait has not elapsed.
-    let waiting = incident.pass(true, false).await;
-    assert!(!waiting.resumed);
-    assert_eq!(waiting.remaining, 1);
-    assert!(waiting.retry_queued.is_empty());
-    incident.resume().await;
-    let before_deadline = incident.pass(true, false).await;
-    assert!(before_deadline.resumed);
-    assert!(before_deadline.retry_queued.is_empty());
-    assert_eq!(before_deadline.remaining, 1);
-    // The resume is now admitted and the server's deadline has elapsed.
-    let (a, b) = tokio::join!(incident.pass(false, true), incident.pass(false, true));
-    assert_eq!(a.retry_queued.len() + b.retry_queued.len(), 1);
-    assert!(a.skipped.is_empty() && b.skipped.is_empty());
-    assert!(!held(&incident.case, message).await);
-    let reopened = Store::open(&incident.case.database()).await.unwrap();
-    assert!(reopened
-        .release_cut_holds(&incident.cut, rule(false, true), &HashSet::new(), 50)
-        .await
-        .unwrap()
-        .retry_queued
-        .is_empty());
-    assert_eq!(
-        intent(&incident.case, message).await,
-        (incident.retry().request_key, "queued".into())
-    );
-    let mut stale = incident.retry();
-    stale.request_key = incident.timer.request_key.clone();
-    assert_eq!(
-        dispatch(&incident.case, &incident.conversation, &stale)
+    let (case, message) = (&incident.case, incident.timer.input_message_id.0);
+    let listed = || async {
+        let rows = case
+            .store()
+            .conversation_timer_inputs(case.browser(), case.owner(), &incident.conversation, 0, 10)
             .await
-            .unwrap_err(),
-        RuntimeStoreError::Fenced
+            .unwrap();
+        (rows[0].held, rows[0].cut_retry_pending)
+    };
+    assert_eq!(listed().await, (true, true));
+    let waiting = incident.pass(true, false).await;
+    assert!(waiting.released.is_empty() && !waiting.resumed);
+    assert_eq!(waiting.remaining, 1);
+    incident.resume().await;
+    let (a, b) = tokio::join!(incident.pass(true, false), incident.pass(true, false));
+    assert_eq!(a.released.len() + b.released.len(), 1);
+    assert!(a.skipped.is_empty() && b.skipped.is_empty());
+    assert_eq!(listed().await, (false, false));
+    let base = format!("timer-window:{}", incident.timer.input_event_id);
+    assert_eq!(
+        intent(case, message).await,
+        (format!("{base}:retry2"), "queued".into())
     );
     let (next_due, claims): (Option<i64>, i64) = sqlx::query_as(
         "SELECT next_due_ms,(SELECT count(*) FROM dormant_timer_claims WHERE namespace=t.namespace)
          FROM dormant_timers t WHERE namespace=?",
     )
     .bind(incident.namespace.to_string())
-    .fetch_one(&reopened.pool)
+    .fetch_one(&case.store().pool)
     .await
     .unwrap();
     assert_eq!((next_due, claims), (incident.next_due, 1));
-    reopened.close().await;
 
-    incident
-        .case
-        .finish_turn(&incident.conversation, "finish-resume")
+    // The turn that resumed is cut as well while the occurrence still waits.
+    let (second, _) = case.running_run(&incident.conversation).await;
+    case.stop_turn(&incident.conversation, &release_key(second), Cut::Guarded)
         .await;
-    let bound = incident.bind_retry().await;
-    let binding = bound
-        .ensure_role_bindings(incident.case.owner(), &incident.conversation)
-        .await
-        .unwrap()
-        .deep;
-    let claim = bound
-        .claim_next(
-            incident.case.owner(),
-            &incident.conversation,
-            &binding.session_id,
-            Duration::from_secs(30),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(claim.event_id, incident.timer.input_event_id);
-    let admission = bound
-        .admit_run(
-            &claim,
-            &binding.session_id,
-            binding.generation,
-            "execute-cut-retry",
-        )
-        .await
-        .unwrap();
-    let orkestr_v2_application::runtime::DispatchClaimResult::Reserved(reserved) = bound
-        .claim_provider_dispatch(&admission, "consume-cut-retry")
-        .await
-        .unwrap()
-    else {
-        panic!("new provider reservation")
-    };
-    assert!(matches!(
-        bound.consume_execution(&reserved).await.unwrap(),
-        ExecutionConsumption::Dispatch(_)
-    ));
+    assert!(held(case, message).await);
+    let again = pass(case, &boundary(case, second).await, false).await;
+    assert_eq!(messages(&again), ids(&[message]));
+    case.start_turn(&incident.conversation, "turn-after-two-cuts")
+        .await;
+    assert_eq!(case.running_run(&incident.conversation).await.1, message);
     assert_eq!(incident.run_count().await, 1);
+    incident.case.finish().await;
 }
 
+/// The owner's changes still count: neither starts after the cut.
 #[tokio::test]
-async fn a_failed_cut_retry_is_settled_and_a_second_cut_does_not_queue_another() {
+async fn a_cancelled_occurrence_does_not_start_after_the_cut() {
     let incident = Incident::new().await;
-    incident.resume().await;
-    assert_eq!(incident.pass(false, true).await.retry_queued.len(), 1);
-    let request = incident.retry();
-    let window = dispatch(&incident.case, &incident.conversation, &request)
+    let store = incident.case.store();
+    sqlx::query("UPDATE dormant_timer_claims SET cancelled=1 WHERE claim_id=?")
+        .bind(&incident.claim)
+        .execute(&store.pool)
         .await
         .unwrap();
-    let (run, _) = incident.case.running_run(&incident.conversation).await;
-    incident
-        .case
-        .stop_turn(&incident.conversation, &release_key(run), Cut::Guarded)
-        .await;
-    let second_cut = boundary(&incident.case, run).await;
-    assert!(held(&incident.case, request.input_message_id.0).await);
-    let second = incident
-        .case
-        .store()
-        .release_cut_holds(&second_cut, rule(false, true), &HashSet::new(), 50)
-        .await
-        .unwrap();
-    assert!(second.retry_queued.is_empty());
+    let kept = incident.pass(false, false).await;
+    assert!(kept.released.is_empty() && kept.blocked.is_some());
+    let over = incident.pass(false, true).await;
+    assert_eq!(over.skipped.len(), 1);
     assert_eq!(
-        second.skipped[0].disposition,
-        Some("the timer occurrence already used its cut retry")
+        incident.disposition().await,
+        crate::production_runtime::cut_release::PASSED_OVER
     );
-    fail_open(
-        &incident.case,
-        &incident.conversation,
-        &window,
-        &request.input_event_id,
-    )
-    .await;
-    assert!(incident
-        .disposition()
-        .await
-        .contains("released the occurrence unrun"));
-    assert_eq!(
-        intent(&incident.case, request.input_message_id.0).await,
-        (request.request_key, "withdrawn".into())
-    );
-    let second = incident
-        .case
-        .store()
-        .release_cut_holds(&second_cut, rule(false, true), &HashSet::new(), 50)
-        .await
-        .unwrap();
-    assert!(second.retry_queued.is_empty());
     assert_eq!(incident.run_count().await, 0);
+    incident.case.finish().await;
 }
 
+/// Several firings of one timer waited behind the busy turn: the newest runs,
+/// the older ones are recorded as covered by it. Another timer is not touched.
 #[tokio::test]
-async fn a_stop_pause_or_generation_change_after_recovery_fences_the_retry() {
-    for change in ["stop", "timer-pause", "conversation-pause", "generation"] {
-        let incident = Incident::new().await;
-        incident.resume().await;
-        assert_eq!(incident.pass(false, true).await.retry_queued.len(), 1);
-        let case = &incident.case;
-        let store = case.store();
-        match change {
-            "stop" => {
-                case.stop_turn(
-                    &incident.conversation,
-                    &Uuid::new_v4().to_string(),
-                    Cut::Owner { hold: true },
-                )
-                .await
-            }
-            "timer-pause" => {
-                store
-                    .pause_timer(
-                        case.browser(),
-                        case.owner(),
-                        incident.namespace,
-                        Some(now_ms() + 60_000),
-                    )
-                    .await
-                    .unwrap();
-            }
-            "conversation-pause" => {
-                store
-                    .pause_conversation_timers(
-                        case.browser(),
-                        case.owner(),
-                        &incident.conversation,
-                        Some(now_ms() + 60_000),
-                    )
-                    .await
-                    .unwrap();
-            }
-            "generation" => {
-                store
-                    .revoke_durable_timer(
-                        case.browser(),
-                        case.owner(),
-                        incident.namespace,
-                        2,
-                        "disable-after-cut".into(),
-                    )
-                    .await
-                    .unwrap();
-            }
-            _ => unreachable!(),
-        }
-        let retry = incident.retry();
-        assert_eq!(
-            dispatch(case, &incident.conversation, &retry)
-                .await
-                .unwrap_err(),
-            RuntimeStoreError::Fenced,
-            "{change}"
-        );
-        let withdrawn = store
-            .withdraw_queued_execution_window_authenticated(
-                case.browser(),
-                &incident.conversation,
-                &retry.request_key,
-                QueuedWindowWithdrawal::InputUnavailable,
-            )
+async fn only_the_newest_of_several_waiting_firings_of_one_timer_runs() {
+    let (case, c, run) = busy().await;
+    let older = case.timer_input(&c, "same").await;
+    let other = case.timer_input(&c, "other").await;
+    let newer = case.timer_input(&c, "later-firing").await;
+    // The fixture gives each input its own timer; make the last one a second
+    // firing of the first.
+    let mut db = case.store().pool.acquire().await.unwrap();
+    sqlx::query("PRAGMA foreign_keys=OFF")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    for table in ["dormant_timer_inputs", "dormant_timer_claims"] {
+        sqlx::query(&format!(
+            "UPDATE {table} SET namespace=(SELECT namespace FROM dormant_timer_inputs WHERE message_id=?1){}
+             WHERE claim_id=(SELECT claim_id FROM dormant_timer_inputs WHERE message_id=?2)",
+            if table == "dormant_timer_claims" { ",due_ms=due_ms+1,request_key='second-firing'" } else { "" }
+        ))
+        .bind(older.to_string())
+        .bind(newer.to_string())
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    }
+    sqlx::query("PRAGMA foreign_keys=ON")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    drop(db);
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let released = pass(&case, &boundary(&case, run).await, false).await;
+    assert_eq!(messages(&released), ids(&[other, newer]));
+    assert_eq!(released.skipped[0].message_id, older.to_string());
+    let reason: String =
+        sqlx::query_scalar("SELECT reason FROM owner_input_retirements WHERE message_id=?")
+            .bind(older.to_string())
+            .fetch_one(&case.store().pool)
             .await
             .unwrap();
-        assert_eq!(withdrawn.state, QueuedWindowState::Withdrawn, "{change}");
-        assert!(incident.disposition().await.contains("no longer eligible"));
-        assert_eq!(incident.run_count().await, 0);
-    }
-}
-
-#[path = "cut_retry_evidence_tests.rs"]
-mod evidence;
-
-/// The proof for a retry is complete, but the occurrence is too old to start.
-/// It is retired before any deadline, and the newer message goes ahead.
-#[tokio::test]
-async fn an_occurrence_due_over_an_hour_ago_is_retired_instead_of_started() {
-    for (age_ms, late) in [(59 * 60_000, false), (61 * 60_000, true)] {
-        let (incident, newer) = Incident::with_schedule_and_later_input(
-            TimerSchedule::Interval { every_ms: 60_000 },
-            Some("newer"),
-        )
-        .await;
-        let (timer, newer) = (incident.timer.input_message_id.0, newer.unwrap());
-        for message in [timer, newer] {
-            age(&incident, message, age_ms).await;
-        }
-        let pass = incident.pass(false, false).await;
-        assert_eq!(messages(&pass), if late { ids(&[newer]) } else { vec![] });
-        assert_eq!(held(&incident.case, newer).await, !late);
-        if late {
-            assert_eq!(pass.skipped[0].message_id, timer.to_string());
-            assert_eq!(pass.remaining, 0);
-            assert_eq!(incident.disposition().await, crate::CUT_TIMER_TOO_LATE);
-            assert_eq!(intent(&incident.case, timer).await.1, "dispatched");
-            let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_requests")
-                .fetch_one(&incident.case.store().pool)
-                .await
-                .unwrap();
-            assert_eq!(asked, 0, "no owner message");
-        }
-        let after = incident.pass(false, true).await;
-        assert_eq!(after.retry_queued.len(), usize::from(!late));
-        assert_eq!(incident.run_count().await, 0);
-        incident.case.finish().await;
-    }
-}
-
-/// An occurrence that was still waiting in line is withdrawn and retired too.
-#[tokio::test]
-async fn a_late_occurrence_with_a_queued_intent_is_retired() {
-    let (case, c, run) = busy().await;
-    let timer = case.timer_input(&c, "queued").await;
-    let (_, state) = intent(&case, timer).await;
-    assert_eq!(state, "queued");
-    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
-    let cut = boundary(&case, run).await;
-    set_due(&case, timer, 61 * 60_000).await;
-    let pass = pass(&case, &cut, true).await;
-    assert!(pass.released.is_empty());
-    assert_eq!(pass.skipped[0].disposition, Some(crate::CUT_TIMER_TOO_LATE));
-    assert_eq!(intent(&case, timer).await.1, "withdrawn");
-    assert!(!held(&case, timer).await);
+    assert_eq!(reason, crate::production_runtime::cut_release::OUTDATED);
+    assert_eq!(intent(&case, older).await.1, "withdrawn");
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_requests")
+        .fetch_one(&case.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(asked, 0, "no owner message");
     case.finish().await;
-}
-
-/// Date a message, and the occurrence it carries, `age_ms` back.
-async fn age(incident: &Incident, message: Uuid, age_ms: i64) {
-    sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE id=(SELECT event_id FROM reasoning_inbox WHERE message_id=?)")
-        .bind(format!("-{} seconds", age_ms / 1000))
-        .bind(message.to_string())
-        .execute(&incident.case.store().pool)
-        .await
-        .unwrap();
-    set_due(&incident.case, message, age_ms).await;
-}
-
-async fn set_due(case: &LedgerCase, message: Uuid, age_ms: i64) {
-    sqlx::query("UPDATE dormant_timer_claims SET due_ms=unixepoch()*1000-? WHERE claim_id=(SELECT claim_id FROM dormant_timer_inputs WHERE message_id=?)")
-        .bind(age_ms)
-        .bind(message.to_string())
-        .execute(&case.store().pool)
-        .await
-        .unwrap();
 }

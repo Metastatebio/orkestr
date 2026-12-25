@@ -18,7 +18,7 @@ use super::*;
 /// it: its sender may still be asking for the window itself.
 const SCAN_GRACE_MS: i64 = 120_000;
 /// The scan never starts an input older than this; it reports it instead.
-const SCAN_MAX_AGE_MS: i64 = 86_400_000;
+pub(crate) const SCAN_MAX_AGE_MS: i64 = 86_400_000;
 /// Rows one scan takes back in line.
 const SCAN_LIMIT: i64 = 64;
 
@@ -37,8 +37,8 @@ const RETRY_KEY: &str = "window-retry:";
 const WAITING: &str = "i.state='queued' AND m.actor_kind='owner'
  AND NOT EXISTS(SELECT 1 FROM execution_window_inputs x WHERE x.event_id=i.event_id)
  AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
- AND (q.event_id IS NULL OR (q.state='dispatched' AND q.request_key NOT GLOB 'cut-retry:*')
-  OR (q.state='withdrawn' AND q.withdrawal='reconciliation_required' AND q.request_key NOT GLOB 'cut-retry:*'))
+ AND (q.event_id IS NULL OR (q.state='dispatched')
+  OR (q.state='withdrawn' AND q.withdrawal='reconciliation_required'))
  AND (q.event_id IS NULL OR substr(q.request_key,1,14)!='ledger-window:'
   OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.message_id=i.message_id AND s.state='admitted'))";
 /// No turn of it began. An input that opened a window in which turns ran is
@@ -72,15 +72,13 @@ pub(super) async fn requeue_released(tx: &mut SqliteConnection, release: &[Strin
     Ok(())
 }
 
-/// A WhatsApp message a release cut held after its windows failed to open.
-pub(crate) async fn requeue_whatsapp(
-    tx: &mut SqliteConnection,
-    window: &str,
-    event: &str,
-) -> Result<bool> {
-    let failed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM execution_window_open_failure_inputs WHERE event_id=? AND window_id=?)")
-        .bind(event).bind(window).fetch_one(&mut *tx).await.map_err(db)?;
-    Ok(failed && requeue(tx, event).await?)
+/// An input whose release cut just gave up its hold: the dispatcher may have
+/// withdrawn its intent for being held, or it never had one (a note, a web
+/// message). False when it may have run.
+pub(crate) async fn requeue_unheld(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
+    sqlx::query("UPDATE execution_window_queue SET withdrawal='reconciliation_required' WHERE event_id=? AND state='withdrawn' AND withdrawal='input_unavailable'")
+        .bind(event).execute(&mut *tx).await.map_err(db)?;
+    requeue(tx, event).await
 }
 
 /// False when the input may have run, is held, or already has its window or
@@ -122,40 +120,35 @@ async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
             .bind(row.get::<String, _>("message_id")).bind(event).bind(&retry.input_request_key).bind(now(tx).await?)
             .execute(&mut *tx).await.map_err(db)?;
     }
-    keep_place(tx, &conversation, event).await?;
+    keep_order(tx, &conversation).await?;
     Ok(true)
 }
 
-/// Move the row ahead of the chat's queued inputs that arrived after it. Only
-/// the chat's own places are exchanged; no other chat gains or loses a turn.
-async fn keep_place(tx: &mut SqliteConnection, conversation: &str, event: &str) -> Result<()> {
-    let rows: Vec<(i64, String, i64)> = sqlx::query_as("SELECT q.position,q.event_id,i.sequence FROM execution_window_queue q JOIN reasoning_inbox i ON i.event_id=q.event_id WHERE q.conversation_id=? AND q.state='queued' ORDER BY q.position")
+/// Give the chat's queued inputs their places in arrival order. Only the
+/// chat's own places are exchanged; no other chat gains or loses a turn.
+pub(crate) async fn keep_order(tx: &mut SqliteConnection, conversation: &str) -> Result<()> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT q.position,i.sequence FROM execution_window_queue q JOIN reasoning_inbox i ON i.event_id=q.event_id WHERE q.conversation_id=? AND q.state='queued' ORDER BY i.sequence")
         .bind(conversation).fetch_all(&mut *tx).await.map_err(db)?;
-    let Some(at) = rows.iter().position(|(_, id, _)| id == event) else {
-        return Err(RuntimeStoreError::Fenced);
-    };
-    let sequence = rows[at].2;
-    let Some(to) = rows[..at]
+    let mut places: Vec<i64> = rows.iter().map(|(place, _)| *place).collect();
+    places.sort_unstable();
+    let moves: Vec<(i64, i64)> = rows
         .iter()
-        .position(|(_, _, later)| *later > sequence)
-    else {
-        return Ok(());
-    };
-    let places: Vec<i64> = rows[to..=at].iter().map(|(place, _, _)| *place).collect();
-    // The last one takes the first place, every other one the place after its
-    // own. Places are unique, so the rows step aside first.
-    for place in &places {
+        .map(|(place, _)| *place)
+        .zip(places)
+        .filter(|(from, to)| from != to)
+        .collect();
+    // Places are unique, so the rows step aside first.
+    for (from, _) in &moves {
         sqlx::query("UPDATE execution_window_queue SET position=-position WHERE position=?")
-            .bind(place)
+            .bind(from)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
     }
-    for (index, place) in places.iter().enumerate() {
-        let next = places.get(index + 1).unwrap_or(&places[0]);
+    for (from, to) in &moves {
         sqlx::query("UPDATE execution_window_queue SET position=? WHERE position=?")
-            .bind(next)
-            .bind(-place)
+            .bind(to)
+            .bind(-from)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
