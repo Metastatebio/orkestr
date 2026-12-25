@@ -3,6 +3,8 @@ import { isAbsolute, join } from 'node:path';
 import whatsapp from 'whatsapp-web.js';
 import type { LaunchOptions } from 'puppeteer';
 import type { Chat, GroupChat, Message, MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
+import { browserMarkRead, browserTyping } from './chat-page.mjs';
+import type { ChatSignalProvider } from './chat-signals.mjs';
 import { browserGroupCreate, browserPhoneNumberIds } from './group-page.mjs';
 
 export const { ACK_SERVER, ACK_PLAYED } = whatsapp.MessageAck;
@@ -51,7 +53,7 @@ export interface GroupProvider {
   setMessagesAdminsOnly(chatId: string, adminsOnly: boolean): Promise<boolean>;
 }
 
-export interface Provider extends GroupProvider {
+export interface Provider extends GroupProvider, ChatSignalProvider {
   on<K extends keyof ProviderEvents>(event: K, handler: (...args: ProviderEvents[K]) => void): void;
   ownId(): string | undefined;
   initialize(): Promise<void>;
@@ -159,6 +161,15 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
     fetchRecent: async (chat, limit) => (await client.getChatById(chat)).fetchMessages({ limit }),
     fetchById: messageId => client.getMessageById(messageId),
     currentAck: async messageId => (await client.getMessageById(messageId))?.ack,
+    markRead: async (chatId, messageIds) => {
+      if (!client.pupPage) throw new Error('whatsapp_page_unavailable');
+      await client.pupPage.evaluate(browserMarkRead, { chatId, messageIds: [...messageIds] });
+    },
+    typing: async (chatId, active) => {
+      if (!client.pupPage) throw new Error('whatsapp_page_unavailable');
+      await client.pupPage.evaluate(browserTyping, { chatId, active });
+    },
+    offline: () => client.sendPresenceUnavailable(),
     createGroup: async (title, participants) => {
       if (!client.pupPage) return { ok: false, stage: 'prepared', code: 'whatsapp_group_page_unavailable', protocol: {} };
       return client.pupPage.evaluate(browserGroupCreate, { title, participantIds: [...participants] });

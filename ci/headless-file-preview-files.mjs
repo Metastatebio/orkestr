@@ -42,3 +42,42 @@ export function pdf(pages,{huge=false}={}){
   parts.push(Buffer.from(`xref\n0 ${objects.length}\n0000000000 65535 f \n${offsets.slice(1).map(o=>`${String(o).padStart(10,'0')} 00000 n \n`).join('')}trailer << /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${at}\n%%EOF\n`));
   return Buffer.concat(parts);
 }
+/** Small Word, Excel and PowerPoint files, each with a script-like part or an address that must stay unused. */
+export function office(){
+  const ns='xmlns:w="urn:w" xmlns:a="urn:a" xmlns:p="urn:p" xmlns:r="urn:r"',relations=list=>`<Relationships>${list.map(([id,target,external])=>`<Relationship Id="${id}" Target="${target}"${external?' TargetMode="External"':''}/>`).join('')}</Relationships>`;
+  const file=(parts,declare={})=>zip(Object.entries({'[Content_Types].xml':'<Types/>',...parts}).map(([name,data])=>({name,data,declare:declare[name]}))),picture=png(400,200);
+  const run=(text,style='')=>`<w:r><w:rPr>${style}</w:rPr><w:t>${text}</w:t></w:r>`,drawing=id=>`<w:r><w:drawing><a:ext/><w:extent cx="3810000" cy="1905000"/><a:blip r:embed="${id}"/></w:drawing></w:r>`;
+  const step=(level,text,list=1)=>`<w:p><w:pPr><w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${list}"/></w:numPr></w:pPr>${run(text)}</w:p>`;
+  const docx=file({
+    'word/document.xml':`<w:document ${ns}><w:body><w:p><w:pPr><w:pStyle w:val="H1"/></w:pPr>${run('Project report')}</w:p><w:p>${run('A &lt;b&gt;plain&lt;/b&gt; word, ')}${run('a bold one','<w:b/>')}<w:hyperlink r:id="bad">${run('bad link')}</w:hyperlink><w:del>${run('deleted text')}</w:del></w:p>${step(0,'First step')}${step(1,'Detail')}${step(0,'Second step')}${step(4e9,'Absurd level')}${step(0,'Anew',2)}<w:p><w:pPr><w:bidi/></w:pPr>${run('\u05e9\u05dc\u05d5\u05dd')}<w:r><w:endnoteReference w:id="3"/></w:r></w:p><w:p><w:hyperlink r:id="site">${run('www.bank.example')}</w:hyperlink></w:p><w:p>${drawing('pic')}${drawing('far')}</w:p><w:tbl><w:tr><w:tc><w:p>${run('Cell A')}</w:p></w:tc><w:tc><w:p>${run('Cell B')}</w:p></w:tc></w:tr></w:tbl></w:body></w:document>`,
+    'word/_rels/document.xml.rels':relations([['pic','media/picture.png'],['far','FOREIGN/picture.png',true],['bad','javascript:hacked=1',true],['site','https://other.example/login',true]]),
+    'word/styles.xml':`<w:styles ${ns}><w:style w:styleId="H1"><w:name w:val="heading 1"/></w:style></w:styles>`,
+    'word/numbering.xml':`<w:numbering ${ns}><w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1.%2)"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num></w:numbering>`,
+    'word/endnotes.xml':`<w:endnotes ${ns}><w:endnote w:id="3"><w:p>${run('The endnote')}</w:p></w:endnote></w:endnotes>`,
+    'word/media/picture.png':picture,'word/vbaProject.bin':'macro',
+  });
+  const xlsx=file({
+    'xl/workbook.xml':`<workbook ${ns}><sheets><sheet name="Sales" r:id="one"/><sheet name="Old" state="hidden" r:id="two"/><sheet name="Broken" r:id="three"/><sheet name="Wide" r:id="four"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels':relations([['one','worksheets/sheet1.xml'],['two','/xl/worksheets/sheet2.xml'],['three','worksheets/sheet3.xml'],['four','worksheets/sheet4.xml']]),
+    'xl/styles.xml':'<styleSheet><numFmts><numFmt numFmtId="170" formatCode="[$\u20ac-407] #,##0.00"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="170"/></cellXfs></styleSheet>',
+    'xl/sharedStrings.xml':'<sst><si><t>Product</t></si><si><r><t>Tea &amp; </t></r><r><t>coffee</t></r></si></sst>',
+    'xl/worksheets/sheet1.xml':`<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>Price</t></is></c><c r="C1" t="inlineStr"><is><t>Date</t></is></c></row>${Array.from({length:5000},(_,i)=>`<row r="${i+2}"><c r="A${i+2}" t="s"><v>1</v></c><c r="B${i+2}" s="2"><f>1+1</f><v>${1234.5+i}</v></c><c r="C${i+2}" s="1"><v>46381</v></c></row>`).join('')}</sheetData></worksheet>`,
+    'xl/worksheets/sheet2.xml':'<worksheet><sheetData><row r="3"><c r="C3"><v>42</v></c><c r="ZZZZZZZZ3"><v>1</v></c></row><row r="99999999999"><c><v>1</v></c></row></sheetData></worksheet>',
+    'xl/worksheets/sheet3.xml':'x',
+    'xl/worksheets/sheet4.xml':'<worksheet><sheetData><row r="1"><c r="ZZ1"><v>5</v></c></row></sheetData></worksheet>',
+  },{'xl/worksheets/sheet3.xml':200e6});
+  const shape=(kind,...lines)=>`<p:sp><p:nvSpPr><p:nvPr><p:ph type="${kind}"/></p:nvPr></p:nvSpPr><p:txBody>${lines.map(line=>`<a:p><a:r><a:t>${line}</a:t></a:r></a:p>`).join('')}</p:txBody></p:sp>`;
+  const slide=body=>`<p:sld ${ns}><p:cSld><p:spTree>${body}</p:spTree></p:cSld></p:sld>`;
+  const cell=(text,more='')=>`<a:tc ${more}><a:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></a:txBody></a:tc>`;
+  const pptx=file({
+    'ppt/presentation.xml':`<p:presentation ${ns}><p:sldIdLst><p:sldId id="256" r:id="b"/><p:sldId id="257" r:id="a"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels':relations([['a','slides/slide1.xml'],['b','slides/slide2.xml']]),
+    'ppt/slides/slide1.xml':slide(`${shape('body','Revenue up','Costs down')}${shape('title','Results')}<p:pic><p:blipFill><a:blip r:embed="pic"/></p:blipFill><p:spPr><a:xfrm><a:ext cx="3810000" cy="1905000"/></a:xfrm></p:spPr></p:pic>`),
+    'ppt/slides/_rels/slide1.xml.rels':relations([['pic','../media/picture.png']]),
+    'ppt/slides/slide2.xml':slide(`${shape('ctrTitle','Yearly review')}<p:graphicFrame><a:graphic><a:tbl><a:tr>${cell('Head','gridSpan="2"')}${cell('','hMerge="1"')}</a:tr><a:tr>${cell('x')}${cell('y')}</a:tr></a:tbl></a:graphic></p:graphicFrame>`).replace('<p:sld ','<p:sld show="false" '),'ppt/media/picture.png':picture,
+  });
+  const entities=file({'word/document.xml':'<!DOCTYPE d [<!ENTITY a "boom">]><w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>&a;</w:t></w:r></w:p></w:body></w:document>'});
+  // One table with 40,000 cells, which must not keep Close waiting.
+  const long=file({'word/document.xml':`<w:document ${ns}><w:body><w:tbl><w:tblGrid>${'<w:gridCol w:w="900"/>'.repeat(10)}</w:tblGrid>${`<w:tr>${`<w:tc><w:p>${run('cell')}</w:p></w:tc>`.repeat(10)}</w:tr>`.repeat(4000)}</w:tbl></w:body></w:document>`});
+  return {docx,xlsx,pptx,entities,long};
+}

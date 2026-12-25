@@ -1,4 +1,7 @@
-use orkestr_v2_contracts::{ConversationId, WorkspaceListing, WorkspaceRootKind, WorkspaceState};
+use orkestr_v2_contracts::{
+    ConversationId, WorkspaceEntry, WorkspaceEntryKind, WorkspaceListing, WorkspaceRootKind,
+    WorkspaceState,
+};
 use orkestr_v2_ui::workspace_files::*;
 
 const CHAT: &str = "00000000-0000-4000-8000-000000000001";
@@ -47,13 +50,23 @@ fn urls_encode_the_path() {
         format!("/api/v2/conversations/{CHAT}/workspace/preview?path=a.md")
     );
     assert_eq!(
-        file_url(CHAT, "img/c.png", true),
-        format!("/api/v2/conversations/{CHAT}/workspace/file?path=img%2Fc.png&inline=true")
+        file_url(CHAT, "img/c.png"),
+        format!("/api/v2/conversations/{CHAT}/workspace/file?path=img%2Fc.png")
     );
-    assert_eq!(
-        file_url(CHAT, "c.png", false),
-        format!("/api/v2/conversations/{CHAT}/workspace/file?path=c.png")
-    );
+}
+
+#[test]
+fn the_viewer_gets_the_addresses_of_the_file_and_of_its_beginning() {
+    let entry = WorkspaceEntry {
+        name: "a b.log".into(),
+        kind: WorkspaceEntryKind::File,
+        size: Some(7),
+        modified_ms: 1,
+        target: None,
+    };
+    let source = viewer_source(CHAT, "docs", &entry);
+    assert_eq!(source["url"], file_url(CHAT, "docs/a b.log"));
+    assert_eq!(source["head"], preview_url(CHAT, "docs/a b.log"));
 }
 
 #[test]

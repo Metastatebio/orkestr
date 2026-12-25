@@ -48,6 +48,7 @@ async fn send(
         .unwrap()
         .unwrap();
     let change = InboundChange::Message {
+        skipped: vec![],
         text: text.into(),
         quote,
         attachments: vec![],

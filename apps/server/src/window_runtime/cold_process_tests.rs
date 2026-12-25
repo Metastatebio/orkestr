@@ -111,11 +111,13 @@ async fn cold_process_child() {
             .await
             .unwrap();
         // Only public evidence crosses process replacement. No private token is serialized.
+        // The parent kills this process as soon as the file exists.
         std::fs::write(
-            root.join("ready.json"),
+            root.join("ready.partial"),
             serde_json::to_vec(&status).unwrap(),
         )
         .unwrap();
+        std::fs::rename(root.join("ready.partial"), root.join("ready.json")).unwrap();
         loop {
             tokio::time::sleep(Duration::from_millis(20)).await;
             // Retain actual private objects until the OS kills this process.

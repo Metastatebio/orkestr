@@ -52,6 +52,54 @@ pub(crate) struct ValidImport<'a> {
     request: &'a AttachmentImportRequest,
     owner: &'a OwnerId,
     conversation: &'a ConversationId,
+    fingerprint: String,
+    sealed: Option<Presealed>,
+}
+/// Files sealed ahead of the write transaction, for these recipients.
+struct Presealed {
+    recipients: Vec<(String, String)>,
+    objects: std::collections::HashMap<Uuid, super::seal::Sealed>,
+}
+impl ValidImport<'_> {
+    /// Seal now, before the caller takes the write lock. [`import_in`] seals
+    /// again only when the recipients changed in between.
+    pub(crate) async fn preseal(&mut self, conn: &mut sqlx::SqliteConnection) -> Result<()> {
+        let recipients = super::keys::active_recipients(conn, self.owner).await?;
+        if recipients.is_empty() {
+            return Ok(());
+        }
+        let mut objects = std::collections::HashMap::new();
+        for m in &self.request.mapping {
+            let target = self
+                .request
+                .target_manifest
+                .references
+                .iter()
+                .find(|r| r.reference_id == m.target_reference_id)
+                .ok_or(AttachmentError::Invalid)?;
+            let content = self
+                .request
+                .source
+                .contents
+                .iter()
+                .find(|c| c.reference_id == m.source_reference_id);
+            if let Some(content) = content {
+                let sealed = super::seal::seal(
+                    &recipients,
+                    &target.filename,
+                    &target.media_type,
+                    &content.bytes,
+                )
+                .map_err(|_| AttachmentError::Unavailable)?;
+                objects.insert(m.target_reference_id, sealed);
+            }
+        }
+        self.sealed = Some(Presealed {
+            recipients,
+            objects,
+        });
+        Ok(())
+    }
 }
 pub(crate) fn validate_import<'a>(
     request: &'a AttachmentImportRequest,
@@ -65,9 +113,11 @@ pub(crate) fn validate_import<'a>(
         return Err(AttachmentError::NotFound);
     }
     Ok(ValidImport {
+        fingerprint: crate::digest(&serde_json::to_string(request).map_err(db)?),
         request,
         owner,
         conversation,
+        sealed: None,
     })
 }
 /// One import inside the caller's write transaction, which already
@@ -82,8 +132,9 @@ pub(crate) async fn import_in(
         request,
         owner,
         conversation,
+        fingerprint,
+        sealed,
     } = valid;
-    let fingerprint = crate::digest(&serde_json::to_string(request).map_err(db)?);
     let old=sqlx::query("SELECT request_digest,receipt_json FROM attachment_imports WHERE owner_id=? AND conversation_id=? AND request_key=?")
         .bind(owner.to_string()).bind(conversation.to_string()).bind(&request.request_key).fetch_optional(&mut **tx).await.map_err(db)?;
     if let Some(old) = old {
@@ -115,6 +166,10 @@ pub(crate) async fn import_in(
     }
     // Recipient snapshot for this import, read inside the write transaction.
     let recipients = super::keys::active_recipients(tx, owner).await?;
+    let mut presealed = sealed
+        .filter(|ready| ready.recipients == recipients)
+        .map(|ready| ready.objects)
+        .unwrap_or_default();
     let carries_bytes = request.mapping.iter().any(|m| {
         request
             .source
@@ -147,15 +202,12 @@ pub(crate) async fn import_in(
             .bind(m.target_reference_id.to_string()).bind(request.target_manifest.manifest_id.to_string()).bind(plaintext).bind(i64::from(target.state==AttachmentState::Removed))
             .execute(&mut **tx).await.map_err(db)?;
         if let (false, Some(bytes)) = (recipients.is_empty(), bytes) {
-            super::keys::insert_sealed(
-                tx,
-                &m.target_reference_id.to_string(),
-                &recipients,
-                &target.filename,
-                &target.media_type,
-                bytes,
-            )
-            .await?;
+            let sealed = match presealed.remove(&m.target_reference_id) {
+                Some(sealed) => sealed,
+                None => super::seal::seal(&recipients, &target.filename, &target.media_type, bytes)
+                    .map_err(|_| AttachmentError::Unavailable)?,
+            };
+            super::keys::insert_sealed(tx, &m.target_reference_id.to_string(), &sealed).await?;
         }
     }
     let receipt = AttachmentImportReceipt {

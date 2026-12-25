@@ -1,6 +1,7 @@
 //! Conversation resources, history and sidebar projections.
 
 pub(crate) mod archived_history_http;
+pub(crate) mod chats_http;
 pub(crate) mod conversation_grants;
 pub(crate) mod conversation_posts_http;
 pub(crate) mod conversation_resources_http;

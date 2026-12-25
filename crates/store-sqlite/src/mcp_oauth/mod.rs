@@ -7,6 +7,7 @@
 //! Grants that ended while they still had one stay ended.
 
 mod bridge_tools;
+mod chats;
 mod comments;
 mod import;
 pub(crate) mod journal;
@@ -25,6 +26,7 @@ pub(crate) use bridge_tools::js_trim;
 pub use bridge_tools::{
     identifier as valid_bridge_id, History, SendError, SendRequest, Sent, ThreadSummary,
 };
+pub use chats::Chat;
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
@@ -33,6 +35,8 @@ pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journa
 pub const SCOPES: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
 pub const CODE_TTL_MS: i64 = 5 * 60 * 1000;
 pub const ACCESS_TTL_MS: i64 = 60 * 60 * 1000;
+/// How long a refresh token may be used again: its answer may have been lost.
+const RETRY_MS: i64 = 60_000;
 /// Stored where a grant or refresh token needs an end date: 9999-12-31.
 const NO_END_MS: i64 = 253_402_300_799_000;
 pub const CONSENT_TTL_MS: i64 = 10 * 60 * 1000;
@@ -666,8 +670,10 @@ impl Store {
         Ok(pair)
     }
 
-    /// Rotate a refresh token and retain its spent hash. Reuse by the same
-    /// client revokes the family, including tokens issued by a later rotation.
+    /// Rotate a refresh token and retain its spent hash. The same client may
+    /// repeat the request for [`RETRY_MS`] and gets a pair of the same family.
+    /// Later reuse revokes the family, including tokens issued by a later
+    /// rotation. A spent token's end date holds the end of that time.
     pub async fn mcp_refresh(
         &self,
         refresh_token: &str,
@@ -690,20 +696,26 @@ impl Store {
             return Ok(None);
         };
         let family = row.get::<&str, _>("family_id");
+        let left = row.get::<i64, _>("expires_at_ms") - now_ms;
         match row.get::<&str, _>("status") {
+            "spent" if (1..=RETRY_MS).contains(&left) => {}
             "spent" => {
                 revoke_family(&mut tx, family).await?;
                 tx.commit().await.map_err(db)?;
                 return Ok(None);
             }
-            "active" if row.get::<i64, _>("expires_at_ms") > now_ms => {}
+            "active" if left > 0 => {}
             _ => return Ok(None),
         }
-        sqlx::query("UPDATE mcp_oauth_tokens SET status = 'spent' WHERE token_hash = ?")
-            .bind(hash)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
+        sqlx::query(
+            "UPDATE mcp_oauth_tokens SET status = 'spent', expires_at_ms = ?
+              WHERE token_hash = ? AND status = 'active'",
+        )
+        .bind(now_ms + RETRY_MS)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
         let scopes = json_strings(row.get("scopes"));
         let pair = match issue_pair(
             &mut tx,
@@ -960,6 +972,21 @@ async fn bridge_conversations_on(
     grant: &Grant,
     access: Access,
 ) -> Result<Vec<BridgeConversation>> {
+    let permission = match access {
+        Access::Observe => &grant.observe,
+        Access::Reply => &grant.reply,
+        Access::Message => &grant.message,
+    };
+    let mut listed = listed_conversations_on(conn, &grant.owner_id).await?;
+    listed.retain(|c| permission.allows(&c.thread_id) || permission.allows(&c.conversation_id));
+    Ok(listed)
+}
+
+/// Every conversation of the owner that is neither hidden nor archived.
+async fn listed_conversations_on(
+    conn: &mut sqlx::SqliteConnection,
+    owner_id: &str,
+) -> Result<Vec<BridgeConversation>> {
     let rows = sqlx::query(&format!(
         "{UNLISTED_CONVERSATIONS}
              SELECT d.conversation_id, l.thread_id, d.name
@@ -970,15 +997,10 @@ async fn bridge_conversations_on(
                 AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
               ORDER BY d.row_sequence",
     ))
-    .bind(&grant.owner_id)
+    .bind(owner_id)
     .fetch_all(conn)
     .await
     .map_err(db)?;
-    let permission = match access {
-        Access::Observe => &grant.observe,
-        Access::Reply => &grant.reply,
-        Access::Message => &grant.message,
-    };
     Ok(rows
         .iter()
         .map(|row| BridgeConversation {
@@ -986,7 +1008,6 @@ async fn bridge_conversations_on(
             thread_id: row.get("thread_id"),
             name: row.get("name"),
         })
-        .filter(|c| permission.allows(&c.thread_id) || permission.allows(&c.conversation_id))
         .collect())
 }
 

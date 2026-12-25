@@ -33,7 +33,7 @@ use capability::{
 };
 pub use conversation::thread_icons;
 use conversation::{
-    archived_history_http, conversation_grants, conversation_posts_http,
+    archived_history_http, chats_http, conversation_grants, conversation_posts_http,
     conversation_resources_http, conversation_status_http, conversations_http, sidebar_http,
     sidebar_v1,
 };
@@ -345,6 +345,7 @@ impl AppState {
     }
     /// Trusted startup only: where attached files are written for the provider.
     pub fn with_attachment_export(mut self, export: message_attachments::ExportDir) -> Self {
+        self.store.configure_attachment_export(export.clone());
         self.attachment_export = Some(Arc::new(export));
         self
     }
@@ -915,6 +916,7 @@ pub fn router_with_google_catalog(
         .merge(desktop_reservation_http::router())
         .merge(desktop_proxy_http::router())
         .merge(sidebar_http::router())
+        .merge(chats_http::router())
         .merge(message_attachments::router())
         .merge(encrypted_upload_http::router())
         .merge(attachment_keys_http::router())

@@ -47,6 +47,7 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
       log(`ALERT whatsapp_leaf provider_failed epoch=${epoch} code=${code} detail=${failureDetail(error)}`);
     },
     sendUnclear: (reason, epoch) => log(`whatsapp_leaf send_unclear epoch=${epoch} reason=${reason}`),
+    signalFailed: (operation, epoch) => log(`whatsapp_leaf chat_signal_failed epoch=${epoch} operation=${operation}`),
   };
   const { recovery: _, ...session } = config;
   // Stored cursors must reach disk before the process exits.

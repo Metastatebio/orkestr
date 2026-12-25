@@ -60,6 +60,20 @@ answers off with `ALERT whatsapp_egress_host_result_answers_off` until WhatsApp
 returns to Legacy. Do not delete it by hand: the next start records a new,
 later time.
 
+### Answers to notes
+
+The answer to a note from another thread or the operator session
+(`orkestr-peer-note`) is sent the same way, with its files. The note itself is
+never shown, `NO_REPLY` stays silent, and there is no progress. Core recognises
+a note by its admission through an owner's own session, not a service's, with the agent author, the
+`peer-note-` request key and the note header at the start of the text, and by
+the absence of a WhatsApp ingress record. A participant who writes such a header
+therefore does not qualify. When the owner replies to a note, a host tool result
+or another internal input in the web UI, the group gets the reply without the
+excerpt. The start is kept in
+`$ORKESTR_V2_HOME/whatsapp-note-answers-since` under the same rules; the alert is
+`ALERT whatsapp_egress_note_answers_off`.
+
 ### Handing WhatsApp back to Legacy
 
 - An answer Core already sent is sealed as `sent`. The adapter never picks up

@@ -1,16 +1,14 @@
 // Markdown drawn as DOM nodes from the parser's tokens. HTML inside the file stays
 // text, only web and mail links open, and pictures from the network are not loaded.
 import {compute} from './compute.mjs';
-import {el} from './dom.mjs';
+import {el,webLink} from './dom.mjs';
 
 const entity=text=>text.includes('&')?new DOMParser().parseFromString(text.replaceAll('<','&lt;'),'text/html').documentElement.textContent:text;
-const safeLink=href=>/^(https?:\/\/|mailto:)/i.test(href)?href:null;
 const inline=token=>token.tokens?token.tokens.map(draw):[entity(token.text??token.raw??'')];
 
 function picture(token){
   if(/^data:image\/(png|jpeg|gif|webp);base64,/i.test(token.href))return el('img',{src:token.href,alt:token.text});
-  const label=`[Picture: ${token.text||token.href}]`,href=safeLink(token.href);
-  return href?el('a',{href,target:'_blank',rel:'noopener noreferrer'},label):el('span',{className:'fp-muted'},label);
+  return el('span',{className:'fp-muted'},webLink(token.href,`[Picture: ${token.text||token.href}]`));
 }
 function item(token,task){
   const node=el('li',{},...(token.tokens??[]).filter(part=>part.type!=='checkbox').map(draw));
@@ -30,7 +28,7 @@ function draw(token){
     case 'list':return el(token.ordered?'ol':'ul',token.ordered&&token.start!==''?{start:token.start}:{},...token.items.map(entry=>item(entry,entry.task)));
     case 'hr':return el('hr');
     case 'br':return el('br');
-    case 'link':{const href=safeLink(token.href);return href?el('a',{href,target:'_blank',rel:'noopener noreferrer'},...inline(token)):el('span',{},...inline(token));}
+    case 'link':return webLink(token.href,...inline(token));
     case 'image':return picture(token);
     case 'escape':return token.text;
     case 'html':return /^<br\s*\/?>$/i.test(token.raw.trim())?el('br'):el('span',{className:'fp-muted'},token.raw);

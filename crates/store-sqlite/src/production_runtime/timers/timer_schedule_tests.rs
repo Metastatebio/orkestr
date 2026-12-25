@@ -760,10 +760,12 @@ mod quiet_delivery {
             make_overdue(&f, namespace).await;
             claims.push(fire(&f, namespace).await.claim.claim_id);
         }
+        let marker = "[orkestr-attachment manifest=6a0e0c1a-0000-4000-8000-000000000001 reference=6a0e0c1a-0000-4000-8000-000000000002 name=\"list.pdf\"]";
+        let with_file = format!("LOW_SIGNAL: two promo mails\n{marker}");
         for (claim, text) in claims.iter().zip([
             "NO_NEWS",
             "NO_NEWS",
-            "LOW_SIGNAL: two promo mails",
+            with_file.as_str(),
             "NO_NEWS: nothing from recruiters",
         ]) {
             let outcome = f
@@ -772,7 +774,13 @@ mod quiet_delivery {
                 .await
                 .unwrap();
             assert!(!outcome.kind.deliver());
+            assert!(!outcome.summary.contains("orkestr-attachment"));
         }
+        // A result stored before file names were kept: its marker is cut.
+        sqlx::query("UPDATE timer_outcomes SET summary=summary || ' [orkestr-attachment manifest=6a0e' WHERE summary LIKE 'nothing from%'")
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
         // The digest only covers runs after it was configured: nothing due yet.
         assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 0);
         sqlx::query("UPDATE timer_policies SET digest_since_ms=digest_since_ms-172800000")
@@ -799,6 +807,16 @@ mod quiet_delivery {
             text.contains("two promo mails") && text.contains("nothing from recruiters"),
             "{text}"
         );
+        // The file goes with the digest; the timer screen only names it.
+        assert!(text.ends_with(&format!("\n{marker}")), "{text}");
+        assert_eq!(text.matches("orkestr-attachment").count(), 1, "{text}");
+        let screen = f
+            .store
+            .recent_timer_digests(&f.token, &f.owner, &f.conversation, 10)
+            .await
+            .unwrap();
+        assert!(screen[0].text.contains("list.pdf"));
+        assert!(!screen[0].text.contains("orkestr-attachment"));
         assert!(f
             .store
             .acknowledge_timer_digest(

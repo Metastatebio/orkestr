@@ -2,6 +2,8 @@
 // type. A declared type alone never selects a viewer for active content.
 const RASTER={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',bmp:'image/bmp',avif:'image/avif',heic:'image/heic',heif:'image/heif',ico:'image/x-icon',tif:'image/tiff',tiff:'image/tiff'};
 const MEDIA={mp4:'video/mp4',m4v:'video/mp4',mov:'video/quicktime',webm:'video/webm',mkv:'video/x-matroska',ogv:'video/ogg',mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',ogg:'audio/ogg',oga:'audio/ogg',opus:'audio/ogg',flac:'audio/flac'};
+// Read by the viewer; macro-enabled files are the same with the macros left aside.
+const READABLE={docx:'docx',docm:'docx',xlsx:'xlsx',xlsm:'xlsx',pptx:'pptx',pptm:'pptx'};
 const OFFICE={docx:'Word document',docm:'Word document',xlsx:'Excel workbook',xlsm:'Excel workbook',pptx:'PowerPoint presentation',pptm:'PowerPoint presentation',doc:'Older Word document',xls:'Older Excel workbook',ppt:'Older PowerPoint presentation',odt:'OpenDocument text',ods:'OpenDocument spreadsheet',odp:'OpenDocument presentation'};
 const SOURCE={md:'markdown',markdown:'markdown',csv:'table',tsv:'table',json:'json',html:'html',htm:'html',svg:'svg'};
 const BY_TYPE={'text/markdown':'markdown','text/csv':'table','text/tab-separated-values':'table','application/json':'json','text/html':'html','image/svg+xml':'svg'};
@@ -45,7 +47,7 @@ export function detect(head,name,declared=''){
   const ext=extension(name),found=magic(head);
   if(found){
     const [kind,type]=found;
-    if(kind==='zip'&&OFFICE[ext])return {kind:'office',type:declared,label:OFFICE[ext]};
+    if(kind==='zip'&&OFFICE[ext])return {kind:'office',type:declared,label:OFFICE[ext],format:READABLE[ext]};
     if(kind==='audio'&&MEDIA[ext]?.startsWith('video/'))return {kind:'video',type:MEDIA[ext]};
     return {kind,type};
   }
