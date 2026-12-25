@@ -8,20 +8,22 @@
 //! pending for the adapter and alerts the refused check.
 
 use super::adapter_exports::{self, Audience, ExportIdentity, NeedsYouFooter, PseudoExport};
-use super::documents::DocumentStore;
 use super::fence_alerts::{self, Stage};
 use super::kinds::{self, Kind};
-use super::producer::{self, Document, Output};
+use super::producer::{Document, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
+use super::reply_files::{self, CoreStaging, FilePolicy, Prepared};
 use crate::message_attachments::ExportDir;
 use crate::whatsapp::rendering::{DebugFooter, FooterDelivery, ObservedAgent};
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::{
-    ConversationId, ConversationPost, ConversationSettings, OwnerId, RenderedReply,
+    AttachmentReference, ConversationId, ConversationPost, ConversationSettings, OwnerId,
+    RenderedReply,
 };
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing, Store,
 };
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::OnceCell;
@@ -92,8 +94,8 @@ pub struct Binding<'a> {
     pub agent: ExportIdentity,
     pub relay: RelaySettings,
     pub footer: DebugFooter,
-    /// Where a reply document's delivery copy goes; without it an output that
-    /// needs a document fails `Unsupported("reply_document_export_unavailable")`.
+    /// Where a reply document's delivery copy goes; without it a reply that
+    /// needs a document goes without one and names it as not sent.
     pub attachment_export: Option<&'a ExportDir>,
     /// The binding's work-notice gate (relay work notices on, verified
     /// owner-only chat, `progress_updates` and `deep_heartbeat`). A
@@ -321,46 +323,54 @@ impl Binding<'_> {
         }
     }
 
-    async fn queue(&self, output: Option<Output>) -> Result<bool, SourceError> {
+    /// The reply-file step for `text`: its marker lines leave, the files
+    /// that go are returned and every other one is named after the text.
+    pub async fn reply_files(
+        &self,
+        export_root: Option<&Path>,
+        policy: FilePolicy,
+        text: &str,
+    ) -> orkestr_v2_application::runtime::Result<Prepared> {
+        let mut staging = CoreStaging {
+            store: self.store,
+            credential: self.credential,
+            owner: &self.owner,
+            conversation: &self.conversation,
+            export_root,
+        };
+        reply_files::prepare(text, &self.conversation, policy, &mut staging).await
+    }
+
+    fn files_root(&self) -> Option<&Path> {
+        self.attachment_export.map(|export| export.dir.as_path())
+    }
+
+    /// [`Self::reply_files`] for a post or digest.
+    async fn source_files(
+        &self,
+        text: &str,
+    ) -> Result<(String, Vec<AttachmentReference>), SourceError> {
+        let policy = FilePolicy {
+            enabled: true,
+            attachments: true,
+        };
+        let prepared = self.reply_files(self.files_root(), policy, text).await?;
+        Ok(prepared.into_parts())
+    }
+
+    async fn queue(
+        &self,
+        output: Option<Output>,
+        files: &[AttachmentReference],
+    ) -> Result<bool, SourceError> {
         let Some(output) = output else {
             return Ok(true);
         };
         if self.already_queued(&output).await? {
             return Ok(true);
         }
-        let document = match (&output.document, self.attachment_export) {
-            (None, _) => None,
-            (Some(_), None) => {
-                return Err(SourceError::Unsupported(
-                    "reply_document_export_unavailable",
-                ))
-            }
-            (Some(_), Some(export)) => {
-                if !self.core_sends().await? {
-                    return Ok(false);
-                }
-                let documents = DocumentStore {
-                    store: self.store,
-                    credential: self.credential,
-                    owner: &self.owner,
-                    conversation: &self.conversation,
-                    export,
-                };
-                documents
-                    .file_part(&output, &output.document_effect())
-                    .await?
-            }
-        };
-        match producer::enqueue_with_document(
-            self.producer_store,
-            self.credential,
-            self.producer,
-            &self.scope,
-            &output,
-            document,
-        )
-        .await
-        {
+        let root = self.files_root();
+        match super::observer::action::enqueue_with_files(self, root, &output, files).await {
             Ok(_) => {
                 fence_alerts::open(&self.scope.binding_id, Stage::Enqueue);
                 Ok(true)
@@ -488,6 +498,7 @@ impl Binding<'_> {
                 None
             };
             let id = post.id;
+            let (text, files) = self.source_files(&post.text).await?;
             // `Ledger.post` adds the goals line to every post but a question,
             // an operator note and a work-status notice.
             let goals = if kind.id == "post_work_status"
@@ -502,7 +513,7 @@ impl Binding<'_> {
                     id,
                     author: post.author.as_str(),
                     label: Some(post.label.as_str()),
-                    text: &post.text,
+                    text: &text,
                     provider: post.provider.as_deref(),
                     model: post.model.as_deref(),
                     reasoning_effort: post.reasoning_effort.as_deref(),
@@ -519,10 +530,10 @@ impl Binding<'_> {
             if file_binding.is_some() {
                 // A bare line, like the one for a file refused before its upload.
                 if let Some(output) = &mut output {
-                    output.parts = vec![post.text.clone()];
+                    output.parts = vec![text.clone()];
                 }
             }
-            if !self.queue(output).await? {
+            if !self.queue(output, &files).await? {
                 report.fenced = true;
                 return Ok(report);
             }
@@ -564,6 +575,13 @@ impl Binding<'_> {
                 RenderedReply::Deliver { text } => Some(text),
                 RenderedReply::Suppressed { .. } => None,
             };
+            let (rendered, files) = match rendered {
+                Some(text) => {
+                    let (text, files) = self.source_files(&text).await?;
+                    (Some(reply_files::name_inline_markers(&text)), files)
+                }
+                None => (None, Vec::new()),
+            };
             let goals = match &rendered {
                 Some(_) => self.goals_line().await,
                 None => None,
@@ -580,7 +598,7 @@ impl Binding<'_> {
                 Some(export) => self.pseudo_timer_output(kind, export)?,
                 None => None,
             };
-            if !self.queue(output).await? {
+            if !self.queue(output, &files).await? {
                 report.fenced = true;
                 return Ok(report);
             }
