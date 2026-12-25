@@ -290,7 +290,7 @@ impl Store {
         for thread in threads {
             let row = sqlx::query(&format!(
                 "SELECT l.source_parent_thread_id,
-                    max(coalesce((SELECT max(e.occurred_at) FROM events e WHERE e.owner_id=l.owner_id AND e.conversation_id=l.conversation_id),''),
+                    max(coalesce((SELECT e.occurred_at FROM events e WHERE e.owner_id=l.owner_id AND e.conversation_id=l.conversation_id ORDER BY e.sequence DESC LIMIT 1),''),
                         coalesce((SELECT max(coalesce(m.updated_at,m.created_at)) FROM archived_history_sources s
                          JOIN archived_history_messages m ON m.source_row=s.row_sequence
                          WHERE s.owner_id=l.owner_id AND s.conversation_id=l.conversation_id AND s.source_thread_id=l.thread_id),''),

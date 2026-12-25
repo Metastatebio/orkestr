@@ -797,11 +797,13 @@ impl Store {
         bridge_conversations_on(&mut conn, grant, access).await
     }
 
-    /// The thread id of the conversation `id` names, else `id` as given. It
-    /// checks no permission.
+    /// The thread id of the conversation `id` names, else `id` as given. An id
+    /// that is a thread id stays that thread's. It checks no permission.
     pub async fn mcp_thread_id(&self, owner_id: &str, id: &str) -> Result<String> {
         let thread: Option<String> = sqlx::query_scalar(&format!(
-            "SELECT thread_id FROM {THREADS} WHERE owner_id = ? AND conversation_id = ?"
+            "SELECT thread_id FROM {THREADS}
+              WHERE owner_id = ?1 AND (thread_id = ?2 OR conversation_id = ?2)
+              ORDER BY thread_id <> ?2 LIMIT 1"
         ))
         .bind(owner_id)
         .bind(id)
@@ -819,11 +821,12 @@ impl Store {
         access: Access,
         thread: &str,
     ) -> Result<Option<BridgeConversation>> {
-        Ok(self
-            .mcp_bridge_conversations(grant, access)
-            .await?
-            .into_iter()
-            .find(|c| c.thread_id == thread || c.conversation_id == thread))
+        let mut listed = self.mcp_bridge_conversations(grant, access).await?;
+        let index = listed
+            .iter()
+            .position(|c| c.thread_id == thread)
+            .or_else(|| listed.iter().position(|c| c.conversation_id == thread));
+        Ok(index.map(|index| listed.swap_remove(index)))
     }
 
     /// The owner's live connections, newest first.
