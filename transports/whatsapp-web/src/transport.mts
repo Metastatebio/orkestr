@@ -623,12 +623,9 @@ export class WhatsAppTransport implements ReplaySession {
       provider_class: message.type, media_kind: mediaKind ?? null,
     };
     if (type !== 'delete' && this.#revoked.has(providerId)) {
-      // Deleted while it waited behind the history: nothing may start for it. A
-      // reservation left by an earlier session would block the chat, so end it.
-      const open = await this.#requestInboundRoute(observation, true, () => {});
-      if (open && 'sequence' in open && !open.settled) {
-        this.#failure({ operation: 'inbound', scope: open.scope, event_id: eventId }, 'unsupported_message_class');
-      }
+      // Deleted while it waited behind the history: nothing may start for it. Core
+      // ends a reservation that an earlier session left, so the chat is not blocked.
+      await this.#requestInboundRoute({ ...observation, provider_class: 'revoked', media_kind: null }, true, () => {});
       return true;
     }
     const route = await this.#routeInbound(observation, () => { if (type === 'message') this.observer.bound?.(chatId, message); });

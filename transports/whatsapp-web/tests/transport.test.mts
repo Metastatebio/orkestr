@@ -830,9 +830,6 @@ test('live changes that waited behind the history bring back no old text and no 
   const version = (n: number) => ({ ...first, body: `edit ${n}`,
     latestEditMsgKey: { ...first.id, _serialized: `edit-${n}` }, latestEditSenderTimestampMs: sentAt + n * 1_000 });
   const deleted = message({ id: { ...first.id, id: 'deleted', _serialized: 'deleted' }, timestamp: first.timestamp + 5, body: 'deleted text' });
-  const reserved = message({ id: { ...first.id, id: 'reserved', _serialized: 'reserved' }, timestamp: first.timestamp + 6 });
-  const reservedEvent = stableId(scope.account_id, scope.chat_id, 'reserved', 'message', '');
-  core.reserve(reservedEvent);
   const file = { ...message({ id: { ...first.id, id: 'file', _serialized: 'file' }, timestamp: first.timestamp + 7, hasMedia: true,
     type: whatsapp.MessageTypes.IMAGE }), body: 'new caption', latestEditMsgKey: { ...first.id, _serialized: 'edit-file' } };
   const fileEvent = stableId(scope.account_id, scope.chat_id, 'file', 'message', '');
@@ -848,16 +845,16 @@ test('live changes that waited behind the history bring back no old text and no 
   provider.emit('message_create', deleted);
   await setImmediate();
   provider.emit('message_revoke_everyone', deleted, deleted);
-  provider.emit('message_revoke_everyone', reserved, reserved);
   await setImmediate();
-  read([version(2), deleted, reserved, file]);
+  read([version(2), deleted, file]);
   await recovery.lastPass;
   for (let turn = 0; turn < 5; turn += 1) await setImmediate();
   assert.deepEqual(connection.reports.filter(r => r.kind === 'inbound_event')
-    .map(r => record(r.change) ? [r.change.type, r.change.text] : []), [['message', 'edit 2'], ['delete', undefined], ['delete', undefined]]);
-  // Both open reservations end, so that they do not block the chat.
+    .map(r => record(r.change) ? [r.change.type, r.change.text] : []), [['message', 'edit 2'], ['delete', undefined]]);
+  // Core learns of the deletion, so that an earlier reservation does not block the chat.
+  assert(connection.requests.some(({ value }) => value.provider_message_id === 'deleted' && value.provider_class === 'revoked'));
   assert.deepEqual(connection.reports.filter(r => r.kind === 'failure').map(r => record(r.failed) && [r.failed.event_id, r.code]),
-    [[reservedEvent, 'unsupported_message_class'], [fileEvent, 'unsupported_message_class']]);
+    [[fileEvent, 'unsupported_message_class']]);
 });
 
 // The pinned provider's trimming sort returns two messages of one second in
