@@ -16,11 +16,11 @@ const BROKER: &str = "browser:fixture-host-tools";
 const OTHER: &str = "browser:fixture-other-service";
 const RESULT: &str = "Host tool result for operation";
 
-struct Deep<'a> {
+pub(super) struct Deep<'a> {
     h: &'a Harness,
     store: ProductionSupervisorStore,
-    owner: OwnerId,
-    conversation: ConversationId,
+    pub(super) owner: OwnerId,
+    pub(super) conversation: ConversationId,
 }
 
 impl<'a> Deep<'a> {
@@ -143,7 +143,7 @@ impl<'a> Deep<'a> {
     }
 
     /// Run the next input to an accepted answer.
-    async fn answer(&self, text: &str) -> RunId {
+    pub(super) async fn answer(&self, text: &str) -> RunId {
         let session = self
             .store
             .ensure_role_bindings(&self.owner, &self.conversation)
@@ -287,7 +287,7 @@ async fn second_chat(h: &Harness, table: &str) {
     .unwrap();
 }
 
-async fn deep(h: &Harness) -> Deep<'_> {
+pub(super) async fn deep(h: &Harness) -> Deep<'_> {
     let (_, owner, conversation) = h
         .store
         .whatsapp_egress_route_scope(BINDING)
