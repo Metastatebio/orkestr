@@ -999,6 +999,72 @@ async fn linked_conversation(
     id
 }
 
+async fn provision(
+    store: &Store,
+    owner: &str,
+    conversation: &str,
+    v1_thread: &str,
+    archived: bool,
+) {
+    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,remote_thread_id,stage,archived,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,6,?,1,1)")
+        .bind(owner)
+        .bind(Uuid::new_v4().to_string())
+        .bind(conversation)
+        .bind("Fixture")
+        .bind(v1_thread)
+        .bind(Uuid::new_v4().to_string())
+        .bind(archived)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+}
+
+/// The bridge once knew only lineage and lost the chats created from WhatsApp.
+#[tokio::test]
+async fn a_provisioned_chat_is_reached_by_its_v1_thread_without_lineage() {
+    let (store, owner) = store().await;
+    let mut chats = Vec::new();
+    for (thread, lineage, archived) in [
+        ("fixture-provisioned", None, false),
+        ("fixture-both", Some("fixture-lineage"), false),
+        ("fixture-archived", None, true),
+        ("fixture-hidden", None, false),
+        ("whatsapp-core:fixture-binding", None, false),
+    ] {
+        let id = conversation(&store, &owner, lineage).await;
+        provision(&store, &owner, &id, thread, archived).await;
+        chats.push(id);
+    }
+    sqlx::query("INSERT INTO sidebar_hidden_entries(owner_id, entry_key, hidden_at_ms) VALUES (?, 'v1:fixture-hidden', 1)")
+        .bind(&owner)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let grant = grant(&owner, "mcp_fixture", NOW + GRANT_TTL_MS);
+    store.mcp_upsert_grant(&grant).await.unwrap();
+    for access in [Access::Observe, Access::Reply, Access::Message] {
+        let reached = store.mcp_bridge_conversations(&grant, access).await;
+        let reached = reached.unwrap().into_iter();
+        assert_eq!(
+            reached
+                .map(|c| (c.conversation_id, c.v1_thread_id))
+                .collect::<Vec<_>>(),
+            [
+                (chats[0].clone(), "fixture-provisioned".to_owned()),
+                (chats[1].clone(), "fixture-lineage".to_owned()),
+            ]
+        );
+    }
+    let other = Grant {
+        owner_id: "fixture-other-owner".into(),
+        ..grant
+    };
+    let reached = store
+        .mcp_bridge_conversations(&other, Access::Observe)
+        .await;
+    assert!(reached.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
     let (store, owner) = store().await;
@@ -1022,16 +1088,7 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
     )
     .await;
     let wa_archived = conversation(&store, &owner, Some("fixture-wa")).await;
-    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,remote_thread_id,stage,archived,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,6,1,1,1)")
-        .bind(&owner)
-        .bind(Uuid::new_v4().to_string())
-        .bind(&wa_archived)
-        .bind("Fixture")
-        .bind("fixture-wa")
-        .bind(Uuid::new_v4().to_string())
-        .execute(&store.pool)
-        .await
-        .unwrap();
+    provision(&store, &owner, &wa_archived, "fixture-wa", true).await;
     for key in [format!("v2:{archived}"), "v1:fixture-thread-4".to_string()] {
         sqlx::query("INSERT INTO sidebar_hidden_entries(owner_id, entry_key, hidden_at_ms) VALUES (?, ?, 1)")
             .bind(&owner)
