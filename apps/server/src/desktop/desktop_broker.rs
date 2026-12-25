@@ -19,26 +19,22 @@ pub(crate) enum BrokerError {
 }
 
 #[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum FileConfig {
-    Live(LiveConfig),
-    Saved(SavedConfig),
-}
-
-#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LiveConfig {
+struct FileConfig {
     v1_url: String,
     bearer_token: String,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SavedConfig {
+struct SavedFile {
     saved_registry: Value,
 }
 
 const REGISTRY_PATH: &str = "/api/threads/summary";
+/// Next to the configured file, so that no release setting changes and an older Core still
+/// finds its own configuration.
+const SAVED_FILE: &str = "v1-registry.json";
 
 pub(crate) struct Broker {
     source: Source,
@@ -54,31 +50,49 @@ enum Source {
     Saved(Value),
 }
 
+fn private_file(path: &Path) -> Result<Vec<u8>, &'static str> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).map_err(|_| "private file unreadable")?;
+    if !meta.file_type().is_file() || meta.mode() & 0o077 != 0 || meta.uid() != current_uid() {
+        return Err("must be a private regular file");
+    }
+    std::fs::read(path).map_err(|_| "private file unreadable")
+}
+
 impl Broker {
     /// `{"v1_url":"http://127.0.0.1:PORT","bearer_token":"..."}` in a private
-    /// (0600, service-user-owned) regular file, or `{"saved_registry":{"threads":[...]}}`
-    /// once the older runtime is off.
+    /// (0600, service-user-owned) regular file. [`SAVED_FILE`] in the same folder,
+    /// `{"saved_registry":{"threads":[...]}}`, replaces it: once it exists, nothing asks the
+    /// older runtime, not even when it is unusable. It never keeps Core from starting.
     pub(crate) fn load(path: &Path) -> Result<Self, &'static str> {
-        use std::os::unix::fs::MetadataExt;
-        let meta =
-            std::fs::symlink_metadata(path).map_err(|_| "desktop broker config unreadable")?;
-        if !meta.file_type().is_file() || meta.mode() & 0o077 != 0 || meta.uid() != current_uid() {
-            return Err("desktop broker config must be a private regular file");
-        }
-        let raw = std::fs::read(path).map_err(|_| "desktop broker config unreadable")?;
-        let config: FileConfig =
-            serde_json::from_slice(&raw).map_err(|_| "desktop broker config invalid")?;
-        match config {
-            FileConfig::Live(live) => Self::new(&live.v1_url, live.bearer_token),
-            FileConfig::Saved(SavedConfig { saved_registry }) => {
-                if !saved_registry.get("threads").is_some_and(Value::is_array) {
-                    return Err("desktop broker config invalid");
-                }
-                Ok(Self {
-                    source: Source::Saved(saved_registry),
-                })
+        let saved = path.with_file_name(SAVED_FILE);
+        match saved.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("ALERT orkestr-v2-server v1_registry_missing");
+            }
+            _ => {
+                return Ok(Self::load_saved(&saved).unwrap_or_else(|reason| {
+                    eprintln!("ALERT orkestr-v2-server v1_registry_unusable reason={reason:?}");
+                    Self {
+                        source: Source::Saved(serde_json::json!({"threads": []})),
+                    }
+                }));
             }
         }
+        let config: FileConfig = serde_json::from_slice(&private_file(path)?)
+            .map_err(|_| "desktop broker config invalid")?;
+        Self::new(&config.v1_url, config.bearer_token)
+    }
+
+    fn load_saved(path: &Path) -> Result<Self, &'static str> {
+        let SavedFile { saved_registry } = serde_json::from_slice(&private_file(path)?)
+            .map_err(|_| "saved V1 thread list invalid")?;
+        if !saved_registry.get("threads").is_some_and(Value::is_array) {
+            return Err("saved V1 thread list invalid");
+        }
+        Ok(Self {
+            source: Source::Saved(saved_registry),
+        })
     }
 
     pub(crate) fn new(url: &str, token: String) -> Result<Self, &'static str> {
