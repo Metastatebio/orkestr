@@ -165,7 +165,7 @@ impl Dispatcher {
                 &self.shared.export_root,
             )
             .with_work_notices(self.shared.work_notices(&binding))
-            .with_host_answers_since(self.shared.host_answers_since_ms());
+            .with_answers_since(self.shared.answers_since());
             match transport
                 .send(&candidate.send_id, |frame| {
                     link.try_send_frame(frame.to_vec())

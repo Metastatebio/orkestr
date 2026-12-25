@@ -12,6 +12,7 @@
 //! script sees exactly the documents the adapter saw.
 
 use super::view::{CoreView, GoalFooter, ViewError, ViewResult};
+use orkestr_v2_store_sqlite::whatsapp_egress::{AnswersSince, HostResult};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
@@ -171,6 +172,24 @@ impl CoreView for ReplayView {
             ("limit", limit.to_string()),
         ];
         self.ok(key("GET", "/whatsapp-inputs", &query, None))
+    }
+
+    /// Empty unless scripted.
+    async fn host_results(&self, _: AnswersSince) -> ViewResult<Vec<HostResult>> {
+        let key = "GET /host-results";
+        if !self.responses.lock().unwrap().contains_key(key) {
+            return Ok(Vec::new());
+        }
+        let found = self.ok(key.to_owned())?;
+        Ok(found
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|result| HostResult {
+                message_id: result["message_id"].as_str().unwrap_or_default().to_owned(),
+                admitted_ms: result["admitted_ms"].as_i64().unwrap_or_default(),
+            })
+            .collect())
     }
 
     async fn execution(&self, run_id: &str, fast: bool) -> ViewResult<Option<Value>> {

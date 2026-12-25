@@ -80,16 +80,13 @@ impl ReplyTransport<'_> {
         if self.store.whatsapp_export_started(id).await? {
             return Ok(true);
         }
-        let Some(from_ms) = self.host_answers_since_ms else {
-            return Ok(false);
-        };
         let results = self
             .store
             .whatsapp_host_results(
                 &meta.owner.to_string(),
                 &meta.conversation.to_string(),
                 &meta.scope.binding_id,
-                from_ms,
+                self.answers_since,
             )
             .await?;
         Ok(results

@@ -30,7 +30,7 @@ pub use authority::{EgressAuthority, EgressCredential, CONFIG_ENV};
 use crate::whatsapp::egress::observer::work::SharedNotices;
 use crate::whatsapp::leaf_link::LeafLinks;
 use orkestr_v2_contracts::ConversationId;
-use orkestr_v2_store_sqlite::{AutomaticReplyProducer, Store};
+use orkestr_v2_store_sqlite::{whatsapp_egress::AnswersSince, AutomaticReplyProducer, Store};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -89,9 +89,9 @@ pub struct EgressShared {
     export_root: PathBuf,
     /// Core's home directory, which keeps the record of [`since`].
     home: PathBuf,
-    /// See [`since`]; `None` until a route is granted, and when it could
+    /// See [`since`]; empty until a route is granted, and where a time could
     /// not be read or recorded.
-    host_answers_since_ms: RwLock<Option<i64>>,
+    answers_since: RwLock<AnswersSince>,
     /// Every manifest binding and its conversation. Only these get a route.
     bindings: RwLock<BTreeMap<String, ConversationId>>,
     authority: RwLock<Option<Arc<EgressAuthority>>>,
@@ -120,7 +120,7 @@ impl EgressShared {
             cut_generation,
             export_root,
             home,
-            host_answers_since_ms: RwLock::new(None),
+            answers_since: RwLock::default(),
             bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
             producer_stats: ProducerStats::default(),
@@ -147,9 +147,9 @@ impl EgressShared {
         &self.export_root
     }
 
-    /// The time from which answers to host results are sent.
-    pub fn host_answers_since_ms(&self) -> Option<i64> {
-        *self.host_answers_since_ms.read().unwrap()
+    /// The times from which answers to host results and notes are sent.
+    pub fn answers_since(&self) -> AnswersSince {
+        *self.answers_since.read().unwrap()
     }
 
     /// The producer's store work so far.
@@ -203,7 +203,7 @@ impl EgressShared {
     /// of the start (listener, cut, credential, lease) succeeded.
     pub(crate) fn install(&self, authority: Option<Arc<EgressAuthority>>) {
         if let Some(authority) = &authority {
-            *self.host_answers_since_ms.write().unwrap() = None;
+            *self.answers_since.write().unwrap() = AnswersSince::default();
             if authority.route_count() > 0 {
                 self.record_start();
             }
@@ -213,20 +213,26 @@ impl EgressShared {
 
     /// Read or record [`since`] once a route is granted.
     fn record_start(&self) {
-        let mut current = self.host_answers_since_ms.write().unwrap();
-        if current.is_none() {
-            let since = since::read_or_record(
-                &self.home,
-                self.cut_generation,
-                crate::deploy_drain::now_ms(),
-            )
-            .inspect_err(|error| {
-                eprintln!(
-                    "ALERT whatsapp_egress_host_result_answers_off reason={:?}",
-                    error.kind()
-                )
-            });
-            *current = since.ok();
+        let mut current = self.answers_since.write().unwrap();
+        let AnswersSince {
+            host_results,
+            notes,
+        } = &mut *current;
+        for (since, file, alert) in [
+            (host_results, since::FILE, "host_result"),
+            (notes, since::NOTES, "note"),
+        ] {
+            if since.is_none() {
+                let now_ms = crate::deploy_drain::now_ms();
+                *since = since::read_or_record(&self.home, file, self.cut_generation, now_ms)
+                    .inspect_err(|error| {
+                        eprintln!(
+                            "ALERT whatsapp_egress_{alert}_answers_off reason={:?}",
+                            error.kind()
+                        )
+                    })
+                    .ok();
+            }
         }
     }
 
