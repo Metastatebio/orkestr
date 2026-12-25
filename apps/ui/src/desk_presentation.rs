@@ -50,9 +50,9 @@ impl Availability {
     }
 }
 
-/// The reservation state the page shows. V1's lease covers one step only: a
-/// desk V2 keeps for a chat between its steps, one handed to the owner, or
-/// one the owner is viewing reads as reserved even while V1 holds no lease.
+/// The reservation state the page shows. A lease covers one step only: a desk
+/// kept for a chat between its steps, one handed to the owner, or one the
+/// owner is viewing reads as reserved even without a lease.
 pub fn shown_lease_state(desk: &DesktopResource) -> &str {
     if desk.reserved_in_v2() {
         "reserved"
@@ -61,7 +61,7 @@ pub fn shown_lease_state(desk: &DesktopResource) -> &str {
     }
 }
 
-/// Who holds the desk: V1's current holder, else the chat V2 keeps it for,
+/// Who holds the desk: the lease's chat, else the chat it is kept for,
 /// else the owner's own viewing link.
 pub fn shown_holder(desk: &DesktopResource) -> Option<String> {
     desk.holder
@@ -113,9 +113,8 @@ pub fn free_desk_help(desk: &DesktopResource) -> &'static str {
     }
 }
 
-/// End viewing ends the owner's window and revokes the link.
-pub const END_VIEWING_HELP: &str =
-    "End your viewing now: the desk link stops working and chats may take the desk again.";
+/// End viewing ends the owner's window.
+pub const END_VIEWING_HELP: &str = "End your viewing now: chats may take the desk again.";
 
 /// Shown when a link was made but Orkestr could not record that the owner is
 /// viewing the desk, so chats were not kept off it.
@@ -158,19 +157,14 @@ pub fn stop_warning(
     }
 }
 
-/// What a share link hands over, stated before anyone passes it on.
-pub fn link_grant(expires_at: Option<&str>, lease_state: &str) -> String {
-    let until = expires_at
-        .map(|expiry| format!("until {expiry}"))
-        .unwrap_or_else(|| "until it expires".into());
+/// What the desk link does, shown with it.
+pub fn link_help(lease_state: &str) -> String {
     let caution = if Availability::from_lease(lease_state) == Availability::Available {
         ""
     } else {
         " A chat may be using this desk, so what you do there can interfere with its work."
     };
-    format!(
-        "This link gives full control of the desk, not just a view: whoever opens it and is approved can see and use it {until}. Treat it like a password.{caution}"
-    )
+    format!("This link gives you full control of the desk. It works only with your Orkestr sign-in.{caution}")
 }
 
 /// The outcome of a Stop, including anything that went wrong around it. The
@@ -230,14 +224,14 @@ impl DeskSharing {
             "Reserve from a connected chat"
         }
     }
-    /// A chat without a binding has no V1 thread to hold a desk with yet.
+    /// A chat without a binding has no thread id to hold a desk with yet.
     pub fn chat_help(shared: bool, bound: bool) -> &'static str {
         if shared && !bound {
             "All desks are shared with all chats. Save this chat's V1 thread below so its workers can reserve them."
         } else if shared {
             "All desks are shared with all chats: workers of this chat may reserve any desk, one chat at a time. Open or reserve any desk from Virtual desks. Listing desks here is optional."
         } else {
-            "Workers of this chat may lease these V1 desktops. Every desktop must be granted to the V1 thread in V1."
+            "Workers of this chat may reserve the desktops listed here."
         }
     }
     pub fn slugs_label(shared: bool) -> &'static str {
@@ -295,13 +289,12 @@ mod tests {
         assert!(unverified.contains("runtime state could not be verified"));
     }
     #[test]
-    fn a_link_is_described_as_full_control_with_its_expiry() {
-        let text = link_grant(Some("11:00"), "unreserved");
-        assert!(text.contains("full control") && text.contains("until 11:00"));
+    fn a_link_is_described_as_the_owners_full_control() {
+        let text = link_help("unreserved");
+        assert!(text.contains("full control") && text.contains("your Orkestr sign-in"));
         assert!(!text.contains("interfere"));
-        assert!(link_grant(None, "unreserved").contains("until it expires"));
         for lease in ["reserved", "stale", "unknown"] {
-            assert!(link_grant(None, lease).contains("interfere with its work"));
+            assert!(link_help(lease).contains("interfere with its work"));
         }
     }
     #[test]
@@ -340,12 +333,11 @@ mod tests {
             DeskSharing::slugs_label(true),
         ] {
             assert!(!text.contains("connected"), "{text}");
-            assert!(!text.contains("granted to the V1 thread"), "{text}");
         }
         assert!(DeskSharing::summary(true).contains("shared with all chats"));
         assert!(DeskSharing::chat_help(true, true).contains("any desk"));
         assert!(DeskSharing::chat_help(true, false).contains("V1 thread below"));
-        assert!(DeskSharing::chat_help(false, true).contains("granted to the V1 thread in V1"));
+        assert!(DeskSharing::chat_help(false, true).contains("listed here"));
         assert_ne!(
             DeskSharing::switch_label(true),
             DeskSharing::switch_label(false)
@@ -413,7 +405,7 @@ mod tests {
         );
         assert!(free_desk_help(&handed).contains("hand-over"));
         assert!(free_desk_help(&task).contains("chat's reservation"));
-        assert!(END_VIEWING_HELP.contains("link stops working"));
+        assert!(END_VIEWING_HELP.contains("chats may take the desk"));
         assert!(viewer_not_recorded(
             &serde_json::json!({"url":"x","viewer_recorded":false})
         ));

@@ -105,16 +105,14 @@ follow-up V1 change.
 
 ## Desktop (operator step)
 
-A chat that needs a browser desk gets a managed desktop with a V1 thread grant
-(discover/acquire/operate), a V2 desktop binding for that conversation, and a
-grant env file from `issue-desktop-grant.py` (root:<service group> 0640). The
-operator then adds the desktop section, with the hold template, to the chat's
-rules file.
+A chat that needs a browser desk gets a desktop binding for its conversation
+and a grant env file from `issue-desktop-grant.py` (root:<service group> 0640).
+The operator then adds the desktop section, with the hold template, to the
+chat's rules file.
 
 While the owner shares all desks with all chats
 ([conversation resources](conversation-resources.md#sharing-all-desks-with-all-chats)),
-the V1 thread grant and the desk list are not needed: a binding with the chat's
-V1 thread and no slugs, plus its grant env file, reaches every desk.
+the binding needs no slugs: it reaches every desk.
 
 ## While Core owns the WhatsApp route
 

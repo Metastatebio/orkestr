@@ -3,18 +3,12 @@ use dioxus::prelude::*;
 use orkestr_v2_contracts::{stop_needs_confirmation, DesktopResource, DesktopRuntime};
 use orkestr_v2_ui::{
     desk_presentation::{
-        link_grant, shown_holder, shown_lease_state, stop_outcome, stop_warning,
+        link_help, shown_holder, shown_lease_state, stop_outcome, stop_warning,
         viewer_not_recorded, VIEW_NOT_RECORDED,
     },
     session_scope::SessionScope,
 };
 use serde_json::{json, Value};
-
-#[derive(Clone, PartialEq)]
-struct DeskLink {
-    url: String,
-    expires_at: Option<String>,
-}
 
 #[derive(Clone, PartialEq)]
 struct Notice {
@@ -32,7 +26,7 @@ pub struct OwnerActions {
     confirming: Signal<bool>,
     notice: Signal<Option<Notice>>,
     uncertain: Signal<bool>,
-    link: Signal<Option<DeskLink>>,
+    link: Signal<Option<String>>,
     /// The runtime an action reported, until a newer inventory replaces it.
     runtime_after: Signal<Option<(String, i64)>>,
     observed: Signal<i64>,
@@ -167,10 +161,7 @@ fn send(
             }
             _ => match value["url"].as_str() {
                 Some(url) => {
-                    link.set(Some(DeskLink {
-                        url: url.to_owned(),
-                        expires_at: value["expires_at"].as_str().map(str::to_owned),
-                    }));
+                    link.set(Some(url.to_owned()));
                     if viewer_not_recorded(&value) {
                         say(notice, VIEW_NOT_RECORDED, false);
                     }
@@ -282,11 +273,11 @@ pub fn DeskOwnerNotices(
                 }
             }
         }
-        if let Some(desk_link) = link() {
+        if let Some(url) = link() {
             div { class: "desk-notice desk-link",
                 div {
-                    a { href: "{desk_link.url}", target: "_blank", rel: "noopener noreferrer", "Open desk link" }
-                    p { class: "field-help", {link_grant(desk_link.expires_at.as_deref(), shown_lease_state(&desk))} }
+                    a { href: "{url}", target: "_blank", rel: "noopener noreferrer", "Open desk link" }
+                    p { class: "field-help", {link_help(shown_lease_state(&desk))} }
                 }
                 button { r#type: "button", class: "desk-dismiss", "aria-label": "Hide the link for {desk.label}", onclick: move |_| link.set(None), "Hide" }
             }

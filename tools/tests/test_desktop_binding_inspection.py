@@ -9,8 +9,7 @@ spec = importlib.util.spec_from_file_location('desktop_control', Path(__file__).
 controller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(controller)
 CONFIG = {'conversation_id': '11111111-1111-4111-8111-111111111111',
-          'v1_thread_id': 'worker-example', 'desktop_slug': 'example-desk',
-          'broker_file': '/etc/example/broker.json', 'broker_uid': 1001}
+          'v1_thread_id': 'worker-example', 'desktop_slug': 'example-desk'}
 
 
 class BindingInspectionTests(unittest.TestCase):
@@ -35,24 +34,20 @@ class BindingInspectionTests(unittest.TestCase):
             'binding_conversation_matches', 'binding_thread_matches', 'bound_desktop_slugs',
             'grant_issued', 'shared_with_all_chats', 'configured_slug_bound'})
 
-    def test_unbound_shared_desk_keeps_operate_enforcement(self):
-        # Passing V2 identity/sharing checks must still reach the existing
-        # broker permission path, rather than return or acquire a lease early.
+    def test_a_shared_or_bound_desk_needs_only_cores_answer(self):
         for lease in [self.lease(shared=True), self.lease(slugs=['example-desk'])]:
-            with patch.object(controller.Path, 'resolve', side_effect=RuntimeError('broker permission check reached')):
-                with self.assertRaisesRegex(RuntimeError, 'broker permission check reached'):
-                    lease.binding()
+            with patch.object(controller.HTTP, 'open') as request:
+                self.assertIsNone(lease.binding())
+            request.assert_not_called()
 
     def test_identity_revocation_and_nonboolean_sharing_never_bypass_binding(self):
         leases = [self.lease(), self.lease(shared='true'), self.lease(shared=1),
                   self.lease(shared=True, grant_issued=False),
                   self.lease(shared=True, conversation_id='different'),
                   self.lease(shared=True, v1_thread_id='different')]
-        with patch.object(controller.os, 'open') as open_file:
-            for lease in leases:
-                with self.assertRaisesRegex(ValueError, 'controller_binding_changed'):
-                    lease.binding()
-            open_file.assert_not_called()
+        for lease in leases:
+            with self.assertRaisesRegex(ValueError, 'controller_binding_changed'):
+                lease.binding()
 
     def test_read_only_inspection_has_no_framebuffer_lease_or_journal_effect(self):
         with patch.object(controller, 'Lease') as lease, \

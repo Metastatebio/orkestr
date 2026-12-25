@@ -4,7 +4,7 @@ use super::*;
 use crate::attachment_store::keys::ImportedRecipient;
 use crate::attachment_store::seal::testing::{decrypt, identity};
 use crate::Store;
-use crate::{DesktopCaller, V1LeaseGrant};
+use crate::{DesktopCaller, NewLease};
 use orkestr_v2_contracts::{ConversationId, DesktopBindingRequest};
 use std::path::PathBuf;
 
@@ -95,11 +95,9 @@ impl Case {
                 &self.conversation,
                 &prepared,
                 desk,
-                &V1LeaseGrant {
+                &NewLease {
                     lease_id: "synthetic-lease".into(),
                     fencing_token: FENCE.into(),
-                    fencing_version: 1,
-                    expires_at: None,
                 },
                 600_000,
             )

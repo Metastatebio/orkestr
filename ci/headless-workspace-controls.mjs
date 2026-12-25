@@ -228,9 +228,9 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       await clickWithin('[aria-label="Available desktops"]', 'Open desktop');
       await page.waitForSelector('[aria-label="Available desktops"] a[target="_blank"]');
       assert.equal(await page.$eval('[aria-label="Available desktops"] a', a => a.href),
-        'https://desktop.example.test/desktop-share/synthetic?key=fixture');
+        'https://desk.example.test/desk/synthetic-desk');
       assert.equal(await page.$eval('[aria-label="Available desktops"] a', a => a.rel), 'noopener noreferrer');
-      await waitText('The desktop may ask you to approve a viewing challenge.');
+      await waitText('Opens with your Orkestr sign-in.');
       assert.equal(await page.$eval('#desktop-thread', n => n.value), 'synthetic-thread');
       await page.type('#desktop-slugs', ', other-desk');
       await clickText('Save desktops');

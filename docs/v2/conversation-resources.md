@@ -46,28 +46,30 @@ replies, through it: suppressed answers are exported as V1's silent
 only the `NO_REPLY` rule. Against a server without the route (404) the adapter
 keeps V1's `NO_REPLY` rule only.
 
-## Browser desktops during the parallel run
+## Browser desktops
 
-V1's lease broker (`/api/desktops/*` on V1 loopback) stays the authority.
-V2 never launches Chrome, never copies or reads profiles and never returns
-noVNC/CDP endpoints.
+Core is the only authority for desk leases, reservations and views. It never
+launches a browser, never copies or reads profiles and never returns a noVNC
+or CDP port.
 
-1. Operator: `ORKESTR_V2_DESKTOP_BROKER_CONFIG=/private/desktop-broker.json`, a
-   regular `0600` file owned by the service user:
-   `{"v1_url":"http://127.0.0.1:<port>","bearer_token":"<V1 operator token>"}`.
-   Only `http://` IPv4 loopback is accepted. Without it, lease routes return
-   `503 desktop_broker_unconfigured`.
-   A packaged service sets it through the selected plan key
-   `"desktop_broker": "/private/desktop-broker.json"`. The packager copies only
-   the path into `service.json`, never the file, and the manager passes it to
-   the server environment.
-2. Owner binds the conversation to exactly one V1 thread identity and slugs:
+1. **Host service.** Core learns the desks from a small service on the host
+   over a Unix socket: `ORKESTR_DESKS_SOCKET`, default
+   `/run/orkestr-desks/desks.sock`. One connection carries one JSON line and
+   its answer. `{"verb":"list"}` answers
+   `{"ok":true,"desks":[{"slug","label","state","web_port"}]}`;
+   `{"verb":"start"|"stop"|"restart","slug":"…"}` answers
+   `{"ok":true,"state":"…"}`. A refusal is `{"ok":false,"error":"unknown_desk"}`
+   or another code. `state` is `active`, `inactive`, `partial`, `failed` or
+   `unknown`; `web_port` is the loopback port of the desk's web client. The
+   host decides which desks exist: a desk it does not list cannot be leased,
+   viewed or controlled. Without an answer, acquires, views and controls get
+   `503 desktop_inventory_unavailable`; heartbeats, releases and lease checks
+   need only Core.
+2. Owner binds the conversation to exactly one thread identity and slugs:
    `PUT .../desktop-binding {"expected_revision":0,"v1_thread_id":"…","desktop_slugs":["…"]}`.
-   Every slug must be in V1's grant for that thread
-   (`GET /api/threads/:id/desktop-grants`, `acquire` permission), else
-   `403 desktop_not_granted_by_v1`. A V1 thread can be bound to only one
-   conversation, so two conversations can never share (and silently renew)
-   one V1 lease.
+   A thread identity can be bound to only one conversation. (`v1_thread_id`
+   keeps its older name; desk tools receive it as
+   `ORKESTR_DESKTOP_THREAD_ID`.)
 3. Owner issues the conversation desktop grant: `POST .../desktop-binding/grant`
    (201, shown once, stored hashed; rotating invalidates the previous one;
    `DELETE` revokes). Put it in the conversation Worker's environment as
@@ -78,12 +80,11 @@ noVNC/CDP endpoints.
    SLUG --ttl-ms 1800000 -- COMMAND`. It acquires, exports
    `ORKESTR_DESKTOP_SLUG`, `ORKESTR_DESKTOP_THREAD_ID`,
    `ORKESTR_DESKTOP_FENCING_TOKEN` and `ORKESTR_DESKTOP_FENCING_VERSION` to the
-   command (which uses the managed noVNC/V1 browser actions with that thread id
-   and fencing token), heartbeats with expiry renewal, stops the command if the
-   lease is lost (exit 75) and always releases.
+   command, heartbeats with expiry renewal, stops the command if the lease is
+   lost (exit 75) and always releases.
 
 Routes (`/api/v2/conversations/{id}/…`): `GET desktops`,
-`POST desktops/{slug}/acquire {ttl_ms, purpose?}` (201, returns the V1
+`POST desktops/{slug}/acquire {ttl_ms, purpose?}` (201, returns the
 `fencing_token` once), `POST desktops/{slug}/heartbeat {fencing_token,
 extend_ttl_ms?}`, `POST desktops/{slug}/release {fencing_token, reason?}`.
 
@@ -97,63 +98,72 @@ conversation desktop grant is refused) holds the owner's switch
 "Share all desks with all chats".
 
 - **On**: any conversation with a desktop binding may acquire any desk. The
-  slug is not checked against the binding and V1's per-thread grant list is
-  not read, so desks added later need no binding or grant change and the
-  16-slug limit does not apply. The binding still supplies the V1 thread
-  (the holder V1 sees) and the conversation desktop grant. V1 still decides
-  every acquire under its own access policy (an enforced protected binding
-  is still refused there, `403 desktop_denied_by_v1`) and remains the
-  fencing authority. `GET …/desktops` reports `"shared_with_all_chats": true`.
+  slug is not checked against the binding, so desks added later need no
+  binding change and the 16-slug limit does not apply. The binding still
+  supplies the thread identity and the conversation desktop grant.
+  `GET …/desktops` reports `"shared_with_all_chats": true`.
 - **Off** (default, no row): exactly the per-conversation rules above.
   Turning it off is refused with `409 desktop_shared_lease_active` while a
   conversation holds a desk its binding does not list; release that lease
   first. An acquire that started while it was on and is recorded after it
-  went off is refused (`409 desktop_sharing_changed`) and released at V1.
+  went off is refused (`409 desktop_sharing_changed`).
 - One holder per desk, fencing, heartbeat and release are the same either way.
 - A binding may list no slugs (`"desktop_slugs": []`): it then names only the
-  V1 thread, which is all a new conversation needs while sharing is on.
+  thread identity, which is all a new conversation needs while sharing is on.
 - Stored-login typing (desk-login automatic grants) stays governed by its own
   policy file; sharing a desk never widens which desks get stored logins.
-  Native desktop control keeps its per-conversation configuration and V1
-  operate grant.
+  Native desktop control keeps its per-conversation configuration.
 
-Fencing: V2 stores only a hash of V1's fencing token. A wrong token is refused
-by V2 (`409 desktop_fence_rejected`) before V1 is contacted. V1 heartbeat does
-not extend expiry, so `extend_ttl_ms` re-acquires for the same thread and must
-get back the same token and version. V1 reporting a stale token (404) or
-another holder (409) ends the V2 row as `lost` (`409 desktop_lease_lost`).
-A V1 lease that V2 fails to record is released at V1 immediately. Ended rows
-are immutable; one active V2 row per slug.
+### Leases and fencing
 
-V2 waits up to 20 s for V1's heartbeat and release (45 s for acquire). A
-release that still times out answers `503 desktop_broker_unavailable` and
-keeps the row active for a retry. Two rules keep such a row from blocking a
-desk once V1 has let it go:
-
-- Every acquire first ends all of the owner's active rows past their
-  V2-observed expiry, on every desk (`lost`, `expired`), not only on the
-  desk asked for.
-- When the conversation's own active row blocks its acquire
-  (`desktop_lease_held`), V2 reads V1's current lease of that desk. If V1 no
-  longer holds exactly that lease (same V1 lease id, thread and fencing
-  version), the row ends as `lost` (`v1_lease_gone`) and the acquire goes
-  ahead. If V1 still holds it, or cannot be read, the refusal stands.
+- **Acquire.** The token is 64 random hex characters, returned once and stored
+  as a hash. The fencing version is one higher than any version recorded for
+  the desk. One active lease per desk; ended rows are immutable. An acquire
+  first ends every row of the owner that is past its expiry (`lost`,
+  `expired`).
+- **Heartbeat.** `extend_ttl_ms` moves the expiry. A wrong token is refused
+  (`409 desktop_fence_rejected`).
+- **Expiry and idle release.** A lease ends as `lost` when its expiry passes
+  (`expired`). It also ends when nobody heartbeats it for 15 minutes
+  (`idle_released`), at the holder's next heartbeat (`409 desktop_lease_lost`)
+  or the next acquire of the desk by a chat whose binding reaches it. The
+  silent chat keeps its task reservation for the usual grace after a step.
+  Another chat then gets a higher fencing version, and the old token opens
+  nothing.
+- **Reset.** `POST .../reset` needs the current fencing token. The host
+  restarts the desk; the lease stays.
+- **Lease check.** `POST /api/v2/desktops/{slug}/lease-check
+  {"fencing_token":"…","fencing_version":N}` answers 200 `{"live":true}`
+  while a live lease on the desk holds that token, else 404. The token is the
+  only credential; cookie, bearer, grant or Origin are refused. A held desk
+  tool's child uses it, for example to start a stopped desk.
+- **View.** `GET /api/v2/desktops/{slug}/view/...` proxies the desk's web
+  client over HTTP and WebSocket to its loopback `web_port`. The owner may
+  view with the browser session, which must send the configured Origin on a
+  WebSocket, or with a machine bearer. A chat may view while it holds the
+  desk's live lease, using `x-orkestr-desktop-grant`,
+  `x-orkestr-conversation-id` and `x-orkestr-desktop-fencing-token`, and no
+  cookie, bearer or Origin. Credentials are checked first, so a refused caller
+  gets the same 401 or 403 for a known and an unknown desk. Core never
+  forwards credential headers. It closes an open WebSocket within seconds
+  after any of these: the desk goes away or changes port, the session ends, or
+  the lease is released, lost, idle, expired or taken over. Owner `open` and
+  `link` return this view; there is no link that works without the owner's
+  sign-in.
 
 ### Desk reservations between steps
 
 A lease lasts one tool step. Between two steps of one chat, while a chat has
 handed a desk to the owner, or while the owner views a desk, Core keeps a desk
 reservation (migration 0104, table `desktop_reservations`). Every acquire
-checks it, whichever tool takes the lease: V2 refuses before V1 is asked, and
-the record of the lease checks again in the transaction that inserts the
-lease row. A reservation made while V1 prepared the desk therefore ends that
-acquire too: the row is not written and the V1 lease is released.
+checks it, whichever tool takes the lease, in the transaction that inserts
+the lease row.
 
 | Kind | Made by | Who may acquire meanwhile |
 | --- | --- | --- |
 | `task` | every recorded acquire of the chat, until 10 minutes past the lease's expiry but at most 120 minutes ahead; `reserve` (default 30, at most 120 minutes) | only that chat |
 | `owner_handoff` | the chat's `handoff` (default 30, at most 120 minutes, or `until_ms`, for example a sign-in link's expiry) | no chat, the handing chat included (`desk_handed_to_owner`), until its `handback` (the desk is then its task for 10 minutes) or the end time |
-| `owner_viewer` | the owner's viewing link: Link on Virtual Desks, or Open in a chat, until the link expires (60 minutes when V1 states no expiry, at most 120) or the owner ends viewing | only the chat that holds the desk's task. Opened from a chat, that chat gets the task for the window (kept like an explicit reserve, so its steps' releases do not cut it back) unless another chat already holds the desk |
+| `owner_viewer` | the owner's viewing link: Link on Virtual Desks, or Open in a chat, for 60 minutes from the last opening, or until the owner ends viewing | only the chat that holds the desk's task. Opened from a chat, that chat gets the task for the window (kept like an explicit reserve, so its steps' releases do not cut it back) unless another chat already holds the desk |
 
 - **Limits.** A desk has at most one claim (`task` or `owner_handoff`) and at
   most one `owner_viewer` window. A reservation ends at its time; nothing has
@@ -187,15 +197,16 @@ has:
 Free desks are the client's `candidates` first, then the chat's bound desks,
 then desks it leased in the last 14 days. A desk is left out when another chat
 holds it, it is handed over or viewed, a step is running there, the binding
-does not list it while sharing is off, or V1 does not list it or holds it for
-another V1 thread.
+does not list it while sharing is off, or the host does not list it.
 
 Routes for a chat's grant or the owner, under `/api/v2/conversations/{id}/`:
 
 - `GET desktops/{slug}/reservation[?candidates=a,b]`: the desk as this chat
   sees it. It has the `verdict` for its next acquire (`allowed`, `desk_busy`,
   `desk_handed_to_owner`), `holder`, `reservation`, `owner_viewer`, and
-  `free_desks` when refused or when `candidates` is given.
+  `free_desks` when refused or when `candidates` is given. `lease` is the
+  desk's latest lease, of any chat: `active` and `last_activity_ms`. An idle
+  stop on the host reads it.
 - `POST desktops/{slug}/reservation {"op":"reserve"|"handoff"|"handback"|"unreserve", "minutes"?, "until_ms"?}`.
 - `GET desktop-reservations`: every reservation of the owner that still
   holds, by chat name.
@@ -204,10 +215,7 @@ Owner only:
 
 - `DELETE /api/v2/desktops/{slug}/reservation` frees a desk: the chat's claim
   (task or handoff) ends; the owner's own viewing stays.
-- `DELETE /api/v2/desktops/{slug}/viewing` ends the owner's viewing window and
-  revokes the V1 link it recorded. `link_revoked` is false when the link
-  could not be revoked or none was recorded; the link then works until it
-  expires.
+- `DELETE /api/v2/desktops/{slug}/viewing` ends the owner's viewing window.
 - On Virtual Desks they are "Free desk" and "End viewing".
 - `GET /api/v2/desktops` adds `reservation` and `owner_viewer` (with the
   holding conversation's id) to each desk, so a desk a chat keeps between
@@ -224,75 +232,6 @@ Migration 0104 is additive and changes no existing row. A server built before
 it refuses a store that has it, because the preflight requires an exact
 migration prefix. A rollback is therefore a release that keeps the migration
 and reverts the checks, never an older binary on the migrated store.
-
-Callers that take V1's lease API directly, without V2, are not covered. V1
-stays the lease authority and knows nothing of reservations.
-
-### Desks routed to Core
-
-The host switches desks from V1 to Core one at a time with a routing file:
-`ORKESTR_V2_DESK_ROUTING`, else `<home>/desk-routing.json`. Root owns it and
-group or others cannot write it. Core reads it on every acquire and view
-request:
-
-```json
-{"schema_version":1,"revision":2,"core_authority":"listed",
- "desks":{"probe-desk":{"web_port":16199,"core":true,"fence_floor":10374},"pa":{"web_port":16087}}}
-```
-
-`core_authority` is `none`, `listed` (desks with `"core":true`) or `all`
-(every desk in `desks`). A desk outside `desks` stays with V1. `revision`
-only increases. If a file has a lower revision than Core has already read,
-or is invalid, Core answers 503 for acquires and views instead of guessing.
-If the file is missing, every desk stays with V1. `fence_floor` (optional) is
-the highest fencing version the other authority issued for the desk. The host
-writes it when the desk changes authority, and the next lease on the desk
-fences above it.
-
-For a Core desk:
-
-- **Acquire.** Core issues the lease itself. The lease id starts with
-  `core:r<revision>:`. The token is 64 random hex characters, stored as a
-  hash. The fencing version is one higher than any version recorded for the
-  desk, from either authority, and higher than the desk's `fence_floor`. Binding, sharing and desk reservations apply
-  as above. While V1 runs, Core first checks that V1 holds no lease on the
-  desk. It answers `409 desktop_leased_by_v1` if V1 has one, or
-  `503 desktop_authority_unverified` if V1 cannot be asked.
-- **Heartbeat and release.** These follow the lease row, not the current
-  switch, and do not depend on the routing file being usable. A lease issued by V1 keeps working through V1 after its desk moves
-  to Core. A Core lease keeps working after its desk moves back. Switching
-  never ends or moves a held lease.
-- **Expiry and idle release.** A Core lease ends as `lost` when its expiry
-  passes (`expired`). It also ends when nobody heartbeats it for 15 minutes
-  (`idle_released`), at the holder's next heartbeat or the next acquire of
-  the desk by a chat whose binding reaches it. The silent chat keeps its task reservation for the usual grace
-  after a step. Another chat then gets a higher fencing version, and the old
-  token opens nothing.
-- **Reset.** `POST .../reset` with a Core lease requires the current fencing
-  token. After validating the fence, Core returns `409 desktop_reset_core_lease`.
-  The lease stays active and Core sends no broker restart. The holder can
-  still release the reservation with the same token.
-- **View.** `GET /api/v2/desktops/{slug}/view/...` proxies the desk's web
-  client over HTTP and WebSocket to its loopback `web_port`. The owner may
-  view with the browser session, which must send the configured Origin on a
-  WebSocket, or with a machine bearer. A chat may view while it holds the
-  desk's live Core lease, using `x-orkestr-desktop-grant`,
-  `x-orkestr-conversation-id` and `x-orkestr-desktop-fencing-token`, and no
-  cookie, bearer or Origin. Credentials are checked before the switch, so a
-  refused caller gets the same 401 or 403 for a Core, V1 or unknown desk. Only
-  an authorized caller gets 404 for a desk that is not routed to Core. Core
-  never forwards credential headers. It closes an open WebSocket within seconds
-  after any of these: the desk leaves Core or changes port, the session ends,
-  or the lease is released, lost, idle, expired or taken over. Owner `open`
-  and `link` return this view path instead of a V1 share link.
-- **Fences.** `GET /api/v2/desktop-fences` (owner) lists the highest fencing
-  version per desk and whether a Core lease is active on it. The host writes
-  it as the `fence_floor` of desks that leave Core.
-- **Lease check.** `POST /api/v2/desktops/{slug}/lease-check
-  {"fencing_token":"…","fencing_version":N}` answers 200 `{"live":true}`
-  while a live Core lease on the desk holds that token, else 404. The token
-  is the only credential; cookie, bearer, grant or Origin are refused. A held
-  desk tool's child uses it, for example to start a stopped desk.
 
 ## V1 worker sub-threads
 
