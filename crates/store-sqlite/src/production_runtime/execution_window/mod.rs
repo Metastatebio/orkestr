@@ -47,7 +47,7 @@ mod queue_snapshot;
 pub use conversation_status::{ConversationStatusSnapshot, WindowQueueSnapshot};
 pub(super) use queue::enqueue_timer_intent;
 pub(crate) use queue::enqueue_trusted_intent;
-pub(super) use stranded::{requeue_whatsapp, NEXT_ATTEMPT};
+pub(super) use stranded::{requeue_whatsapp, DEAD_CLAIM, NEXT_ATTEMPT};
 #[path = "policy/operator_policy.rs"]
 pub(super) mod operator_policy;
 #[path = "policy/policy_successors.rs"]

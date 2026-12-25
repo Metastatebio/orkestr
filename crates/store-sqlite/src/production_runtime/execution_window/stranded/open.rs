@@ -338,7 +338,6 @@ pub(super) async fn commit(
         }
     }
     super::release_inputs(tx, &id, p.window_id, &plan.release, true).await?;
-    super::requeue::requeue_released(tx, &plan.release).await?;
     // Revoke the lost private window credential: a surviving holder is fenced.
     if let Some(hash) = &plan.credential_hash {
         sqlx::query("DELETE FROM auth_sessions WHERE token_hash=?")
@@ -358,6 +357,8 @@ pub(super) async fn commit(
     if closed != 1 {
         return Err(RuntimeStoreError::Fenced);
     }
+    // Only now no window is left that could still use a claim of theirs.
+    super::requeue::requeue_released(tx, &plan.release).await?;
     // Post-condition: the conversation continues from exactly that retired
     // window, with the same proof a successor opening requires.
     if let Some(lineage) = lineage {

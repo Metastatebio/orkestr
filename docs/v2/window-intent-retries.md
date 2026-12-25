@@ -17,7 +17,9 @@ Every 30 seconds the dispatcher also takes back accepted inputs that have
 neither a window nor a place in the queue, when they are at least two minutes
 and at most 24 hours old. An older one, or one whose turn may have run, is only
 reported once per process: `window_input_left` with cause `too_old` or
-`may_have_run`. An input of which a turn began is never started again.
+`may_have_run`. An input of which a turn began is never started again. One that
+was only claimed when its process died counts as waiting again once no run took
+it, the claim has lapsed and the conversation has no window left.
 
 Fresh windows open one after the other when the host is slow: while an opening
 takes longer than five seconds, or after one failed, the next one waits until

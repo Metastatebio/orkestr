@@ -34,8 +34,13 @@ const RETRY_KEY: &str = "window-retry:";
 /// stands in the way of no owner decision about the input or its chat.
 pub(crate) const NEXT_ATTEMPT: &str = "q.state='queued' AND q.request_key GLOB '*:retry[1-9]*'";
 
+/// `i`: claimed for a turn that never began, and nothing is left that could
+/// still begin it: no run took it, the claim lapsed, the chat has no window.
+pub(crate) const DEAD_CLAIM: &str = "i.state='claimed' AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL
+ AND i.claim_deadline_ms<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)
+ AND NOT EXISTS(SELECT 1 FROM execution_windows w WHERE w.conversation_id=i.conversation_id AND w.state!='closed')";
 /// `i`, `m` and `q` (optional): an unstarted owner input without a window.
-const WAITING: &str = "i.state='queued' AND m.actor_kind='owner'
+const WAITING: &str = "m.actor_kind='owner'
  AND NOT EXISTS(SELECT 1 FROM execution_window_inputs x WHERE x.event_id=i.event_id)
  AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
  AND (q.event_id IS NULL OR (q.state='dispatched' AND q.request_key NOT GLOB 'cut-retry:*')
@@ -87,7 +92,7 @@ pub(crate) async fn requeue_whatsapp(
 /// False when the input may have run, is held, or already has its window or
 /// its place in the queue. It keeps its place ahead of its chat's later inputs.
 async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
-    let Some(row) = sqlx::query(&format!("SELECT i.conversation_id,i.message_id,m.owner_id,m.request_key AS input_key,q.position,q.request_key FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN execution_window_queue q ON q.event_id=i.event_id WHERE i.event_id=? AND {WAITING} AND {NEVER_RAN}"))
+    let Some(row) = sqlx::query(&format!("SELECT i.conversation_id,i.message_id,m.owner_id,m.request_key AS input_key,q.position,q.request_key FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN execution_window_queue q ON q.event_id=i.event_id WHERE i.event_id=? AND (i.state='queued' OR ({DEAD_CLAIM})) AND {WAITING} AND {NEVER_RAN}"))
         .bind(event)
         .fetch_optional(&mut *tx)
         .await
@@ -95,6 +100,7 @@ async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
     else {
         return Ok(false);
     };
+    unclaim(tx, event).await?;
     let retry = ExecutionWindowRequest {
         request_key: next_key(row.get("request_key"), event),
         input_message_id: MessageId(row.get::<String, _>("message_id").parse().map_err(db)?),
@@ -125,6 +131,13 @@ async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
     }
     keep_place(tx, &conversation, event).await?;
     Ok(true)
+}
+
+/// Take back a dead claim. Its generation stays, so a late holder is fenced.
+async fn unclaim(tx: &mut SqliteConnection, event: &str) -> Result<()> {
+    sqlx::query(&format!("UPDATE reasoning_inbox AS i SET state='queued',claimant_session_id=NULL,claim_deadline_ms=NULL WHERE i.event_id=? AND {DEAD_CLAIM}"))
+        .bind(event).execute(&mut *tx).await.map_err(db)?;
+    Ok(())
 }
 
 /// Move the row ahead of the chat's queued inputs that arrived after it. Only
@@ -191,11 +204,11 @@ impl Store {
         let mut read = self.pool.begin().await.map_err(db)?;
         let owner = browser_owner(self, &mut read, credential).await?;
         let clock = now(&mut read).await?;
-        let rows: Vec<(String, String, i64, bool)> = sqlx::query_as(&format!("SELECT c.id,i.event_id,CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS at,{NEVER_RAN}
- FROM conversations c CROSS JOIN reasoning_inbox i INDEXED BY inbox_lease ON i.conversation_id=c.id AND i.state='queued'
+        let rows: Vec<(String, String, i64, bool, bool)> = sqlx::query_as(&format!("SELECT c.id,i.event_id,CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS at,{NEVER_RAN},i.state='claimed'
+ FROM conversations c CROSS JOIN reasoning_inbox i INDEXED BY inbox_lease ON i.conversation_id=c.id AND i.state IN ('queued','claimed')
  JOIN messages m ON m.id=i.message_id JOIN events e ON e.id=i.event_id
  LEFT JOIN execution_window_queue q ON q.event_id=i.event_id
- WHERE c.owner_id=? AND {WAITING}
+ WHERE c.owner_id=? AND (i.state='queued' OR ({DEAD_CLAIM})) AND {WAITING}
  AND NOT EXISTS(SELECT 1 FROM restricted_threads t WHERE t.conversation_id=c.id AND t.enabled=1)
  AND NOT EXISTS(SELECT 1 FROM execution_windows w WHERE w.owner_id=c.owner_id AND w.conversation_id=c.id AND w.state!='closed')
  ORDER BY at,i.sequence"))
@@ -203,7 +216,9 @@ impl Store {
         read.commit().await.map_err(db)?;
         let mut found = WaitingInputs::default();
         let mut due = Vec::new();
-        for (conversation, event, at, startable) in rows {
+        // Not started any more, but the owner must be able to retire it.
+        let mut lapsed = Vec::new();
+        for (conversation, event, at, startable, claimed) in rows {
             let cause = match clock - at {
                 age if age < SCAN_GRACE_MS => continue,
                 age if age > SCAN_MAX_AGE_MS => "too_old",
@@ -213,6 +228,9 @@ impl Store {
                     continue;
                 }
             };
+            if claimed && startable {
+                lapsed.push(event.clone());
+            }
             found.left.push(LeftInput {
                 conversation,
                 event,
@@ -220,11 +238,14 @@ impl Store {
             });
         }
         due.truncate(SCAN_LIMIT as usize);
-        if due.is_empty() {
+        if due.is_empty() && lapsed.is_empty() {
             return Ok(found);
         }
         let mut tx = self.begin_writer().await?;
         browser_owner(self, &mut tx, credential).await?;
+        for event in lapsed {
+            unclaim(&mut tx, &event).await?;
+        }
         for (conversation, event) in due {
             if requeue(&mut tx, &event).await? {
                 found.requeued.push((conversation, event));

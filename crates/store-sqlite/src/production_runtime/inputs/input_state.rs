@@ -1,5 +1,6 @@
 //! What became of one accepted input. A read only: a sender that keeps its own
 //! list (the peer-note tool) asks before it says "the chat already has this".
+use super::execution_window::DEAD_CLAIM;
 use super::*;
 use orkestr_v2_contracts::{ConversationId, MessageId};
 
@@ -37,8 +38,8 @@ impl Store {
         .ok_or(RuntimeStoreError::Unauthorized)?;
         let owner = OwnerId(owner.parse().map_err(db)?);
         crate::runtime::scope(&mut tx, &owner, conversation).await?;
-        let row = sqlx::query(
-            "SELECT i.state AS inbox,x.reason,q.state AS queue,q.withdrawal,
+        let row = sqlx::query(&format!(
+            "SELECT CASE WHEN {DEAD_CLAIM} THEN 'queued' ELSE i.state END AS inbox,x.reason,q.state AS queue,q.withdrawal,
                     EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=i.event_id) AS in_window,
                     EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id) AS held,
                     unixepoch('now','subsec')*1000-unixepoch(e.occurred_at,'subsec')*1000>?4 AS old,
@@ -50,7 +51,7 @@ impl Store {
                LEFT JOIN owner_input_retirements x ON x.message_id=m.id
                LEFT JOIN execution_window_queue q ON q.event_id=i.event_id
               WHERE m.owner_id=?1 AND m.conversation_id=?2 AND m.id=?3",
-        )
+        ))
         .bind(owner.to_string())
         .bind(conversation.to_string())
         .bind(message.to_string())

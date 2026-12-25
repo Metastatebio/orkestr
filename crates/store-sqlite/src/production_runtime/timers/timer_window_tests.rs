@@ -1157,6 +1157,105 @@ mod retry {
         .unwrap();
     }
 
+    /// The turn's process claimed the input and died before it began the run.
+    async fn claim(f: &Case, request: &ExecutionWindowRequest, lapses_in_ms: i64) {
+        let changed = sqlx::query(
+            "UPDATE reasoning_inbox SET state='claimed',claim_generation=claim_generation+1,
+                 claim_deadline_ms=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)+?,
+                 claimant_session_id=(SELECT b.id FROM session_bindings b
+                     WHERE b.conversation_id=reasoning_inbox.conversation_id AND b.role='deep' LIMIT 1)
+             WHERE event_id=? AND state='queued'",
+        )
+        .bind(lapses_in_ms)
+        .bind(request.input_event_id.to_string())
+        .execute(&f.store.pool)
+        .await
+        .unwrap()
+        .rows_affected();
+        assert_eq!(changed, 1);
+    }
+
+    async fn inbox(f: &Case, request: &ExecutionWindowRequest) -> (String, Option<i64>, i64) {
+        sqlx::query_as(
+            "SELECT state,claim_deadline_ms,claim_generation FROM reasoning_inbox WHERE event_id=?",
+        )
+        .bind(request.input_event_id.to_string())
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap()
+    }
+
+    /// A crash between the claim and the run: the claim ends with the window,
+    /// or, if it has not lapsed by then, with the scan after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_input_claimed_by_a_turn_that_never_began_is_queued_again() {
+        for lapses_in_ms in [-1, 600_000] {
+            let f = setup().await;
+            let browser = "synthetic-browser-claimed";
+            f.store.save_session(browser, &f.owner).await.unwrap();
+            ready(&f).await;
+            let request = user_input(&f, "claimed").await;
+            accepted_ago(&f, &request, 3_600).await;
+            let state = async || {
+                let found = f
+                    .store
+                    .input_state_for_browser(browser, &f.conversation, &request.input_message_id)
+                    .await
+                    .unwrap();
+                found.state
+            };
+            let scan = async || {
+                let found = f.store.requeue_waiting_inputs_authenticated(browser).await;
+                found.unwrap().requeued.len()
+            };
+            let window = f
+                .store
+                .admit_execution_window_authenticated(browser, &f.conversation, &request)
+                .await
+                .unwrap()
+                .status;
+            let credential = f
+                .handle
+                .issue_execution_window_credential(
+                    &f.token,
+                    window.window_id,
+                    1,
+                    "claimed-boot",
+                    window.expires_at_ms,
+                    &"a".repeat(64),
+                )
+                .await
+                .unwrap();
+            f.handle
+                .bind_execution_window(&f.token, &credential)
+                .await
+                .unwrap();
+            claim(&f, &request, lapses_in_ms).await;
+            // The window may still begin the turn: nobody takes the claim back.
+            assert_eq!(scan().await, 0);
+            assert_eq!(inbox(&f, &request).await.0, "claimed");
+            assert_eq!(state().await, "running");
+            fail_open(&f, browser, window.window_id, 1).await;
+            if lapses_in_ms > 0 {
+                assert_eq!(scan().await, 0, "not before the claim has lapsed");
+                assert_eq!(state().await, "running");
+                sqlx::query("UPDATE reasoning_inbox SET claim_deadline_ms=1 WHERE event_id=?")
+                    .bind(request.input_event_id.to_string())
+                    .execute(&f.store.pool)
+                    .await
+                    .unwrap();
+                assert_eq!(state().await, "waiting");
+                assert_eq!(scan().await, 1);
+            }
+            assert_eq!(inbox(&f, &request).await, ("queued".into(), None, 1));
+            assert_eq!(queue_row(&f).await, ("queued".into(), None));
+            assert_eq!(state().await, "waiting");
+            assert_eq!(count(&f, "SELECT count(*) FROM production_runs").await, 0);
+            f.store.close().await;
+            std::fs::remove_dir_all(f.root).unwrap();
+        }
+    }
+
     /// Inputs an earlier process of Core left without a window: started when
     /// younger than a day, only reported when older, untouched while their
     /// sender may still be asking for the window.
@@ -1168,6 +1267,7 @@ mod retry {
         ready(&f).await;
         let old = user_input(&f, "old").await;
         accepted_ago(&f, &old, 86_400 + 60).await;
+        claim(&f, &old, -1).await;
         let recent = user_input(&f, "recent").await;
         accepted_ago(&f, &recent, 3_600).await;
         let new = user_input(&f, "new").await;
