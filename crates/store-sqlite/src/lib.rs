@@ -95,8 +95,8 @@ mod preflight;
 mod production_runtime;
 pub use production_runtime::MetadataFenceDiagnostics;
 pub use production_runtime::{
-    CutCandidate, CutPassRule, CutReleasePass, CutTurn, ReleasedHold, CUT_INPUT_OUTDATED,
-    CUT_RELEASE_SLACK_MS,
+    continues_a_turn, CutCandidate, CutPassRule, CutReleasePass, CutTurn, ReleasedHold,
+    CUT_INPUT_OUTDATED, CUT_RELEASE_SLACK_MS,
 };
 mod runtime;
 pub use production_runtime::DeskLoginSetup;

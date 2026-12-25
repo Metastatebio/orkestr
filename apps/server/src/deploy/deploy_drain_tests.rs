@@ -127,12 +127,49 @@ fn startup_reads_the_drain_the_previous_process_was_stopped_in() {
     assert_eq!(episode.since_ms, 1_700_000_000_000);
     assert!(episode.until_ms >= episode.since_ms);
     assert!(drain.take_previous_episode().is_none(), "taken once");
+    std::fs::remove_dir_all(dir).unwrap();
     // A previous process that was not draining left no drain.
+    let dir = home();
     let idle = serde_json::json!({"pid": 1, "draining": false, "since_ms": 0});
     std::fs::write(dir.join(STATUS_FILE), serde_json::to_vec(&idle).unwrap()).unwrap();
     let drain = DeployDrain::default();
     drain.bind(&dir);
     assert!(drain.take_previous_episode().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The status is gone once a process has read it. One that dies before it released the holds of
+/// that drain's cuts leaves the drain to the next process.
+#[tokio::test]
+async fn a_drain_survives_a_crash_before_its_holds_are_released() {
+    let dir = home();
+    let start = || {
+        let drain = DeployDrain::default();
+        drain.bind(&dir);
+        drain.take_previous_episode()
+    };
+    let since = now_ms() - 60_000;
+    let status = serde_json::json!({"pid": u64::from(std::process::id()) + 1, "draining": true, "since_ms": since});
+    std::fs::write(dir.join(STATUS_FILE), serde_json::to_vec(&status).unwrap()).unwrap();
+    let first = start().unwrap();
+    assert_eq!(first.since_ms, since);
+    assert_eq!(start(), Some(first), "the same drain, not a longer one");
+    // One that ended while its process lived is kept as well before its hook runs.
+    let drain = Arc::new(DeployDrain::default());
+    drain.bind(&dir);
+    drain.set_settle_hook(Arc::new(|_| Box::pin(async {})));
+    drain.set(true);
+    let since = drain.since_ms.load(Ordering::Acquire);
+    drain.set(false);
+    drain.settle_ended().await;
+    assert_eq!(start().unwrap().since_ms, since);
+    // Long past: its cuts are not worked on any more.
+    let old = DrainEpisode {
+        since_ms: 1,
+        until_ms: now_ms() - crate::cut_release::SLACK_MS,
+    };
+    keep_episode(&dir.join(PREVIOUS_FILE), old);
+    assert_eq!(start(), None);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

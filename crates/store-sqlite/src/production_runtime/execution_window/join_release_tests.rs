@@ -116,6 +116,10 @@ async fn unstarted_follow_up_blocks_idle_switch_and_is_handed_to_the_successor_o
     follow.expected_generation = 1;
     follow.window_id = Some(a.status.window_id);
     f.store
+        .enqueue_execution_window_authenticated(&browser, &f.conversation, &follow)
+        .await
+        .unwrap();
+    f.store
         .admit_execution_window_authenticated(&browser, &f.conversation, &follow)
         .await
         .unwrap();
@@ -148,9 +152,18 @@ async fn unstarted_follow_up_blocks_idle_switch_and_is_handed_to_the_successor_o
     assert_eq!(window_inputs(&f, &follow.input_event_id).await, 0);
     assert_eq!(window_inputs(&f, &request.input_event_id).await, 1);
 
+    // The manager knows the first key with the closed window and refuses it for another one.
+    let queue = f
+        .store
+        .execution_window_queue_authenticated(&browser, Some(&f.conversation))
+        .await
+        .unwrap();
+    assert_eq!(queue.len(), 1);
+    assert!(queue[0].request_key.ends_with(":retry1"));
+
     // The same input now opens the successor window.
     let mut next = follow.clone();
-    next.request_key = "window:join-follow-up-successor".into();
+    next.request_key = queue[0].request_key.clone();
     next.window_id = None;
     next.predecessor_window_id = Some(a.status.window_id);
     let b = f

@@ -385,3 +385,56 @@ async fn a_whatsapp_turn_the_recovery_decided_about_is_waited_for_no_longer() {
         case.finish().await;
     }
 }
+
+/// The provider never got the request of a turn cut that early: a general "continue" would name
+/// something it has not seen.
+#[tokio::test]
+async fn a_turn_cut_before_the_provider_got_it_sends_its_request_again() {
+    let case = LedgerCase::new().await;
+    for early in [true, false] {
+        let c = case.conversation(&format!("Cut{early}")).await;
+        case.running_turn(&c, "turn-1").await;
+        let (run, _) = case.running_run(&c).await;
+        case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        if early {
+            // What the Stop records of a run whose request was never handed over.
+            sqlx::query("UPDATE production_runs SET dispatch_state='quarantined' WHERE id=?")
+                .bind(run.to_string())
+                .execute(&case.store().pool)
+                .await
+                .unwrap();
+        }
+        assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+        assert_eq!(go(&case, run).await, CutTurn::Over);
+        let text = case.start_turn_text(&c, "turn-2").await;
+        assert_eq!(text.contains("synthetic input turn-1"), early, "{text}");
+        assert_eq!(text.contains("stopped your previous turn"), !early);
+    }
+    case.finish().await;
+}
+
+/// The sender asks what became of its input: it follows the turn that carries it now.
+#[tokio::test]
+async fn an_input_has_the_state_of_the_turn_that_continues_it() {
+    let case = LedgerCase::new().await;
+    let c = case.conversation("Cut").await;
+    case.running_turn(&c, "turn-1").await;
+    let (run, input) = case.running_run(&c).await;
+    let state = || async {
+        case.store()
+            .input_state_for_browser(case.browser(), &c, &MessageId(input))
+            .await
+            .unwrap()
+            .state
+    };
+    assert_eq!(state().await, "running");
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    assert_eq!(state().await, "waiting", "Core will continue it");
+    assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+    assert_eq!(state().await, "waiting");
+    case.start_turn(&c, "turn-2").await;
+    assert_eq!(state().await, "running");
+    case.finish_turn(&c, "turn-2").await;
+    assert_eq!(state().await, "done");
+    case.finish().await;
+}

@@ -191,7 +191,10 @@ impl Store {
             .await
             .map_err(db)?;
             for event in &unstarted {
-                super::admission::release_unstarted(&mut tx, window, event).await?;
+                // The manager took it into this window.
+                if super::admission::release_unstarted(&mut tx, window, event).await? {
+                    super::stranded::requeue::renew_key(&mut tx, event).await?;
+                }
             }
         }
         sqlx::query("UPDATE execution_windows SET state='closed',terminal_run_id=? WHERE id=?")

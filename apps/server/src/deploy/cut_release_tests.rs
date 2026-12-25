@@ -217,6 +217,7 @@ async fn a_recorded_cut_turn_is_taken_on_until_its_deadline() {
     let records = ReleaseInterruptions::bind_for_tests(&dir);
     let releases = CutReleases::default();
     let turns = || releases.state.lock().unwrap().turns.len();
+    let held_back = |chat: &ConversationId| releases.holds_back(chat, "newer", "newer");
     let chat = ConversationId(conversation);
     // No Root record, no grant.
     for (records, taken) in [(None, 0), (Some(&records), 1)] {
@@ -224,9 +225,9 @@ async fn a_recorded_cut_turn_is_taken_on_until_its_deadline() {
             .accept_turns(&store, records, &[], (None, now), now)
             .await;
         assert_eq!(turns(), taken);
-        assert_eq!(releases.awaits_turn(&chat), taken == 1);
+        assert_eq!(held_back(&chat), taken == 1);
     }
-    assert!(!releases.awaits_turn(&ConversationId(uuid::Uuid::new_v4())));
+    assert!(!held_back(&ConversationId(uuid::Uuid::new_v4())));
     assert_eq!(
         releases.state.lock().unwrap().turns[0]
             .grant
@@ -237,8 +238,28 @@ async fn a_recorded_cut_turn_is_taken_on_until_its_deadline() {
     // chat waits no longer.
     assert_eq!(releases.pass(&store, now).await, 0);
     assert_eq!(turns(), 1);
+    assert_eq!(releases.turns_open(), (1, 0));
     assert_eq!(releases.pass(&store, now + RESUME_WAIT_MS).await, 1);
-    assert!(!releases.awaits_turn(&chat));
+    assert!(!held_back(&chat));
+    assert_eq!(releases.turns_open(), (0, 1), "given up, not just settled");
     store.close().await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An older train would post its own continuation of a run Core continues.
+#[test]
+fn only_the_trains_own_continuation_is_recognised() {
+    let run = uuid::Uuid::new_v4();
+    assert!(posted_by_the_train(&format!(
+        "release-0123456789ab-continue-{run}"
+    )));
+    for other in [
+        format!("release-0123456789ab-{run}"),
+        format!("release-0123456789ab-continue-{run}x"),
+        format!("release-0123456789-continue-{run}"),
+        format!("my-release-0123456789ab-continue-{run}"),
+        "release-notes-continue-reading".into(),
+    ] {
+        assert!(!posted_by_the_train(&other), "{other}");
+    }
 }

@@ -153,8 +153,8 @@ mod stale_inputs;
 #[path = "production_runtime/stopping/stop_origin.rs"]
 pub(crate) mod stop_origin;
 pub use cut_release::{
-    CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
-    OUTDATED as CUT_INPUT_OUTDATED,
+    continues_a_turn, CutCandidate, CutPassRule, CutReleasePass, ReleasedHold,
+    CUT_RELEASE_SLACK_MS, OUTDATED as CUT_INPUT_OUTDATED,
 };
 #[cfg(test)]
 #[path = "production_runtime/release_cut/cut_release_tests.rs"]

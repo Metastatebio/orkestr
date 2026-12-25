@@ -12,23 +12,26 @@
 // Deadline, budget, shutdown, runtime and operator (`lead-…`) cuts are never candidates, and
 // a cut long past its record's expiry is not taken on: their holds stay.
 //
-// Ordering: a recorded cut's turn resumes once per cut. Until its continuation is queued, the
-// WhatsApp recovery has decided against one, or the wait is over, nothing else starts in its chat (`awaits_turn`): the continuation
-// takes the first place and the session, then come the held inputs and the new ones. Until a later Deep turn of the conversation
-// was admitted (that resume, or a newer message), at most [`RESUME_WAIT_MS`] and never past
-// the record's expiry, the cut's held inputs stay held and are parked: the window dispatcher
-// skips their queued intents instead of withdrawing them. Then they are released in queue
-// order, each once (`Store::release_cut_holds`): every one that never started, whoever sent
-// it. An input that may have run, or whose source refuses it, keeps the later ones parked
-// until the same deadline; after it, it is passed over with an ALERT: it stays held and never
-// runs, and the rest follows in order. A refused restore is logged once and retried with a
-// growing backoff. A cut is dropped (and unparked) [`SLACK_MS`] after its record expired.
+// Ordering: a recorded cut's turn goes on first, once per cut: its continuation takes the
+// first place and the session, then come the held inputs, then the new ones. Until that turn
+// goes on the held inputs stay held and are parked: the window dispatcher skips their queued
+// intents instead of withdrawing them. Then they are released in queue order, each once
+// (`Store::release_cut_holds`): every one that never started, whoever sent it. While a chat
+// waits for the continuation, or has parked inputs, only the continuation starts in it
+// (`holds_back`). All of this lasts at most [`RESUME_WAIT_MS`], and it ends at once when there
+// is nothing to continue or the WhatsApp recovery has decided against it.
+//
+// An input that may have run, or whose source refuses it, holds nobody back. A refused restore
+// is logged once and retried with a growing backoff until the same deadline; then it is passed
+// over with an ALERT: it stays held and never runs. A cut is dropped (and unparked)
+// [`SLACK_MS`] after its record expired.
 use crate::deploy_drain::DrainEpisode;
 use crate::release_interruption::{RecordedCut, ReleaseInterruptions};
 use orkestr_v2_contracts::{ConversationId, RunId};
 pub use orkestr_v2_store_sqlite::CUT_RELEASE_SLACK_MS as SLACK_MS;
 use orkestr_v2_store_sqlite::{
-    CutCandidate, CutPassRule, CutTurn, ReleasedContinuation, Store, CUT_INPUT_OUTDATED,
+    continues_a_turn, CutCandidate, CutPassRule, CutTurn, ReleasedContinuation, Store,
+    CUT_INPUT_OUTDATED,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -38,8 +41,8 @@ use std::{
 /// Longest wait for the cut turn's resume, by the WhatsApp recovery or by
 /// Core itself (`Store::continue_cut_turn`).
 pub const RESUME_WAIT_MS: i64 = 6 * 60 * 1000;
-/// Inputs released per cut and pass.
-const BATCH: u32 = 200;
+/// Inputs released in one transaction: everybody else writes in between.
+const BATCH: usize = 20;
 /// Candidate cuts read per acceptance.
 const CANDIDATES: u32 = 500;
 const RETRY_FIRST_MS: i64 = 5_000;
@@ -52,8 +55,8 @@ type SettleFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Sen
 pub(crate) struct Accepted {
     /// Until when its resume is awaited (0: not at all).
     pub resume_until_ms: i64,
-    /// Until when an input that cannot be released blocks the later ones
-    /// (they stay parked); after it, such an input is passed over.
+    /// Until when held inputs may stay parked, and one that cannot be
+    /// released is tried again; after it, such an input is passed over.
     pub block_until_ms: i64,
     /// When this process stops working on the cut at all.
     pub until_ms: i64,
@@ -115,12 +118,24 @@ struct State {
     accepted: BTreeMap<String, Accepted>,
     /// Parked input event -> its cut.
     parked: HashMap<String, String>,
+    /// Accepted cut -> its chat.
+    chats: HashMap<String, String>,
     retries: HashMap<String, Retry>,
     /// Cut turns without a continuation yet, with the grant of their Root
     /// record and until when (unix ms) their chats wait for it.
     turns: Vec<Turn>,
+    /// Cut turns this process gave up: nobody continues them.
+    given_up: usize,
     /// (cut, input) blocks already logged.
     blocked: HashSet<(String, String)>,
+}
+
+impl State {
+    fn awaits_turn(&self, conversation: &str) -> bool {
+        self.turns
+            .iter()
+            .any(|turn| turn.conversation == conversation)
+    }
 }
 
 /// The release cuts this process accepted, shared by the startup pass, the
@@ -131,21 +146,36 @@ pub struct CutReleases {
 }
 
 impl CutReleases {
-    /// Whether the dispatcher must leave this input's intent queued.
-    pub fn is_parked(&self, event: &str) -> bool {
-        self.state
-            .lock()
-            .is_ok_and(|state| state.parked.contains_key(event))
+    /// Whether this input waits, its intent left queued: the cut turn of its
+    /// chat has no continuation yet, or inputs older than it are parked and
+    /// it is not that continuation.
+    pub fn holds_back(
+        &self,
+        conversation: &ConversationId,
+        event: &str,
+        input_request_key: &str,
+    ) -> bool {
+        self.state.lock().is_ok_and(|state| {
+            if state.turns.is_empty() && state.parked.is_empty() {
+                return false;
+            }
+            let id = conversation.to_string();
+            state.awaits_turn(&id)
+                || state.parked.contains_key(event)
+                || (!continues_a_turn(input_request_key)
+                    && state
+                        .parked
+                        .values()
+                        .any(|cut| state.chats.get(cut) == Some(&id)))
+        })
     }
 
-    /// Whether a cut turn of this chat still has to go on first.
-    pub fn awaits_turn(&self, conversation: &ConversationId) -> bool {
-        self.state.lock().is_ok_and(|state| {
-            !state.turns.is_empty() && {
-                let id = conversation.to_string();
-                state.turns.iter().any(|turn| turn.conversation == id)
-            }
-        })
+    /// For the release train: cut turns still without a continuation, and
+    /// those this process gave up.
+    pub fn turns_open(&self) -> (usize, usize) {
+        self.state
+            .lock()
+            .map_or((0, 1), |state| (state.turns.len(), state.given_up))
     }
 
     /// The Stop boundaries of the cuts this process accepted and still works
@@ -188,12 +218,10 @@ impl CutReleases {
 
     /// Test-only: park `event` for `cut`, as a pass awaiting the resume does.
     #[cfg(test)]
-    pub(crate) fn park_for_tests(&self, event: &str, cut: &str) {
-        self.state
-            .lock()
-            .unwrap()
-            .parked
-            .insert(event.into(), cut.into());
+    pub(crate) fn park_for_tests(&self, conversation: &ConversationId, event: &str, cut: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.chats.insert(cut.into(), conversation.to_string());
+        state.parked.insert(event.into(), cut.into());
     }
 
     /// Accept the candidates cut in `[since_ms, before_ms)` that have an
@@ -229,6 +257,9 @@ impl CutReleases {
             let Ok(mut state) = self.state.lock() else {
                 return accepted;
             };
+            state
+                .chats
+                .insert(cut.boundary_event_id.clone(), cut.conversation_id.clone());
             if state
                 .accepted
                 .insert(cut.boundary_event_id.clone(), decision)
@@ -266,6 +297,7 @@ impl CutReleases {
             Ok(turns) => turns,
             Err(error) => {
                 eprintln!("ALERT orkestr-v2-server cut_turn_candidates_failed error={error:?}");
+                self.give_up();
                 return;
             }
         };
@@ -279,7 +311,14 @@ impl CutReleases {
                 continue;
             };
             // None: the record has expired.
-            if let Some(grant) = records.grant(&ConversationId(conversation), &RunId(run), now_ms) {
+            let grant = records.grant(&ConversationId(conversation), &RunId(run), now_ms);
+            if grant.is_none() && now_ms - cut.cut_ms < SLACK_MS {
+                eprintln!(
+                    "ALERT orkestr-v2-server cut_turn_not_continued run={run} last=record_expired"
+                );
+                self.give_up();
+            }
+            if let Some(grant) = grant {
                 if let Ok(mut state) = self.state.lock() {
                     state.turns.push(Turn {
                         conversation: conversation.to_string(),
@@ -288,6 +327,12 @@ impl CutReleases {
                     });
                 }
             }
+        }
+    }
+
+    fn give_up(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.given_up += 1;
         }
     }
 
@@ -317,6 +362,7 @@ impl CutReleases {
                     eprintln!(
                         "ALERT orkestr-v2-server cut_turn_not_continued run={run} last={answer:?}"
                     );
+                    self.give_up();
                 }
                 _ => continue,
             }
@@ -353,16 +399,24 @@ impl CutReleases {
         let mut total = queued;
         let mut cuts = cuts;
         cuts.sort_by_key(|(_, accepted)| accepted.cut_ms);
-        for (cut, accepted) in cuts {
+        let mut left = std::collections::VecDeque::from(cuts);
+        while let Some((cut, accepted)) = left.pop_front() {
             if now_ms > accepted.until_ms {
                 self.drop_cut(&cut);
                 continue;
             }
             let rule = CutPassRule {
-                wait_for_resume: accepted.resume_until_ms > now_ms,
-                pass_blockers: now_ms >= accepted.block_until_ms,
+                wait_for_resume: accepted.resume_until_ms > now_ms
+                    && self.state.lock().is_ok_and(|state| {
+                        let chat = state.chats.get(&cut);
+                        chat.is_some_and(|chat| state.awaits_turn(chat))
+                    }),
+                last: now_ms >= accepted.block_until_ms,
             };
-            let pass = match store.release_cut_holds(&cut, rule, &skip, BATCH).await {
+            let pass = match store
+                .release_cut_holds(&cut, rule, &skip, BATCH as u32)
+                .await
+            {
                 Ok(pass) => pass,
                 Err(error) => {
                     eprintln!(
@@ -415,17 +469,21 @@ impl CutReleases {
                 }
             }
             if let Some(blocked) = &pass.blocked {
-                let key = (cut.clone(), blocked.event_id.clone());
-                if !pass.refused.contains(&blocked.event_id) && state.blocked.insert(key) {
+                if state
+                    .blocked
+                    .insert((cut.clone(), blocked.event_id.clone()))
+                {
                     eprintln!(
                         "orkestr-v2-server cut_hold_kept conversation={} message={} boundary={cut}: it stays held and keeps the later inputs of this cut",
                         blocked.conversation_id, blocked.message_id
                     );
                 }
             }
+            drop(state);
             if pass.remaining == 0 {
-                drop(state);
                 self.drop_cut(&cut);
+            } else if pass.released.len() == BATCH {
+                left.push_front((cut, accepted));
             }
         }
         total
@@ -442,6 +500,7 @@ impl CutReleases {
                 );
             }
             state.accepted.remove(cut);
+            state.chats.remove(cut);
             state.blocked.retain(|(blocked_cut, _)| blocked_cut != cut);
         }
     }
@@ -454,7 +513,28 @@ fn record_of(records: Option<&ReleaseInterruptions>, cut: &CutCandidate) -> Opti
     records.recorded(&conversation, &run)
 }
 
+/// The continuation an older release train posts for a cut run: `release-<source>-continue-<run>`.
+/// Core continues those turns itself, so taking it in would run one turn twice.
+pub(crate) fn posted_by_the_train(client_message_id: &str) -> bool {
+    client_message_id
+        .strip_prefix("release-")
+        .and_then(|rest| rest.split_once("-continue-"))
+        .is_some_and(|(source, run)| {
+            source.len() == 12
+                && source.bytes().all(|b| b.is_ascii_hexdigit())
+                && run.parse::<uuid::Uuid>().is_ok()
+        })
+}
+
 impl crate::AppState {
+    /// For the release train, in the health report: this Core continues the turns a release cut
+    /// (absent: it does not), how many still have no continuation, and how many it gave up.
+    pub(crate) fn cut_turns(&self) -> Option<serde_json::Value> {
+        self.release_interruptions.as_ref()?;
+        let (waiting, given_up) = self.cut_releases.turns_open();
+        Some(serde_json::json!({"waiting": waiting, "given_up": given_up}))
+    }
+
     /// Trusted startup, before serving: accept the update's cut(s) and run
     /// the first pass, so the dispatcher finds their intents queued (or
     /// parked). Registers the drain settle hook for a train that aborts while

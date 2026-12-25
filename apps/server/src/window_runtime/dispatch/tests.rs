@@ -759,38 +759,50 @@ async fn saturated_capacity_queues_durably_then_dispatches_exactly_once() {
     controller.queue.close().await;
 }
 
+/// The held input is older than the newer one, and the cut turn goes on before both.
 #[tokio::test]
-async fn a_parked_cut_hold_keeps_its_intent_while_the_next_input_runs() {
-    // ORK-902: an input a release cut holds for the cut turn's resume.
+async fn only_the_continuation_starts_before_the_inputs_a_cut_still_holds() {
     let f = fixture().await;
-    let waiting = f.conversation("parked").await;
-    let parked = f.request(&waiting, "parked").await;
-    let resume = f.request(&waiting, "resume").await;
-    for request in [&parked, &resume] {
+    let chat = f.conversation("parked").await;
+    let parked = f.request(&chat, "parked").await;
+    let newer = f.request(&chat, "newer").await;
+    let resume = f.request(&chat, "timer:release-continue:synthetic").await;
+    for request in [&parked, &newer, &resume] {
         f.store
-            .enqueue_execution_window_authenticated(BROWSER, &waiting, request)
+            .enqueue_execution_window_authenticated(BROWSER, &chat, request)
             .await
             .unwrap();
     }
     let releases = Arc::new(crate::cut_release::CutReleases::default());
-    releases.park_for_tests(&parked.input_event_id.to_string(), "cut");
+    releases.park_for_tests(&chat, &parked.input_event_id.to_string(), "cut");
     let controller = f.controller(8).with_cut_releases(releases);
     controller.queue.swept.store(true, Ordering::Release);
+    // One sent now waits as well, instead of opening a window.
+    let last = f.request(&chat, "last").await;
+    assert!(matches!(
+        controller
+            .process(BROWSER, &f.owner, &chat, &last)
+            .await
+            .unwrap(),
+        WindowOutcome::Queued(_)
+    ));
     controller.drain_locked(BROWSER).await;
     let state = |request: ExecutionWindowRequest| {
-        let (store, waiting) = (f.store.clone(), waiting.clone());
+        let (store, chat) = (f.store.clone(), chat.clone());
         async move {
             store
-                .queued_execution_window_authenticated(BROWSER, &waiting, &request)
+                .queued_execution_window_authenticated(BROWSER, &chat, &request)
                 .await
                 .unwrap()
                 .unwrap()
                 .state
         }
     };
-    // Neither admitted nor withdrawn; the input behind it was dispatched.
-    assert_eq!(state(parked.clone()).await, QueuedWindowState::Queued);
-    assert_eq!(state(resume.clone()).await, QueuedWindowState::Dispatched);
+    // Neither admitted nor withdrawn.
+    for waits in [parked, newer, last] {
+        assert_eq!(state(waits).await, QueuedWindowState::Queued);
+    }
+    assert_eq!(state(resume).await, QueuedWindowState::Dispatched);
     controller.queue.close().await;
 }
 

@@ -11,6 +11,9 @@
 // request key names the run, the fence admits one continuation after the cut
 // (`source_binding_released_once`), and a later turn of its own ends the right to it.
 //
+// What it says depends on what the provider saw. A turn whose request had reached it goes on
+// (`TEXT`); else the request itself is sent again, unchanged (`unsent_request`).
+//
 // It never continues what the owner stopped: a later Stop of the owner, a retired input, or a
 // timer that is no longer enabled.
 use super::cut_release::{occurred_ms, release_stop};
@@ -78,6 +81,14 @@ pub(crate) async fn continues_revoked_firing(
     tx: &mut SqliteConnection,
     message: &MessageId,
 ) -> sqlx::Result<bool> {
+    // Every admission asks this. Only a continuation needs the timer's rows.
+    let key: Option<String> = sqlx::query_scalar("SELECT request_key FROM messages WHERE id=?")
+        .bind(message.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+    if !key.is_some_and(|key| key.starts_with(CONTINUATION_PREFIX)) {
+        return Ok(false);
+    }
     sqlx::query_scalar(&format!(
         "SELECT EXISTS(SELECT 1 FROM (SELECT ? AS message_id) own WHERE {})",
         revoked_firing(&first_message("own"))
@@ -193,7 +204,9 @@ impl Store {
             .map_or_else(|| row.get("message_id"), str::to_owned);
         let input = MessageInput {
             client_message_id: format!("{CONTINUATION_PREFIX}{first}:{run}"),
-            text: TEXT.into(),
+            text: unsent_request(&mut tx, run)
+                .await?
+                .unwrap_or_else(|| TEXT.into()),
         };
         let admitted = crate::intake::admit_with_request_source_in(
             &mut tx,
@@ -283,6 +296,31 @@ impl Store {
         self.changes
             .note_recovery_open(conversation.to_string(), at_ms, open);
     }
+}
+
+/// The request of the cut turn `run` as its provider would have read it, if the cut came before
+/// the provider got it. None: the provider may have it.
+async fn unsent_request(
+    tx: &mut SqliteConnection,
+    run: &orkestr_v2_contracts::RunId,
+) -> Result<Option<String>> {
+    let Some(row) = sqlx::query("SELECT r.*,m.text AS message_text FROM production_runs r JOIN messages m ON m.id=r.message_id WHERE r.id=? AND r.dispatch_state!='delivery_unknown'")
+        .bind(run.to_string())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+    else {
+        return Ok(None);
+    };
+    // The turn may have taken several inputs at once.
+    let text = match continuation_groups::text(tx, &row, &[]).await? {
+        Some(results) => results,
+        None => match deep_groups::text(tx, &row, &[]).await? {
+            Some(grouped) => grouped,
+            None => row.get("message_text"),
+        },
+    };
+    Ok(Some(text))
 }
 
 /// Whether an input admitted after the cut already continues `run`, or a later turn that neither

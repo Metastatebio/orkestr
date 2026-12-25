@@ -313,13 +313,13 @@ async fn a_refused_restore_keeps_the_hold_and_is_reported_then_skipped() {
         .unwrap();
     let event = event_of(&case, timer).await;
     let refused = pass(&case, &cut, false).await;
-    assert!(refused.released.is_empty());
+    // It holds nobody else back.
+    assert_eq!(messages(&refused), ids(&[later]));
     assert_eq!(refused.refused, vec![event.clone()]);
-    assert_eq!(refused.blocked.unwrap().message_id, timer.to_string());
-    assert!(held(&case, timer).await && held(&case, later).await);
-    // Both stay parked, so the later intent is never withdrawn meanwhile.
-    assert!(refused.parked.contains(&event_of(&case, later).await));
-    // While it backs off, the pass names it as the block without retrying.
+    assert!(refused.parked.is_empty() && refused.blocked.is_none());
+    assert_eq!(refused.remaining, 1);
+    assert!(held(&case, timer).await && !held(&case, later).await);
+    // While it backs off it is not tried.
     let skip = HashSet::from([event]);
     let skipped = case
         .store()
@@ -327,20 +327,17 @@ async fn a_refused_restore_keeps_the_hold_and_is_reported_then_skipped() {
         .await
         .unwrap();
     assert!(skipped.refused.is_empty() && skipped.released.is_empty());
-    assert_eq!(skipped.blocked.unwrap().message_id, timer.to_string());
-    assert!(skipped.parked.contains(&event_of(&case, later).await));
-    // Once the wait for a blocker is over, it is tried once more, passed over
-    // and stays held; the later input follows (review P2-B).
+    assert_eq!(skipped.remaining, 1);
+    // The last pass tries it once more and passes over it; it stays held.
     let over = case
         .store()
         .release_cut_holds(&cut, rule(false, true), &skip, 50)
         .await
         .unwrap();
-    assert_eq!(messages(&over), ids(&[later]));
+    assert!(over.released.is_empty());
     assert_eq!(over.skipped[0].message_id, timer.to_string());
-    assert!(over.parked.is_empty() && over.blocked.is_none());
     assert_eq!(over.remaining, 0);
-    assert!(held(&case, timer).await && !held(&case, later).await);
+    assert!(held(&case, timer).await);
     case.finish().await;
 }
 
@@ -582,13 +579,13 @@ async fn a_whatsapp_message_whose_window_ran_is_left_to_the_recovery() {
     case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
     let cut = boundary(&case, run).await;
     archive(&case, joined, true).await;
-    assert!(pass(&case, &cut, false).await.released.is_empty());
+    assert_eq!(messages(&pass(&case, &cut, false).await), ids(&[later]));
     let over = case
         .store()
         .release_cut_holds(&cut, rule(false, true), &HashSet::new(), 50)
         .await
         .unwrap();
-    assert_eq!(messages(&over), ids(&[later]));
+    assert!(over.released.is_empty());
     assert_eq!(over.skipped[0].message_id, joined.to_string());
     assert_eq!(over.remaining, 0);
     assert!(held(&case, joined).await);
@@ -620,5 +617,98 @@ async fn a_whatsapp_message_whose_window_ran_is_left_to_the_recovery() {
     assert!(closable(joined).await);
     assert_eq!(state(joined).await, "queued", "asking writes nothing");
     assert!(!closable(later).await, "released: it runs");
+    case.finish().await;
+}
+
+/// A process died between the claim and the turn. Nobody may start a held input, so once its
+/// claim has run out it is released, also while the chat has an open window.
+#[tokio::test]
+async fn a_held_input_whose_claim_ran_out_runs_after_the_cut() {
+    let (case, c, run) = busy().await;
+    let claimed = owner_input(&case, &c, "claimed").await;
+    let later = owner_input(&case, &c, "later").await;
+    let claim = |ms: i64| {
+        let case = &case;
+        async move {
+            sql(case, &format!("UPDATE reasoning_inbox SET state='claimed',claimant_session_id=(SELECT session_id FROM production_runs LIMIT 1),claim_generation=1,claim_deadline_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)+{ms} WHERE message_id=?"), claimed).await;
+        }
+    };
+    claim(60_000).await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    let waits = pass(&case, &cut, false).await;
+    assert!(waits.released.is_empty());
+    assert_eq!(waits.parked.len(), 2, "both keep their places");
+    claim(-1).await;
+    let released = pass(&case, &cut, false).await;
+    assert_eq!(messages(&released), ids(&[claimed, later]));
+    case.start_turn(&c, "turn-2").await;
+    assert!(run_of(&case, claimed).await.is_some());
+    case.finish().await;
+}
+
+/// The continuation that waits for its turn is enough: the server knows about the cut turn only
+/// until it is admitted.
+#[tokio::test]
+async fn held_inputs_wait_for_a_continuation_that_has_not_started() {
+    let (case, c, run) = busy().await;
+    let input = owner_input(&case, &c, "held").await;
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    let grant = ReleasedContinuation {
+        source_run_id: RunId(run),
+        provider_generation: 0,
+    };
+    let crate::CutTurn::Continued(message) = case.store().continue_cut_turn(&grant).await.unwrap()
+    else {
+        panic!("not continued");
+    };
+    assert_eq!(pass(&case, &cut, false).await.parked.len(), 1);
+    // Taken out of line, for example because its timer was turned off: nothing to wait for.
+    sql(&case, "UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable' WHERE message_id=?", message.0).await;
+    assert_eq!(messages(&pass(&case, &cut, false).await), ids(&[input]));
+    case.finish().await;
+}
+
+/// 200 held inputs go before 256 newer ones, twenty in one transaction.
+#[tokio::test]
+async fn many_held_inputs_go_ahead_of_a_full_queue_in_small_steps() {
+    let (case, c, run) = busy().await;
+    for n in 0..200 {
+        owner_input(&case, &c, &format!("held-{n}")).await;
+    }
+    case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let cut = boundary(&case, run).await;
+    sqlx::query("UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable',position=position+100000")
+        .execute(&case.store().pool)
+        .await
+        .unwrap();
+    for n in 0..256 {
+        owner_input(&case, &c, &format!("newer-{n}")).await;
+    }
+    let mut released = 0;
+    let mut longest = std::time::Duration::ZERO;
+    while released < 200 {
+        let at = std::time::Instant::now();
+        let pass = case
+            .store()
+            .release_cut_holds(&cut, rule(false, false), &HashSet::new(), 20)
+            .await
+            .unwrap();
+        assert!(!pass.released.is_empty());
+        released += pass.released.len();
+        longest = longest.max(at.elapsed());
+    }
+    // About 50 ms on a busy machine in an unoptimized build; all 200 at once took over 3 s.
+    assert!(longest < std::time::Duration::from_secs(1), "{longest:?}");
+    let order: Vec<String> = sqlx::query_scalar("SELECT input_request_key FROM execution_window_queue WHERE state='queued' ORDER BY position")
+        .fetch_all(&case.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(order.len(), 456);
+    assert_eq!(
+        (order[0].as_str(), order[200].as_str()),
+        ("held-0", "newer-0")
+    );
     case.finish().await;
 }

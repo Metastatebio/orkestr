@@ -23,7 +23,9 @@
 // process lives (an aborted train), admission stays paused until the settle hook released the
 // holds of the cuts made during that drain ([`DrainEpisode`]). A drain the previous process
 // was stopped in is read from its last status before startup removes it
-// ([`DeployDrain::take_previous_episode`]).
+// ([`DeployDrain::take_previous_episode`]). The episode stays in `deploy-drain.previous.json` as
+// long as its cuts may be worked on, so a process that dies before it released their holds leaves
+// them to the next one. A cut that is released already has nothing left to release.
 use serde::Serialize;
 use std::{
     future::Future,
@@ -38,6 +40,7 @@ use std::{
 
 pub const REQUEST_FILE: &str = "deploy-drain.request";
 pub const STATUS_FILE: &str = "deploy-drain.status.json";
+const PREVIOUS_FILE: &str = "deploy-drain.previous.json";
 #[path = "deploy_drain_diagnostics.rs"]
 mod diagnostics;
 pub use diagnostics::{DrainDiagnostics, DrainWindowDiagnostic, DrainWindowOutcome};
@@ -47,7 +50,7 @@ const POLL: Duration = Duration::from_secs(1);
 const SETTLE_LIMIT: Duration = Duration::from_secs(30);
 
 /// One deploy drain, from its start to its end (unix ms).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct DrainEpisode {
     pub since_ms: i64,
     pub until_ms: i64,
@@ -176,6 +179,9 @@ impl DeployDrain {
     async fn settle_ended(&self) {
         let ended = self.ended.lock().ok().and_then(|mut e| e.take());
         if let Some(episode) = ended {
+            if let Some(request) = self.request_path() {
+                keep_episode(&request.with_file_name(PREVIOUS_FILE), episode);
+            }
             let hook = self.settle.lock().ok().and_then(|h| h.clone());
             if let Some(hook) = hook {
                 if tokio::time::timeout(SETTLE_LIMIT, hook(episode))
@@ -218,7 +224,14 @@ impl DeployDrain {
     pub fn bind(&self, home: &Path) {
         let request = home.join(REQUEST_FILE);
         let status = home.join(STATUS_FILE);
-        let previous = previous_episode(&status);
+        let kept = home.join(PREVIOUS_FILE);
+        let previous = match previous_episode(&status) {
+            Some(episode) => {
+                keep_episode(&kept, episode);
+                Some(episode)
+            }
+            None => kept_episode(&kept),
+        };
         if let Ok(mut slot) = self.previous.lock() {
             *slot = previous;
         }
@@ -345,10 +358,7 @@ impl DeployDrain {
         let Ok(body) = serde_json::to_vec(&self.status()) else {
             return;
         };
-        let pending = path.with_extension("json.pending");
-        if std::fs::write(&pending, body).is_ok() {
-            let _ = std::fs::rename(&pending, &path);
-        }
+        let _ = replace(&path, &body);
     }
 
     /// Poll the request every second; refresh the status while draining.
@@ -367,6 +377,27 @@ impl DeployDrain {
             }
         });
     }
+}
+
+fn replace(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    let pending = path.with_extension("json.pending");
+    std::fs::write(&pending, body)?;
+    std::fs::rename(&pending, path)
+}
+
+fn keep_episode(path: &Path, episode: DrainEpisode) {
+    let kept = serde_json::to_vec(&episode)
+        .map_err(std::io::Error::other)
+        .and_then(|body| replace(path, &body));
+    if let Err(error) = kept {
+        eprintln!("ALERT orkestr-v2-server deploy_drain_episode_not_kept error={error}");
+    }
+}
+
+/// The last drain an earlier process kept, while its cuts may still be worked on.
+fn kept_episode(path: &Path) -> Option<DrainEpisode> {
+    let episode: DrainEpisode = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (now_ms() - episode.until_ms < crate::cut_release::SLACK_MS).then_some(episode)
 }
 
 /// The drain a previous process left in its last status: it was stopped

@@ -275,7 +275,13 @@ impl Controller {
             Err(error) => return Err(unavailable(error)),
         }
         let _opening = self.opening.lock().await;
-        if self.drain.is_draining() || self.cut_releases.awaits_turn(conversation) {
+        if self.drain.is_draining()
+            || self.cut_releases.holds_back(
+                conversation,
+                &input.input_event_id.to_string(),
+                &input.input_request_key,
+            )
+        {
             // Hold before policy handoff or any new execution authority.
             self.queue.remember(browser);
             return self.enqueue(browser, conversation, input).await;

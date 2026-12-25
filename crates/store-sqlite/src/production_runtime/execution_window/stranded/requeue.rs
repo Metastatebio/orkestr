@@ -73,38 +73,50 @@ fn next_key(last: Option<&str>, event: &str) -> String {
 
 /// Put the inputs a window released back in line (caller's transaction).
 pub(super) async fn requeue_released(tx: &mut SqliteConnection, release: &[String]) -> Result<()> {
+    let mut last = None;
     for event in release {
-        requeue(tx, event).await?;
+        last = requeue(tx, event).await?.or(last);
     }
+    // Once for all of them: it may give every waiting input of the chat a new place.
+    match last {
+        Some(conversation) => keep_order(tx, &conversation).await,
+        None => Ok(()),
+    }
+}
+
+/// A new request key for the queued intent of an input that had joined a window: the manager
+/// keeps the first key with that window and takes the input into another one only under a key of
+/// Core's own retry.
+pub(crate) async fn renew_key(tx: &mut SqliteConnection, event: &str) -> Result<()> {
+    let Some(row) = sqlx::query("SELECT request_key,message_id,input_request_key FROM execution_window_queue WHERE event_id=? AND state='queued'")
+        .bind(event).fetch_optional(&mut *tx).await.map_err(db)?
+    else {
+        return Ok(());
+    };
+    let (retry, digest) = retry_of(
+        row.get("request_key"),
+        event,
+        row.get("message_id"),
+        row.get("input_request_key"),
+    )?;
+    sqlx::query("UPDATE execution_window_queue SET request_key=?,semantic_digest=? WHERE event_id=? AND state='queued'")
+        .bind(&retry.request_key).bind(digest).bind(event)
+        .execute(&mut *tx).await.map_err(db)?;
     Ok(())
 }
 
-/// An input whose release cut just gave up its hold: the dispatcher may have
-/// withdrawn its intent for being held, or it never had one (a note, a web
-/// message). False when it may have run.
-pub(crate) async fn requeue_unheld(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
-    sqlx::query("UPDATE execution_window_queue SET withdrawal='reconciliation_required' WHERE event_id=? AND state='withdrawn' AND withdrawal='input_unavailable'")
-        .bind(event).execute(&mut *tx).await.map_err(db)?;
-    requeue(tx, event).await
-}
-
-/// False when the input may have run, is held, or already has its window or
-/// its place in the queue. It keeps its place ahead of its chat's later inputs.
-async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
-    let Some(row) = sqlx::query(&format!("SELECT i.conversation_id,i.message_id,m.owner_id,m.request_key AS input_key,q.position,q.request_key FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN execution_window_queue q ON q.event_id=i.event_id WHERE i.event_id=? AND (i.state='queued' OR ({DEAD_CLAIM})) AND {WAITING} AND {NEVER_RAN}"))
-        .bind(event)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?
-    else {
-        return Ok(false);
-    };
-    unclaim(tx, event).await?;
+/// An input's next attempt after the one under `last`, and its digest.
+fn retry_of(
+    last: Option<&str>,
+    event: &str,
+    message: &str,
+    input_key: &str,
+) -> Result<(ExecutionWindowRequest, String)> {
     let retry = ExecutionWindowRequest {
-        request_key: next_key(row.get("request_key"), event),
-        input_message_id: MessageId(row.get::<String, _>("message_id").parse().map_err(db)?),
+        request_key: next_key(last, event),
+        input_message_id: MessageId(message.parse().map_err(db)?),
         input_event_id: EventId(event.parse().map_err(db)?),
-        input_request_key: row.get("input_key"),
+        input_request_key: input_key.into(),
         expected_generation: 0,
         window_id: None,
         predecessor_window_id: None,
@@ -113,6 +125,36 @@ async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
         return Err(RuntimeStoreError::InvalidInput);
     }
     let digest = crate::digest(&serde_json::to_string(&retry).map_err(db)?);
+    Ok((retry, digest))
+}
+
+/// An input whose release cut just gave up its hold: the dispatcher may have
+/// withdrawn its intent for being held, or it never had one (a note, a web
+/// message). False when it may have run. The caller restores the order.
+pub(crate) async fn requeue_unheld(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
+    sqlx::query("UPDATE execution_window_queue SET withdrawal='reconciliation_required' WHERE event_id=? AND state='withdrawn' AND withdrawal='input_unavailable'")
+        .bind(event).execute(&mut *tx).await.map_err(db)?;
+    Ok(requeue(tx, event).await?.is_some())
+}
+
+/// Its chat, or None when the input may have run, is held, or already has its window or
+/// its place in the queue. The caller restores the order (`keep_order`).
+async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<Option<String>> {
+    let Some(row) = sqlx::query(&format!("SELECT i.conversation_id,i.message_id,m.owner_id,m.request_key AS input_key,q.position,q.request_key FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN execution_window_queue q ON q.event_id=i.event_id WHERE i.event_id=? AND (i.state='queued' OR ({DEAD_CLAIM})) AND {WAITING} AND {NEVER_RAN}"))
+        .bind(event)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+    else {
+        return Ok(None);
+    };
+    unclaim(tx, event).await?;
+    let (retry, digest) = retry_of(
+        row.get("request_key"),
+        event,
+        row.get("message_id"),
+        row.get("input_key"),
+    )?;
     let conversation: String = row.get("conversation_id");
     if let Some(position) = row.get::<Option<i64>, _>("position") {
         let moved = sqlx::query("UPDATE execution_window_queue SET state='queued',window_id=NULL,withdrawal=NULL,request_key=?,semantic_digest=? WHERE position=? AND state!='queued'")
@@ -128,8 +170,7 @@ async fn requeue(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
             .bind(row.get::<String, _>("message_id")).bind(event).bind(&retry.input_request_key).bind(now(tx).await?)
             .execute(&mut *tx).await.map_err(db)?;
     }
-    keep_order(tx, &conversation).await?;
-    Ok(true)
+    Ok(Some(conversation))
 }
 
 /// Take back a dead claim. Its generation stays, so a late holder is fenced.
@@ -244,9 +285,14 @@ impl Store {
             unclaim(&mut tx, &event).await?;
         }
         for (conversation, event) in due {
-            if requeue(&mut tx, &event).await? {
+            if requeue(&mut tx, &event).await?.is_some() {
                 found.requeued.push((conversation, event));
             }
+        }
+        let chats: std::collections::BTreeSet<_> =
+            found.requeued.iter().map(|(chat, _)| chat).collect();
+        for chat in chats {
+            keep_order(&mut tx, chat).await?;
         }
         tx.commit().await.map_err(db)?;
         Ok(found)

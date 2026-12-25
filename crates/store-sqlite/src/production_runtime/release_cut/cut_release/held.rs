@@ -16,6 +16,8 @@ pub(super) struct Held {
     settled: bool,
     covered: bool,
     waiting: bool,
+    /// Claimed for a turn that never began, and the claim has not run out yet.
+    claimed: bool,
     pub(super) intent: Option<String>,
     /// Its withdrawn intent is one Core queued itself.
     pub(super) restorable: bool,
@@ -55,7 +57,8 @@ fn held_sql() -> String {
   {accepted}<unixepoch('subsec')*1000-{SCAN_MAX_AGE_MS} AS too_old,
   {PERSON_INPUT} AS person,
   ({HOST_RESULT}) AS host_result,
-  (i.state='queued' AND i.claimant_session_id IS NULL AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL) AS waiting,
+  (i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND (i.state='queued' OR {LAPSED_CLAIM})) AS waiting,
+  (i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND i.state='claimed' AND NOT {LAPSED_CLAIM}) AS claimed,
   q.state AS intent,
   EXISTS(SELECT 1 FROM ledger_system_continuations ls WHERE ls.message_id=m.id AND ls.owner_id=b.owner_id AND ls.state='admitted')
    AND substr(m.request_key,1,14)='ledger-system:' AND a.message_id IS NULL AS ledger_system,
@@ -112,6 +115,7 @@ pub(super) async fn read_held(conn: &mut SqliteConnection, boundary: &str) -> Re
             settled: row.get("settled"),
             covered: row.get("covered"),
             waiting: row.get("waiting"),
+            claimed: row.get("claimed"),
             intent: row.get("intent"),
             restorable: row.get::<Option<bool>, _>("restorable").unwrap_or(false),
             recovered: row.get("recovered"),
@@ -119,28 +123,26 @@ pub(super) async fn read_held(conn: &mut SqliteConnection, boundary: &str) -> Re
         .collect())
 }
 
-/// Which of `rows` this pass releases, in order (see the module notes). An
-/// input that must wait, and every later one, is parked: the dispatcher
+/// Which of `rows` this pass releases, in order (see the module notes). `waits`: the cut turn
+/// goes on first. An input that must wait, and every later one, is parked: the dispatcher
 /// leaves its queued intent alone instead of withdrawing it.
 pub(super) fn plan(
     rows: &[Held],
     rule: CutPassRule,
-    resumed: bool,
+    waits: bool,
     skip: &HashSet<String>,
     limit: usize,
 ) -> (Vec<usize>, CutReleasePass) {
-    let mut pass = CutReleasePass {
-        resumed,
-        ..CutReleasePass::default()
-    };
+    let mut pass = CutReleasePass::default();
     let mut release = Vec::new();
+    let mut waits = waits;
     for (index, held) in rows.iter().enumerate() {
         if held.settled || !held.ours {
             continue;
         }
         if held.covered {
             // A later explicit Stop holds it, and every later input too.
-            pass.blocked.get_or_insert_with(|| held.hold.clone());
+            pass.blocked = Some(held.hold.clone());
             break;
         }
         if held.waiting && (held.too_old || held.outdated) {
@@ -150,25 +152,19 @@ pub(super) fn plan(
             });
             continue;
         }
+        // Nobody may start a held input: its claim only has to run out.
+        waits |= held.claimed && !rule.last;
         let event = &held.hold.event_id;
-        if (rule.wait_for_resume && !resumed) || pass.blocked.is_some() || release.len() >= limit {
+        if waits || release.len() >= limit {
             pass.parked.push(event.clone());
-            continue;
+        } else if held.waiting && (rule.last || !skip.contains(event)) {
+            release.push(index);
+        } else if rule.last {
+            pass.skipped.push(ReleasedHold {
+                disposition: held.recovered.then_some(super::LEFT_TO_RECOVERY),
+                ..held.hold.clone()
+            });
         }
-        // The last pass tries every refused one once more.
-        if !held.waiting || (skip.contains(event) && !rule.pass_blockers) {
-            if rule.pass_blockers {
-                pass.skipped.push(ReleasedHold {
-                    disposition: held.recovered.then_some(super::LEFT_TO_RECOVERY),
-                    ..held.hold.clone()
-                });
-            } else {
-                pass.blocked = Some(held.hold.clone());
-                pass.parked.push(event.clone());
-            }
-            continue;
-        }
-        release.push(index);
     }
     (release, pass)
 }

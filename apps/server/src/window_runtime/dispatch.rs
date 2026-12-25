@@ -657,14 +657,14 @@ impl Controller {
         let mut seen = HashSet::new();
         let mut progressed = false;
         for row in &rows {
-            // ORK-902: a release cut's hold kept for the cut turn's resume.
-            // Its intent waits, neither admitted nor withdrawn, and the
-            // conversation's next row (that resume, or a newer input) may run.
-            // And while the cut turn has no continuation yet, nothing else of
-            // the chat starts: it would take the session from it.
-            if self.cut_releases.is_parked(&row.input_event_id.to_string())
-                || self.cut_releases.awaits_turn(&row.conversation_id)
-            {
+            // ORK-902: after a release cut its turn goes on first, then the
+            // inputs it held, then the newer ones. Their intents wait,
+            // neither admitted nor withdrawn.
+            if self.cut_releases.holds_back(
+                &row.conversation_id,
+                &row.input_event_id.to_string(),
+                &row.input_request_key,
+            ) {
                 continue;
             }
             if !seen.insert(row.conversation_id.clone()) {

@@ -166,7 +166,7 @@ async fn a_timer_whose_windows_failed_to_open_survives_two_cuts() {
     };
     assert_eq!(listed().await, (true, true));
     let waiting = incident.pass(true, false).await;
-    assert!(waiting.released.is_empty() && !waiting.resumed);
+    assert!(waiting.released.is_empty() && !waiting.parked.is_empty());
     assert_eq!(waiting.remaining, 1);
     incident.resume().await;
     let (a, b) = tokio::join!(incident.pass(true, false), incident.pass(true, false));
@@ -213,7 +213,7 @@ async fn a_cancelled_occurrence_does_not_start_after_the_cut() {
         .await
         .unwrap();
     let kept = incident.pass(false, false).await;
-    assert!(kept.released.is_empty() && kept.blocked.is_some());
+    assert!(kept.released.is_empty() && kept.refused.len() == 1);
     let over = incident.pass(false, true).await;
     assert_eq!(over.skipped.len(), 1);
     assert_eq!(

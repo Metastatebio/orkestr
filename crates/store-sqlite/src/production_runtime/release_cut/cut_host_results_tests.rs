@@ -138,7 +138,6 @@ async fn a_release_cut_carries_host_results_in_order_once_per_operation() {
     assert_eq!(
         deadline_pass(&case, &cut).await,
         CutReleasePass {
-            resumed: true,
             ..CutReleasePass::default()
         }
     );
