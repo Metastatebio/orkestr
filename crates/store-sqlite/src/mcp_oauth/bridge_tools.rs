@@ -1,10 +1,11 @@
 //! Native projections and input admission for the delegated thread bridge.
 use super::{
     bridge_conversations_on, journal, principal_on, Access, BridgeConversation, ChangeKind,
-    Principal,
+    Principal, V1_THREADS,
 };
 use crate::{
     archived_history::{selected_mcp_source, MCP_VISIBLE_ARCHIVE},
+    sidebar_visibility::UNLISTED_CONVERSATIONS,
     source::intake::{admit_with_request_source_in, queue_admitted_input, IntakeRoute},
     Store,
 };
@@ -258,7 +259,7 @@ impl Store {
         before: i64,
     ) -> ToolResult<Vec<WhatsAppInbound>> {
         sqlx::query_as(&format!(
-            "{}
+            "{UNLISTED_CONVERSATIONS}
              SELECT b.conversation_id,b.chat_id,e.sender_id,e.provider_message_id,e.author_label,
                     cast(e.observed_at_ms AS INTEGER) AS observed_ms,m.text,
                     (SELECT a.media_kind FROM whatsapp_ingress_media a
@@ -267,13 +268,12 @@ impl Store {
              JOIN whatsapp_ingress_bindings b ON b.binding_id=e.binding_id
              JOIN whatsapp_transport_accounts t ON t.account_id=b.account_id
              JOIN messages m ON m.id=e.message_id AND m.owner_id=b.owner_id AND m.conversation_id=b.conversation_id
-             JOIN conversation_lineage l ON l.owner_id=b.owner_id AND l.conversation_id=b.conversation_id
+             JOIN {V1_THREADS} l ON l.owner_id=b.owner_id AND l.conversation_id=b.conversation_id
              WHERE b.owner_id=?1 AND b.account_id=?2 AND b.chat_kind='group' AND b.state='enabled' AND t.enabled=1
                AND NOT EXISTS(SELECT 1 FROM unlisted WHERE id=b.conversation_id)
                AND e.state='admitted' AND e.kind='message' AND e.from_me=0 AND e.author_role='member'
                AND e.observed_at_ms BETWEEN ?3 AND ?4
              ORDER BY e.observed_at_ms DESC LIMIT 10001",
-            crate::sidebar_visibility::UNLISTED_CONVERSATIONS,
         )).bind(owner).bind(account).bind(format!("{since:019}")).bind(format!("{before:019}"))
           .fetch_all(&self.pool).await.map_err(|_|FAILED)
     }
@@ -288,7 +288,7 @@ impl Store {
             .map_err(|_| FAILED)?;
         let mut summaries = Vec::with_capacity(threads.len());
         for thread in threads {
-            let row = sqlx::query(
+            let row = sqlx::query(&format!(
                 "SELECT l.source_parent_thread_id,
                     max(coalesce((SELECT max(e.occurred_at) FROM events e WHERE e.owner_id=l.owner_id AND e.conversation_id=l.conversation_id),''),
                         coalesce((SELECT max(coalesce(m.updated_at,m.created_at)) FROM archived_history_sources s
@@ -297,8 +297,8 @@ impl Store {
                         coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ',max(c.created_at_ms)/1000.0,'unixepoch') FROM mcp_bridge_comments c
                          WHERE c.owner_id=l.owner_id AND c.conversation_id=l.conversation_id),'')
                     ) AS updated
-                 FROM conversation_lineage l WHERE l.owner_id=? AND l.conversation_id=?",
-            )
+                 FROM {V1_THREADS} l WHERE l.owner_id=? AND l.conversation_id=?",
+            ))
             .bind(&principal.grant.owner_id).bind(&thread.conversation_id)
             .fetch_one(&mut *tx).await.map_err(|_| FAILED)?;
             let parent: Option<String> = row.get("source_parent_thread_id");
