@@ -1102,6 +1102,12 @@ mod retry {
             .unwrap()
             .expect("the sender sees Core's own retry");
         assert_eq!(asked.request_key, waiting[0].request_key);
+        let state = f
+            .store
+            .input_state_for_browser(browser, &f.conversation, &request.input_message_id)
+            .await
+            .unwrap();
+        assert_eq!((state.state, state.reason), ("waiting", None));
         // A scan leaves an input alone that already waits.
         let scan = f
             .store
@@ -1193,6 +1199,39 @@ mod retry {
         assert_eq!(
             count(&f, "SELECT count(*) FROM execution_window_queue").await,
             1
+        );
+        for (request, state, reason) in [
+            (&old, "not_run", Some("too_old")),
+            (&recent, "waiting", None),
+            (&new, "waiting", None),
+        ] {
+            let found = f
+                .store
+                .input_state_for_browser(browser, &f.conversation, &request.input_message_id)
+                .await
+                .unwrap();
+            assert_eq!((found.state, found.reason.as_deref()), (state, reason));
+        }
+        f.store
+            .retire_owner_input_for_browser(
+                browser,
+                &f.conversation,
+                &old.input_message_id,
+                &orkestr_v2_contracts::OwnerInputRetirementRequest {
+                    request_key: "settle-old".into(),
+                    reason: "synthetic retirement".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let retired = f
+            .store
+            .input_state_for_browser(browser, &f.conversation, &old.input_message_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            (retired.state, retired.reason.as_deref()),
+            ("not_run", Some("synthetic retirement"))
         );
         // Its window opened meanwhile by another way: the scan keeps off.
         let window = f

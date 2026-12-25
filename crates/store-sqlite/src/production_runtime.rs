@@ -139,8 +139,11 @@ mod fence;
 #[path = "production_runtime/inputs/held_inputs.rs"]
 mod held_inputs;
 pub(crate) use held_inputs::UNHELD_INPUT;
+#[path = "production_runtime/inputs/input_state.rs"]
+mod input_state;
 #[path = "production_runtime/stopping/native_attach_note.rs"]
 mod native_attach_note;
+pub use input_state::InputState;
 #[path = "production_runtime/inputs/retired_inputs.rs"]
 pub(crate) mod retired_inputs;
 #[path = "production_runtime/inputs/stale_inputs.rs"]

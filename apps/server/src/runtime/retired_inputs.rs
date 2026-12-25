@@ -11,6 +11,34 @@ fn invalid() -> Error {
     )
 }
 
+/// What became of one accepted input: `{"state","reason"}`. Changes nothing.
+pub(crate) async fn state(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, input)): Path<(String, String)>,
+) -> Result<Response, Error> {
+    browser::owner(&state, &headers).await?;
+    let conversation = ConversationId(Uuid::parse_str(&id).map_err(|_| invalid())?);
+    let message = MessageId(Uuid::parse_str(&input).map_err(|_| invalid())?);
+    let credential = browser::credential(&headers)?;
+    let found = state
+        .store
+        .input_state_for_browser(&credential, &conversation, &message)
+        .await
+        .map_err(|error| match error {
+            RuntimeStoreError::Unauthorized => unauthorized(),
+            RuntimeStoreError::NotFound => {
+                Error(StatusCode::NOT_FOUND, "input_not_found", "Input not found")
+            }
+            _ => Error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "status_unavailable",
+                "Input status unavailable",
+            ),
+        })?;
+    Ok(Json(found).into_response())
+}
+
 pub(crate) async fn retire(
     State(state): State<AppState>,
     headers: HeaderMap,

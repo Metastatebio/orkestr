@@ -887,6 +887,7 @@ pub fn router_with_google_catalog(
         .route("/api/v2/conversations/{id}/payloads",get(provider_payload::read_many))
         .route("/api/v2/conversations/{id}/payloads/{payload}",get(provider_payload::read).delete(provider_payload::remove))
         .route("/api/v2/conversations/{id}/held-inputs",get(held_inputs::read))
+        .route("/api/v2/conversations/{id}/inputs/{input}",get(retired_inputs::state))
         .route("/api/v2/conversations/{id}/inputs/{input}/retire",post(retired_inputs::retire))
         .route("/api/v2/conversations/{id}/inputs/{input}/settle-stale",post(retired_inputs::settle_stale))
         .route("/api/v2/conversations/{id}/messages",post(routes::message))

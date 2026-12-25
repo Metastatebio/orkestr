@@ -24,6 +24,11 @@ takes longer than five seconds, or after one failed, the next one waits until
 the running one is ready, has failed, or is 15 seconds old. There is no fixed
 number of conversations (`window_runtime/opening_pace.rs`).
 
+`GET /api/v2/conversations/{id}/inputs/{message}` tells the owner's session what
+became of one input: `waiting`, `running`, `done`, `not_run` (it never runs:
+retired, withdrawn or too old, with the reason) or `failed`. It changes nothing.
+The peer-note tool asks it before it answers that a chat already has a note.
+
 A WhatsApp message that waits more than five minutes for nothing but Core gets
 one notice that it is delayed. It is never closed for its age.
 
