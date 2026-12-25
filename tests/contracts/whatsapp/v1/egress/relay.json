@@ -1,6 +1,5 @@
 {
  "source": "Legacy v1-live-connectors-20261217 packages/connectors/src: whatsapp-scoped-group-formatting.js, whatsapp-scoped-remote-timer-replies.js (timer text join), whatsapp-formatting.js (stripWhatsAppDebugFooter)",
- "generator": "tests/contracts/whatsapp/v1/egress/gen_relay.mjs",
  "lossy": [
   "header_label_cut_in_surrogate",
   "preview_limit_one_lone_surrogate"
