@@ -40,6 +40,7 @@ digest. File limits apply to the archive.
 
 A file refused before its upload is named in the chat at once:
 `Not sent on WhatsApp: <name> (could not be sent). It is in the Orkestr app.`
+The line is stored together with the refusal, so a crash cannot lose it.
 Once WhatsApp Web was called, a failure does not prove that the file is
 missing. If the send is still unconfirmed when its hold ends, the
 chat the file was sent to gets

@@ -107,6 +107,8 @@ async fn a_refused_svg_is_named_without_the_archive_suffix() {
         .observe(&failure(&send, "invalid_attachment", "not_attempted"))
         .await
         .unwrap();
+    let driver = binding(&c, send_scope(&scope));
+    assert_eq!(driver.drive_posts().await.unwrap(), 1);
     assert_eq!(
         sends(&c).await.pop().unwrap().2,
         not_sent_line("chart.svg", SEND_FAILED)

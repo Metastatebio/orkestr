@@ -582,36 +582,44 @@ impl Binding<'_> {
             .map_err(|_| SourceError::Source)?;
         let kind = kinds::kind("digest").expect("registered digest kind");
         for digest in digests {
-            let rendered = match self.settings.render_reply(&digest.text) {
+            let (text, files) = reply_files::split(&digest.text);
+            let rendered = match self.settings.render_reply(&text) {
                 RenderedReply::Deliver { text } => Some(text),
                 RenderedReply::Suppressed { .. } => None,
             };
-            let (rendered, files) = match rendered {
-                Some(text) => {
-                    let (text, files) = self.source_files(&text).await?;
-                    (Some(reply_files::name_inline_markers(&text)), files)
+            // A digest collects several answers: what does not fit one message
+            // follows in further ones. A long text takes one place itself.
+            let files: Vec<String> = files
+                .chunks(reply_files::MAX_FILES - 1)
+                .map(reply_files::marker_lines)
+                .collect();
+            for index in 0..files.len().max(1) {
+                let Some(text) = &rendered else { break };
+                let markers = files.get(index).map_or("", String::as_str);
+                let (id, text, goals) = if index == 0 {
+                    let text = [text.as_str(), markers].join("\n");
+                    let text = text.trim_end_matches('\n').to_owned();
+                    (digest.id.to_string(), text, self.goals_line().await)
+                } else {
+                    (format!("{}:{index}", digest.id), markers.to_owned(), None)
+                };
+                let (text, files) = self.source_files(&text).await?;
+                let export = adapter_exports::digest(
+                    &id,
+                    Some(&reply_files::name_inline_markers(&text)),
+                    self.audience,
+                    self.routine,
+                    goals.as_deref(),
+                    self.agent.clone(),
+                );
+                let output = match &export {
+                    Some(export) => self.pseudo_timer_output(kind, export)?,
+                    None => None,
+                };
+                if !self.queue(output, &files).await? {
+                    report.fenced = true;
+                    return Ok(report);
                 }
-                None => (None, Vec::new()),
-            };
-            let goals = match &rendered {
-                Some(_) => self.goals_line().await,
-                None => None,
-            };
-            let export = adapter_exports::digest(
-                &digest.id.to_string(),
-                rendered.as_deref(),
-                self.audience,
-                self.routine,
-                goals.as_deref(),
-                self.agent.clone(),
-            );
-            let output = match &export {
-                Some(export) => self.pseudo_timer_output(kind, export)?,
-                None => None,
-            };
-            if !self.queue(output, &files).await? {
-                report.fenced = true;
-                return Ok(report);
             }
             self.store
                 .acknowledge_timer_digest(

@@ -4,6 +4,15 @@
 use crate::conversation_settings::is_no_reply;
 
 pub const SUMMARY_LIMIT: usize = 300;
+/// The Store keeps at most this many bytes of a summary with its file names.
+const SUMMARY_BYTES: usize = 1200;
+/// The most of them that file markers take; the names go first.
+const MARKER_BYTES: usize = 960;
+/// Files kept per answer: one reply carries no more.
+const SUMMARY_FILES: usize = 8;
+const MARKER: &str = "[orkestr-attachment ";
+/// A marker up to the end of its second ID.
+const MARKER_IDS: usize = 112;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimerResult {
@@ -56,6 +65,108 @@ fn summary(first: String, rest: &str, fallback: &str) -> String {
     text
 }
 
+/// `text` cut to `limit` bytes at a character, with "…" when it was cut.
+fn cut(text: String, limit: usize) -> String {
+    if text.len() <= limit {
+        return text;
+    }
+    let mut end = limit - "…".len();
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+/// The first usable `name="…"` of a marker: 1 to 120 characters on one line.
+pub fn attachment_name(attributes: &str) -> Option<&str> {
+    let mut search = attributes;
+    while let Some(at) = search.find("name=\"") {
+        let value = &search[at + 6..];
+        let end = value.find(['"', '\n']).unwrap_or(value.len());
+        let count = value[..end].chars().count();
+        if value[end..].starts_with('"') && (1..=120).contains(&count) {
+            return Some(&value[..end]);
+        }
+        search = &search[at + 1..];
+    }
+    None
+}
+
+fn is_marker(text: &str) -> bool {
+    let ids = || {
+        let rest = text.strip_prefix(MARKER)?.strip_prefix("manifest=")?;
+        uuid::Uuid::parse_str(rest.get(..36)?).ok()?;
+        let rest = rest[36..].strip_prefix(" reference=")?;
+        uuid::Uuid::parse_str(rest.get(..36)?).ok()?;
+        Some(&rest[36..])
+    };
+    ids().is_some_and(|rest| rest.starts_with([' ', ']']) && rest.find(']') == Some(rest.len() - 1))
+}
+
+/// `text` with every attachment marker, also a cut one, replaced by its file
+/// name, and the markers that are whole.
+pub fn name_attachments(text: &str) -> (String, Vec<&str>) {
+    let mut out = String::with_capacity(text.len());
+    let mut markers = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(MARKER) {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let end = tail.find([']', '\n']).map_or(tail.len(), |end| {
+            end + usize::from(tail[end..].starts_with(']'))
+        });
+        out.push_str(attachment_name(&tail[..end]).unwrap_or("file"));
+        if is_marker(&tail[..end]) {
+            markers.push(&tail[..end]);
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    (out, markers)
+}
+
+/// `text` without its marker lines, and those markers. A marker inside a line
+/// is only a mention and becomes the file's name.
+fn files_aside(text: &str) -> (String, Vec<&str>) {
+    let mut kept = Vec::new();
+    let mut files: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end();
+        if !is_marker(line.trim_start()) {
+            kept.push(name_attachments(line).0);
+        } else if !files
+            .iter()
+            .any(|file| file[..MARKER_IDS] == line.trim_start()[..MARKER_IDS])
+        {
+            files.push(line.trim_start());
+        }
+    }
+    (kept.join("\n"), files)
+}
+
+/// A summary with the markers of the answer's files after it, whole, so that
+/// the digest can send them. The text gives way, never a marker.
+fn with_files(text: String, files: &[&str]) -> String {
+    if files.is_empty() {
+        return cut(text, SUMMARY_BYTES);
+    }
+    let kept = &files[..files.len().min(SUMMARY_FILES)];
+    let mut markers = kept.join(", ");
+    if markers.len() > MARKER_BYTES {
+        let short: Vec<String> = kept
+            .iter()
+            .map(|file| format!("{}]", &file[..MARKER_IDS]))
+            .collect();
+        markers = short.join(", ");
+    }
+    let more = match files.len() - kept.len() {
+        0 => String::new(),
+        more => format!(" and {more} more (in the Orkestr app)"),
+    };
+    let files = format!(" \u{1f4ce} {markers}{more}");
+    cut(text, SUMMARY_BYTES - files.len()) + &files
+}
+
 /// `silent_unless_changed` enables the `NO_NEWS` / `LOW_SIGNAL` markers. An exact
 /// `NO_REPLY` is silent either way, as for every other conversation.
 pub fn classify_timer_result(text: &str, silent_unless_changed: bool) -> TimerResult {
@@ -67,16 +178,17 @@ pub fn classify_timer_result(text: &str, silent_unless_changed: bool) -> TimerRe
     if !silent_unless_changed {
         return TimerResult::Deliver;
     }
+    let (text, files) = files_aside(text);
     let trimmed = text.trim_start();
     let (first, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
     if let Some(head) = marker(first, &["NO_NEWS", "NO NEWS", "NO-NEWS"]) {
         return TimerResult::Silent {
-            summary: summary(head, rest, "no news"),
+            summary: with_files(summary(head, rest, "no news"), &files),
         };
     }
     if let Some(head) = marker(first, &["LOW_SIGNAL", "LOW SIGNAL", "LOW-SIGNAL"]) {
         return TimerResult::LowSignal {
-            summary: summary(head, rest, "low signal"),
+            summary: with_files(summary(head, rest, "low signal"), &files),
         };
     }
     TimerResult::Deliver
@@ -109,6 +221,49 @@ mod tests {
             classify_timer_result("   ", false),
             TimerResult::Silent { .. }
         ));
+    }
+
+    #[test]
+    fn a_summary_keeps_the_files_of_its_answer_whole() {
+        let id = |n: usize| format!("6a0e0c1a-0000-4000-8000-{n:012}");
+        let marker = |n: usize, name: &str| {
+            format!(
+                "[orkestr-attachment manifest={} reference={}{name}]",
+                id(n),
+                id(n)
+            )
+        };
+        let (named, bare) = (marker(1, " name=\"a b.pdf\""), marker(2, ""));
+        assert_eq!(bare.len(), MARKER_IDS + 1);
+        let text = format!("LOW_SIGNAL: Report is ready\nMore.\n{named}\n {bare} \n{named}");
+        let TimerResult::LowSignal { summary } = classify_timer_result(&text, true) else {
+            panic!("low signal")
+        };
+        assert_eq!(
+            summary,
+            format!("Report is ready \u{1f4ce} {named}, {bare}")
+        );
+        let (shown, markers) = name_attachments(&summary);
+        assert_eq!(shown, "Report is ready \u{1f4ce} a b.pdf, file");
+        assert_eq!(markers, [named.as_str(), bare.as_str()]);
+        // A cut marker is only named.
+        let (shown, markers) = name_attachments(&summary[..summary.len() - 1]);
+        assert_eq!(shown, "Report is ready \u{1f4ce} a b.pdf, file");
+        assert_eq!(markers, [named.as_str()]);
+        // The Store refuses a longer summary, which would lose the outcome.
+        let wide = "\u{1f600}".repeat(SUMMARY_LIMIT);
+        let name = format!(" name=\"{}\"", "\u{1f600}".repeat(120));
+        for count in [0, 1, 8, 11] {
+            let markers: Vec<String> = (0..count).map(|n| marker(n, &name)).collect();
+            let text = format!("NO_NEWS: {wide}\n{}", markers.join("\n"));
+            let summary = silent(&text).unwrap();
+            assert!(summary.len() <= SUMMARY_BYTES, "{count}");
+            assert_eq!(name_attachments(&summary).1.len(), count.min(8), "{count}");
+            assert_eq!(
+                summary.ends_with("and 3 more (in the Orkestr app)"),
+                count == 11
+            );
+        }
     }
 
     #[test]

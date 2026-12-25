@@ -35,6 +35,14 @@ pub(super) fn file_unconfirmed_line(name: &str) -> String {
     format!("May not have arrived on WhatsApp: {name}. It is in the Orkestr app.")
 }
 
+/// Request key prefix of the post that names a file the sender refused.
+pub(super) const FILE_NOT_SENT_POST: &str = "file-not-sent:";
+
+/// The line for a file that did not reach WhatsApp.
+pub(super) fn file_not_sent_line(name: &str) -> String {
+    format!("Not sent on WhatsApp: {name} (could not be sent). It is in the Orkestr app.")
+}
+
 /// The original file name of a row with a send's `action_json` and file columns.
 pub(super) fn source_file_name(row: &SqliteRow) -> Result<String> {
     let action: serde_json::Value =

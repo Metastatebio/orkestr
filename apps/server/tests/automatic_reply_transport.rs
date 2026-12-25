@@ -561,8 +561,12 @@ async fn terminal_file_failure_queues_one_not_sent_line() {
         },
     });
     let wire = json_bytes(&refusal);
+    // Nothing runs after the report: a crash cannot lose the line.
     transport.observe(&wire).await.unwrap();
     transport.observe(&wire).await.unwrap();
+    let driver = egress_sources::binding(&c, egress_sources::send_scope(&scope));
+    assert_eq!(driver.drive_posts().await.unwrap(), 1);
+    assert_eq!(driver.drive_posts().await.unwrap(), 0);
     let mut db = sqlx::SqliteConnection::connect_with(
         &sqlx::sqlite::SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
     )
@@ -570,7 +574,7 @@ async fn terminal_file_failure_queues_one_not_sent_line() {
     .unwrap();
     let rows: Vec<String> = sqlx::query_scalar(
         "SELECT json_extract(action_json,'$.text') FROM whatsapp_sends
-         WHERE source_effect_id LIKE 'whatsapp-egress:reply_files_not_sent:%'",
+         WHERE sequence>1",
     )
     .fetch_all(&mut db)
     .await

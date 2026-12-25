@@ -423,14 +423,19 @@ fn due_in_flight() -> String {
 }
 
 impl Store {
-    /// The binding a post about an unconfirmed file belongs to and whether
-    /// it is enabled; `None` for any other post of the conversation.
+    /// The binding a post about a refused or unconfirmed file belongs to and
+    /// whether it is enabled; `None` for any other post of the conversation.
     pub async fn whatsapp_file_post_binding(
         &self,
         conversation: &str,
         request_key: &str,
     ) -> Result<Option<(String, bool)>> {
-        let Some(send_id) = request_key.strip_prefix(super::queue::FILE_UNCONFIRMED_POST) else {
+        let Some(send_id) = [
+            super::queue::FILE_UNCONFIRMED_POST,
+            super::queue::FILE_NOT_SENT_POST,
+        ]
+        .iter()
+        .find_map(|prefix| request_key.strip_prefix(prefix)) else {
             return Ok(None);
         };
         sqlx::query_as(
@@ -519,12 +524,14 @@ async fn carries_unconfirmed_post(
              ON p.owner_id=s.owner_id AND p.conversation_id=s.conversation_id
            WHERE s.send_id=?1 AND s.source_effect_id GLOB 'whatsapp-egress:post_operator:*'
              AND p.author='operator'
-             AND (p.request_key GLOB ?2 || '*' OR p.request_key GLOB ?3 || '*')
+             AND (p.request_key GLOB ?2 || '*' OR p.request_key GLOB ?3 || '*'
+                  OR p.request_key GLOB ?4 || '*')
              AND instr(json_extract(s.action_json,'$.text'),p.text)>0)",
     )
     .bind(send_id)
     .bind(TEXT_UNCONFIRMED_POST)
     .bind(super::queue::FILE_UNCONFIRMED_POST)
+    .bind(super::queue::FILE_NOT_SENT_POST)
     .fetch_one(&mut **tx)
     .await
     .map_err(db)
