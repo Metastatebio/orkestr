@@ -1,33 +1,32 @@
-//! Local folder relay (ORK-750, proof of concept).
-//!
-//! The agent of a conversation (a running Deep turn holding the
-//! conversation's local-files grant) queues file requests. The owner's
-//! browser tab that granted a folder for this conversation polls, takes the
-//! queued requests, performs them inside that folder only and posts the
-//! result. The server never touches the owner's files; it only records the
-//! request, the tab's result and, for reads and packages, the encrypted
-//! upload the tab made.
-//!
-//! - Authority: the grant (shown once, stored as a hash) only works while its
-//!   conversation has a dispatched Deep run, which each request is pinned to.
-//!   The conversation always comes from the grant. The tab side needs an
-//!   interactive browser session of the owner (`kind='browser'`): never a
-//!   machine bearer or a service credential. CSRF is enforced for it by the
-//!   server's browser guard.
-//! - Queue: up to `LOCAL_FILE_QUEUE_MAX` unfinished requests per
-//!   conversation; the tab holds at most `LOCAL_FILE_OPEN_MAX` at once, the
-//!   rest wait queued, oldest first (ORK-810).
-//! - Connection: one tab per conversation; it is connected while it polled
-//!   within `LOCAL_FILE_CONNECTION_TTL_MS`. Another tab replaces it only when
-//!   the owner chooses that tab (`takeover`). Without a connected tab a new
-//!   request is refused with `local_files_not_connected`.
-//! - Lifetime: every request has a deadline (default two minutes, at most
-//!   ten). Unfinished requests fail as `expired` after it, and as
-//!   `local_files_disconnected` when the tab disconnects or stops polling.
-//!   Transitions are written before any read returns them, so a request the
-//!   agent was told failed can never be performed later.
-//! - Log: every request stays as a row; write content is cleared once it is
-//!   finished (its size and SHA-256 stay).
+//! Local folder relay: a Deep turn queues file requests that the owner's browser tab performs.
+
+// The agent of a conversation (a running Deep turn holding the conversation's local-files
+// grant) queues file requests. The owner's browser tab that granted a folder for this
+// conversation polls, takes the queued requests, performs them inside that folder only and
+// posts the result. The server never touches the owner's files; it only records the request,
+// the tab's result and, for reads and packages, the encrypted upload the tab made.
+//
+// - Authority: the grant (shown once, stored as a hash) only works while its
+//   conversation has a dispatched Deep run, which each request is pinned to.
+//   The conversation always comes from the grant. The tab side needs an
+//   interactive browser session of the owner (`kind='browser'`): never a
+//   machine bearer or a service credential. CSRF is enforced for it by the
+//   server's browser guard.
+// - Queue: up to `LOCAL_FILE_QUEUE_MAX` unfinished requests per
+//   conversation; the tab holds at most `LOCAL_FILE_OPEN_MAX` at once, the
+//   rest wait queued, oldest first.
+// - Connection: one tab per conversation; it is connected while it polled
+//   within `LOCAL_FILE_CONNECTION_TTL_MS`. Another tab replaces it only when
+//   the owner chooses that tab (`takeover`). Without a connected tab a new
+//   request is refused with `local_files_not_connected`.
+// - Lifetime: every request has a deadline (default two minutes, at most
+//   ten). Unfinished requests fail as `expired` after it, and as
+//   `local_files_disconnected` when the tab disconnects or stops polling.
+//   Transitions are written before any read returns them, so a request the
+//   agent was told failed can never be performed later.
+// - Log: every request stays as a row; write content is cleared once it is
+//   finished (its size and SHA-256 stay).
+
 use super::thread_asks::{running_deep, unavailable_conversation};
 use super::*;
 use crate::conversation_resources::{now_ms, owned};

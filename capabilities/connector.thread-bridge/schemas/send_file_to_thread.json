@@ -1,0 +1,45 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "file": {
+      "additionalProperties": false,
+      "description": "The uploaded file (download_url, file_id, mime_type, file_name).",
+      "properties": {
+        "download_url": {
+          "maxLength": 2048,
+          "type": "string"
+        },
+        "file_id": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "file_name": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "mime_type": {
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "note": {
+      "maxLength": 2000,
+      "type": "string"
+    },
+    "request_id": {
+      "pattern": "^[a-zA-Z0-9_.-]{1,126}$",
+      "type": "string"
+    },
+    "thread_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "thread_id"
+  ],
+  "type": "object"
+}

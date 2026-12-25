@@ -153,7 +153,7 @@ def decide(used, cache_bytes, allowance, already=0):
         raise ValueError('empty builder cache inventory')
     if type(already) is not int or not 0 <= already <= cache_bytes:
         raise ValueError('unknown existing blob bytes')
-    # Both backends use the default gzip/mode=max settings. Count every OCI
+    # Both backends use gzip and export the same dependency layers. Count every OCI
     # file plus a metadata margin. The immutable allowance was obtained before
     # this run's exporters began, so a completed sibling is not counted twice.
     upper = cache_bytes - already + 64 * 1024 ** 2

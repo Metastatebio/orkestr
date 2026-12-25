@@ -1,21 +1,22 @@
-"""Convert V1-style timers into one calendar timer, keeping the old ones paused.
-
-A recipe names the V1 timers a calendar timer replaces (for example twelve
-hourly triage timers plus the weekday/weekend controllers) and the rule, silent
-mode and digest of the new timer. The tool works in three reviewed steps:
-
-  calendar-plan      read-only; prints the derived rule in plain words, what is
-                     replaced, and a digest that apply must be given back
-  calendar-apply     one owner at every step: fence/disable the old timers,
-                     then enable the new one; idempotent by deterministic keys
-  calendar-rollback  disable the new timer, then restore the old ones
-                     (re-enable in V2, or hand back to V1)
-
-The old timers are never deleted: V2 copies stay disabled and V1 copies stay
-fenced (`ownedBy: v2`) or disabled, so rollback is a state change, not a
-restore from backup. Timer instructions are read from the bundle and sent only
-to the owner's own V2; reports contain identifiers, states and the rule.
+"""Convert older-runtime timers into one calendar timer, keeping the old ones paused.
+Retires: W4-09 (timer migration tooling)
 """
+
+# A recipe names the older timers a calendar timer replaces (for example twelve hourly triage
+# timers plus the weekday/weekend controllers) and the rule, silent mode and digest of the new
+# timer. The tool works in three reviewed steps:
+#
+#   calendar-plan      read-only; prints the derived rule in plain words, what is
+#                      replaced, and a digest that apply must be given back
+#   calendar-apply     one owner at every step: fence/disable the old timers,
+#                      then enable the new one; idempotent by deterministic keys
+#   calendar-rollback  disable the new timer, then restore the old ones
+#                      (re-enable here, or hand back to the older runtime)
+#
+# The old timers are never deleted: the copies here stay disabled and the older runtime's
+# copies stay fenced (owned by the new runtime) or disabled, so rollback is a state change, not a restore
+# from backup. Timer instructions are read from the bundle and sent only to the owner's own
+# server; reports contain identifiers, states and the rule.
 import hashlib
 import json
 from pathlib import Path

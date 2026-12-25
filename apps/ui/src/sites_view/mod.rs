@@ -1,8 +1,6 @@
-//! Sites (`#sites`, ORK-834): the static sites and apps the owner's chats
-//! published, one row per site with its chat, kind, last publish and an Open
-//! link. A chat with a live site also gets a Site link in its header
-//! (`header`). Both read one shared list, refreshed every minute while the
-//! workspace is open and whenever this page opens.
+//! Sites (`#sites`): the static sites and apps the owner's chats published, one row per site with
+//! its chat, kind, last publish and an Open link. A chat with a live site also gets a Site link
+//! in its header (`header`); both read one list, refreshed every minute and when this page opens.
 use dioxus::prelude::*;
 use orkestr_v2_contracts::SidebarPage;
 use orkestr_v2_ui::credentials::{self, ChatNames};

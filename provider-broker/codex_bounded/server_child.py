@@ -1,4 +1,4 @@
-"""Fixed exec shim: parent-death signal is installed after dropping privileges."""
+"""Fixed exec wrapper: parent-death signal is installed after dropping privileges."""
 import ctypes
 import os
 from pathlib import Path

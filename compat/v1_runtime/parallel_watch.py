@@ -1,24 +1,7 @@
-"""Read-only parallel Deep finals, settled out of order (docs/v2/parallel-deep.md).
-
-With the owner's `parallel_deep` switch on, Core may answer an owner message
-that queued behind a running Deep turn with its own read-only parallel Deep
-turn (a "slot"). That message is then not the ledger head, so the serial head
-path would hold its final until every earlier input settled. This watch finds
-such an input's own slot run (exact-run status `parallel_deep: true`) and
-drives that one input through the ordinary per-input path, which adopts the
-server's acceptance and exports the final. A burst final (`concurrent_deep`)
-quotes its own source message (`quoteSource` + `sourceInputId`, the V1 quote
-contract of #369), so out-of-order answers stay attributable.
-
-A slot that answered exactly `PARALLEL_DEFER` needed a change or an action:
-Core returned the input to the writer's queue. Nothing is exported for it; the
-input forgets that run and waits for the writer's own Deep run as before.
-The adapter log names why a slot handed its input back: `parallel_deep_deferred`
-(a successful slot turn that answered the defer marker), `parallel_deep_failed`
-(the slot turn itself failed) or `parallel_deep_withdrawn` (its proposal was
-withdrawn or abandoned, e.g. at window close or after a crash).
-
-With the switch off no run is ever marked `parallel_deep`: nothing here acts.
+"""Read-only parallel Deep finals, settled out of order.
+With the owner's `parallel_deep` switch on, this watch finds an input's own slot run and
+drives that one input through the ordinary per-input path, which exports its final.
+Retires: W3-09/W3-10
 """
 import sys
 import time

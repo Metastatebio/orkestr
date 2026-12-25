@@ -139,6 +139,7 @@ DELETE FROM _sqlx_migrations WHERE version=125;";
 
 #[cfg(test)]
 pub(crate) async fn downgrade_goal_recovery(c: &mut sqlx::SqliteConnection) {
+    crate::capability_registry::rollback_fixture::downgrade_unused(c).await;
     crate::model_rejection_rollback::downgrade(c).await;
     downgrade_whatsapp_goals(c).await;
     downgrade_run_plans(c).await;

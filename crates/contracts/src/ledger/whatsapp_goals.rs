@@ -92,6 +92,49 @@ struct WhatsappGoalCommandFields {
     done_when: Option<String>,
 }
 
+/// Register one adapter-verified WhatsApp goal action without starting a
+/// turn. The body is the adapter's flat command without `source_message_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "WhatsappGoalFlatSource")]
+pub struct WhatsappGoalSource {
+    pub command_id: uuid::Uuid,
+    pub command: WhatsappGoalCommand,
+}
+
+impl WhatsappGoalSource {
+    pub fn is_valid(&self) -> bool {
+        !self.command_id.is_nil() && self.command.is_valid()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WhatsappGoalFlatSource {
+    command_id: uuid::Uuid,
+    kind: WhatsappGoalCommandKind,
+    goal_n: Option<u32>,
+    goal_id: Option<LedgerGoalId>,
+    #[serde(default)]
+    fields: WhatsappGoalCommandFields,
+    order: Option<Vec<WhatsappGoalSelector>>,
+}
+
+impl From<WhatsappGoalFlatSource> for WhatsappGoalSource {
+    fn from(flat: WhatsappGoalFlatSource) -> Self {
+        Self {
+            command_id: flat.command_id,
+            command: WhatsappGoalCommand {
+                kind: flat.kind,
+                goal_n: flat.goal_n,
+                goal_id: flat.goal_id,
+                title: flat.fields.title,
+                done_when: flat.fields.done_when,
+                order: flat.order,
+            },
+        }
+    }
+}
+
 impl From<WhatsappGoalCommandRequest> for WhatsappGoalCommandEnvelope {
     fn from(request: WhatsappGoalCommandRequest) -> Self {
         match request {
@@ -202,4 +245,53 @@ pub struct WhatsappGoalHit {
     pub id: LedgerGoalId,
     pub title: String,
     pub revision: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn source(value: serde_json::Value) -> Result<WhatsappGoalSource, serde_json::Error> {
+        serde_json::from_value(value)
+    }
+
+    #[test]
+    fn goal_sources_take_the_adapter_flat_body() {
+        let key = uuid::Uuid::new_v4();
+        let parsed = source(json!({"command_id": key, "kind": "add", "goal_n": null,
+                                   "fields": {"title": "Sample", "done_when": "Public sample"}}))
+        .unwrap();
+        assert!(parsed.is_valid());
+        assert_eq!(parsed.command_id, key);
+        assert_eq!(parsed.command.kind, WhatsappGoalCommandKind::Add);
+        assert_eq!(parsed.command.title.as_deref(), Some("Sample"));
+        assert_eq!(parsed.command.done_when.as_deref(), Some("Public sample"));
+        for body in [
+            json!({"command_id": key, "kind": "edit", "goal_n": 2, "fields": {"title": "New"}}),
+            json!({"command_id": key, "kind": "make_main", "goal_n": 4, "fields": {}}),
+            json!({"command_id": key, "kind": "pause", "goal_id": uuid::Uuid::new_v4()}),
+            json!({"command_id": key, "kind": "reorder", "order": [2, 1]}),
+        ] {
+            assert!(source(body.clone()).unwrap().is_valid(), "{body}");
+        }
+    }
+
+    #[test]
+    fn goal_sources_refuse_extra_fields_and_invalid_commands() {
+        let key = uuid::Uuid::new_v4();
+        // The registration carries no proof of its own.
+        assert!(source(json!({"command_id": key, "source_message_id": key,
+                              "kind": "done", "goal_n": 1}))
+        .is_err());
+        assert!(source(json!({"command_id": "not-a-uuid", "kind": "done", "goal_n": 1})).is_err());
+        for invalid in [
+            json!({"command_id": uuid::Uuid::nil(), "kind": "done", "goal_n": 1}),
+            json!({"command_id": key, "kind": "done"}),
+            json!({"command_id": key, "kind": "add", "fields": {"title": "Only a title"}}),
+            json!({"command_id": key, "kind": "pause", "goal_n": 1, "fields": {"title": "x"}}),
+        ] {
+            assert!(!source(invalid.clone()).unwrap().is_valid(), "{invalid}");
+        }
+    }
 }

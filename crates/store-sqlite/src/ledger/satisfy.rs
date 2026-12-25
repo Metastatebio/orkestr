@@ -1,16 +1,12 @@
-//! `dependency.satisfy` (ORK-896): an agent marks one recorded dependency
-//! of a task in its own conversation as met, with evidence and its reason.
-//! Who satisfied it (actor, run, and the system continuation that run
-//! served) is stored with it.
-//!
-//! When nothing else blocks the task (no other waiting dependency, no open
-//! blocking request) and no open continuation already carries it (a
-//! pending or queued one, this very turn, or a scheduled one of the same
-//! cause), this schedules one system continuation, due now. Loop bounds:
-//! the chain counts automatic continuations since the owner's last input or
-//! answer (`system_limits::chain`); at the conversation's limit (default 3)
-//! the owner gets a `direction` request instead, and one run causes at most
-//! `LEDGER_SYSTEM_PER_RUN_MAX` continuations.
+//! `dependency.satisfy`: an agent marks one recorded dependency of a task in its own
+//! conversation as met, with evidence and its reason; who satisfied it is stored.
+
+// When nothing else blocks the task and no open continuation already carries it, this
+// schedules one system continuation, due now. Loop bounds: the chain counts automatic
+// continuations since the owner's last input (`system_limits::chain`); at the limit
+// the owner gets a `direction` request instead, and one run causes at most
+// `LEDGER_SYSTEM_PER_RUN_MAX` continuations.
+
 use super::command::{blockers, Ctx};
 use super::rows::{load_task, ref_of_request, ref_of_task};
 use super::system_limits::{chain, limits_in, open_direction};

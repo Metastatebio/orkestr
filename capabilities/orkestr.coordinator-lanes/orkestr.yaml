@@ -1,0 +1,25 @@
+schema_version: 1
+id: orkestr.coordinator-lanes
+kind: host_tool
+version: 0.1.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: [chat:whatsapp-owner]
+permissions: [fs:read:coordinator-lanes]
+trigger: null
+subscribes: []
+operations:
+  - name: read
+    permissions: [fs:read:coordinator-lanes]
+    input_schema: schemas/read.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

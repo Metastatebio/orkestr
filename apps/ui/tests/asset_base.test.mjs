@@ -19,7 +19,7 @@ import {readFileSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join as joinPath} from 'node:path';
 import vm from 'node:vm';
-import {crc32, HEAD, icon, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
+import {crc32, favicon, HEAD, icon, INSTALL_ONLY, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, staticCopy, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
 import {createHash, webcrypto} from 'node:crypto';
 const version = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 const RELEASE_A = {js: Buffer.from('release A js'), wasm: Buffer.from('release A wasm')};
@@ -43,6 +43,13 @@ test('icons are valid PNGs of the stated size', () => {
   }
   assert.notDeepEqual(icon(512, true), icon(512));
   assert.throws(() => icon(4096));
+});
+test('the tab icon is an ICO file with one 48 pixel PNG', () => {
+  const ico = favicon(), image = ico.subarray(22);
+  assert.deepEqual([0, 2, 4].map(at => ico.readUInt16LE(at)), [0, 1, 1]);
+  assert.deepEqual([ico[6], ico[7], ico.readUInt16LE(10), ico.readUInt16LE(12)], [48, 48, 1, 24]);
+  assert.deepEqual([ico.readUInt32LE(14), ico.readUInt32LE(18)], [image.length, 22]);
+  assert.deepEqual(image, icon(48));
 });
 // Like static_ui.rs: any ?v= is answered with the release the server currently holds.
 function server(release, calls = []) {
@@ -111,13 +118,49 @@ test('after a rollback the old worker never serves its release for the restored 
   assert.deepEqual([...stores.keys()], [a.key]);
   assert.equal(await fire(a, {method: 'GET', url: at(`orkestr_v2_ui.js?v=${JS}`)}), 'release A js');
 });
+test('an install-only page registers nothing and retires an earlier worker with its subscription', async () => {
+  const result = await page(INSTALL_ONLY);
+  assert.deepEqual(result.calls.register, []);
+  assert.equal(result.calls.unregistered, 2);
+  assert.deepEqual(result.caches, ['other-app']);
+  let prevented = false;
+  result.listeners.beforeinstallprompt({preventDefault: () => { prevented = true; }});
+  assert.ok(prevented && result.window.__orkestrInstall, 'the install prompt is kept');
+  assert.deepEqual((await page(INSTALL_ONLY, {worker: false})).calls.register, []);
+  assert.ok(!/needs-you|notification|sw\.js|\bregister\(|\bsubscribe\(/i.test(INSTALL_ONLY), 'no worker or notification code');
+  // The page the old worker still controls loads once more; any other does not.
+  for (const [controller, removes, reloads] of [[true, true, 1], [false, true, 0], [true, false, 0], [true, null, 0]]) {
+    const calls = [];
+    const registration = {pushManager: {getSubscription: async () => ({unsubscribe: async () => { calls.push('unsubscribe'); throw new Error('offline'); }})},
+      unregister: async () => { calls.push('unregister'); return removes; }};
+    vm.runInNewContext(INSTALL_ONLY, {window: {addEventListener() {}}, self: {}, setTimeout, Promise,
+      location: {reload: () => calls.push('reload')},
+      navigator: {serviceWorker: {controller: controller ? {} : null, getRegistrations: async () => removes === null ? [] : [registration]}}});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(calls, [...(removes === null ? [] : ['unsubscribe', 'unregister']), ...Array(reloads).fill('reload')]);
+  }
+});
+test('the static copy of a bundle has no worker and no notification code', async () => {
+  for (const enabled of [true, false]) {
+    const copy = staticCopy('index.html', Buffer.from(`<html>${HEAD}<script>${registerScript(enabled)}</script></html>`)).toString();
+    assert.equal(copy, `<html>${HEAD}<script>${INSTALL_ONLY}</script></html>`);
+  }
+  assert.throws(() => staticCopy('index.html', Buffer.from(REGISTER.replace('needsYou(40)', 'needsYou(41)'))), /unknown worker code/);
+  assert.equal(staticCopy('sw.js', Buffer.from(serviceWorker(JS, WASM))).toString(), tombstoneWorker());
+  assert.ok(!/push|notification/i.test(tombstoneWorker()));
+  const script = Buffer.from('code');
+  assert.equal(staticCopy('orkestr_v2_ui.js', script), script);
+  // Settings asks the server nothing about notifications there.
+  const win = {document: {querySelector: name => name === 'meta[name="orkestr-ui-assets"]' && {}}, fetch: () => assert.fail('no request')};
+  assert.equal(await pushState(win), 'disabled');
+});
 test('an unreachable server during installation caches nothing', async () => {
   const w = worker('down');
   await lifecycle(w, 'install');
   assert.equal(w.stores.get(w.key).size, 0);
 });
 test('bundle head links the manifest and registers the worker only in a secure context', () => {
-  assert.match(HEAD, /<link rel="manifest" href="\/manifest.json">/);
+  assert.match(HEAD, /<link rel="manifest" href="\/manifest.json" crossorigin="use-credentials">/, 'a sign-in proxy must see the cookies');
   assert.match(HEAD, /<link rel="apple-touch-icon" href="\/icon-180.png">/);
   assert.match(REGISTER, /window\.isSecureContext/);
   const bundle = readFileSync(new URL('../scripts/bundle.sh', import.meta.url), 'utf8');
@@ -129,7 +172,7 @@ test('assets are written once into the bundle directory', () => {
   const directory = mkdtempSync(joinPath(tmpdir(), 'pwa-assets-'));
   try {
     writeAssets(directory, JS, WASM);
-    assert.deepEqual(readdirSync(directory).sort(), ['icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'manifest.json', 'sw.js']);
+    assert.deepEqual(readdirSync(directory).sort(), ['favicon.ico', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'manifest.json', 'sw.js']);
     assert.throws(() => writeAssets(directory, JS, WASM));
   } finally { rmSync(directory, {recursive: true}); }
 });
@@ -163,9 +206,8 @@ async function page(script, {search = '', secure = true, worker = true} = {}) {
   const caches = {keys: async () => [...stores.keys()], delete: async key => stores.delete(key)};
   const listeners = {};
   const window = {isSecureContext: secure, addEventListener: (type, fn) => { listeners[type] = fn; }};
-  vm.runInNewContext(script, {navigator, location: {search}, window, self: {caches}, caches, URLSearchParams, Promise});
-  await new Promise(resolve => setImmediate(resolve));
-  await new Promise(resolve => setImmediate(resolve));
+  vm.runInNewContext(script, {navigator, location: {search}, window, self: {caches}, caches, URLSearchParams, Promise, setTimeout});
+  await new Promise(resolve => setTimeout(resolve, 20));
   return {calls, caches: [...stores.keys()], listeners, window};
 }
 test('the page registers the worker only in a secure context and unless ?nosw=1', async () => {

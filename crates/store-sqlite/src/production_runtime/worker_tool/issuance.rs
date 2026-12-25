@@ -1,6 +1,19 @@
 use super::*;
 use crate::runtime::ledger::{hash, secret};
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_GRANT_CLOCK_MS: i64;
+}
+
+async fn grant_clock(conn: &mut SqliteConnection) -> Result<i64> {
+    #[cfg(test)]
+    if let Ok(now) = TEST_GRANT_CLOCK_MS.try_with(|now| *now) {
+        return Ok(now);
+    }
+    now(conn).await
+}
+
 impl Store {
     /// Explicit trusted server decision. Borrowing a provider capability supplies
     /// parent lineage only; only this separate persisted delegation grants the tool.
@@ -91,7 +104,7 @@ impl Store {
         }
         let id = Uuid::new_v4();
         let locator = secret();
-        let expires = now(conn)
+        let expires = grant_clock(conn)
             .await?
             .checked_add(i64::from(lifetime_ms))
             .ok_or(RuntimeStoreError::Unavailable)?
@@ -144,7 +157,7 @@ impl Store {
         {
             return Err(RuntimeStoreError::Conflict);
         }
-        if grant.expires_at_ms <= now(&mut tx).await? {
+        if grant.expires_at_ms <= grant_clock(&mut tx).await? {
             return Err(RuntimeStoreError::Expired);
         }
         if row.get::<&str, _>("state") != "delegated" {

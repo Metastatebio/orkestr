@@ -1,0 +1,1163 @@
+#!/usr/bin/python3 -ISB
+"""orkestr-site: internal microsites for Orkestr chats (ORK-834), at https://<slug>.sites.orkestr.de/.
+
+Every site sits behind the owner's Orkestr sign-in (oauth2-proxy-orkestr-sites, Keycloak realm orkestr).
+Reached by a chat through the Root host.exec broker, which sets the chat proven from the authenticated Core
+submission in ORKESTR_HOST_EXEC_SOURCE_CONVERSATION. Run by root without it, it is the operator tool.
+
+Chats:
+  orkestr-site publish <folder> [--slug S] [--title T] [--index FILE]
+  orkestr-site rollback [--slug S] [--to vNNNN]
+  orkestr-site status [--slug S]
+  orkestr-site list
+Operator (root without a broker conversation; refused through host.exec):
+  orkestr-site publish <folder> --slug S [--chat CONVERSATION] [--title T] [--index FILE]
+  orkestr-site register-app --slug S --upstream 127.0.0.1:PORT [--upstream-host] [--chat CONVERSATION] [--title T]
+  orkestr-site register-app --slug S --upstream-socket /run/orkestr-sites-apps/S/app.sock [--chat CONVERSATION] [--title T]
+  orkestr-site disable|enable|remove --slug S
+  orkestr-site assign --slug S (--chat CONVERSATION | --no-chat)
+  orkestr-site regen
+
+publish copies a snapshot of a folder under a chat workspace root (static files only: regular files and
+folders; symlinks, hard-linked files, other file systems, special files, hidden names, caches and secret-looking
+files are left out and counted; at most 200 MB and 20,000 entries) into the root-owned store
+/var/lib/orkestr-sites/<slug>/<version>/ and switches /var/lib/orkestr-sites/<slug>/current to it atomically.
+A chat has one site: --slug is needed only for its first publish. The newest 10 versions are kept (and always the
+current one). Republishing identical files makes no new version. A folder without index.html gets a small
+index.html that opens --index FILE (or its only .html).
+
+The registry /var/lib/orkestr-sites/registry.json is the source of truth. Every changing call first repairs
+what an interrupted call left behind (staging folders, versions the registry does not know, a `current` that
+differs from the registry, a Caddy snippet that was never loaded). A new, disabled, re-enabled or removed site or
+an app changes /etc/caddy/sites.d/registry.caddy, which is then checked with `caddy validate` and loaded with a
+Caddy reload; if either fails the old snippet, registry and `current` are restored. A plain republish or rollback
+needs no reload. An app on a UNIX socket (--upstream-socket, only /run/orkestr-sites-apps/<slug>/app.sock) also
+gets X-Orkestr-Owner-Sub: Caddy deletes every client-sent identity header and sets it to the gate's verified subject
+(docs/ORKESTR-SITES.md, "Socket apps"). After every change the tool writes a value-free catalog for the Orkestr server
+(/var/lib/orkestr-core/data/sites-catalog.json) and the index page at https://sites.orkestr.de/.
+Every call is one line in /var/log/orkestr-sites/audit.jsonl (root only). Output is one JSON line.
+Exit 0 ok, 1 internal or Caddy error, 2 refused. Standard library only; docs: docs/ORKESTR-SITES.md.
+"""
+import argparse
+import datetime
+import errno
+import fcntl
+import fnmatch
+import grp
+import hashlib
+import html
+import json
+import os
+import pwd
+import re
+import secrets
+import shutil
+import signal
+import stat
+import struct
+import subprocess
+import sys
+import time
+import urllib.parse
+
+DOMAIN = 'sites.orkestr.de'
+STORE = '/var/lib/orkestr-sites'
+AUDIT = '/var/log/orkestr-sites/audit.jsonl'
+SNIPPET = '/etc/caddy/sites.d/registry.caddy'
+CATALOG = '/var/lib/orkestr-core/data/sites-catalog.json'
+CADDYFILE = '/etc/caddy/Caddyfile'
+WORKSPACE_ROOTS = ('/opt/orkestr/workspace', '/var/lib/orkestr-executor-state/workspace')
+CONVERSATION_ENV = 'ORKESTR_HOST_EXEC_SOURCE_CONVERSATION'
+OPERATION_ENV = 'ORKESTR_HOST_EXEC_OPERATION_ID'
+REGISTRY_FORMAT = 'orkestr-sites-registry-v1'
+CATALOG_FORMAT = 'orkestr-sites-catalog-v1'
+GIB = 1024 ** 3
+MAX_BYTES = 200 * 1024 * 1024
+MAX_ENTRIES = 20000      # files, folders and left-out entries together
+MAX_DEPTH = 24
+KEEP_VERSIONS = 10
+SITES_PER_CHAT = 1
+STORE_CAP = 10 * GIB     # all kept versions of all sites
+MIN_FREE_BYTES = 20 * GIB  # the store shares the root file system with the V2 state
+MIN_FREE_INODES = 1000000
+# The broker kills a call after its timeout_s (at most 120 s): lock + copy + validate + reload stay below that.
+LOCK_WAIT = 20
+VALIDATE_TIMEOUT = 30
+RELOAD_TIMEOUT = 45
+MAX_OUTPUT = 20000  # the broker refuses more than 24000 bytes of stdout+stderr
+DETAIL_LIMIT = 300
+SLUG_RE = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?')
+UUID_RE = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+VERSION_RE = re.compile(r'v[0-9]{4,6}')
+UPSTREAM_RE = re.compile(r'127\.0\.0\.1:([1-9][0-9]{3,4})')
+# Socket apps: one folder per slug that only the app's user and Caddy can enter (docs/ORKESTR-SITES.md).
+SOCKET_ROOT = '/run/orkestr-sites-apps'
+SOCKET_NAME = 'app.sock'
+ACL_ATTRS = ('system.posix_acl_access', 'system.posix_acl_default')
+ACL_USER, ACL_GROUP = 0x02, 0x08  # named entries in the Linux xattr ACL format (4-byte header, 8-byte entries)
+RESERVED = frozenset('www sites site auth login logout sso oauth api admin app apps static assets mail smtp imap ns '
+                     'ns1 ns2 dns ftp status health test staging internal root index'.split())
+# Caddy admin, OpenBao, V1, ops auth, V2, the two gates.
+DENIED_PORTS = frozenset({2019, 8200, 18912, 18930, 19822, 19840, 19841})
+SKIP_NAMES = frozenset({'__pycache__', 'node_modules'})
+SKIP_SUFFIXES = ('.pyc', '.pyo', '.swp', '~')
+SECRET_PATTERNS = ('*.pem', '*.key', '*.p12', '*.pfx', '*.jks', '*.keystore', '*.kdbx', '*.sqlite', '*.sqlite3',
+                   '*.db', '*-wal', '*-shm', '*-journal', 'id_rsa*', 'id_dsa*', 'id_ecdsa*', 'id_ed25519*',
+                   'credentials*.json', '*token*.json', '*secret*.json', 'client_secret*', 'cookies*',
+                   'storage_state*', 'auth.json', '*.env')
+PATH_ENV = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+TITLE_RE = re.compile(r'<title[^>]*>(.*?)</title>', re.I | re.S)
+
+
+class Refused(Exception):
+    exit_code = 2
+
+    def __init__(self, code, detail=''):
+        super().__init__(code)
+        self.code, self.detail = code, detail
+
+
+class CaddyFailed(Refused):
+    exit_code = 1
+
+
+class Paths:
+    """Every host path and effect, so tests can run unprivileged in a temporary tree."""
+
+    def __init__(self, store=STORE, audit=AUDIT, snippet=SNIPPET, catalog=CATALOG, workspaces=WORKSPACE_ROOTS,
+                 caddyfile=CADDYFILE, group='caddy', require_root=True, caddy=None,
+                 min_free_bytes=MIN_FREE_BYTES, min_free_inodes=MIN_FREE_INODES, socket_root=SOCKET_ROOT,
+                 gateway_user='caddy'):
+        self.store, self.audit, self.snippet, self.catalog = store, audit, snippet, catalog
+        self.socket_root, self.gateway_user = socket_root, gateway_user
+        self.workspaces, self.caddyfile, self.group = tuple(workspaces), caddyfile, group
+        self.require_root = require_root
+        self.caddy = caddy if caddy is not None else SystemCaddy(caddyfile)
+        self.min_free_bytes, self.min_free_inodes = min_free_bytes, min_free_inodes
+        self.registry = os.path.join(store, 'registry.json')
+        self.index_dir = os.path.join(store, '_index')
+        self.loaded_marker = os.path.join(store, '.snippet-loaded')
+
+    def gid(self):
+        return grp.getgrnam(self.group).gr_gid if self.group else -1
+
+
+class SystemCaddy:
+    def __init__(self, caddyfile):
+        self.caddyfile = caddyfile
+
+    @staticmethod
+    def _run(argv, env, timeout):
+        try:
+            r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return False, 'timed out after %d s' % timeout
+        except OSError as exc:
+            return False, exc.strerror or type(exc).__name__
+        return r.returncode == 0, tail(r.stderr + r.stdout)
+
+    def validate(self):
+        return self._run(['/usr/sbin/runuser', '-u', 'caddy', '--', '/usr/bin/caddy', 'validate', '--config',
+                          self.caddyfile], {'PATH': PATH_ENV, 'HOME': '/var/lib/caddy', 'TAILSCALE_BIND_IP': '127.0.0.1'},
+                         VALIDATE_TIMEOUT)
+
+    def reload(self):
+        return self._run(['/usr/bin/systemctl', 'reload', 'caddy'], {'PATH': PATH_ENV}, RELOAD_TIMEOUT)
+
+
+def tail(text, limit=DETAIL_LIMIT):
+    lines = [line for line in (text or '').strip().splitlines() if line.strip()]
+    return clean_text(lines[-1] if lines else '', limit)
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def iso_ms(value):
+    try:
+        moment = datetime.datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+        return int(moment.timestamp() * 1000)
+    except (TypeError, ValueError):
+        return None
+
+
+def site_url(slug):
+    return 'https://%s.%s/' % (slug, DOMAIN)
+
+
+def clean_text(value, limit):
+    text = ' '.join(''.join(c if c.isprintable() else ' ' for c in str(value)).split())
+    return text[:limit].rstrip()
+
+
+def _terminate(signum, frame):
+    raise SystemExit(128 + signum)  # so cleanup handlers run when the broker stops the call
+
+
+# ---------------------------------------------------------------- files
+
+def open_nofollow(path, flags):
+    """Open an absolute, canonical path without following a symlink in any component."""
+    if not path.startswith('/') or os.path.normpath(path) != path or '//' in path:
+        raise Refused('path_not_canonical', clean_text(path, 200))
+    parts = path.strip('/').split('/')
+    fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    if parts == ['']:
+        return fd
+    try:
+        for name in parts[:-1]:
+            nxt = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def write_atomic(path, data, mode, uid=0, gid=-1, owner_from_dir=False):
+    """Replace path atomically; the folder is opened without following symlinks and used by descriptor."""
+    directory, name = os.path.split(path)
+    dfd = open_nofollow(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        if owner_from_dir:
+            info = os.fstat(dfd)
+            uid, gid = info.st_uid, info.st_gid
+        tmp = '.%s.%s.tmp' % (name, secrets.token_hex(4))
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, mode, dir_fd=dfd)
+        try:
+            write_all(fd, data)
+            if os.geteuid() == 0:
+                os.fchown(fd, uid, gid)
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def read_text(path):
+    try:
+        with open(path, encoding='utf-8') as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return None
+
+
+def fsync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_fs(path):
+    """Flush the store's file system before a new version goes live (one syncfs, not one fsync per file)."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            libc.syncfs(fd)
+        finally:
+            os.close(fd)
+    except (OSError, AttributeError, ImportError):
+        pass
+
+
+def make_dir(path, gid, mode=0o750):
+    os.makedirs(path, mode=mode, exist_ok=True)
+    if os.path.islink(path):
+        raise Refused('store_path_is_symlink', path)
+    if os.geteuid() == 0:
+        os.chown(path, 0, gid)
+    os.chmod(path, mode)
+
+
+# ---------------------------------------------------------------- registry
+
+def empty_registry():
+    return {'format': REGISTRY_FORMAT, 'domain': DOMAIN, 'sites': {}}
+
+
+def load_registry(paths):
+    try:
+        with open(paths.registry, 'rb') as handle:
+            value = json.loads(handle.read())
+    except FileNotFoundError:
+        # Never start empty over published versions: reconcile() would delete them as unknown.
+        try:
+            names = os.listdir(paths.store)
+        except FileNotFoundError:
+            names = []
+        if any(SLUG_RE.fullmatch(n) and os.path.lexists(os.path.join(paths.store, n, 'current')) for n in names):
+            raise Refused('registry_missing', 'restore registry.json (docs/ORKESTR-SITES.md, DR) before publishing')
+        return empty_registry()
+    except (OSError, ValueError) as exc:
+        raise Refused('registry_unreadable', type(exc).__name__)
+    if type(value) is not dict or value.get('format') != REGISTRY_FORMAT or type(value.get('sites')) is not dict:
+        raise Refused('registry_unreadable', 'unexpected format')
+    return value
+
+
+def save_registry(paths, registry):
+    write_atomic(paths.registry, (json.dumps(registry, indent=1, sort_keys=True) + '\n').encode(), 0o600)
+
+
+def copy_registry(registry):
+    return json.loads(json.dumps(registry))
+
+
+class Lock:
+    def __init__(self, paths):
+        self.path = os.path.join(paths.store, '.lock')
+
+    def __enter__(self):
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    os.close(self.fd)
+                    raise Refused('busy', 'another publish is running; try again in a minute')
+                time.sleep(0.2)
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+
+
+# ---------------------------------------------------------------- generated outputs
+
+def snippet_text(registry):
+    lines = ['# Generated by orkestr-site from %s/registry.json. Do not edit: run `orkestr-site regen`.' % STORE]
+    for slug in sorted(registry['sites']):
+        site = registry['sites'][slug]
+        if site.get('status') != 'live':
+            continue
+        if site['kind'] == 'static' and not site.get('current'):
+            continue
+        name = 'site_' + slug.replace('-', '_')
+        if site['kind'] == 'static':
+            body = 'import orkestr_sites_static %s' % slug
+        elif site.get('upstream_socket'):
+            body = 'import orkestr_sites_app_socket %s' % site['upstream']
+        else:
+            snippet = 'orkestr_sites_app_upstream_host' if site.get('upstream_host') else 'orkestr_sites_app'
+            body = 'import %s %s' % (snippet, site['upstream'])
+        lines += ['@%s host %s.%s' % (name, slug, DOMAIN), 'handle @%s {' % name, '\t' + body, '}']
+    return '\n'.join(lines) + '\n'
+
+
+def apply_snippet(paths, registry):
+    """Make Caddy serve exactly the registry's sites. Writes the snippet, validates and reloads unless the same
+    text is on disk and was loaded by the last successful reload. On failure the old snippet is put back."""
+    text = snippet_text(registry)
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    old = read_text(paths.snippet)
+    if old == text and (read_text(paths.loaded_marker) or '').strip() == digest:
+        return False
+    write_atomic(paths.snippet, text.encode(), 0o644)
+    stage, ok, detail = 'validate', False, ''
+    try:
+        ok, detail = paths.caddy.validate()
+        if ok:
+            stage = 'reload'
+            ok, detail = paths.caddy.reload()
+    finally:
+        if not ok:
+            if old is None:
+                os.unlink(paths.snippet)
+            else:
+                write_atomic(paths.snippet, old.encode(), 0o644)
+            if stage == 'reload':
+                paths.caddy.reload()
+    if not ok:
+        raise CaddyFailed('caddy_%s_failed' % stage, detail)
+    write_atomic(paths.loaded_marker, (digest + '\n').encode(), 0o600)
+    return True
+
+
+def commit(paths, registry, previous):
+    """Save the registry and bring Caddy in line; on any failure the previous registry is saved back."""
+    save_registry(paths, registry)
+    try:
+        return apply_snippet(paths, registry)
+    except BaseException as exc:
+        save_registry(paths, previous)
+        if isinstance(exc, Exception) and not isinstance(exc, Refused):
+            raise CaddyFailed('caddy_failed', type(exc).__name__)
+        raise
+
+
+def catalog_doc(registry):
+    sites = []
+    for slug in sorted(registry['sites']):
+        site = registry['sites'][slug]
+        current = current_version(site)
+        published = (current or {}).get('published_at') or site.get('updated_at') or site.get('created_at')
+        sites.append({'slug': slug, 'title': site.get('title') or '', 'url': site_url(slug), 'kind': site['kind'],
+                      'conversation_id': site.get('conversation_id'), 'published_at_ms': iso_ms(published),
+                      'version': site.get('current') if site['kind'] == 'static' else None,
+                      'versions': len(site.get('versions', [])), 'status': site.get('status', 'live')})
+    return {'format': CATALOG_FORMAT, 'generated_at_ms': int(time.time() * 1000), 'sites': sites}
+
+
+def write_catalog(paths, registry):
+    """The Orkestr server's read-only, value-free view; owned like the server's data folder, 0600."""
+    data = (json.dumps(catalog_doc(registry), sort_keys=True) + '\n').encode()
+    try:
+        write_atomic(paths.catalog, data, 0o600, owner_from_dir=True)
+    except (OSError, Refused):
+        return False
+    return True
+
+
+def write_index(paths, registry):
+    rows = []
+    for slug in sorted(registry['sites']):
+        site = registry['sites'][slug]
+        if site.get('status') != 'live':
+            continue
+        when = (current_version(site) or {}).get('published_at') or site.get('updated_at') or ''
+        rows.append('<tr><td><a href="%s">%s</a></td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+            html.escape(site_url(slug)), html.escape(slug), html.escape(site.get('title') or ''),
+            'App' if site['kind'] == 'app' else 'Static site', html.escape(when.replace('T', ' ').rstrip('Z'))))
+    page = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Orkestr Sites</title>'
+            '<style>body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px;color:#172b32;background:#f6f8f8}'
+            'table{border-collapse:collapse;width:100%%;max-width:960px;background:#fff}td,th{text-align:left;'
+            'padding:10px;border-bottom:1px solid #dde4e6}h1{font-size:24px}</style></head><body>'
+            '<h1>Orkestr Sites</h1><p>Internal sites published by Orkestr chats, behind your Orkestr sign-in. '
+            'Times are UTC.</p><table><tr><th>Site</th><th>Title</th><th>Kind</th><th>Last publish</th></tr>%s'
+            '</table><p><a href="/_sites_sso/sign_out">Sign out of the sites</a></p></body></html>\n') % ''.join(rows)
+    make_dir(paths.index_dir, paths.gid())
+    write_atomic(os.path.join(paths.index_dir, 'index.html'), page.encode(), 0o640, gid=paths.gid())
+
+
+def refresh_outputs(paths, registry):
+    """Index page and catalog; a failure here never undoes a committed change."""
+    try:
+        write_index(paths, registry)
+    except (OSError, Refused):
+        pass
+    return write_catalog(paths, registry)
+
+
+# ---------------------------------------------------------------- repair after an interrupted call
+
+def current_version(site):
+    return next((v for v in site.get('versions', []) if v['id'] == site.get('current')), None)
+
+
+def switch_current(site_dir, version):
+    tmp = os.path.join(site_dir, '.current-%s' % secrets.token_hex(4))
+    os.symlink(version, tmp)
+    os.replace(tmp, os.path.join(site_dir, 'current'))
+    fsync_dir(site_dir)
+
+
+def reconcile(paths, registry):
+    """Undo what a killed call left behind, so the store matches the registry again. Returns the repairs."""
+    repairs = []
+    try:
+        names = sorted(os.listdir(paths.store))
+    except FileNotFoundError:
+        return repairs
+    for slug in names:
+        site_dir = os.path.join(paths.store, slug)
+        if not SLUG_RE.fullmatch(slug) or os.path.islink(site_dir) or not os.path.isdir(site_dir):
+            continue
+        site = registry['sites'].get(slug)
+        known = {v['id'] for v in site.get('versions', [])} if site and site['kind'] == 'static' else set()
+        expected = site.get('current') if site and site['kind'] == 'static' else None
+        for name in sorted(os.listdir(site_dir)):
+            path = os.path.join(site_dir, name)
+            if name.startswith(('.staging-', '.current-')):
+                if os.path.islink(path) or not os.path.isdir(path):
+                    os.unlink(path)
+                else:
+                    shutil.rmtree(path, ignore_errors=True)
+                repairs.append('%s/%s removed' % (slug, name[:9]))
+            elif VERSION_RE.fullmatch(name) and name not in known and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+                repairs.append('%s/%s unknown version removed' % (slug, name))
+        link = os.path.join(site_dir, 'current')
+        target = os.readlink(link) if os.path.islink(link) else None
+        if expected and target != expected and os.path.isdir(os.path.join(site_dir, expected)):
+            switch_current(site_dir, expected)
+            repairs.append('%s current -> %s' % (slug, expected))
+        elif not expected and os.path.lexists(link):
+            os.unlink(link)
+            repairs.append('%s current removed' % slug)
+    if repairs or (read_text(paths.loaded_marker) or '').strip() != \
+            hashlib.sha256(snippet_text(registry).encode()).hexdigest():
+        if apply_snippet(paths, registry):
+            repairs.append('caddy snippet reloaded')
+    return repairs
+
+
+# ---------------------------------------------------------------- copying
+
+def name_ok(name):
+    try:
+        raw = name.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return 0 < len(raw) <= 255 and all(c.isprintable() for c in name)
+
+
+def secret_like(name):
+    lower = name.lower()
+    return any(fnmatch.fnmatchcase(lower, pattern) for pattern in SECRET_PATTERNS)
+
+
+class Snapshot:
+    def __init__(self, gid, device):
+        self.gid, self.device = gid, device
+        self.files, self.bytes, self.entries, self.seen = 0, 0, [], 0
+        self.skipped = {'hidden_or_cache': 0, 'secret_like': 0, 'symlinks': 0, 'hard_links_or_other_fs': 0,
+                        'special': 0, 'bad_names': 0}
+
+    def count(self):
+        self.seen += 1
+        if self.seen > MAX_ENTRIES:
+            raise Refused('too_many_files', 'at most %d files and folders' % MAX_ENTRIES)
+
+    def copy(self, src_fd, dst, rel='', depth=0):
+        with os.scandir(src_fd) as listing:
+            names = sorted(entry.name for entry in listing)
+        for name in names:
+            self.count()
+            if not name_ok(name):
+                self.skipped['bad_names'] += 1
+                continue
+            if name.startswith('.') or name in SKIP_NAMES or name.endswith(SKIP_SUFFIXES):
+                self.skipped['hidden_or_cache'] += 1
+                continue
+            info = os.stat(name, dir_fd=src_fd, follow_symlinks=False)
+            if stat.S_ISLNK(info.st_mode):
+                self.skipped['symlinks'] += 1
+            elif info.st_dev != self.device:
+                self.skipped['hard_links_or_other_fs'] += 1
+            elif stat.S_ISDIR(info.st_mode):
+                if depth >= MAX_DEPTH:
+                    raise Refused('folder_too_deep', 'at most %d levels' % MAX_DEPTH)
+                fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=src_fd)
+                try:
+                    if os.fstat(fd).st_dev != self.device:
+                        self.skipped['hard_links_or_other_fs'] += 1
+                        continue
+                    sub = os.path.join(dst, name)
+                    make_dir(sub, self.gid)
+                    self.copy(fd, sub, rel + name + '/', depth + 1)
+                finally:
+                    os.close(fd)
+            elif stat.S_ISREG(info.st_mode):
+                if secret_like(name):
+                    self.skipped['secret_like'] += 1
+                elif info.st_nlink != 1:
+                    self.skipped['hard_links_or_other_fs'] += 1
+                else:
+                    self.copy_file(src_fd, name, os.path.join(dst, name), rel + name)
+            else:
+                self.skipped['special'] += 1
+
+    def copy_file(self, src_fd, name, dst, rel):
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=src_fd)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_dev != self.device:
+                raise Refused('file_changed_while_copying', clean_text(rel, 200))
+            out = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o640)
+            digest, size = hashlib.sha256(), 0
+            try:
+                while True:
+                    chunk = os.read(fd, 1 << 20)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    self.bytes += len(chunk)
+                    if self.bytes > MAX_BYTES:
+                        raise Refused('too_large', 'at most %d MB' % (MAX_BYTES // (1024 * 1024)))
+                    digest.update(chunk)
+                    write_all(out, chunk)
+                if os.geteuid() == 0:
+                    os.fchown(out, 0, self.gid)
+                os.fchmod(out, 0o640)
+            finally:
+                os.close(out)
+        finally:
+            os.close(fd)
+        self.files += 1
+        self.entries.append([rel, size, digest.hexdigest()])
+
+    def tree_sha256(self):
+        return hashlib.sha256(json.dumps(sorted(self.entries)).encode()).hexdigest()
+
+
+def source_folder(paths, folder):
+    if not folder.startswith('/'):
+        raise Refused('folder_not_absolute', 'give the absolute path of the folder')
+    folder = folder.rstrip('/') or '/'
+    if os.path.normpath(folder) != folder:
+        raise Refused('path_not_canonical', clean_text(folder, 200))
+    if not any(folder.startswith(root + '/') for root in paths.workspaces):
+        raise Refused('folder_outside_workspace', 'the folder must be under ' + ' or '.join(paths.workspaces))
+    try:
+        return open_nofollow(folder, os.O_RDONLY | os.O_DIRECTORY)
+    except Refused:
+        raise
+    except OSError as exc:
+        raise Refused('folder_unavailable', '%s (a symlink in the path is refused)' % exc.strerror)
+
+
+def check_space(paths):
+    info = os.statvfs(paths.store)
+    if info.f_bavail * info.f_frsize < paths.min_free_bytes or info.f_favail < paths.min_free_inodes:
+        raise Refused('host_disk_low', 'the host is short of disk space; ask the owner')
+
+
+def store_bytes(registry):
+    return sum(v.get('bytes', 0) for site in registry['sites'].values() for v in site.get('versions', []))
+
+
+def page_title(path):
+    try:
+        with open(path, 'rb') as handle:
+            head = handle.read(65536).decode('utf-8', 'replace')
+    except OSError:
+        return ''
+    match = TITLE_RE.search(head)
+    return clean_text(html.unescape(match.group(1)), 80) if match else ''
+
+
+def ensure_index(staging, wanted, gid):
+    """index.html if the folder has one; else a redirect to --index FILE or the folder's only .html."""
+    names = os.listdir(staging)
+    pages = sorted(n for n in names if n.lower().endswith(('.html', '.htm'))
+                   and os.path.isfile(os.path.join(staging, n)) and not os.path.islink(os.path.join(staging, n)))
+    if 'index.html' in pages and wanted in (None, 'index.html'):
+        return 'index.html'
+    if wanted is not None:
+        if '/' in wanted or wanted not in pages:
+            raise Refused('index_not_found', '--index must name an .html file at the top of the folder')
+        target = wanted
+    elif len(pages) == 1:
+        target = pages[0]
+    else:
+        raise Refused('index_missing', 'add index.html or pass --index FILE (one of: %s)' % ', '.join(pages[:10])
+                      if pages else 'the folder has no index.html and no .html page')
+    existing = os.path.join(staging, 'index.html')
+    if os.path.isdir(existing) and not os.path.islink(existing):
+        raise Refused('index_is_folder', 'index.html is a folder; rename it')
+    if os.path.lexists(existing):
+        os.unlink(existing)
+    href = html.escape(urllib.parse.quote(target))
+    page = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; '
+            'url=%s"><title>%s</title></head><body><p><a href="%s">Open %s</a></p></body></html>\n'
+            % (href, html.escape(target), href, html.escape(target)))
+    write_atomic(os.path.join(staging, 'index.html'), page.encode(), 0o640, gid=gid)
+    return target
+
+
+# ---------------------------------------------------------------- caller and sites
+
+class Caller:
+    def __init__(self, conversation, operation, chat):
+        self.conversation, self.operation, self.chat = conversation, operation, chat
+
+
+def caller_from(env, paths):
+    conversation = env.get(CONVERSATION_ENV)
+    if conversation is not None:
+        if not UUID_RE.fullmatch(conversation):
+            raise Refused('conversation_invalid')
+        return Caller(conversation, clean_text(env.get(OPERATION_ENV, ''), 80), True)
+    if paths.require_root and os.geteuid() != 0:
+        raise Refused('must_run_as_root')
+    return Caller(None, '', False)
+
+
+def check_slug(slug):
+    if not SLUG_RE.fullmatch(slug or '') or '--' in slug:
+        raise Refused('slug_invalid', '2-40 characters: a-z, 0-9 and single hyphens, not at the ends')
+    if slug in RESERVED:
+        raise Refused('slug_reserved', slug)
+    return slug
+
+
+def chat_sites(registry, conversation, kind=None):
+    return sorted(s for s, site in registry['sites'].items()
+                  if site.get('conversation_id') == conversation and (kind is None or site['kind'] == kind))
+
+
+def pick_own_site(registry, caller, slug):
+    """The static site a call is about: --slug, or the chat's only one."""
+    if slug:
+        check_slug(slug)
+        site = registry['sites'].get(slug)
+        if site is None:
+            raise Refused('site_not_found', slug)
+        if caller.chat and site.get('conversation_id') != caller.conversation:
+            raise Refused('not_your_site', slug)
+        return slug, site
+    if not caller.chat:
+        raise Refused('slug_required', 'pass --slug')
+    own = chat_sites(registry, caller.conversation, 'static')
+    if len(own) != 1:
+        raise Refused('slug_required' if not own else 'slug_ambiguous',
+                      'this chat has no site yet' if not own else 'pass --slug (one of: %s)' % ', '.join(own))
+    return own[0], registry['sites'][own[0]]
+
+
+def summary(slug, site, versions=False):
+    out = {'slug': slug, 'url': site_url(slug), 'kind': site['kind'], 'title': site.get('title') or '',
+           'status': site.get('status', 'live'), 'conversation_id': site.get('conversation_id')}
+    if site['kind'] == 'static':
+        current = current_version(site) or {}
+        out.update(current=site.get('current'), published_at=current.get('published_at'),
+                   versions=len(site.get('versions', [])))
+        if versions:
+            out['history'] = [{k: v.get(k) for k in ('id', 'published_at', 'files', 'bytes', 'by')}
+                              for v in site.get('versions', [])]
+    else:
+        out['upstream'] = site.get('upstream')
+        if site.get('upstream_socket'):
+            out['upstream_socket'] = site['upstream_socket']
+    return out
+
+
+def next_version(site_dir, site):
+    """The site's next number, past anything already on disk (a killed call may have left one)."""
+    number = site['next']
+    on_disk = [int(n[1:]) for n in os.listdir(site_dir) if VERSION_RE.fullmatch(n)]
+    if on_disk:
+        number = max(number, max(on_disk) + 1)
+    return number
+
+
+def prune_versions(paths, slug, site):
+    ids = [v['id'] for v in site['versions']]
+    keep = set(ids[-KEEP_VERSIONS:]) | {site.get('current')}
+    removed = [vid for vid in ids if vid not in keep]
+    site['versions'] = [v for v in site['versions'] if v['id'] in keep]
+    return removed
+
+
+# ---------------------------------------------------------------- actions
+
+def do_publish(paths, caller, args, registry):
+    if caller.chat and args.chat:
+        raise Refused('chat_from_broker', 'do not pass --chat; the broker names your chat')
+    if args.chat and not UUID_RE.fullmatch(args.chat):
+        raise Refused('conversation_invalid', '--chat')
+    owner = caller.conversation if caller.chat else args.chat
+    src = source_folder(paths, args.folder)
+    try:
+        previous = copy_registry(registry)
+        if args.slug:
+            slug = check_slug(args.slug)
+            site = registry['sites'].get(slug)
+            if site is not None and caller.chat and site.get('conversation_id') != caller.conversation:
+                raise Refused('slug_taken', 'another chat publishes %s; pick another slug' % slug)
+            if site is None and caller.chat:
+                own = chat_sites(registry, caller.conversation, 'static')
+                if len(own) >= SITES_PER_CHAT:
+                    raise Refused('chat_has_site', 'this chat already publishes %s; republish without --slug'
+                                  % ', '.join(own))
+        else:
+            slug, site = pick_own_site(registry, caller, None)
+        if site is not None and site['kind'] != 'static':
+            raise Refused('slug_is_app', slug)
+        if site is not None and site.get('status') != 'live':
+            raise Refused('site_disabled', 'the owner switched %s off' % slug)
+        check_space(paths)
+        site_dir = os.path.join(paths.store, slug)
+        make_dir(site_dir, paths.gid())
+        staging = os.path.join(site_dir, '.staging-%s' % secrets.token_hex(6))
+        make_dir(staging, paths.gid())
+        try:
+            snap = Snapshot(paths.gid(), os.fstat(src).st_dev)
+            snap.copy(src, staging)
+            index = ensure_index(staging, args.index, paths.gid())
+            tree = snap.tree_sha256()
+            title = clean_text(args.title, 80) if args.title else (
+                page_title(os.path.join(staging, index)) or (site or {}).get('title') or slug)
+            stamp = now_iso()
+            current = current_version(site) if site else None
+            if current and current.get('tree_sha256') == tree and current.get('index') == index:
+                shutil.rmtree(staging)
+                if title != site.get('title'):
+                    site['title'], site['updated_at'] = title, stamp
+                    save_registry(paths, registry)
+                    refresh_outputs(paths, registry)
+                return {'slug': slug, 'url': site_url(slug), 'version': site['current'], 'unchanged': True,
+                        'files': snap.files, 'bytes': snap.bytes, 'skipped': snap.skipped}
+            if store_bytes(registry) + snap.bytes > STORE_CAP:
+                raise Refused('store_full', 'the sites store is full; ask the owner')
+            new_site = site is None
+            if new_site:
+                site = registry['sites'][slug] = {'kind': 'static', 'conversation_id': owner, 'status': 'live',
+                                                  'created_at': stamp, 'versions': [], 'next': 1, 'current': None}
+            number = next_version(site_dir, site)
+            vid = 'v%04d' % number
+            sync_fs(staging)
+            os.rename(staging, os.path.join(site_dir, vid))
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        fsync_dir(site_dir)
+        previous_current = site.get('current')
+        site['versions'].append({'id': vid, 'published_at': stamp, 'files': snap.files, 'bytes': snap.bytes,
+                                 'tree_sha256': tree, 'index': index, 'source': args.folder,
+                                 'by': 'chat' if caller.chat else 'operator', 'operation': caller.operation})
+        site.update(next=number + 1, title=title, updated_at=stamp, current=vid)
+        removed = prune_versions(paths, slug, site)
+        try:
+            # Registry first: a call killed after this is finished by the next call's reconcile().
+            reloaded = commit(paths, registry, previous)
+            switch_current(site_dir, vid)
+        except BaseException:
+            save_registry(paths, previous)
+            if previous_current:
+                switch_current(site_dir, previous_current)
+            elif os.path.lexists(os.path.join(site_dir, 'current')):
+                os.unlink(os.path.join(site_dir, 'current'))
+            shutil.rmtree(os.path.join(site_dir, vid), ignore_errors=True)
+            raise
+        for old in removed:
+            shutil.rmtree(os.path.join(site_dir, old), ignore_errors=True)
+        catalog = refresh_outputs(paths, registry)
+        return {'slug': slug, 'url': site_url(slug), 'version': vid, 'new_site': new_site, 'files': snap.files,
+                'bytes': snap.bytes, 'index': index, 'title': title, 'skipped': snap.skipped,
+                'versions_kept': len(site['versions']), 'pruned': removed, 'caddy_reloaded': reloaded,
+                'catalog': catalog}
+    finally:
+        os.close(src)
+
+
+def do_rollback(paths, caller, args, registry):
+    slug, site = pick_own_site(registry, caller, args.slug)
+    if site['kind'] != 'static':
+        raise Refused('slug_is_app', slug)
+    ids = [v['id'] for v in site.get('versions', [])]
+    if args.to:
+        if not VERSION_RE.fullmatch(args.to) or args.to not in ids:
+            raise Refused('version_not_found', 'kept versions: %s' % ', '.join(ids))
+        target = args.to
+    else:
+        position = ids.index(site['current']) if site.get('current') in ids else len(ids)
+        if position == 0:
+            raise Refused('no_older_version', 'kept versions: %s' % ', '.join(ids))
+        target = ids[position - 1]
+    if not os.path.isdir(os.path.join(paths.store, slug, target)):
+        raise Refused('version_missing_on_disk', target)
+    previous = site.get('current')
+    site.update(current=target, updated_at=now_iso())
+    save_registry(paths, registry)
+    switch_current(os.path.join(paths.store, slug), target)
+    refresh_outputs(paths, registry)
+    return {'slug': slug, 'url': site_url(slug), 'version': target, 'previous': previous}
+
+
+def do_status(paths, caller, args, registry):
+    if args.slug:
+        if caller.chat:
+            slug, site = pick_own_site(registry, caller, args.slug)
+        else:
+            slug, site = check_slug(args.slug), registry['sites'].get(args.slug)
+        if site is None:
+            raise Refused('site_not_found', args.slug)
+        return {'sites': [summary(slug, site, versions=True)]}
+    slugs = chat_sites(registry, caller.conversation) if caller.chat else sorted(registry['sites'])
+    out = {'sites': [summary(s, registry['sites'][s], versions=True) for s in slugs]}
+    if caller.chat and not slugs:
+        out['hint'] = 'no site yet: publish a folder with --slug <name>'
+    return out
+
+
+def do_list(paths, caller, args, registry):
+    return {'sites': [summary(s, site) for s, site in sorted(registry['sites'].items())]}
+
+
+def named_acl_entries(path):
+    """(tag, id) of every named user/group entry in the access and default ACLs of path."""
+    found = []
+    for attr in ACL_ATTRS:
+        try:
+            raw = os.getxattr(path, attr, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP):
+                continue
+            raise
+        for offset in range(4, len(raw) - 7, 8):
+            tag, _perm, ident = struct.unpack_from('<HHI', raw, offset)
+            if tag in (ACL_USER, ACL_GROUP):
+                found.append((tag, ident))
+    return found
+
+
+def socket_dir_state(paths, slug):
+    """The app's socket folder may not exist yet (the service makes it when it starts). If it exists it must be a real
+    folder that only the app user and Caddy can enter: owned by a non-root user, nothing for others, a group that
+    holds only that user (on the host), no named ACL entry except one for Caddy; under a root-owned parent nobody else
+    can write. So no other local process can reach the socket (and claim any identity) or swap the folder."""
+    try:
+        parent = os.lstat(paths.socket_root)
+    except FileNotFoundError:
+        return 'missing'
+    if not stat.S_ISDIR(parent.st_mode) or (paths.require_root and parent.st_uid != 0) or parent.st_mode & 0o022:
+        raise Refused('socket_root_unsafe', '%s must be a root-owned folder nobody else can write' % paths.socket_root)
+    folder = os.path.join(paths.socket_root, slug)
+    try:
+        info = os.lstat(folder)
+    except FileNotFoundError:
+        return 'missing'
+    if not stat.S_ISDIR(info.st_mode):
+        raise Refused('socket_dir_unsafe', '%s is not a folder (a symlink is refused)' % folder)
+    if info.st_mode & 0o007 or (paths.require_root and info.st_uid == 0):
+        raise Refused('socket_dir_unsafe', '%s must belong to the app user and be closed to others (0750 + ACL '
+                      'user:caddy:--x)' % folder)
+    if paths.require_root:
+        owner = pwd.getpwuid(info.st_uid).pw_name
+        group = grp.getgrgid(info.st_gid)
+        primary = [p.pw_name for p in pwd.getpwall() if p.pw_gid == group.gr_gid]
+        if set(group.gr_mem) - {owner} or primary != [owner]:
+            raise Refused('socket_dir_unsafe', '%s: its group %s must hold only %s' % (folder, group.gr_name, owner))
+    entries = named_acl_entries(folder)
+    if entries:
+        try:
+            gateway = pwd.getpwnam(paths.gateway_user).pw_uid
+        except KeyError:
+            raise Refused('gateway_user_missing', paths.gateway_user)
+        if any(entry != (ACL_USER, gateway) for entry in entries):
+            raise Refused('socket_dir_unsafe', '%s: no ACL entry except user:%s' % (folder, paths.gateway_user))
+    sock = os.path.join(folder, SOCKET_NAME)
+    try:
+        mode = os.lstat(sock).st_mode
+    except FileNotFoundError:
+        return 'no_socket_yet'
+    if not stat.S_ISSOCK(mode):
+        raise Refused('socket_dir_unsafe', '%s is not a socket' % sock)
+    return 'socket_present'
+
+
+def check_upstream(paths, slug, args):
+    """(upstream as Caddy dials it, socket path or None). One of --upstream / --upstream-socket."""
+    expected = os.path.join(paths.socket_root, slug, SOCKET_NAME)
+    if bool(args.upstream) == bool(args.upstream_socket):
+        raise Refused('upstream_required', 'pass --upstream 127.0.0.1:PORT or --upstream-socket %s' % expected)
+    if args.upstream_socket:
+        if args.upstream_host:
+            raise Refused('upstream_host_with_socket', '--upstream-host is for loopback ports only')
+        if args.upstream_socket != expected:
+            raise Refused('upstream_socket_invalid', 'the socket of app %s must be exactly %s' % (slug, expected))
+        return 'unix/' + expected, expected
+    match = UPSTREAM_RE.fullmatch(args.upstream)
+    if not match or not 1024 <= int(match.group(1)) <= 65535 or int(match.group(1)) in DENIED_PORTS:
+        raise Refused('upstream_invalid', '127.0.0.1:PORT (1024-65535), not an Orkestr, Caddy or gate port')
+    return args.upstream, None
+
+
+def do_register_app(paths, caller, args, registry):
+    slug = check_slug(args.slug)
+    upstream, socket_path = check_upstream(paths, slug, args)
+    socket_state = socket_dir_state(paths, slug) if socket_path else None
+    if args.chat and not UUID_RE.fullmatch(args.chat):
+        raise Refused('conversation_invalid', '--chat')
+    previous = copy_registry(registry)
+    site = registry['sites'].get(slug)
+    if site is not None and site['kind'] != 'app':
+        raise Refused('slug_is_static', slug)
+    stamp = now_iso()
+    if site is None:
+        site = registry['sites'][slug] = {'kind': 'app', 'status': 'live', 'created_at': stamp, 'versions': []}
+    site.update(upstream=upstream, upstream_host=bool(args.upstream_host), updated_at=stamp,
+                conversation_id=args.chat or site.get('conversation_id'),
+                title=clean_text(args.title, 80) if args.title else site.get('title') or slug)
+    if socket_path:
+        site['upstream_socket'] = socket_path
+    else:
+        site.pop('upstream_socket', None)
+    reloaded = commit(paths, registry, previous)
+    refresh_outputs(paths, registry)
+    out = {'slug': slug, 'url': site_url(slug), 'upstream': upstream, 'caddy_reloaded': reloaded}
+    if socket_path:
+        out.update(upstream_socket=socket_path, socket=socket_state, owner_header='X-Orkestr-Owner-Sub')
+    return out
+
+
+def do_set_status(paths, caller, args, registry):
+    slug = check_slug(args.slug)
+    previous = copy_registry(registry)
+    site = registry['sites'].get(slug)
+    if site is None:
+        raise Refused('site_not_found', slug)
+    site.update(status='live' if args.action == 'enable' else 'disabled', updated_at=now_iso())
+    reloaded = commit(paths, registry, previous)
+    refresh_outputs(paths, registry)
+    return {'slug': slug, 'status': site['status'], 'caddy_reloaded': reloaded}
+
+
+def do_remove(paths, caller, args, registry):
+    slug = check_slug(args.slug)
+    previous = copy_registry(registry)
+    site = registry['sites'].pop(slug, None)
+    if site is None:
+        raise Refused('site_not_found', slug)
+    reloaded = commit(paths, registry, previous)
+    shutil.rmtree(os.path.join(paths.store, slug), ignore_errors=True)
+    refresh_outputs(paths, registry)
+    return {'slug': slug, 'removed': True, 'kind': site['kind'], 'caddy_reloaded': reloaded}
+
+
+def do_assign(paths, caller, args, registry):
+    slug = check_slug(args.slug)
+    if args.no_chat == bool(args.chat) or (args.chat and not UUID_RE.fullmatch(args.chat)):
+        raise Refused('assign_needs_chat', 'pass --chat CONVERSATION or --no-chat')
+    site = registry['sites'].get(slug)
+    if site is None:
+        raise Refused('site_not_found', slug)
+    site.update(conversation_id=None if args.no_chat else args.chat, updated_at=now_iso())
+    save_registry(paths, registry)
+    refresh_outputs(paths, registry)
+    return {'slug': slug, 'conversation_id': site['conversation_id']}
+
+
+def do_regen(paths, caller, args, registry):
+    reloaded = apply_snippet(paths, registry)
+    return {'caddy_reloaded': reloaded, 'catalog': refresh_outputs(paths, registry), 'sites': len(registry['sites'])}
+
+
+CHAT_ACTIONS = {'publish': do_publish, 'rollback': do_rollback, 'status': do_status, 'list': do_list}
+OPERATOR_ACTIONS = {'register-app': do_register_app, 'disable': do_set_status, 'enable': do_set_status,
+                    'remove': do_remove, 'assign': do_assign, 'regen': do_regen}
+MUTATING = {'publish', 'rollback', 'register-app', 'disable', 'enable', 'remove', 'assign', 'regen'}
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Refused('usage', message)
+
+
+def parse(argv):
+    parser = Parser(prog='orkestr-site', add_help=False)
+    sub = parser.add_subparsers(dest='action')
+    p = sub.add_parser('publish', add_help=False)
+    p.add_argument('folder')
+    for name in ('--slug', '--title', '--index', '--chat'):
+        p.add_argument(name)
+    p = sub.add_parser('rollback', add_help=False)
+    p.add_argument('--slug')
+    p.add_argument('--to')
+    p = sub.add_parser('status', add_help=False)
+    p.add_argument('--slug')
+    sub.add_parser('list', add_help=False)
+    p = sub.add_parser('register-app', add_help=False)
+    for name in ('--slug', '--upstream', '--upstream-socket', '--chat', '--title'):
+        p.add_argument(name, required=name == '--slug')
+    p.add_argument('--upstream-host', action='store_true')
+    for name in ('disable', 'enable', 'remove'):
+        sub.add_parser(name, add_help=False).add_argument('--slug', required=True)
+    p = sub.add_parser('assign', add_help=False)
+    p.add_argument('--slug', required=True)
+    p.add_argument('--chat')
+    p.add_argument('--no-chat', action='store_true')
+    sub.add_parser('regen', add_help=False)
+    args = parser.parse_args(argv)
+    if not args.action:
+        raise Refused('usage', 'orkestr-site publish|rollback|status|list ...')
+    return args
+
+
+def audit(paths, caller, action, outcome, result):
+    os.makedirs(os.path.dirname(paths.audit), mode=0o700, exist_ok=True)
+    line = {'time': now_iso(), 'conversation': caller.conversation if caller else None,
+            'operation': caller.operation if caller else '', 'by': 'chat' if caller and caller.chat else 'operator',
+            'action': action, 'outcome': outcome}
+    for key in ('slug', 'version', 'files', 'bytes', 'error', 'detail', 'previous', 'upstream', 'status', 'repairs',
+                'socket'):
+        if key in result:
+            line[key] = result[key]
+    fd = os.open(paths.audit, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        write_all(fd, (json.dumps(line, sort_keys=True)[:8000] + '\n').encode())
+    finally:
+        os.close(fd)
+
+
+def emit(result, out):
+    text = json.dumps(result, sort_keys=True)
+    sites = result.get('sites')
+    while len(text) > MAX_OUTPUT and isinstance(sites, list) and sites:
+        if len(sites) > 1:
+            sites = sites[:len(sites) // 2]
+        else:
+            one = dict(sites[0], history=(sites[0].get('history') or [])[-3:], title=sites[0].get('title', '')[:40])
+            sites = [one]
+            result = dict(result, sites=sites, truncated=True)
+            text = json.dumps(result, sort_keys=True)
+            break
+        result = dict(result, sites=sites, truncated=True)
+        text = json.dumps(result, sort_keys=True)
+    if len(text) > MAX_OUTPUT:
+        text = json.dumps({'ok': bool(result.get('ok')), 'error': 'output_too_large'})
+    out.write(text + '\n')
+
+
+def run(argv, env, paths, out=sys.stdout):
+    caller, action, result, code = None, None, {}, 0
+    try:
+        caller = caller_from(env, paths)
+        args = parse(argv)
+        action = args.action
+        if action in OPERATOR_ACTIONS:
+            if caller.chat:
+                raise Refused('operator_only', 'ask the owner; chats publish static sites only')
+            handler = OPERATOR_ACTIONS[action]
+        else:
+            handler = CHAT_ACTIONS[action]
+        make_dir(paths.store, paths.gid())
+        if action in MUTATING:
+            with Lock(paths):
+                registry = load_registry(paths)
+                repairs = reconcile(paths, registry)
+                result = handler(paths, caller, args, registry)
+                if repairs:
+                    result['repairs'] = repairs
+        else:
+            result = handler(paths, caller, args, load_registry(paths))
+        result = dict({'ok': True}, **result)
+    except Refused as exc:
+        code = exc.exit_code
+        result = {'ok': False, 'error': exc.code, 'detail': clean_text(exc.detail, DETAIL_LIMIT)}
+    except Exception as exc:  # one JSON line even on a bug; the audit keeps the type
+        code = 1
+        result = {'ok': False, 'error': 'internal_error', 'detail': type(exc).__name__}
+    if action in MUTATING or not result.get('ok'):
+        try:
+            audit(paths, caller, action, 'ok' if result.get('ok') else 'refused', result)
+        except OSError:
+            if result.get('ok'):
+                result['audit'] = 'failed'
+    emit(result, out)
+    return code
+
+
+if __name__ == '__main__':
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, _terminate)
+    sys.exit(run(sys.argv[1:], os.environ, Paths()))

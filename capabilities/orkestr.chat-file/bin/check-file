@@ -1,0 +1,88 @@
+#!/usr/bin/python3 -ISB
+"""Check file type, size and digest in the invocation's mounted workspace."""
+import argparse
+from contextlib import ExitStack
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+MAX_BYTES = 16 * 1024 * 1024
+EXTENSIONS = frozenset({
+    ".pdf", ".xlsx", ".xls", ".docx", ".pptx", ".csv", ".txt",
+    ".md", ".png", ".jpg", ".jpeg", ".webp", ".zip",
+})
+SECRET_PATH = re.compile(r"(^|/)(\.ssh|secrets?|\.gnupg|credentials?|vault|cookies?|tokens?)(/|$)|"
+                         r"(^|/)\.env[^/]*(/|$)|\.(pem|key|p12|pfx|kdbx)$", re.I)
+
+
+class FileRefused(Exception):
+    pass
+
+
+def check_file(workspace, path):
+    parts = path.split("/")
+    if (len(path) > 4096 or any(part in ("", ".", "..") for part in parts)
+            or SECRET_PATH.search(path) or not path.isprintable()):
+        raise FileRefused("file_refused")
+    name = parts[-1]
+    if (len(name) > 180 or name.startswith(".") or "\\" in name
+            or Path(name).suffix.lower() not in EXTENSIONS):
+        raise FileRefused("file_type_unsupported")
+
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        directory = os.open(workspace, flags | os.O_DIRECTORY)
+        stack.callback(os.close, directory)
+        for part in parts[:-1]:
+            directory = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
+            stack.callback(os.close, directory)
+        fd = os.open(name, flags | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise FileRefused("file_refused")
+            if not 1 <= info.st_size <= MAX_BYTES:
+                raise FileRefused("file_size_refused")
+            digest, count = hashlib.sha256(), 0
+            while chunk := stream.read(64 * 1024):
+                count += len(chunk)
+                if count > MAX_BYTES:
+                    raise FileRefused("file_size_refused")
+                digest.update(chunk)
+            after = os.fstat(stream.fileno())
+            if count != info.st_size or (after.st_mtime_ns, after.st_ctime_ns) != (info.st_mtime_ns, info.st_ctime_ns):
+                raise FileRefused("file_changed")
+    return {"ok": True, "status": "file_check_ok", "filename": name,
+            "bytes": count, "sha256": digest.hexdigest(), "sent": False}
+
+
+def main():
+    try:
+        if "ORKESTR_CAPABILITY_INVOCATION" in os.environ:
+            path = json.load(sys.stdin)["file"]
+            workspace = "/areas/workspace"
+        else:
+            parser = argparse.ArgumentParser(description=__doc__)
+            parser.add_argument("--file", required=True)
+            path = parser.parse_args().file
+            workspace = os.environ["ORKESTR_INVOCATION_WORKSPACE"]
+        result = check_file(workspace, path)
+    except FileRefused as error:
+        print(json.dumps({"ok": False, "error": error.args[0]}), file=sys.stderr)
+        return 3
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        code = {errno.ELOOP: "file_symlink_refused", errno.ENOENT: "file_missing"}.get(
+            getattr(error, "errno", None), "file_unavailable")
+        print(json.dumps({"ok": False, "error": code}), file=sys.stderr)
+        return 3
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2,7 +2,7 @@
 Description=Watch the operator alert handoff spool
 
 [Path]
-PathExistsGlob=/var/lib/orkestr-operator-alerts/spool/*.json
+PathChanged=/var/lib/orkestr-operator-alerts/spool
 Unit=orkestr-operator-alerts.service
 
 [Install]

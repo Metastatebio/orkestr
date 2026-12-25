@@ -1,10 +1,12 @@
-// Browser half of attachment encryption: the V1 protocol and the age file
-// format (X25519 recipients, ChaCha20-Poly1305 payload). The private
-// identity stays in this browser, under the same storage key the V1 app used
-// on this origin, so a browser enrolled there keeps reading its attachments.
-// Only the public `age1...` recipient and challenge proofs reach the server.
-// WebCrypto supplies X25519, HKDF, HMAC and SHA-256; ChaCha20-Poly1305 is
-// implemented below because WebCrypto has no ChaCha cipher.
+// Browser half of attachment encryption: the age file format (X25519 recipients,
+// ChaCha20-Poly1305 payload); the private identity stays in this browser.
+
+// Browser half of attachment encryption: the age file format (X25519 recipients,
+// ChaCha20-Poly1305 payload). The private identity stays in this browser; only the
+// public `age1...` recipient and challenge proofs reach the server. WebCrypto supplies
+// X25519, HKDF, HMAC and SHA-256; ChaCha20-Poly1305 is implemented below because
+// WebCrypto has no ChaCha cipher.
+
 export const AGE_IDENTITY_KEY = 'orkestr.attachment-age-identity.v1';
 export const AGE_KEYS_PATH = '/api/v2/attachment-keys';
 const AGE_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';

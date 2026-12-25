@@ -1,35 +1,7 @@
 """Chat-safe outbound text: no mid-sentence progress, no server-local paths.
-
-Core stores a Deep progress snapshot while the model is still writing the
-item, so a snapshot can stop mid-sentence ("There are two", "- **"). Progress
-is exported only when its text ends at a sentence or paragraph boundary, or
-once the same snapshot has stayed the latest one for `PROGRESS_HOLD_S` (the
-item stopped growing, so it is finished).
-
-A complete snapshot is also held, for `PROGRESS_SETTLE_S`: the item a Deep
-turn ends with is stored as a progress snapshot a few milliseconds before the
-turn completes with the same text as its final answer. Exporting that snapshot
-at once posted the final answer twice (biofuture, 2026-10-27 14:03Z). A
-snapshot is progress only once the run is still running after it settled; if
-the run completes first, the final is the only copy.
-
-Markdown links to local files or folders are neutralised in every chat
-(`neutralise_local_links`, ORK-787): the reply-attach tool is the one way a
-file reaches a chat, and a link to a host path is never a file the reply
-carries.
-
-Replies in a chat shared with other members (every chat whose binding is not
-marked `owner_only_verified` with no participants) may reference files on the host ("[Deck](/var/lib/.../deck.pptx)").
-WhatsApp cannot open such a link and the full path must not reach other
-members. The adapter has no outbound binary attachment transport (exports are
-text; V1 only sends the reply documents it renders itself), so a link to a
-local file, or a bare path that ends in a file name with an extension, becomes
-the file name marked "(not attached)". Any other absolute path under a host
-folder root (/home, /var, /opt, /srv, /tmp, /etc, /root) -- a folder or a file
-without an extension -- becomes "the server folder <last segment>". Code
-(fenced blocks, inline spans), URLs and API routes (a path after an HTTP verb,
-or under /api, /run, /data) are never touched, and verified owner-only chats
-are not scrubbed at all.
+Progress is exported only at a sentence or paragraph boundary (or once a snapshot stops
+growing), and a complete snapshot is held briefly so the final answer is never posted twice.
+Retires: W3-09/W3-10
 """
 import re
 from urllib.parse import unquote

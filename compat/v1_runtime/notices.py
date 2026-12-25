@@ -22,6 +22,10 @@ SILENT_FINAL_ACKNOWLEDGEMENT = "Noted."
 # language. A plain chat audience (members, or any chat not verified
 # owner-only) gets a short non-technical notice that does not ask for a
 # resend; the verified owner of an owner-only chat gets the technical reason.
+# The refusal of an input that never runs because a release cut held it; its
+# notice asks the verified owner to send it again.
+RELEASE_UNANSWERED = "release_unanswered"
+
 TEMPLATES = {
     # A failed input after the one automatic retry (or when none was safe).
     "failure": {
@@ -130,6 +134,11 @@ TEMPLATES = {
         "en": "Orkestr was updated while this task was running. Continuing it in a new turn.",
         "tr": "Bu görev çalışırken Orkestr güncellendi. Yeni bir turda devam ediliyor.",
         "de": "Orkestr wurde aktualisiert, während diese Aufgabe lief. Es geht in einem neuen Durchgang weiter.",
+    },
+    "release_unanswered": {
+        "en": "Orkestr was updated before I could work on this message. Please send it again.",
+        "tr": "Bu mesajla ilgilenemeden Orkestr güncellendi. Lütfen mesajı tekrar gönder.",
+        "de": "Orkestr wurde aktualisiert, bevor ich diese Nachricht bearbeiten konnte. Bitte sende sie noch einmal.",
     },
     "steer_unknown": {
         "en": "Your message went to the running task, but I could not confirm that it arrived. The operator "

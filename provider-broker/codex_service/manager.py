@@ -1,6 +1,5 @@
 """Root-owned persistent UI process and explicit bounded execution windows."""
 import ctypes
-import json
 import os
 from pathlib import Path
 import select
@@ -86,6 +85,9 @@ class Manager:
 
     def start(self):
         require(not self.closed and self.child is None, "manager_already_started")
+        environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **self.package.whatsapp_environment()}
+        if "ORKESTR_V2_POSTFIX_CONFIG" in os.environ:
+            environment["ORKESTR_V2_POSTFIX_CONFIG"] = os.environ["ORKESTR_V2_POSTFIX_CONFIG"]
         require(ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0, "root_subreaper")
         package = self.package
         from .qualification import start
@@ -100,7 +102,7 @@ class Manager:
             groups = [g for g in os.getgrouplist(pwd.getpwuid(package.uid).pw_name, package.gid)
                       if g != package.gid]
         # Retain trusted server diagnostics; contained provider stderr remains closed.
-        self.child = subprocess.Popen(command, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+        self.child = subprocess.Popen(command, env=environment,
             cwd="/", user=package.authority_uid, group=package.authority_gid, extra_groups=groups, close_fds=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=None,
             process_group=0)
@@ -617,7 +619,6 @@ def main(root, expected):
             except Exception as error:
                 report("close failed", error)
                 failed = True
-        print(json.dumps({"service_stopped": True, "clean_shutdown": not failed}))
         for number, handler in previous.items():
             signal.signal(number, handler)
     return 2 if failed else 0

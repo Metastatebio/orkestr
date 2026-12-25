@@ -1,37 +1,29 @@
 """Throttled Deep progress for the chat during a long run ("Update: ...").
-
-A long Deep turn showed nothing in the group until its final: Core kept every
-progress update (the web chat shows each one, #617), but the adapter exported
-at most three early progress notes per input (`progress_updates`), and a
-reply to V1-local input stays in Orkestr (V1 records it `suppressed`). One
-chat's run of 2026-11-19 worked 3.5 hours with 62 updates in Core, and the
-group saw none of them.
-
-While an input's own Deep run is running, the chat now gets that run's
-latest progress text, prefixed "Update:" and cut to about MAX_CHARS
-characters: the first once the run has run FIRST_AFTER_S, then at most one
-every INTERVAL_S. A text the chat already got for this input (any run, any
-progress note) is never sent again; the next new text is. Empty text,
-NO_REPLY, questions (sent at once as their own posts) and a snapshot that is
-still being written (outbound_text holds it) are skipped. Nothing is sent
-once the input's final is exported or ready, and a final export withdraws
-every update V1 has not taken yet (`withdraw`, from Ledger._export).
-
-Every update is this input's own progress export (kind `progress`, source key
-`update:<input>:<run>:<payload>`), written in one transaction with the run's
-last-sent time and the text's digest, so neither a restart nor a replay sends
-it twice. V1's scoped relay delivers a person's own WhatsApp input's progress
-as a reply to it. For input whose progress V1 never posts to the group (a
-V1-local request whose reply is mirrored to the group, see
-local_reply_mirror.py, and a V2 timer run) the same transaction also writes a
-group copy on a pseudo "status" parent, the shape V1 already delivers for the
-Deep heartbeat; the relay sends both through the binding's bound assistant
-account, never the owner's.
-
-Binding field `deep_updates` (optional): unset means on for an owner-only
-binding (no `participants`) and off for a group with participants; `true` or
-`false` decides explicitly.
+The chat gets a run's latest progress text, prefixed "Update:" and cut to about MAX_CHARS: the
+first after FIRST_AFTER_S, then at most one every INTERVAL_S; a text already sent is never repeated.
+Retires: W3-09/W3-10 (V1 runtime adapter)
 """
+
+# While an input's own Deep run is running, the chat gets that run's latest progress text, prefixed
+# "Update:" and cut to about MAX_CHARS characters: the first once the run has run FIRST_AFTER_S, then
+# at most one every INTERVAL_S. A text the chat already got for this input (any run, any progress
+# note) is never sent again; the next new text is. Empty text, NO_REPLY, questions (sent at once as
+# their own posts) and a snapshot that is still being written (outbound_text holds it) are skipped.
+# Nothing is sent once the input's final is exported or ready, and a final export withdraws every
+# update the older runtime has not taken yet (`withdraw`, from Ledger._export).
+#
+# Every update is this input's own progress export (kind `progress`, source key
+# `update:<input>:<run>:<payload>`), written in one transaction with the run's last-sent time and the
+# text's digest, so neither a restart nor a replay sends it twice. The scoped relay delivers a
+# person's own WhatsApp input's progress as a reply to it. For input whose progress is never posted
+# to the group (a locally made request whose reply is mirrored to the group, see
+# local_reply_mirror.py, and a timer run) the same transaction also writes a group copy on a pseudo
+# "status" parent, the shape already delivered for the Deep heartbeat; the relay sends both through
+# the binding's bound assistant account, never the owner's.
+#
+# Binding field `deep_updates` (optional): unset means on for an owner-only binding (no
+# `participants`) and off for a group with participants; `true` or `false` decides explicitly.
+
 from datetime import datetime
 import hashlib
 import json

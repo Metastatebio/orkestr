@@ -1,0 +1,9 @@
+{
+  "must_be_empty": [
+    "whatsapp_ingress_media",
+    "whatsapp_ingress_events",
+    "whatsapp_ingress_aliases",
+    "whatsapp_ingress_bindings",
+    "whatsapp_transport_accounts"
+  ]
+}

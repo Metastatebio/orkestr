@@ -1,0 +1,7 @@
+#!/usr/bin/python3 -ISB
+import ast
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+for entry in ("deliver-immediate", "deliver-batch", "enqueue", "notice-ingress", "router.py"):
+    ast.parse((here / entry).read_text(encoding="utf-8"))

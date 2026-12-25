@@ -1,5 +1,101 @@
 //! Local API with separate machine Bearer and browser cookie authentication.
-mod static_ui;
+
+mod capability;
+mod conversation;
+mod deploy;
+mod desktop;
+mod http;
+mod ledger;
+mod legacy;
+mod message;
+mod native;
+#[cfg(target_os = "linux")]
+pub mod postfix;
+mod provider;
+mod push;
+mod runtime;
+mod status;
+mod task;
+mod timer;
+mod tracker;
+mod whatsapp;
+#[cfg(unix)]
+pub use whatsapp::automatic_reply_transport;
+#[cfg(unix)]
+pub use whatsapp::route as whatsapp_route;
+
+pub use capability::google_registry_metadata;
+pub use capability::mcp_oauth::import_v1 as import_v1_mcp_oauth;
+use capability::{
+    app_links_http, capability_read_http, capability_registry_http, google_connect,
+    intelligence_http, local_files_http, local_files_waiting_http, mcp_oauth, memory_service,
+    sites_http, workspace_files_http,
+};
+pub use conversation::thread_icons;
+use conversation::{
+    archived_history_http, chats_http, conversation_grants, conversation_posts_http,
+    conversation_resources_http, conversation_status_http, conversations_http, sidebar_http,
+    sidebar_v1,
+};
+use deploy::{
+    beta_config, beta_discovery_http, deploy_maintenance, deployment_identity, private_file,
+    release_interruption,
+};
+pub use deploy::{build_identity, cut_release, deploy_drain};
+use desktop::{
+    browser, browser_devices, desktop_broker, desktop_host, desktop_http, desktop_inventory_http,
+    desktop_open_http, desktop_owner_actions_http, desktop_page, desktop_proxy_http,
+    desktop_reservation_http, desktop_sharing_http,
+};
+pub use http::restricted_http;
+use http::{
+    auth, auth_limits, credentials_http, owner_password, response_shaping, routes,
+    service_credentials, static_ui, vault_http,
+};
+use ledger::ledger_http;
+pub use ledger::{ledger_binding_task, ledger_observer};
+use legacy::{v1_links, v1_manage_http, v1_workers_http};
+#[cfg(test)]
+use message::message_receipt_test_support;
+use message::{
+    agent_attachments_http, attachment_transfer, encrypted_upload_http, message_receipt_observer,
+    message_revisions_http, message_times_http,
+};
+pub use message::{attachment_keys_http, encrypted_upload_ingest, message_attachments};
+pub use native::{claude_execution, offline_python, owned_children};
+use native::{delegated_process, native_attach, native_attach_http, workspace_exec};
+pub use provider::provider_quota_http;
+use provider::{fast_role_settings_http, provider_payload, provider_policy, provider_sign_in_http};
+pub use push::{push_http, push_notify, push_send, push_vapid};
+use runtime::{
+    automatic_reply_control, execution, execution_accept, execution_registry,
+    fast_run_receipt_http, held_inputs, retired_inputs, run_updates_http, source_intake_http,
+    source_receipts_http, steering_http, steering_registry, window_http,
+};
+pub use runtime::{control_dispatch, control_registry, fast_execution, stop_execution};
+pub use status::{host_metrics, live_map, observability};
+use status::{live, resource_health};
+use task::{
+    accepted_results_http, task_center_enrollment_http, task_center_http, thread_asks_http,
+    worker_discovery,
+};
+pub use task::{worker_execution, worker_tasks};
+use timer::{agent_timers_http, timer_capabilities_http, timer_lifecycle};
+pub use timer::{timer_bootstrap, timer_http};
+pub use tracker::tracker_scan_pool;
+use tracker::{
+    tracker_actions_http, tracker_automation_http, tracker_http, tracker_mail_runtime,
+    tracker_mail_sources,
+};
+pub use whatsapp::ingress_peer::{
+    serve_whatsapp_ingress_peer, serve_whatsapp_ingress_peer_reporting, RefusalReports,
+};
+use whatsapp::whatsapp_chats_http;
+pub use whatsapp::{
+    egress as whatsapp_egress, leaf_link as whatsapp_leaf_link, rendering as whatsapp_rendering,
+    whatsapp_chats,
+};
+
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{header, HeaderMap, StatusCode},
@@ -8,6 +104,8 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
+#[cfg(target_os = "linux")]
+pub use capability_registry_http::serve_gateway_discovery;
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::*;
 use orkestr_v2_store_sqlite::Store;
@@ -18,134 +116,8 @@ use std::{
 };
 use tokio::sync::Mutex;
 use uuid::Uuid;
-mod accepted_results_http;
-mod agent_attachments_http;
-mod agent_timers_http;
-mod app_links_http;
-mod archived_history_http;
-pub mod attachment_keys_http;
-mod attachment_transfer;
-mod auth;
-mod auth_limits;
-mod automatic_reply_control;
-mod beta_config;
-mod beta_discovery_http;
-mod browser;
-mod browser_devices;
-pub mod build_identity;
-pub mod claude_execution;
-pub mod control_dispatch;
-pub mod control_registry;
-mod conversation_grants;
-mod conversation_posts_http;
-mod conversation_resources_http;
-mod conversation_status_http;
-mod conversations_http;
-mod credentials_http;
-pub mod cut_release;
-mod delegated_process;
-pub mod deploy_drain;
-mod deploy_maintenance;
-mod deployment_identity;
-mod desktop_broker;
-mod desktop_http;
-mod desktop_inventory_cache;
-mod desktop_inventory_http;
-mod desktop_open_http;
-mod desktop_owner_actions_http;
-mod desktop_reservation_http;
-mod desktop_sharing_http;
-mod encrypted_upload_http;
-pub mod encrypted_upload_ingest;
-mod execution;
-mod execution_accept;
-mod execution_registry;
-pub mod fast_execution;
-mod fast_role_settings_http;
-mod fast_run_receipt_http;
-pub mod google_registry_metadata;
-mod held_inputs;
-pub mod host_metrics;
-mod intelligence_http;
-pub mod ledger_binding_task;
-mod ledger_http;
-pub mod ledger_observer;
-mod live;
-pub mod live_map;
-mod local_files_http;
-mod local_files_waiting_http;
-mod memory_service;
-pub mod message_attachments;
-mod message_receipt_observer;
-#[cfg(test)]
-mod message_receipt_test_support;
-mod message_revisions_http;
-mod message_times_http;
-mod native_attach;
-mod native_attach_http;
-pub mod observability;
-pub mod offline_python;
-pub mod owned_children;
 pub mod owned_execution;
-mod owner_password;
-mod private_file;
-#[cfg(test)]
-mod provider_handoff_http_tests;
-mod provider_payload;
-mod provider_policy;
-#[cfg(test)]
-mod provider_policy_http_tests;
-pub mod provider_quota_http;
-mod provider_sign_in_http;
-pub mod push_http;
-pub mod push_notify;
-pub mod push_send;
-pub mod push_vapid;
-mod release_interruption;
-mod resource_health;
-mod response_shaping;
-pub mod restricted_http;
-mod retired_inputs;
-mod routes;
-mod run_updates_http;
-mod service_credentials;
-mod sidebar_http;
-mod sidebar_v1;
-mod sites_http;
-mod source_intake_http;
-mod source_receipts_http;
-mod steering_http;
-mod steering_registry;
-pub mod stop_execution;
-mod task_center_enrollment_http;
-mod task_center_http;
-#[cfg(test)]
-mod task_center_http_tests;
-mod thread_asks_http;
-pub mod thread_icons;
-pub mod timer_bootstrap;
-mod timer_capabilities_http;
-pub mod timer_http;
-mod timer_lifecycle;
-mod tracker_actions_http;
-mod tracker_automation_http;
-mod tracker_http;
-mod tracker_mail_runtime;
-mod tracker_mail_sources;
-pub mod tracker_scan_pool;
-mod v1_links;
-mod v1_manage_http;
-mod v1_workers_http;
-mod vault_http;
-pub mod whatsapp_chats;
-mod whatsapp_chats_http;
-mod window_http;
 mod window_runtime;
-mod worker_discovery;
-pub mod worker_execution;
-pub mod worker_tasks;
-mod workspace_exec;
-mod workspace_files_http;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -167,6 +139,8 @@ pub struct AppState {
     timers: timer_http::DurableOwnerController,
     live_map: Option<Arc<std::path::PathBuf>>,
     desktop_broker: Option<Arc<desktop_broker::Broker>>,
+    /// The host's desk service: desks, ports, start and stop.
+    desktop_host: Arc<desktop_host::DesktopHost>,
     sidebar_v1: sidebar_v1::V1Cache,
     message_receipts: message_receipt_observer::Observer,
     v1_uploads: message_attachments::V1Uploads,
@@ -175,6 +149,8 @@ pub struct AppState {
     v1_chat_icons: Option<Arc<std::path::PathBuf>>,
     /// "New WhatsApp chat": owner numbers, accounts and the adapter client.
     whatsapp_chats: Option<Arc<whatsapp_chats::WhatsAppChats>>,
+    /// The Core WhatsApp route's account and leaf sessions, when configured.
+    whatsapp_leaf: Option<whatsapp::leaf_link::LeafHandle>,
     /// Linked V1 timers created per owner request (idempotent create).
     v1_timers: v1_manage_http::CreatedTimers,
     /// Whether this installation can run a conversation's turns on Claude.
@@ -208,6 +184,10 @@ pub struct AppState {
     /// Web Push for remembered devices; none: `ORKESTR_PUSH=off` (or not
     /// configured by startup).
     push: Option<Arc<push_http::Push>>,
+    /// Google connect (start, callback, vault grant); off until startup reads its file.
+    google_connect: google_connect::Slot,
+    /// MCP OAuth authorization server; off until startup reads its file.
+    mcp_oauth: mcp_oauth::Slot,
 }
 impl AppState {
     /// Asks every open browser live channel to close (server shutdown), so
@@ -299,6 +279,10 @@ impl AppState {
         // Root maintenance is installed before any dispatcher, timer or listener.
         self.deploy_drain
             .bind_maintenance(config.deploy_maintenance_marker.as_deref(), home)?;
+        self.store = self
+            .store
+            .with_capability_lock_operations(config.capability_registry.lock_operations)
+            .with_live_capability_runners(config.capability_registry.live_runners.clone());
         self.release_interruptions = config
             .release_interruption_dir
             .as_deref()
@@ -361,6 +345,7 @@ impl AppState {
     }
     /// Trusted startup only: where attached files are written for the provider.
     pub fn with_attachment_export(mut self, export: message_attachments::ExportDir) -> Self {
+        self.store.configure_attachment_export(export.clone());
         self.attachment_export = Some(Arc::new(export));
         self
     }
@@ -380,14 +365,15 @@ impl AppState {
         )?));
         Ok(self)
     }
-    pub fn with_provider_quota_file(
-        mut self,
-        path: &std::path::Path,
-    ) -> Result<Self, &'static str> {
-        self.provider_quota = Some(Arc::new(provider_quota_http::Source::load(path)?));
+    pub fn with_provider_quota_sources(mut self, sources: &str) -> Result<Self, &'static str> {
+        self.provider_quota = Some(Arc::new(provider_quota_http::Source::parse(sources)?));
         Ok(self)
     }
-    /// Trusted startup only: the private V1 desktop broker client configuration.
+    /// The enrolled owner and account of the Codex quota file.
+    pub fn codex_quota_identity(&self) -> Option<(uuid::Uuid, uuid::Uuid)> {
+        self.provider_quota.as_ref()?.codex_identity()
+    }
+    /// Trusted startup only: the private client configuration of the older runtime.
     pub fn with_desktop_broker_file(
         mut self,
         path: &std::path::Path,
@@ -395,14 +381,31 @@ impl AppState {
         self.desktop_broker = Some(Arc::new(desktop_broker::Broker::load(path)?));
         Ok(self)
     }
+    /// Trusted startup only: the host desk service's socket.
+    pub fn with_desktop_host(mut self, socket: std::path::PathBuf) -> Self {
+        self.desktop_host = Arc::new(desktop_host::DesktopHost::new(socket));
+        self
+    }
     /// Trusted startup only: the private "New WhatsApp chat" configuration
     /// (owner numbers, accounts, adapter URL and token).
     pub fn with_whatsapp_chats_file(
         mut self,
         path: &std::path::Path,
     ) -> Result<Self, &'static str> {
-        self.whatsapp_chats = Some(Arc::new(whatsapp_chats::WhatsAppChats::load(path)?));
+        let chats = whatsapp_chats::WhatsAppChats::load(path)?;
+        if let Some(dir) = chats.rules_dir() {
+            self.store
+                .configure_whatsapp_new_chat_rules(dir.into())
+                .map_err(|_| "whatsapp_rules_already_configured")?;
+        }
+        self.whatsapp_chats = Some(Arc::new(chats));
         Ok(self)
+    }
+    /// Trusted startup only: the Core WhatsApp route's shared leaf handle.
+    /// New chats use it while the route owner is Core.
+    pub fn with_whatsapp_leaf(mut self, leaf: whatsapp::leaf_link::LeafHandle) -> Self {
+        self.whatsapp_leaf = Some(leaf);
+        self
     }
     /// The Deep house rules (ORK-794) from the configured agent grants: the
     /// reply attachment command for turns that carry no chat rules. The server
@@ -483,6 +486,9 @@ impl AppState {
         if authority.contains('@') {
             return Err("origin cannot contain user information");
         }
+        let deploy_drain = Arc::<deploy_drain::DeployDrain>::default();
+        let write_fence = Arc::clone(&deploy_drain);
+        let store = store.with_capability_write_fence(move || write_fence.registry_writes_held());
         Ok(Self {
             timers: timer_http::DurableOwnerController::new(store.clone()),
             tracker_mail: Arc::new(tracker_mail_runtime::TrackerMailRuntime::new()?),
@@ -501,6 +507,7 @@ impl AppState {
             provider_sign_in: None,
             live_map: None,
             desktop_broker: None,
+            desktop_host: Arc::new(desktop_host::DesktopHost::new(desktop_host::SOCKET.into())),
             sidebar_v1: sidebar_v1::V1Cache::default(),
             message_receipts: message_receipt_observer::Observer::default(),
             v1_uploads: Default::default(),
@@ -508,6 +515,7 @@ impl AppState {
             attachment_ingest: None,
             v1_chat_icons: None,
             whatsapp_chats: None,
+            whatsapp_leaf: None,
             password_rotation_ready: false,
             provider_policy: None,
             vault_reader: Arc::default(),
@@ -518,12 +526,14 @@ impl AppState {
             v1_timers: Default::default(),
             claude_turns: false,
             restricted: None,
-            deploy_drain: Arc::default(),
+            deploy_drain,
             release_interruptions: None,
             cut_releases: Arc::default(),
             native_attach: None,
             live: Arc::default(),
             push: None,
+            google_connect: Default::default(),
+            mcp_oauth: Default::default(),
         })
     }
 }
@@ -624,28 +634,40 @@ pub(crate) async fn owner(state: &AppState, headers: &HeaderMap) -> Result<Owner
 }
 async fn guard(
     State(state): State<AppState>,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: middleware::Next,
 ) -> Response {
+    let mcp_received = (request.uri().path() == mcp_oauth::bridge::PATH)
+        .then(|| mcp_oauth::bridge::ReceivedAt(tokio::time::Instant::now()));
+    if let Some(received) = mcp_received {
+        request.extensions_mut().insert(received);
+    }
+    if mcp_oauth::disabled_route(&state, &request) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     if let Some(origin) = request.headers().get(header::ORIGIN) {
         if origin.to_str().ok() != Some(state.origin.as_str()) {
             return Error(StatusCode::FORBIDDEN, "origin_rejected", "Origin rejected")
                 .into_response();
         }
     }
-    if let Err(error) = browser::guard(
+    let browser_guard = browser::guard(
         &state,
         request.method(),
         request.uri().path(),
         request.headers(),
-    )
-    .await
-    {
+    );
+    let checked = if let Some(received) = mcp_received {
+        match tokio::time::timeout_at(received.deadline(), browser_guard).await {
+            Ok(result) => result,
+            Err(_) => return mcp_oauth::bridge::request_timeout(),
+        }
+    } else {
+        browser_guard.await
+    };
+    if let Err(error) = checked {
         return error.into_response();
     }
-    // V1 desktop acquire (and a renewing heartbeat) can take 8-20 s while V1
-    // prepares the desktop. Dropping it at 10 s would leave a V1 lease that
-    // V2 never recorded, so these two get a longer, still bounded deadline.
     let deadline = if encrypted_attachment_slow_path(request.method(), request.uri().path()) {
         // Only an authenticated native upload's bounded verification/export
         // operation gets this allowance. Chunks and every other route retain
@@ -654,18 +676,8 @@ async fn guard(
             return unauthorized().into_response();
         }
         Duration::from_secs(15 * 60)
-    } else if match desktop_open_http::authenticated_slow_path(
-        &state,
-        request.method(),
-        request.uri().path(),
-        request.headers(),
-    )
-    .await
-    {
-        Ok(value) => value,
-        Err(error) => return error.into_response(),
-    } {
-        Duration::from_secs(50)
+    } else if request.uri().path() == mcp_oauth::bridge::PATH {
+        Duration::from_secs(145)
     } else if desktop_slow_path(request.uri().path()) {
         Duration::from_secs(60)
     } else {
@@ -698,6 +710,9 @@ async fn guard(
 /// event stream (`no-transform` for buffering proxies). Every other API
 /// response is `no-store`.
 fn own_cache_control(path: &str) -> bool {
+    if path == mcp_oauth::bridge::PATH {
+        return true;
+    }
     path.starts_with("/api/v2/thread-icons/") || path == "/api/v2/live/events"
 }
 
@@ -746,48 +761,68 @@ fn encrypted_upload_attachment_deadline_is_exact_post_and_valid_scopes_only() {
         )
     ));
 }
-/// `/api/v2/conversations/{id}/desktops/{slug}/acquire` or `/heartbeat`.
+/// Starting, stopping or restarting a desk waits for its units.
 fn desktop_slow_path(path: &str) -> bool {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     matches!(
         parts.as_slice(),
-        [
-            "api",
-            "v2",
-            "conversations",
-            _,
-            "desktops",
-            _,
-            "acquire" | "heartbeat" | "reset"
-        ] | ["api", "v2", "desktops", _, "start" | "stop" | "link"]
+        ["api", "v2", "conversations", _, "desktops", _, "reset"]
+            | ["api", "v2", "desktops", _, "start" | "stop"]
     )
 }
 
 #[cfg(test)]
 #[test]
-fn only_desktop_acquire_and_heartbeat_get_the_long_deadline() {
-    assert!(desktop_slow_path(
-        "/api/v2/conversations/c/desktops/pa/acquire"
-    ));
-    assert!(desktop_slow_path(
-        "/api/v2/conversations/c/desktops/pa/heartbeat"
-    ));
-    assert!(!desktop_slow_path(
-        "/api/v2/conversations/c/desktops/pa/release"
-    ));
-    assert!(!desktop_slow_path("/api/v2/conversations/c/desktops"));
-    assert!(!desktop_slow_path("/api/v2/conversations/c/messages"));
+fn only_desk_lifecycle_routes_get_the_long_deadline() {
+    for path in [
+        "/api/v2/conversations/c/desktops/pa/reset",
+        "/api/v2/desktops/pa/start",
+        "/api/v2/desktops/pa/stop",
+    ] {
+        assert!(desktop_slow_path(path), "{path}");
+    }
+    for path in [
+        "/api/v2/conversations/c/desktops/pa/acquire",
+        "/api/v2/conversations/c/desktops/pa/release",
+        "/api/v2/desktops/pa/link",
+        "/api/v2/conversations/c/messages",
+    ] {
+        assert!(!desktop_slow_path(path), "{path}");
+    }
 }
 
 pub fn router(state: AppState) -> Router {
     router_with_google_catalog(state, google_registry_metadata::RegistryCatalog::empty())
 }
+/// Counts what keeps Core from carrying WhatsApp output after a hard switch,
+/// for offline hard-switch preparation: output kinds Core does not produce
+/// yet, and missing pieces of the egress runtime.
+pub fn whatsapp_egress_blocker_count() -> usize {
+    whatsapp_egress_blockers().len()
+}
+
+/// The names behind [`whatsapp_egress_blocker_count`].
+pub fn whatsapp_egress_blockers() -> Vec<&'static str> {
+    let mut blockers: Vec<&'static str> = whatsapp::egress::kinds::switch_blockers()
+        .map(|kind| kind.id)
+        .collect();
+    #[cfg(unix)]
+    blockers.extend(
+        whatsapp::egress::runtime::RUNTIME_BLOCKERS
+            .iter()
+            .map(|(name, _)| *name),
+    );
+    #[cfg(not(unix))]
+    blockers.push("egress_runtime_unsupported");
+    blockers
+}
+
 pub fn router_with_google_catalog(
     state: AppState,
     catalog: google_registry_metadata::RegistryCatalog,
 ) -> Router {
     Router::new()
-        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_revisions_v1","message_retries_v1","thread_asks","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","local_file_writes_waiting_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity()})) }))
+        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_revisions_v1","message_retries_v1","thread_asks","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","local_file_writes_waiting_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity(),"cut_turns":state.cut_turns()})) }))
         .route("/api/v2/setup",get(auth::setup_status).post(auth::setup))
         .route("/api/v2/session",post(auth::session))
         .route("/api/v2/machine/session",post(auth::session))
@@ -833,6 +868,7 @@ pub fn router_with_google_catalog(
         .route("/api/v2/conversations/{id}/payloads",get(provider_payload::read_many))
         .route("/api/v2/conversations/{id}/payloads/{payload}",get(provider_payload::read).delete(provider_payload::remove))
         .route("/api/v2/conversations/{id}/held-inputs",get(held_inputs::read))
+        .route("/api/v2/conversations/{id}/inputs/{input}",get(retired_inputs::state))
         .route("/api/v2/conversations/{id}/inputs/{input}/retire",post(retired_inputs::retire))
         .route("/api/v2/conversations/{id}/inputs/{input}/settle-stale",post(retired_inputs::settle_stale))
         .route("/api/v2/conversations/{id}/messages",post(routes::message))
@@ -859,7 +895,10 @@ pub fn router_with_google_catalog(
         .merge(desktop_open_http::router())
         .merge(desktop_sharing_http::router())
         .merge(desktop_reservation_http::router())
+        .merge(desktop_proxy_http::router())
+        .merge(desktop_page::router())
         .merge(sidebar_http::router())
+        .merge(chats_http::router())
         .merge(message_attachments::router())
         .merge(encrypted_upload_http::router())
         .merge(attachment_keys_http::router())
@@ -873,6 +912,8 @@ pub fn router_with_google_catalog(
         .merge(local_files_http::router())
         .merge(local_files_waiting_http::router())
         .merge(agent_timers_http::router())
+        .merge(capability_registry_http::router())
+        .merge(capability_read_http::router())
         .merge(ledger_http::router())
         .merge(task_center_http::router())
         .merge(task_center_enrollment_http::router())
@@ -882,10 +923,14 @@ pub fn router_with_google_catalog(
         .merge(v1_manage_http::router())
         .merge(v1_workers_http::router())
         .merge(whatsapp_chats_http::router())
+        .merge(whatsapp::device_link::router())
+        .merge(whatsapp::presentation_http::router())
         .merge(restricted_http::router())
         .merge(google_registry_metadata::router(catalog))
         .merge(vault_http::router())
         .merge(credentials_http::router())
+        .merge(google_connect::router())
+        .merge(mcp_oauth::router())
         .merge(sites_http::router())
         .merge(app_links_http::router())
         .merge(workspace_files_http::router())
@@ -896,5 +941,6 @@ pub fn router_with_google_catalog(
         .layer(DefaultBodyLimit::max(40 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(),guard))
         .layer(middleware::from_fn(response_shaping::shape))
+        .layer(middleware::from_fn(whatsapp::device_link::never_cache_qr))
         .with_state(state)
 }

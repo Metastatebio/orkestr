@@ -1,15 +1,13 @@
-//! The Files panel's folder view: the folder this chat's agent works in on
-//! the host, read-only (`docs/v2/workspace-files.md`). Folders first, then
-//! files, newest first; a folder opens in place, breadcrumbs lead back; a file
-//! opens a preview (text or image) with Download. Nothing here can write,
-//! rename or delete. Every read is the server's owner-only folder routes.
+//! The Files panel's folder view: the folder this chat's agent works in on the host,
+//! read-only. Folders first, then files, newest first; a file opens in the file viewer.
+//! Nothing here can write, rename or delete; every read uses the server's owner-only routes.
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
-    WorkspaceEntry, WorkspaceEntryKind, WorkspaceFilePreview, WorkspaceLinkTarget,
-    WorkspaceListing, WorkspacePreview, WorkspaceRootKind, WorkspaceState,
+    WorkspaceEntry, WorkspaceEntryKind, WorkspaceLinkTarget, WorkspaceListing, WorkspaceRootKind,
+    WorkspaceState,
 };
 use orkestr_v2_ui::{message_time, session_scope::SessionScope, workspace_files as files};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 #[component]
 pub fn WorkspaceFiles(
@@ -106,6 +104,10 @@ pub fn WorkspaceFiles(
                             }
                         }
                     }
+                    if let Some(file) = selected() {
+                        FileViewer { key: "{file}", conversation: conversation.clone(), here: list.path.clone(), entries: list.entries.clone(), file: file.clone(),
+                            session_scope, onexpired, onclose: move |()| selected.set(None) }
+                    }
                     if let Some(note) = files::hidden_note(list.hidden) { p { class: "files-drawer-note workspace-hidden", "{note}" } }
                     if list.truncated { p { class: "files-drawer-note", "Only the newest 1000 entries are shown." } }
                 }
@@ -114,10 +116,6 @@ pub fn WorkspaceFiles(
                 button { r#type: "button", class: "workspace-retry", onclick: move |_| reload += 1, "Try again" }
             } else {
                 p { class: "files-empty", role: "status", "Loading folder…" }
-            }
-            if let Some(file) = selected() {
-                FilePreview { key: "{file}", conversation: conversation.clone(), path: file.clone(), session_scope, onexpired,
-                    onclose: move |_| selected.set(None) }
             }
         }
     }
@@ -137,7 +135,7 @@ fn EntryRow(
     entry: WorkspaceEntry,
     here: String,
     now_ms: i64,
-    /// The file the panel previews, if any.
+    /// The file open in the viewer, if any.
     selected: Option<String>,
     onopen: EventHandler<(String, bool)>,
 ) -> Element {
@@ -178,79 +176,65 @@ fn EntryRow(
     }
 }
 
+/// Opens `file` in the file viewer (`apps/ui/assets/preview`), with the folder's other files as
+/// previous and next. The viewer closes when this component leaves.
 #[component]
-fn FilePreview(
+fn FileViewer(
     conversation: String,
-    path: String,
+    here: String,
+    entries: Vec<WorkspaceEntry>,
+    file: String,
     session_scope: Signal<SessionScope>,
     onexpired: EventHandler<()>,
     onclose: EventHandler<()>,
 ) -> Element {
-    let owner = session_scope.read().generation();
-    let mut preview = use_signal(|| None::<WorkspaceFilePreview>);
-    let mut failure = use_signal(|| None::<String>);
-    let (read_conversation, read_path) = (conversation.clone(), path.clone());
+    let owner = use_hook(move || session_scope.read().generation());
+    let mut failed = use_signal(|| false);
+    let mut channel = use_signal(|| None::<document::Eval>);
+    let stop = move || {
+        if let Some(eval) = channel.peek().as_ref() {
+            let _ = eval.send(json!({"stop":true}));
+        }
+    };
+    use_drop(stop);
+    use_effect(move || {
+        if !session_scope.read().is_current(owner) {
+            stop();
+        }
+    });
     use_future(move || {
-        let (conversation, path) = (read_conversation.clone(), read_path.clone());
+        let shown: Vec<&WorkspaceEntry> = entries.iter().filter(|e| e.opens_as_file()).collect();
+        let index = shown
+            .iter()
+            .position(|entry| files::child(&here, &entry.name) == file);
+        let sources: Vec<Value> = shown
+            .iter()
+            .map(|entry| files::viewer_source(&conversation, &here, entry))
+            .collect();
         async move {
-            let result = crate::transport::request::<WorkspaceFilePreview>(
-                "GET",
-                &files::preview_url(&conversation, &path),
-                Value::Null,
-                "",
-                "",
-            )
-            .await;
-            if !session_scope.read().is_current(owner) {
+            let assets = include_str!("asset_base.mjs").replace("export ", "");
+            let script = format!("{assets}\nconst config=await dioxus.recv();let viewer,stopped=false;const stop=dioxus.recv().then(()=>{{stopped=true;viewer?.close();}});try{{const {{openViewer,addressed}}=await import(uiAssetUrl('file_preview.js'));if(stopped)return null;await new Promise(done=>{{stop.then(done);viewer=openViewer(config.files.map(file=>addressed(file,{{expired:()=>dioxus.send('expired')}})),config.index,{{onclose:done}});}});dioxus.send('closed');}}catch{{dioxus.send('failed');}}return null;");
+            let mut eval = document::eval(&script);
+            if eval
+                .send(json!({"files":sources,"index":index.unwrap_or(0)}))
+                .is_err()
+            {
                 return;
             }
-            match result {
-                Ok(value) if value.path == path => preview.set(Some(value)),
-                Ok(_) => failure.set(Some("The preview could not be verified.".into())),
-                Err(error) if error.status == 401 => onexpired.call(()),
-                Err(error) => failure.set(Some(error.message)),
+            channel.set(Some(eval));
+            while let Ok(event) = eval.recv::<String>().await {
+                if !session_scope.read().is_current(owner) {
+                    return;
+                }
+                match event.as_str() {
+                    "expired" => onexpired.call(()),
+                    "closed" => return onclose.call(()),
+                    _ => return failed.set(true),
+                }
             }
         }
-    });
-    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-    let download = files::file_url(&conversation, &path, false);
-    let inline = files::file_url(&conversation, &path, true);
-    let meta = preview.read().as_ref().map(|shown| {
-        format!(
-            "{} · {}",
-            files::size_label(shown.size),
-            message_time::full(shown.modified_ms)
-        )
     });
     rsx! {
-        section { class: "workspace-preview", "aria-label": "Preview of {name}",
-            header { class: "workspace-preview-header",
-                strong { class: "workspace-preview-name", "{name}" }
-                button { r#type: "button", class: "workspace-preview-close", "aria-label": "Close preview", onclick: move |_| onclose.call(()), "Close" }
-            }
-            if let Some(shown) = preview() {
-                if let Some(meta) = meta { p { class: "files-drawer-note", "{meta}" } }
-                if shown.downloadable {
-                    a { class: "workspace-download", href: "{download}", download: "{name}", "Download" }
-                } else {
-                    p { class: "files-drawer-note", "Too large to download here (over 25 MB)." }
-                }
-                match shown.preview {
-                    WorkspacePreview::Text { text, truncated } => rsx! {
-                        if truncated { p { class: "files-drawer-note", "Showing the first 512 KB." } }
-                        pre { class: "workspace-preview-text", tabindex: "0", "{text}" }
-                    },
-                    WorkspacePreview::Image { .. } => rsx! {
-                        img { class: "workspace-preview-image", src: "{inline}", alt: "{name}" }
-                    },
-                    WorkspacePreview::Binary => rsx! { p { class: "files-empty", "No preview for this kind of file." } },
-                    WorkspacePreview::TooLarge => rsx! { p { class: "files-empty", "This image is too large to preview." } },
-                }
-            } else if let Some(message) = failure() {
-                p { class: "files-empty", role: "alert", "{message}" }
-            } else {
-                p { class: "files-empty", role: "status", "Loading preview…" }
-            }
-        }
+        if failed() { p { class: "files-empty", role: "alert", "The file viewer could not be loaded. Reload the page and try again." } }
     }
 }

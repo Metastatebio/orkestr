@@ -22,3 +22,16 @@
 .operator-alerts-resolved > summary { cursor: pointer; width: fit-content; }
 .operator-alerts-resolved .operator-alert { background: var(--surface-2); color: var(--muted); }
 .operator-alerts :where(a, summary):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.inbox-de { color: var(--muted); font-weight: 400; font-size: .7em; }
+.inbox-views { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
+.inbox-views button { min-height: 2.2rem; }
+.inbox-views button[aria-pressed="true"] { font-weight: 700; border-color: currentColor; }
+.inbox-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+.inbox-actions button { min-height: 2.2rem; }
+.inbox-chats { flex-basis: 100%; min-width: 0; }
+.inbox-chats ul { list-style: none; margin: .4rem 0; padding: 0; display: grid; gap: .3rem; }
+.inbox-chats li button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+.inbox-chats input { width: 100%; font-size: 1rem; }
+@media (max-width: 52rem), (pointer: coarse) { .inbox-views button, .inbox-actions button, .inbox-chats input, .inbox-all-seen { min-height: 44px; } }
+.inbox-chat-name, .inbox-chat-detail { display: block; }
+.inbox-chat-detail { color: var(--muted); font-size: .82em; }

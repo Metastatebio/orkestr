@@ -1,0 +1,43 @@
+[Unit]
+Description=Orkestr workspace reader: read-only chat folders for Core's Files panel
+Documentation=https://github.com/otcan/orkestr/blob/integration/docs/v2/workspace-files.md
+Requires=orkestr-workspace-reader.socket
+After=orkestr-workspace-reader.socket
+
+[Service]
+Type=simple
+# The folders' owner: Core itself never opens project trees.
+User=orkestr-executor
+Group=orkestr-v2-runtime
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -I -S -B /usr/local/libexec/orkestr-workspace-reader.py serve --plan /opt/orkestr-v2-pilot/current/package/beta.json --peer-user orkestr-core
+Restart=on-failure
+RestartSec=5s
+# Read-only by construction; the reader has no write path at all.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+UMask=0077
+# Small and polite on a shared host.
+CPUWeight=20
+IOWeight=20
+MemoryMax=256M
+TasksMax=64

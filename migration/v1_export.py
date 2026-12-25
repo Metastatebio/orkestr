@@ -1,11 +1,12 @@
-"""Consistent, read-only V1 thread history export into a private bundle.
-
-SQLite sources are copied with the online backup API from a read-only
-connection, so committed WAL frames are included and the live files are never
-written. Only the selected threads' rows are extracted; the full backup copies
-(which contain every thread) are deleted unless explicitly kept. Secrets,
-OAuth state, browser profiles, routes and connector identities are never read.
+"""Consistent, read-only export of older-runtime thread history into a private bundle.
+Retires: W4-09 (older-runtime history export)
 """
+
+# SQLite sources are copied with the online backup API from a read-only
+# connection, so committed WAL frames are included and the live files are never
+# written. Only the selected threads' rows are extracted; the full backup copies
+# (which contain every thread) are deleted unless explicitly kept. Secrets,
+# OAuth state, browser profiles, routes and connector identities are never read.
 from datetime import datetime, timezone
 import hashlib
 import json

@@ -1,18 +1,21 @@
-// One push channel per tab (docs/v2/live-channel.md). Installed once per
-// page as `globalThis.orkestrLive`; every poller waits on it instead of a
-// timer. The server watches the exact GET paths the pollers read and says
-// when an answer changed; a poller then reads again. While the channel is
-// down, waits end on a slow fallback timer instead; against a server without
-// the channel they end on each poller's previous interval.
+// One push channel per tab, installed once as `globalThis.orkestrLive`; every poller waits
+// on it instead of a timer, with fallback timers while the channel is down.
+
+// One push channel per tab. Installed once per page as `globalThis.orkestrLive`;
+// every poller waits on it instead of a timer. The server watches the exact GET paths
+// the pollers read and says when an answer changed; a poller then reads again. While
+// the channel is down, waits end on a slow fallback timer instead; against a server
+// without the channel they end on each poller's own interval.
 //
-//   orkestrLive.wait(path, since, legacyMs, signal, healthyMs) -> {reason, version, live}
-//     reason: "changed" | "retry" | "fallback" | "legacy" | "timeout" | "aborted"
-//             | "recovered" (the channel is healthy again; nothing to read)
+//   orkestrLive.wait(path, since, fallbackMs, signal, healthyMs) -> {reason, version, live}
+//     reason: why the wait ended (a change, a retry, a fallback or timeout, an abort, or
+//             "recovered" when the channel is healthy again and there is nothing to read)
 //   orkestrLive.current(path)  the server is watching path on a healthy channel
 //   orkestrLive.status()       {state, transport}
 //   orkestrLive.start()        connect now (after sign-in)
 //
 // Same-origin only; the HttpOnly session cookie authenticates. No storage.
+
 const g = globalThis;
 if (!g.orkestrLive) g.orkestrLive = (() => {
     const tuning = g.orkestrLiveTuning && typeof g.orkestrLiveTuning === "object" ? g.orkestrLiveTuning : {};

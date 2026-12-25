@@ -5,15 +5,15 @@
     "claude_server.py": "e66ed5ce8f13d9b4e589783c2bc3144973c6c2c8db634a8bb3a7d63130cf37f0",
     "claude_connector.py": "3bee3e79ac58d30b980c54ce3ee584f3a76a84f35ab1a5941f69677cf81392cc",
     "claude_protocol.py": "fd17cf05260eb88c6ae53b003eddb5a569b7f838c1c03d12cf49f1259dac887b",
-    "protocol.py": "2dc80f29af7bcf040a7a4ed0c5327a5b590cb2888fdf0af8c5efcab2c4817cb7",
-    "transport.py": "b03928815ad11059046c8e9d676c1a0970658ab8450e238db6a12a1d0767fd6f",
+    "protocol.py": "09f496dd8027bffebf96d0d10d4123030cc7a40ea99f2feacc482e793344c45c",
+    "transport.py": "d57b1fef4c91127cdc6d0862a9aad3fabfd9f6c917dc2b8fc471920b5c18e7a7",
     "claude_resume.py": "ecc014ec6578791adc2086b3d83dc161c61fbdffa043c957b0cc919c9a2d2850",
     "claude_bootstrap.py": "5fda8c272078640696b7ec2069829454f348fc13db586b7ca6916d75df236244",
     "reaping.py": "4632be4e94cef92a0b8a2970bad0a55a1925d07d7926eb05a6af32ef512954d7",
     "claude_telemetry.py": "44e24c2787e0123af29a6fa214e73973ffa7ce034a1da7be266c0c7683e0e4e0",
     "claude_control.py": "8994fee741cc606d1016f5f4420dce05e6ed9ad01a237171a18844a338deb4fa",
     "claude_policy.py": "929683817855f5032c16f08902986b0ffb20735081c65960799c485f60a654fd",
-    "claude_quota.py": "3a60404d7c62dd36861cd111c7be9b0bc2714523d2c571165aa3e7cc09a36f67",
+    "claude_quota.py": "e4777b8339b45f8ca080c462fd15ecc9ee964ece6e63297b88b2efea052ff4d6",
     "plan_projection.py": "f1f9000904032cd47f9e35a7697957c70c222db4e624c8068355b55927bb974e"
   },
   "activation": "held-installed-cli-and-runtime-composition-review"

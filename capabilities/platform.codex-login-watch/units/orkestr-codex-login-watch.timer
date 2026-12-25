@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the shared V2 Codex login every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=orkestr-codex-login-watch.service
+
+[Install]
+WantedBy=timers.target

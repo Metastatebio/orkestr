@@ -1,0 +1,12 @@
+{
+  "must_be_empty": [
+    "capability_thread_alerts",
+    "capability_shadow_alerts",
+    "capability_alert_routes",
+    "capability_effects",
+    "capability_hook_failures",
+    "capability_hook_cursors",
+    "capability_watch_timers",
+    "capability_events"
+  ]
+}

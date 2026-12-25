@@ -1,3 +1,4 @@
+use super::issuance::TEST_GRANT_CLOCK_MS;
 use super::*;
 use crate::production_runtime::tests::{claim, ready, setup, snapshot, Case};
 use std::{sync::Arc, time::Duration};
@@ -76,37 +77,50 @@ async fn cleanup(f: Case) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn worker_grant_is_explicit_one_use_and_reopen_never_reissues() {
+    const NOW_MS: i64 = 1_768_474_800_000;
+    const TTL_MS: u32 = 5000;
     let f = setup().await;
     let parent = parent(&f).await;
     let before = snapshot(&f.store).await;
-    let grant = grant(&f, &parent, "tool", 5000).await;
+    let grant = TEST_GRANT_CLOCK_MS
+        .scope(NOW_MS, async {
+            let grant = grant(&f, &parent, "tool", TTL_MS).await;
+            assert_eq!(grant.expires_at_ms, NOW_MS + i64::from(TTL_MS));
+            assert_eq!(grant.source_digest(), crate::digest("print('synthetic')"));
+            let OfflinePythonAdmission::Existing(receipt) = f
+                .handle
+                .delegate_offline_python(&f.token, &parent, "tool", "print('synthetic')", TTL_MS)
+                .await
+                .unwrap()
+            else {
+                panic!("metadata replay");
+            };
+            assert_eq!(receipt.state, OfflinePythonState::Delegated);
+            assert_eq!(receipt.delegation_id, grant.id());
+            for (source, ttl) in [("different", TTL_MS), ("print('synthetic')", TTL_MS + 1)] {
+                assert!(matches!(
+                    f.handle
+                        .delegate_offline_python(&f.token, &parent, "tool", source, ttl)
+                        .await,
+                    Err(RuntimeStoreError::Conflict)
+                ));
+            }
+            grant
+        })
+        .await;
     let id = grant.id();
-    assert_eq!(grant.source_digest(), crate::digest("print('synthetic')"));
-    let OfflinePythonAdmission::Existing(receipt) = f
-        .handle
-        .delegate_offline_python(&f.token, &parent, "tool", "print('synthetic')", 5000)
-        .await
-        .unwrap()
-    else {
-        panic!("metadata replay");
-    };
-    assert_eq!(receipt.state, OfflinePythonState::Delegated);
-    assert_eq!(receipt.delegation_id, id);
-    for (source, ttl) in [("different", 5000), ("print('synthetic')", 5001)] {
-        assert!(matches!(
-            f.handle
-                .delegate_offline_python(&f.token, &parent, "tool", source, ttl)
-                .await,
-            Err(RuntimeStoreError::Conflict)
-        ));
-    }
-    let duplicate = duplicate(&grant);
     let second = Store::open(&f.root.join("core.sqlite3")).await.unwrap();
     let attached = f.handle.reattach_supervisor(&second).await.unwrap();
-    let (a, b) = tokio::join!(
-        f.handle.consume_offline_python(&f.token, grant),
-        attached.consume_offline_python(&f.token, duplicate)
-    );
+    let expiry = grant.expires_at_ms;
+    let other_grant = duplicate(&grant);
+    let (a, b) = TEST_GRANT_CLOCK_MS
+        .scope(expiry - 1, async {
+            tokio::join!(
+                f.handle.consume_offline_python(&f.token, grant),
+                attached.consume_offline_python(&f.token, other_grant)
+            )
+        })
+        .await;
     let launch = match (a.unwrap(), b.unwrap()) {
         (OfflinePythonConsumption::Launch(g), OfflinePythonConsumption::ReconciliationRequired)
         | (OfflinePythonConsumption::ReconciliationRequired, OfflinePythonConsumption::Launch(g)) => {
@@ -122,14 +136,18 @@ async fn worker_grant_is_explicit_one_use_and_reopen_never_reissues() {
     let reopened = Store::open(&f.root.join("core.sqlite3")).await.unwrap();
     let attached = f.handle.reattach_supervisor(&reopened).await.unwrap();
     assert!(matches!(
-        attached
-            .delegate_offline_python(&f.token, &parent, "tool", "print('synthetic')", 5000)
+        TEST_GRANT_CLOCK_MS
+            .scope(
+                expiry,
+                attached.delegate_offline_python(&f.token, &parent, "tool", "print('synthetic')", TTL_MS),
+            )
             .await
             .unwrap(),
         OfflinePythonAdmission::Existing(OfflinePythonReceipt {
+            delegation_id,
             state: OfflinePythonState::DeliveryUnknown,
             ..
-        })
+        }) if delegation_id == id
     ));
     assert_eq!(
         before,

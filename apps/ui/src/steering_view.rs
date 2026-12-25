@@ -92,7 +92,7 @@ pub fn SteeringView(
                             eval.send(json!({"method":"GET","path":format!("/api/v2/conversations/{}/steering/{}",receipt.conversation_id,receipt.request_key),"csrf":csrf})).map_err(|_|crate::transport::Failure::from("Status unavailable".to_string()))?;
                             channel.set(Some(eval));
                             let reply=eval.join::<Value>().await.map_err(|_|crate::transport::Failure::from("Status unavailable".to_string()))?;
-                            if reply["status"]!=200 {return Err(crate::transport::Failure{status:reply["status"].as_u64().unwrap_or(0) as u16,message:"Status unavailable".into()});}
+                            if reply["status"]!=200 {return Err(crate::transport::Failure{status:reply["status"].as_u64().unwrap_or(0) as u16,code:None,message:"Status unavailable".into()});}
                             serde_json::from_value::<ExecutionSteeringStatus>(reply["body"].clone()).map_err(|_|crate::transport::Failure::from("Invalid status".to_string()))
                         }.await;
                         if live.get() && session_scope.read().is_current(owner) && execution.read().selection_generation()==selection {

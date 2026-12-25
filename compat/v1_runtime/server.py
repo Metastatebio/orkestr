@@ -1,4 +1,6 @@
-"""Loopback-only V1 compatibility surface for many bindings. This process never sends WhatsApp."""
+"""Loopback-only compatibility surface for many bindings. This process never sends WhatsApp.
+Retires: W3-09/W3-10
+"""
 import argparse
 import base64
 import binascii
@@ -12,7 +14,7 @@ import threading
 from urllib.parse import parse_qs, urlsplit
 
 from . import input_revisions, instructions, local_inputs, participants, provisioning, reply_files, switch_command
-from . import goals_command, lanes_command
+from . import caps_command, goals_command, lanes_command
 from .read_receipts import start as start_read_receipts
 from .config import load
 from .conversation_watch import ConversationWatch
@@ -270,6 +272,7 @@ class Handler(BaseHTTPRequestHandler):
             command = {"kind": "switch", "text": switch[:1000], "conversation": config["conversation_id"]}
         elif not attachments:
             command = (lanes_command.capture(text, config["conversation_id"]) or
+                       caps_command.capture(text, config["conversation_id"]) or
                        goals_command.capture(text, config["conversation_id"]))
         try:
             data, duplicate = binding.ledger.enqueue(dict(body, attachments=attachments), author, command)
@@ -381,7 +384,20 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
+    parser.add_argument("--check-reversal-inventory", action="store_true")
     args = parser.parse_args()
+    if args.check_reversal_inventory:
+        import sqlite3
+        import sys
+        from .reversal_receipts import MAX_JSON_BYTES, read_json, review_from_registry
+        try:
+            request = read_json(sys.stdin.buffer)
+            config, static = load(args.config, max_bytes=MAX_JSON_BYTES)
+            result, _ = review_from_registry(Registry(config, None, static), request)
+        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, RecursionError):
+            raise SystemExit("reversal_inventory_check_refused") from None
+        print(json.dumps(result, separators=(",", ":")))
+        return
     config, static = load(args.config)
     session = RustSession(**{key: config[key] for key in
                              ("origin", "loopback_url", "credentials_path", "expected_owner", "expected_source")},

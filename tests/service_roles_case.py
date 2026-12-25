@@ -104,7 +104,8 @@ class ServiceRolesCase:
                "ORKESTR_V2_HOME": str(self.home), "ORKESTR_V2_BIND": f"127.0.0.1:{self.port}",
                "ORKESTR_V2_ORIGIN": self.origin, "ORKESTR_V2_BOOTSTRAP_TOKEN": self.bootstrap}
         self.spawn([str(server)], env, dropped=True, label="bootstrap")
-        ordinary.wait_for(lambda: self.listener(server), "owned bootstrap listener")
+        ordinary.wait_for(lambda: self.listener(server), "owned bootstrap listener",
+                          ordinary.START_SECONDS)
         credentials = {"username": "synthetic-owner", "password": "synthetic-window-roles-only"}
         code, body, _ = self.request("/api/v2/setup", "POST", credentials, False,
                                     {"x-orkestr-bootstrap": self.bootstrap})
@@ -166,7 +167,8 @@ class ServiceRolesCase:
             self.probes[role] = SelectedNativeProbe(f.package / "native")
         self.spawn([str(f.package / "manager.py"), self.receipt["manifest_sha256"]],
                    {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, label="manager")
-        ordinary.wait_for(lambda: self.listener(f.package / "server"), "owned configured listener", 15)
+        ordinary.wait_for(lambda: self.listener(f.package / "server"), "owned configured listener",
+                          ordinary.START_SECONDS)
         assert self.request("/api/v2/health", browser=False)[0] == 200
 
     def write_quota(self, used, observed_ms=None):

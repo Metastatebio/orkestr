@@ -1,6 +1,5 @@
 import importlib.util
 import json
-import re
 import os
 import subprocess
 from pathlib import Path
@@ -31,6 +30,36 @@ class ServiceTests(unittest.TestCase):
         dependencies={'readelf':{},'files':{str(self.binary):closure.pin(self.binary)}}
         with patch.object(prepare,'elf_files',return_value=dependencies),patch.object(prepare,'python_files',return_value={}):
             return prepare.prepare(self.pair,digest,self.binary,self.ui,self.out,self.root/'home','https://beta.example.invalid',19822,995)
+
+    def test_selected_preparer_starts_from_extracted_service_tools(self):
+        import build_debs
+        import deb
+
+        def synthetic_pair(_checkout, _bundle, target, _source, _version):
+            (target / 'bin').mkdir(parents=True)
+            (target / 'bin/orkestr-v2-server').write_bytes(b'Fixture server')
+            (target / 'paired-artifacts.json').write_bytes(b'{}')
+            (target / 'ui').mkdir()
+            (target / 'ui/index.html').write_bytes(b'Fixture UI')
+            return {'build_contract': {'required_glibc': '2.36'}, 'web': {'files': ['index.html']}}, 'amd64'
+
+        checkout = Path(__file__).resolve().parents[3]
+        source = build_debs.git(checkout, 'rev-parse', 'HEAD').decode().strip()
+        output = self.root / 'debs'
+        with patch.object(build_debs, 'verify_pair', side_effect=synthetic_pair), \
+                patch.object(build_debs, 'capability_selection', return_value=(set(), {})):
+            catalog = build_debs.build(checkout, source, self.root / 'bundle', output)
+        service, = (row for row in catalog['packages'] if row['package'] == 'orkestr-service-tools')
+        extracted = self.root / 'extracted'
+        subprocess.run(['dpkg-deb', '-x', output / service['filename'], extracted], check=True, timeout=60)
+        selected = extracted / service['compatibility_paths']['service_preparer'].lstrip('/')
+        result = subprocess.run([sys.executable, '-I', '-S', '-B', selected, '--help'], cwd=self.root,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('usage:', result.stdout)
+        origin = 'packaging/oss/public_origin.py'
+        installed_origin = extracted / deb.STAGE / 'tools' / origin
+        self.assertEqual(installed_origin.read_bytes(), build_debs.git(checkout, 'show', f'{source}:{origin}'))
 
     def test_exact_pair_and_explicit_environment_without_parent_credentials(self):
         with patch.dict('os.environ',{'PROVIDER_KEY':'synthetic'},clear=True):path=self.assemble()
@@ -86,20 +115,32 @@ class ServiceTests(unittest.TestCase):
                     prepare.settings(self.root/'home',origin,19822,995,self.out)
 
     def test_shipped_tools_import_on_their_own(self):
-        # prepare() ships exactly these files to <package>/tools: each must import
-        # from a directory that holds nothing else, isolated (-I -S).
-        source=(Path(prepare.__file__)).read_text()
-        shipped=re.search(r"for name in \(([^)]*)\):shutil\.copyfile",source)
-        names=re.findall(r"'([a-z_]+\.py)'",shipped.group(1))
-        self.assertIn('prepare.py',names)
-        with tempfile.TemporaryDirectory() as scratch:
-            tools=Path(scratch)/'tools';tools.mkdir()
-            for name in names:(tools/name).write_bytes((Path(prepare.__file__).parent/name).read_bytes())
-            self.assertEqual(sorted(p.name for p in tools.iterdir()),sorted(names))
-            code='import sys;sys.path.insert(0,sys.argv[1]);import prepare,start;print(prepare.canonical_origin("http://127.0.0.1:8080"))'
-            result=subprocess.run([sys.executable,'-I','-S','-B','-c',code,str(tools)],capture_output=True,text=True,timeout=60)
-            self.assertEqual(result.returncode,0,result.stderr[-2000:])
-            self.assertEqual(result.stdout.strip(),'http://127.0.0.1:8080')
+        manifest = json.loads(self.assemble().read_text())
+        tools = self.out / 'tools'
+        shipped = tools / 'public_origin.py'
+        source = Path(prepare.__file__).resolve().parents[1] / 'oss' / shipped.name
+        self.assertEqual(shipped.read_bytes(), source.read_bytes())
+        self.assertEqual(manifest['files']['tools/public_origin.py'], {
+            'sha256': closure.pin(source)['sha256'], 'bytes': source.stat().st_size,
+        })
+        self.assertEqual(shipped.stat().st_mode & 0o777, 0o440)
+        code = '''
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import prepare, start
+assert Path(prepare.canonical_origin.__code__.co_filename) == Path(sys.argv[1]) / 'public_origin.py'
+print(prepare.canonical_origin('http://127.0.0.1:8080'))
+'''
+        result = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', code, str(tools)],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertEqual(result.stdout.strip(), 'http://127.0.0.1:8080')
+        shipped.unlink()
+        missing = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', code, str(tools)],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn('browser-origin policy missing', missing.stderr)
 
     def test_nonisolated_python_capture_refused(self):
         with patch.object(closure.sys,'flags',SimpleNamespace(isolated=0,no_site=0,dont_write_bytecode=1)):

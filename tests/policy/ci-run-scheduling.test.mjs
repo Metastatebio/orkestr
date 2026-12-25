@@ -113,7 +113,12 @@ const events = {
   imageCache: (run) => ({ event_name: "push", ref: "refs/heads/ci/image-cache/warm", run_id: run, event: {} }),
   dispatch: (run) => ({ event_name: "workflow_dispatch", ref: "refs/heads/integration", run_id: run, event: {} }),
   schedule: (run) => ({ event_name: "schedule", ref: "refs/heads/main", run_id: run, event: {} }),
-  mergeGroup: (run) => ({ event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/integration/pr-12", run_id: run, event: {} }),
+  mergeGroup: (run) => ({
+    event_name: "merge_group",
+    ref: "refs/heads/gh-readonly-queue/integration/pr-12",
+    run_id: run,
+    event: { merge_group: { base_ref: "refs/heads/integration" } },
+  }),
 };
 
 function concurrency(workflow, github) {
@@ -146,10 +151,70 @@ for (const name of ["ci.yml", "v2-rust.yml", "v2-browser.yml", "v2-image.yml"]) 
   });
 }
 
+test("owner UI changes trigger browser and Rust PR checks and integration builds", () => {
+  const filters = [
+    ["v2-browser.yml", ["pull_request", "push"]],
+    ["v2-rust.yml", ["pull_request", "push"]],
+    ["v2-image.yml", ["push"]],
+  ];
+  for (const [name, triggers] of filters) {
+    const workflow = load(name);
+    for (const trigger of triggers) {
+      assert.ok(workflow.on[trigger].paths.includes("apps/**"), `${name} / ${trigger}`);
+    }
+  }
+});
+
 test("v2-publish.yml never cancels a publish run", () => {
   const workflow = load("v2-publish.yml");
   assert.deepEqual(Object.keys(workflow.on), ["push"]);
   assert.equal(workflow.concurrency["cancel-in-progress"], false);
+});
+
+test("product CI routes only protected branch pushes and merge groups to AWS", () => {
+  const repository = "Metastatebio/orkestr";
+  const fork = "outside-contributor/orkestr";
+  const allowedPR = { pull_request: { head: { repo: { full_name: repository } } } };
+  const forkPR = { pull_request: { head: { repo: { full_name: fork } } } };
+  const eventCases = [
+    ["integration push", events.integration(1), true],
+    ["prod push", { ...events.integration(1), ref: "refs/heads/prod" }, true],
+    ["main push", { ...events.integration(1), ref: "refs/heads/main" }, true],
+    ["tag push", events.tag(1), false],
+    ["feature push", events.imageCache(1), false],
+    ["merge queue", events.mergeGroup(1), true],
+    ["unlisted merge queue", { ...events.mergeGroup(1), event: { merge_group: { base_ref: "refs/heads/feature" } } }, false],
+    ["scheduled", events.schedule(1), false],
+    ["manual dispatch", events.dispatch(1), false],
+    ["same-repo PR", { ...events.pr(1), event: allowedPR }, false],
+    ["fork PR", { ...events.pr(1), event: forkPR }, false],
+    ["deleted head repo", events.pr(1), false],
+    ["fork repository", { ...events.integration(1), repository: fork }, false],
+    ["PR target", { ...events.pr(1), event_name: "pull_request_target", event: allowedPR }, false],
+    ["workflow run", { ...events.integration(1), event_name: "workflow_run" }, false],
+  ];
+  const files = ["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"];
+  for (const file of files) {
+    for (const [id, job] of Object.entries(load(file).jobs)) {
+      const arm64 = id === "linux-image-arm64";
+      const hosted = arm64 ? "ubuntu-24.04-arm" : "ubuntu-24.04";
+      const aws = run => [`orkestr-aws-run-${run}`, `orkestr-aws-run-${run}-${arm64 ? "arm64" : "x64"}`];
+      const eligible = file !== "release-debs.yml" || id !== "policy";
+      const runner = (github, vars) => field(job["runs-on"], expressionContext(
+        { repository, ...github },
+        {
+          values: { vars: { ORKESTR_AWS_RUNNERS: "on", ...vars } },
+          functions: { fromJSON: JSON.parse, contains: (values, value) => values.some(item => equal(item, value)) },
+        },
+      ));
+      for (const [name, github, trusted] of eventCases) {
+        assert.deepEqual(runner(github), trusted && eligible ? aws(github.run_id) : hosted, `${file} / ${id} / ${name}`);
+        assert.equal(runner(github, { ORKESTR_AWS_RUNNERS: "off" }), hosted, `${file} / ${id} / kill switch`);
+        assert.equal(runner(github, { ORKESTR_AWS_RUNNERS: "" }), hosted, `${file} / ${id} / no switch`);
+      }
+      assert.deepEqual(runner(events.mergeGroup(2)), eligible ? aws(2) : hosted, `${file} / ${id} / new run`);
+    }
+  }
 });
 
 // Which jobs start, modelling GitHub's job rules: an `if:` without a status
@@ -179,7 +244,7 @@ function runningJobs(workflow, github, outputs = {}) {
 }
 
 const pr = (draft) => ({ ...events.pr(7), event: { pull_request: { number: 12, draft } } });
-const ciChecks = ["dependency-advisories", "dependency-policy", "secret-policy", "secret-scan", "syntax", "tests"];
+const ciChecks = ["dependency-policy", "secret-policy", "secret-scan", "syntax", "tests"];
 test("general CI runs the same policy checks on every event", () => {
   const workflow = load("ci.yml");
   for (const event of [pr(true), pr(false), events.integration(7), events.schedule(7)]) {

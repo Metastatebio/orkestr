@@ -25,6 +25,12 @@ continues to select its original fixed claim fields and requires actual live
 Root/kernel custody; these diagnostics cannot make an unknown launch observed
 or accepted. Existing historical records remain readable without new fields.
 
+The manager removes a launch file only when its window is retired in the
+ledger, another manager process wrote it, every recorded process is gone, and
+it has not changed for 14 days (`exited`) or 90 days (any other state). A file
+it cannot read or verify stays. It scans once an hour, examines at most 32
+files per tick and reports counts only.
+
 The change modifies the package entry and launcher bytes. A build and package
 manifest must therefore use the new source and module digests. Evidence pinned
 to an older code subject remains historical component evidence; it must not be

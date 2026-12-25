@@ -1,8 +1,6 @@
-// CI-only: the real WASM bundle on the page-wide live channel against a
-// synthetic server (docs/v2/live-channel.md). While the channel is healthy
-// the sidebar is read only when a change is pushed; when the channel stalls
-// (no heartbeat) the page marks it degraded and reads on the slow fallback
-// timer instead of the old 4 s poll; when the server answers again it is live.
+// CI-only: the real WASM bundle on the page-wide live channel against a synthetic server. While
+// the channel is healthy the sidebar is read only when a change is pushed; with no heartbeat the
+// page marks it degraded and reads on the slow fallback timer; when the server answers it is live.
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer';
 import { A, createState, startMock } from './headless-workspace-mock.mjs';

@@ -29,6 +29,15 @@ impl AutomaticReplyProducer {
     pub fn route_generation(&self) -> i64 {
         self.generation
     }
+    /// Whether this producer can act for the given owner and conversation.
+    pub fn is_for(&self, owner: &OwnerId, conversation: &ConversationId) -> bool {
+        &self.context.owner == owner && &self.conversation == conversation
+    }
+
+    pub(crate) fn scope(&self) -> (&OwnerId, &ConversationId) {
+        (&self.context.owner, &self.conversation)
+    }
+
     pub fn account_scope(&self) -> &str {
         &self.account_scope
     }
@@ -98,7 +107,7 @@ async fn owner_in(
             .map_err(db)?,
     ))
 }
-async fn producer_in(
+pub(in crate::production_runtime) async fn producer_in(
     store: &Store,
     tx: &mut SqliteConnection,
     credential: &str,
@@ -149,4 +158,146 @@ fn receipt(row: &sqlx::sqlite::SqliteRow) -> Result<AutomaticReplySendReceipt> {
         },
         written_bytes: u32::try_from(row.get::<i64, _>("written_bytes")).map_err(db)?,
     })
+}
+
+impl AutomaticReplyProducer {
+    /// The handle of a route this context just bound in its own transaction.
+    pub(in crate::production_runtime) fn bound(
+        context: Context,
+        conversation: ConversationId,
+        route: Uuid,
+        generation: i64,
+        account_scope: String,
+    ) -> Self {
+        Self {
+            context,
+            conversation,
+            route,
+            generation,
+            account_scope,
+        }
+    }
+
+    pub(crate) fn owner_conversation(&self) -> (String, String) {
+        (
+            self.context.owner.to_string(),
+            self.conversation.to_string(),
+        )
+    }
+}
+
+impl Store {
+    pub(crate) async fn whatsapp_reply_authority_in(
+        &self,
+        tx: &mut SqliteConnection,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+        input: Uuid,
+    ) -> Result<(String, String, i64)> {
+        producer_in(self, tx, credential, producer).await?;
+        let revision = input_in(tx, producer, input).await?;
+        Ok((
+            producer.context.owner.to_string(),
+            producer.conversation.to_string(),
+            revision,
+        ))
+    }
+
+    /// The producer's route is current and enabled, without an input.
+    pub(crate) async fn whatsapp_route_producer_in(
+        &self,
+        tx: &mut SqliteConnection,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+    ) -> Result<()> {
+        producer_in(self, tx, credential, producer).await?;
+        let enabled: Option<i64> = sqlx::query_scalar(
+            "SELECT enabled FROM automatic_reply_routes WHERE id=? AND generation=?",
+        )
+        .bind(producer.route.to_string())
+        .bind(producer.generation)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        if enabled != Some(1) {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        Ok(())
+    }
+
+    /// The first check [`Self::whatsapp_route_producer_in`] fails, as a
+    /// closed code, or `None` when the producer's route is current and
+    /// enabled. It backs the alert of a refused Core route and decides
+    /// nothing itself.
+    pub(crate) async fn whatsapp_route_producer_refusal_in(
+        &self,
+        tx: &mut SqliteConnection,
+        credential: &str,
+        producer: &AutomaticReplyProducer,
+    ) -> Result<Option<&'static str>> {
+        self.worker_credential(credential)?;
+        let c = self.context()?;
+        let p = &producer.context;
+        if c.id != p.id
+            || c.incarnation != p.incarnation
+            || c.generation != p.generation
+            || c.token_hash != p.token_hash
+            || c.owner != p.owner
+            || c.namespace != p.namespace
+        {
+            return Ok(Some("producer_context_replaced"));
+        }
+        match c.validate(tx).await {
+            Ok(()) => {}
+            Err(RuntimeStoreError::Fenced) => return Ok(Some("supervisor_incarnation_replaced")),
+            Err(RuntimeStoreError::Expired) => return Ok(Some("supervisor_lease_expired")),
+            Err(RuntimeStoreError::Unauthorized) => return Ok(Some("supervisor_unauthorized")),
+            Err(error) => return Err(error),
+        }
+        let Some(row) = sqlx::query(
+            "SELECT owner_id,conversation_id,context_id,incarnation_id,account_scope,generation,enabled
+             FROM automatic_reply_routes WHERE id=?",
+        )
+        .bind(producer.route.to_string())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+        else {
+            return Ok(Some("route_missing"));
+        };
+        let reason = if row.get::<String, _>("owner_id") != c.owner.to_string()
+            || row.get::<String, _>("conversation_id") != producer.conversation.to_string()
+        {
+            "route_conversation_changed"
+        } else if row.get::<String, _>("context_id") != c.id
+            || row.get::<String, _>("incarnation_id") != c.incarnation
+        {
+            "route_rebound"
+        } else if row.get::<String, _>("account_scope") != producer.account_scope {
+            "route_account_scope"
+        } else if row.get::<i64, _>("generation") != producer.generation {
+            "route_generation_changed"
+        } else if row.get::<i64, _>("enabled") != 1 {
+            "route_disabled"
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(reason))
+    }
+}
+
+async fn legacy_sender_in(tx: &mut SqliteConnection, account: &str, input: Uuid) -> Result<()> {
+    let managed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_sends WHERE automatic_reply_input_id=?)
+             OR EXISTS(SELECT 1 FROM whatsapp_sender_accounts WHERE account_id=? AND owner_kind!='legacy')",
+    )
+    .bind(input.to_string())
+    .bind(account)
+    .fetch_one(tx)
+    .await
+    .map_err(db)?;
+    if managed {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    Ok(())
 }

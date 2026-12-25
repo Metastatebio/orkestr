@@ -1,0 +1,4 @@
+#!/bin/sh
+# Readiness of the fixed Host tool and its history directory.
+test -x /usr/local/sbin/orkestr-model-switch &&
+    test -d /var/lib/orkestr-coordinator/model-switch

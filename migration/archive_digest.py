@@ -42,7 +42,7 @@ def digest(message):
 
 
 def chain_next(previous, message_digest):
-    return hashlib.sha256(f'{previous}:{message_digest}'.encode('ascii')).hexdigest()
+    return hashlib.sha256(f'{previous}:{message_digest}'.encode('utf-8')).hexdigest()
 
 
 def checksum(messages):

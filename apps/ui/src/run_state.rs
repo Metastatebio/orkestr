@@ -1,8 +1,10 @@
-//! The conversation's single authoritative run state, shown next to the
-//! composer (ORK-786). The words and the controls offered come from the same
-//! state, so they cannot disagree: Stop only for a queued or running run that
-//! supports it, Steer only for a running run that supports it, and a finished
-//! run never offers either. Presentation only; it grants nothing.
+//! The conversation's single authoritative run state, shown next to the composer: the words and
+//! the controls offered come from one state, so they cannot disagree. Presentation only; it
+//! grants nothing.
+
+// Stop only for a queued or running run that supports it, Steer only for a running run that
+// supports it, and a finished run never offers either.
+
 use crate::execution::{failure_label, model_label};
 use orkestr_v2_contracts::{ExecutionPhase, ExecutionStatus};
 

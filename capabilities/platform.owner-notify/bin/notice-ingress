@@ -1,0 +1,204 @@
+#!/usr/bin/python3 -ISB
+"""Accept structured notices from the exact Host-enrolled watcher identities."""
+from argparse import Namespace
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import socket
+import stat
+import struct
+import subprocess
+import sys
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from custody import deliver_digest, open_router
+from receipt_transport import DeliveryQueue, LegacyHandoffTransport
+from router import clean_text, store_json
+
+MAX_FRAME = 8192
+MAX_REPORT_FRAME = 131_072
+ACCEPTED = b'{"status":"accepted"}'
+REFUSED = b'{"status":"refused"}'
+FIELDS = frozenset({'key', 'severity', 'title', 'summary', 'body', 'impact', 'action', 'email-subject'})
+KEY = re.compile(r'[a-z0-9][a-zA-Z0-9:_-]{0,239}')
+CONFIG = Path('/etc/orkestr-notify/capability-producers.json')
+SETTINGS = Path('/etc/orkestr-notify/capability-route.json')
+STATE = Path('/var/lib/orkestr/cap/platform.owner-notify')
+LEGACY_SPOOL = Path('/var/lib/orkestr-notify/spool')
+
+
+def protected(path):
+    for parent in path.parents:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('owner_notice_config_custody')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('owner_notice_config_custody')
+        raw = stream.read(262145)
+    if len(raw) > 262144:
+        raise ValueError('owner_notice_config_bound')
+    return raw
+
+
+def unique(pairs):
+    values = {}
+    for name, value in pairs:
+        if name in values:
+            raise ValueError('owner_notice_duplicate_field')
+        values[name] = value
+    return values
+
+
+def notice(raw, producer):
+    value = json.loads(raw, object_pairs_hook=unique)
+    kind = producer.get('notice_kind', 'notice')
+    extensions = {'notice': set(), 'digest-episode': {'route', 'evidence'},
+                  'scheduled-report': {'route', 'evidence', 'report'}}
+    if not isinstance(kind, str) or kind not in extensions:
+        raise ValueError('owner_notice_kind')
+    if (type(value) is not dict or set(value) != FIELDS | extensions[kind]
+            or any(type(value[field]) is not str or '\0' in value[field] for field in FIELDS)
+            or not KEY.fullmatch(value['key']) or value['severity'] not in producer['severities']
+            or not any(value['key'].startswith(prefix) for prefix in producer['key_prefixes'])
+            or not value['title'].strip()):
+        raise ValueError('owner_notice_scope')
+    if kind == 'digest-episode' and (value['route'] != 'digest' or value['severity'] != 'info' or value['body']):
+        raise ValueError('owner_notice_digest_episode')
+    if kind == 'scheduled-report' and (value['route'] != 'immediate' or value['report'] is not True
+                                       or value['severity'] != 'info' or not value['body'].strip()):
+        raise ValueError('owner_notice_scheduled_report')
+    evidence = value.pop('evidence', [])
+    if kind != 'notice' and (type(evidence) is not list or len(evidence) != 1 or type(evidence[0]) is not str
+                             or not 1 <= len(evidence[0]) <= 1024 or any(ch in evidence[0] for ch in '\0\n\r')):
+        raise ValueError('owner_notice_evidence')
+    for field in FIELDS - {'key', 'severity'}:
+        value[field] = clean_text(value[field])
+    value['email_subject'] = value.pop('email-subject')
+    return Namespace(**value, evidence=evidence, link='', provenance={'producer': producer['unit']})
+
+
+def coordinator_wake(raw):
+    request = json.loads(raw, object_pairs_hook=unique)
+    if type(request) is not dict or set(request) != {'wake'}:
+        raise ValueError('coordinator_wake_shape')
+    message = request['wake']
+    if (type(message) is not str or len(raw) > 4096 or not message.startswith('Delivery SLO: new breaches=')
+            or any(ord(char) < 32 for char in message)):
+        raise ValueError('coordinator_wake_scope')
+    subprocess.run(['/usr/local/bin/orkestr-coordinator-wake', message], check=True,
+                   timeout=15, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def handle(peer, producers, enqueue, delivery=None, wake=coordinator_wake):
+    peer.settimeout(20)
+    _, uid, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    reply = REFUSED
+    try:
+        if uid == 0 and delivery is not None:
+            raw = peer.recv(MAX_FRAME + 1)
+            if len(raw) > MAX_FRAME:
+                raise ValueError('owner_delivery_bound')
+            record = json.loads(raw, object_pairs_hook=unique)
+            if type(record) is dict and set(record) == {'event_id', 'post_id'}:
+                delivery.committed(record['event_id'], record['post_id'])
+            elif type(record) is dict and set(record) == {'event_id', 'status'} and record['status'] == 'rejected':
+                # Core refused the effect; the router hands the batch to the legacy route.
+                delivery.rejected(record['event_id'])
+            else:
+                raise ValueError('owner_delivery_shape')
+        else:
+            if uid not in producers:
+                raise ValueError('owner_notice_peer')
+            producer = producers[uid]
+            limit = MAX_REPORT_FRAME if producer.get('notice_kind') == 'scheduled-report' else MAX_FRAME
+            raw = peer.recv(limit + 1)
+            if not raw or len(raw) > limit:
+                raise ValueError('owner_notice_bound')
+            if producer.get('notice_kind') == 'core-delivery' and delivery is not None:
+                if raw != b'{"operation":"claim"}':
+                    raise ValueError('owner_delivery_request')
+                effect = delivery.claim()
+                reply = json.dumps(effect, ensure_ascii=False, separators=(',', ':')).encode()
+                peer.sendall(reply)
+                return
+            if producer.get('notice_kind') == 'coordinator-wake':
+                wake(raw)
+            else:
+                enqueue(notice(raw, producer))
+        reply = ACCEPTED
+    except (OSError, KeyError, TypeError, ValueError, SystemExit, subprocess.SubprocessError):
+        pass
+    try:
+        peer.sendall(reply)
+    except OSError:
+        pass
+
+
+def reconcile_delivery(router, config, now):
+    router.flush(config, wait=0, retry_only=False)
+    marker = router.state_dir / 'daily-digest.json'
+    day = now.date().isoformat()
+    try:
+        last = json.loads(marker.read_bytes())
+    except FileNotFoundError:
+        last = None
+    try:
+        pending = json.loads((router.state_dir / 'pending-digest.json').read_bytes())
+    except FileNotFoundError:
+        pending = None
+    if pending is not None:
+        batch_day = datetime.fromtimestamp(pending['at'], now.tzinfo).date().isoformat()
+        if deliver_digest(router, config):
+            store_json(marker, batch_day)
+    elif (now.hour, now.minute) >= (19, 30) and last != day and deliver_digest(router, config):
+        store_json(marker, day)
+
+
+
+def main():
+    if (os.geteuid() != 0 or os.environ.get('LISTEN_PID') != str(os.getpid())
+            or os.environ.get('LISTEN_FDS') != '1'):
+        return 1
+    config = json.loads(protected(CONFIG), object_pairs_hook=unique)
+    settings = json.loads(protected(SETTINGS), object_pairs_hook=unique)
+    delivery = DeliveryQueue(STATE / 'delivery', settings['route']['threadId'], settings['delivery_conversation'],
+                             legacy_spool=LEGACY_SPOOL)
+    transport = LegacyHandoffTransport(delivery.submit, delivery.lookup)
+    router = open_router(STATE, settings['classes'], settings['owners'], {}, transport,
+                         routing=settings.get('routing'), route_bindings=settings.get('route_bindings'))
+    producers = {}
+    for account, producer in config['producers'].items():
+        uid = pwd.getpwnam(account).pw_uid
+        if uid <= 0 or uid in producers:
+            return 1
+        producers[uid] = producer
+
+    def enqueue(args):
+        router.context = {'unit': args.provenance['producer']}
+        return router.enqueue(args, settings['route'])
+
+    with socket.socket(fileno=3) as listener:
+        listener.settimeout(5)
+        while True:
+            try:
+                peer, _ = listener.accept()
+            except TimeoutError:
+                pass
+            else:
+                with peer:
+                    handle(peer, producers, enqueue, delivery)
+            try:
+                reconcile_delivery(router, settings['route'], datetime.now(ZoneInfo('Europe/Berlin')))
+            except OSError:
+                # The durable outbox will be retried on the next pass.
+                continue
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

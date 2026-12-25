@@ -7,6 +7,7 @@ async fn current(
 ) -> Result<()> {
     let r = &d.reservation;
     producer_in(store, tx, credential, &r.producer).await?;
+    legacy_sender_in(tx, &r.producer.account_scope, r.receipt.input_id).await?;
     if input_in(tx, &r.producer, r.receipt.input_id).await? != r.receipt.permission_revision {
         return Err(RuntimeStoreError::Fenced);
     }

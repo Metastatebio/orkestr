@@ -1,6 +1,6 @@
 //! Instance-wide provider sandbox selection. Restricted read-only is the
 //! default; only the operator's private startup configuration can switch the
-//! whole process to host full access (V1-equivalent, equivalent to host root).
+//! whole process to host full access (equivalent to host root).
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static HOST_FULL_ACCESS: AtomicBool = AtomicBool::new(false);

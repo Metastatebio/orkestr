@@ -3,7 +3,7 @@ use super::{bind::names_request, rows::request, *};
 use orkestr_v2_contracts::ledger::{WhatsappLedgerItem, WHATSAPP_LEDGER_ITEMS_MAX};
 use serde::Serialize;
 
-const WEB_LINK: &str = "All open: app.orkestr.de › Needs you";
+pub(super) const WEB_LINK: &str = "All open: app.orkestr.de › Needs you";
 const QUESTION_MAX: usize = 100;
 const OPTION_LABEL_MAX: usize = 48;
 

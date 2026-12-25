@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""V2 Worker client for V1-brokered desktop leases (parallel run).
+"""Worker client for Core's desktop leases.
 
 Uses only the conversation desktop grant (never owner credentials) against
-the V2 API, which forwards to V1's lease broker for the bound V1 thread.
+the server API.
 
   list
   acquire SLUG --ttl-ms N [--purpose TEXT] [--system-step]
@@ -13,14 +13,17 @@ the V2 API, which forwards to V1's lease broker for the bound V1 thread.
 `hold` acquires, runs COMMAND with ORKESTR_DESKTOP_SLUG,
 ORKESTR_DESKTOP_THREAD_ID, ORKESTR_DESKTOP_FENCING_TOKEN and
 ORKESTR_DESKTOP_FENCING_VERSION, heartbeats (renewing expiry) while it runs,
-stops it if the lease is lost (exit 75) and always releases afterwards.
+stops it if the lease is lost (exit 75) and always releases afterwards. When
+the server does not answer, it stops COMMAND before the lease can run out,
+with every process COMMAND started, also those in groups of their own.
 `--system-step` marks a system job's step (a sync or token renewal on the
-chat's desk): V2 refuses it on a reserved desk like any step, but it makes
+chat's desk): the server refuses it on a reserved desk like any step, but it makes
 or extends no desk reservation for the chat.
 The grant comes from ORKESTR_V2_DESKTOP_GRANT or a private --grant-file and
 is never printed. No browser is launched and no profile is touched here.
 """
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -29,10 +32,26 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from urllib import error, parse, request
 
 GRANT_HEADER = 'X-Orkestr-Desktop-Grant'
 LOST_EXIT = 75
+# The server ends a lease nobody heartbeats for 15 minutes, whatever its expiry.
+IDLE_SECONDS = 15 * 60
+# The command gets SIGTERM this long before the lease can end, and SIGKILL at about half of it.
+MARGIN_SECONDS = 10.0
+
+
+class CoreResponseProcessor(request.HTTPErrorProcessor):
+    def http_response(self, req, response):
+        # Reject any 3xx before urllib reads its Location header.
+        if 300 <= response.status < 400:
+            raise error.HTTPError(req.full_url, response.status, response.reason,
+                                  response.headers, response)
+        return super().http_response(req, response)
+
+    https_response = http_response
 
 
 class LeaseError(RuntimeError):
@@ -70,11 +89,14 @@ class Client:
             headers['Content-Type'] = 'application/json'
         req = request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
-            with request.urlopen(req, timeout=self.timeout) as response:
+            with request.build_opener(CoreResponseProcessor()).open(req, timeout=self.timeout) as response:
                 raw = response.read()
         except error.HTTPError as failure:
             try:
-                code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
+                if 300 <= failure.code < 400:
+                    code = 'unexpected_redirect'
+                else:
+                    code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
             except (ValueError, AttributeError):
                 code = 'http_error'
             finally:
@@ -108,9 +130,64 @@ class Client:
         return self.call('POST', f'/desktops/{parse.quote(slug)}/release', body)
 
 
+def adopt_orphans():
+    """A process whose parent ends stays below this one, so `descendants` finds it (Linux only)."""
+    try:
+        ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
+    except (OSError, AttributeError):
+        pass
+
+
+def descendants():
+    """Every living process below this one."""
+    children = {}
+    for name in os.listdir('/proc') if os.path.isdir('/proc') else ():
+        if name.isdigit():
+            try:
+                with open(f'/proc/{name}/stat', encoding='utf-8', errors='replace') as stream:
+                    state, parent = stream.read().rsplit(')', 1)[1].split()[:2]
+            except OSError:
+                continue
+            if state not in 'ZX':
+                children.setdefault(int(parent), []).append(int(name))
+    found, look = [], [os.getpid()]
+    while look:
+        below = children.get(look.pop(), [])
+        found += below
+        look += below
+    return found
+
+
+def stop_all(child, seconds):
+    """Ends the command and all it started: SIGTERM, and SIGKILL for what is left after half of `seconds`."""
+    child.terminate()
+    term_until, end = time.monotonic() + seconds / 2, time.monotonic() + seconds
+    asked, killed = set(), False
+    while True:
+        left = descendants()
+        kill = time.monotonic() >= term_until
+        if not left and (child.poll() is not None or killed) or time.monotonic() >= end:
+            return
+        if kill and not killed and child.poll() is None:
+            child.kill()
+        killed = kill
+        for pid in left:
+            if kill or pid not in asked:
+                asked.add(pid)
+                try:
+                    os.kill(pid, signal.SIGKILL if kill else signal.SIGTERM)
+                except OSError:  # it just ended
+                    pass
+        time.sleep(0.05)
+
+
 def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subprocess.Popen,
          system_step=False):
     """Run `command` while holding the lease; returns the exit status."""
+    valid = min(ttl_ms / 1000.0, IDLE_SECONDS)
+    margin = min(MARGIN_SECONDS, valid / 4)
+    # Counted from before the request, so never later than the server's own end.
+    ends = time.monotonic() + valid
     granted = client.acquire(slug, ttl_ms, purpose, system_step=system_step)
     token, lease = granted['fencing_token'], granted['lease']
     env = dict(os.environ, ORKESTR_DESKTOP_SLUG=slug, ORKESTR_DESKTOP_THREAD_ID=lease['v1_thread_id'],
@@ -119,6 +196,7 @@ def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subpr
     env.pop('ORKESTR_V2_DESKTOP_GRANT', None)
     interval = interval or max(5.0, min(60.0, ttl_ms / 3000.0))
     stop, lost = threading.Event(), threading.Event()
+    adopt_orphans()
     try:
         child = popen(command, env=env)
     except OSError:
@@ -126,14 +204,24 @@ def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subpr
         raise
 
     def beat():
-        while not stop.wait(interval):
-            try:
-                client.heartbeat(slug, token, extend_ttl_ms=ttl_ms)
-            except LeaseError as failure:
-                if failure.code in {'desktop_lease_lost', 'desktop_fence_rejected', 'not_found'}:
-                    lost.set()
-                    child.terminate()
-                    return
+        nonlocal ends
+        wait = interval
+        while not stop.wait(max(0.0, min(wait, ends - margin - time.monotonic()))):
+            asked = time.monotonic()
+            left = ends - margin - asked
+            gone = left <= 0
+            if not gone:
+                client.timeout = min(60.0, max(0.1, left))
+                try:
+                    client.heartbeat(slug, token, extend_ttl_ms=ttl_ms)
+                    ends, wait = asked + valid, interval
+                except LeaseError as failure:
+                    gone = failure.code in {'desktop_lease_lost', 'desktop_fence_rejected', 'not_found'}
+                    wait = min(interval, 5.0)  # no answer: ask again soon, while the lease still holds
+            if gone:
+                lost.set()
+                stop_all(child, margin * 0.9)
+                return
     previous = {sig: signal.signal(sig, lambda s, _f: child.send_signal(s))
                 for sig in (signal.SIGTERM, signal.SIGINT)} if threading.current_thread() is threading.main_thread() else {}
     worker = threading.Thread(target=beat, daemon=True)
@@ -143,6 +231,7 @@ def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subpr
     finally:
         stop.set()
         worker.join()
+        client.timeout = 60
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         if not lost.is_set():

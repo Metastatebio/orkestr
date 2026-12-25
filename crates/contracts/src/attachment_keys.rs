@@ -1,9 +1,6 @@
-//! Browser recipients for attachment encryption (age X25519, V1 protocol).
-//!
-//! A browser keeps its age identity; only the public `age1...` recipient is
-//! registered. It becomes active after the browser decrypts a short-lived
-//! possession challenge and returns the proof. Stored attachment objects are
-//! ciphertext for the active recipients; downloads return that ciphertext.
+//! Browser recipients for attachment encryption (age X25519).
+//! Only the public `age1...` recipient is registered, and it becomes active after the browser
+//! proves possession. Stored attachment objects are ciphertext for the active recipients.
 use crate::{AttachmentManifest, OwnerId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

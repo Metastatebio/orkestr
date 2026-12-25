@@ -1,0 +1,113 @@
+{
+ "oauth": {
+  "clients": [
+   {
+    "clientId": "dcr_fixture",
+    "clientName": "Fixture",
+    "redirectUris": [
+     "https://chatgpt.example.test/cb"
+    ],
+    "authMethod": "client_secret_basic",
+    "secretHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "createdAt": "2026-12-12T12:00:00Z"
+   }
+  ],
+  "tokens": [
+   {
+    "clientId": "https://client.example.test/oauth/metadata.json",
+    "userId": "owner_fixture",
+    "grantId": "grant_a",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment",
+     "threads:message"
+    ],
+    "kind": "refresh",
+    "hash": "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4",
+    "expiresAt": "2099-01-01T00:00:00.000Z"
+   },
+   {
+    "clientId": "https://client.example.test/oauth/metadata.json",
+    "userId": "owner_fixture",
+    "grantId": "grant_a",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment"
+    ],
+    "kind": "access",
+    "hash": "f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5",
+    "expiresAt": "2097-01-01T00:00:00.000Z"
+   },
+   {
+    "clientId": "https://client.example.test/oauth/metadata.json",
+    "userId": "owner_fixture",
+    "grantId": "grant_old",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment",
+     "threads:message"
+    ],
+    "kind": "refresh",
+    "hash": "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3",
+    "expiresAt": "2027-01-10T12:00:00Z"
+   }
+  ]
+ },
+ "grants": [
+  {
+   "id": "grant_a",
+   "enabled": true,
+   "ownerUserId": "owner_fixture",
+   "agentId": "mcpdoc_22a82de94d4a6dd346dacacb",
+   "agentName": "Fixture assistant",
+   "clientId": "https://client.example.test/oauth/metadata.json",
+   "issuer": "orkestr",
+   "authMethod": "orkestr-oauth",
+   "observe": "all",
+   "reply": "all",
+   "message": "all",
+   "createdAt": "2026-10-02T12:00:00Z",
+   "expiresAt": "2098-01-01T00:00:00.000Z",
+   "whatsappRead": [
+    "orkestr",
+    "german"
+   ]
+  },
+  {
+   "id": "grant_old",
+   "enabled": true,
+   "ownerUserId": "owner_fixture",
+   "agentId": "mcpdoc_22a82de94d4a6dd346dacacb",
+   "agentName": "Fixture assistant",
+   "clientId": "https://client.example.test/oauth/metadata.json",
+   "issuer": "orkestr",
+   "authMethod": "orkestr-oauth",
+   "observe": "all",
+   "reply": "all",
+   "message": "all",
+   "createdAt": "2026-10-02T12:00:00Z",
+   "expiresAt": "2026-12-20T12:00:00Z"
+  },
+  {
+   "id": "grant_off",
+   "enabled": false,
+   "ownerUserId": "someone_else",
+   "agentId": "mcpdoc_22a82de94d4a6dd346dacacb",
+   "agentName": "Fixture assistant",
+   "clientId": "https://client.example.test/oauth/metadata.json",
+   "issuer": "orkestr",
+   "authMethod": "orkestr-oauth",
+   "observe": "all",
+   "reply": "all",
+   "message": "all",
+   "createdAt": "2026-10-02T12:00:00Z",
+   "expiresAt": "2026-12-31T12:00:00Z"
+  }
+ ],
+ "v1_owner": "owner_fixture",
+ "resource": "https://app.example.test/mcp",
+ "journal": null
+}

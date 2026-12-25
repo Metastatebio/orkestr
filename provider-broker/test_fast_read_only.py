@@ -236,10 +236,17 @@ class FastCodexToolTests(unittest.TestCase):
                          f"CODEX_HOME={self.expected_home(operator, state)}"])
         self.assertEqual(fast[native + 1], "app-server")
         self.assertIn("hooks", fast)
+        # Every chat role keeps skill descriptions in its prompt.
+        self.assertEqual(fast[fast.index("omit_skill_descriptions") - 1], "--disable")
+        # A setting, never `--disable`: 0.173.0 would refuse to start on that name.
+        self.assertEqual(fast[fast.index("features.statsig_gates=false") - 1], "-c")
+        self.assertNotIn("statsig_gates", fast)
         for role in ("deep", "worker-0"):
             # A Codex thread goal would start turns the broker never started.
-            self.assertEqual(commands[role][-6:], ["/opt/example/native", "app-server",
-                                                   "--disable", "goals", "--listen", "stdio://"])
+            self.assertEqual(commands[role][-10:], ["/opt/example/native", "app-server",
+                                                   "-c", "features.statsig_gates=false",
+                                                   "--disable", "goals", "--disable", "omit_skill_descriptions",
+                                                   "--listen", "stdio://"])
             self.assertIn(f"CODEX_HOME={operator}", commands[role])
             self.assertNotIn(f"CODEX_HOME={self.expected_home(operator, state)}", commands[role])
 
@@ -272,7 +279,8 @@ class FastCodexToolTests(unittest.TestCase):
         """Required on every Codex upgrade: bump FAST_FEATURES_VERIFIED_FOR only
         after running this test with ORKESTR_TEST_CODEX_NATIVE set."""
         import json as _json
-        from codex_service.profile import FAST_DISABLED_FEATURES, FAST_FEATURES_VERIFIED_FOR
+        from codex_service.profile import (FAST_DISABLED_FEATURES, FAST_FEATURES_VERIFIED_FOR,
+                                           HOST_DISABLED_FEATURES)
         pins = _json.loads((REPO_V2 / "packaging/desktop/codex-pins.json").read_text())
         self.assertEqual(pins["version"], FAST_FEATURES_VERIFIED_FOR,
                          "Codex native upgraded: re-verify FAST_DISABLED_FEATURES with "
@@ -289,7 +297,7 @@ class FastCodexToolTests(unittest.TestCase):
                                     env={"PATH": "/usr/bin:/bin", "HOME": home, "CODEX_HOME": home},
                                     capture_output=True, text=True, check=True).stdout
         names = {line.split()[0] for line in listed.splitlines() if line.strip()}
-        self.assertLessEqual(set(FAST_DISABLED_FEATURES), names)
+        self.assertLessEqual({*FAST_DISABLED_FEATURES, *HOST_DISABLED_FEATURES}, names)
 
     @unittest.skipUnless(os.environ.get(NATIVE_ENV), "needs the pinned native")
     def test_pinned_native_ignores_project_layers_without_operator_trust(self):

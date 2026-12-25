@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Ask another thread of the same owner, from a running V2 turn ("ask thread X").
+"""Ask another thread of the same owner, from a running turn ("ask thread X").
 
 Uses only this conversation's thread-ask grant (never owner credentials, the
-V1 CLI or browser pairing) against the V2 API:
+older CLI or browser pairing) against the server API:
 
   targets
   directory [--after UUID] [--limit N]
@@ -20,7 +20,8 @@ TARGET is a conversation UUID or an exact (case-insensitive) name from
 target's own turn and returns its final answer exactly once: to the asking turn
 if it is still running and collects it (`--wait` or `wait`; that turn may
 collect again), otherwise as a new message in this thread. Requests that are
-not answered within the window lifetime ceiling fail as `expired`. A request that is only `sent` has NOT been processed.
+not answered within the window lifetime ceiling fail as `expired`.
+A request that is only `sent` has NOT been processed.
 
 Exit status: 0 answered (or sent, without --wait), 3 not answered yet when the
 wait ended, 4 the target did not answer, 2 refused or failed.
@@ -44,6 +45,17 @@ import uuid
 GRANT_HEADER = 'X-Orkestr-Thread-Ask-Grant'
 TERMINAL = ('answered', 'failed')
 PENDING_EXIT, FAILED_EXIT, ERROR_EXIT = 3, 4, 2
+
+
+class CoreResponseProcessor(request.HTTPErrorProcessor):
+    def http_response(self, req, response):
+        # Reject any 3xx before urllib reads its Location header.
+        if 300 <= response.status < 400:
+            raise error.HTTPError(req.full_url, response.status, response.reason,
+                                  response.headers, response)
+        return super().http_response(req, response)
+
+    https_response = http_response
 
 
 class AskError(RuntimeError):
@@ -143,11 +155,14 @@ class Client:
             headers['Content-Type'] = 'application/json'
         req = request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
-            with request.urlopen(req, timeout=self.timeout) as response:
+            with request.build_opener(CoreResponseProcessor()).open(req, timeout=self.timeout) as response:
                 raw = response.read()
         except error.HTTPError as failure:
             try:
-                code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
+                if 300 <= failure.code < 400:
+                    code = 'unexpected_redirect'
+                else:
+                    code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
             except (ValueError, AttributeError):
                 code = 'http_error'
             finally:

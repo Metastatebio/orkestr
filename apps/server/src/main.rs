@@ -4,13 +4,27 @@ use orkestr_v2_server::{
     router_with_google_catalog, AppState,
 };
 use orkestr_v2_store_sqlite::{store_diagnostics::Operation as StoreOperation, Store};
+use std::io::Read;
 use std::path::PathBuf;
+#[path = "deploy/bind_config.rs"]
 mod bind_config;
 #[cfg(target_os = "linux")]
+#[path = "http/password_recovery.rs"]
 mod password_recovery;
+#[path = "deploy/shutdown_signal.rs"]
 mod shutdown_signal;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    #[cfg(target_os = "linux")]
+    if let [mode, path] = arguments.as_slice() {
+        if mode == "--read-delivery-evidence" {
+            let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+            runtime.block_on(orkestr_v2_store_sqlite::delivery_evidence::read_one(
+                std::path::Path::new(path),
+            ))?;
+            return Ok(());
+        }
+    }
     if arguments == ["--recover-owner-password"] {
         #[cfg(target_os = "linux")]
         {
@@ -24,6 +38,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(not(target_os = "linux"))]
         return Err("operator recovery requires Linux".into());
     }
+    if arguments == ["--import-v1-mcp-oauth"] {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(import_v1_mcp_oauth());
+        runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+        return result;
+    }
+    if arguments == ["--whatsapp-egress-blockers"] {
+        // The count on stdout is the hard-switch prep contract; the names
+        // go to stderr for the operator.
+        let blockers = orkestr_v2_server::whatsapp_egress_blockers();
+        for blocker in &blockers {
+            eprintln!("whatsapp_egress_blocker {blocker}");
+        }
+        println!("{}", blockers.len());
+        return Ok(());
+    }
     if let Some(output) = build_identity::version_output(&arguments)? {
         println!("{output}");
         return Ok(());
@@ -35,6 +67,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // No detached task or blocking job may delay exit after serve() returns.
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
     result
+}
+
+// A 10,000-event window uses at most 10,000 * (488 + 5 * (128 + 160 + 100) + 1)
+// = 24,290,000 bytes for compact records, including six-byte JSON escapes for
+// every identifier character and a comma per record. 32 MiB also leaves the
+// legacy 4 MiB allowance for OAuth and grant rows, plus envelope and formatting.
+const V1_MCP_IMPORT_MAX_BYTES: u64 = 32 << 20;
+
+fn read_v1_mcp_import(reader: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut input = Vec::new();
+    reader
+        .take(V1_MCP_IMPORT_MAX_BYTES + 1)
+        .read_to_end(&mut input)?;
+    if input.len() as u64 > V1_MCP_IMPORT_MAX_BYTES {
+        return Err(std::io::Error::other("mcp_oauth_import_input_too_large"));
+    }
+    Ok(input)
+}
+
+/// Imports the previous runtime's MCP OAuth hashes and journal from stdin
+/// into `$ORKESTR_V2_HOME/core.sqlite3` and prints counts.
+async fn import_v1_mcp_oauth() -> Result<(), Box<dyn std::error::Error>> {
+    let home =
+        PathBuf::from(std::env::var("ORKESTR_V2_HOME").map_err(|_| "ORKESTR_V2_HOME is required")?);
+    if !home.is_absolute() {
+        return Err("ORKESTR_V2_HOME must be absolute".into());
+    }
+    let input = read_v1_mcp_import(std::io::stdin().lock())?;
+    let line = orkestr_v2_server::import_v1_mcp_oauth(&home.join("core.sqlite3"), &input).await?;
+    println!("{line}");
+    Ok(())
 }
 
 /// Deep burst quiet window in ms (default 2500, 0 = off, at most 10000):
@@ -192,6 +255,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
         state = state.with_beta_config_file(&PathBuf::from(path), &home)?;
     }
+    let store = state.store.clone();
     if let Some(path) =
         std::env::var_os(orkestr_v2_server::owned_execution::PARALLEL_DEEP_QUOTA_FILE_ENV)
     {
@@ -203,7 +267,23 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         // Opt-in: absent means the live map endpoint reports "not configured".
         state = state.with_live_map_file(&PathBuf::from(path))?;
     }
-    let attachment_export = orkestr_v2_server::message_attachments::ExportDir::from_env(&home);
+    let attachment_export = orkestr_v2_server::message_attachments::export_dir_from_env(&home);
+    // A Core-owned WhatsApp route carries output only with its own egress
+    // credential, configured like the timer credential and never shared with it.
+    #[cfg(unix)]
+    let whatsapp_egress = orkestr_v2_server::whatsapp_route::EgressOptions {
+        credential: std::env::var_os(orkestr_v2_server::whatsapp_egress::runtime::CONFIG_ENV).map(
+            |path| orkestr_v2_server::whatsapp_egress::runtime::EgressCredential::Config {
+                home: home.clone(),
+                path: PathBuf::from(path),
+                timer_config: timer_config.clone(),
+            },
+        ),
+        export_root: attachment_export.dir.clone(),
+        home: home.clone(),
+        // Set to the finished server state when the route starts.
+        app: None,
+    };
     let recovered =
         orkestr_v2_server::encrypted_upload_ingest::recover_export_temporaries(&attachment_export)?;
     if recovered.removed > 0 {
@@ -224,14 +304,23 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     {
         state = state.with_v1_chat_icons(dir);
     }
-    if let Some(path) = std::env::var_os(orkestr_v2_server::provider_quota_http::CONFIG_ENV) {
-        state = state.with_provider_quota_file(&PathBuf::from(path))?;
+    if let Ok(sources) = std::env::var(orkestr_v2_server::provider_quota_http::SOURCES_ENV) {
+        state = state.with_provider_quota_sources(&sources)?;
+        if let Some((owner, account)) = state.codex_quota_identity() {
+            orkestr_v2_server::owned_execution::set_parallel_deep_quota_identity(owner, account);
+        }
     }
     if let Some(path) = std::env::var_os("ORKESTR_V2_DESKTOP_BROKER_CONFIG") {
         state = state.with_desktop_broker_file(&PathBuf::from(path))?;
     }
     if let Some(path) = std::env::var_os(orkestr_v2_server::whatsapp_chats::CONFIG_ENV) {
         state = state.with_whatsapp_chats_file(&PathBuf::from(path))?;
+    }
+    // Shared by the Core WhatsApp route and the new-chat routes.
+    let whatsapp_leaf = orkestr_v2_server::whatsapp_leaf_link::LeafHandle::default();
+    #[cfg(unix)]
+    if std::env::var_os(orkestr_v2_server::whatsapp_route::ROUTE_ENV).is_some() {
+        state = state.with_whatsapp_leaf(whatsapp_leaf.clone());
     }
     // Deep turns without chat rules (web-created conversations) learn the
     // reply attachment command and never link host paths (ORK-794).
@@ -256,15 +345,38 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         ),
         None => eprintln!("credentials: store {}", state.credentials_backend()),
     }
+    // Optional: Google connect (start, callback and vault grant); off without
+    // its file. Grants go to the credentials store selected above.
+    state = state.with_google_connect(&home);
+    eprintln!("google connect: {}", state.google_connect_status());
+    // Optional: the MCP OAuth authorization server; off without its file.
+    state = state.with_mcp_oauth(&home);
+    state.remove_mcp_end_dates().await;
+    eprintln!("mcp oauth: {}", state.mcp_oauth_status());
     // Optional: the host's sites catalog (ORK-834), read per request; a
     // missing file lists no sites.
     state = state.with_sites_catalog(&home);
+    // Optional: the host's desk service (desks, their ports, start and stop).
+    if let Some(socket) = std::env::var_os("ORKESTR_DESKS_SOCKET")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        state = state.with_desktop_host(socket);
+    }
     // Optional: the host's list of the owner's tools and apps (the Apps
     // page), read per request; a missing file lists none.
     state = state.with_app_links(&home);
     // Optional: the Files panel's folder view reads through the workspace
     // reader socket; without one the panel says this host cannot show it.
     state = state.with_workspace_reader_from_env();
+    state.reconcile_capability_invocations().await;
+    let registry_state = state.clone();
+    let registry_sweep = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            registry_state.reconcile_capability_invocations().await;
+        }
+    });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let catalog = match std::env::var_os("ORKESTR_V2_GOOGLE_CATALOG") {
         Some(path) => {
@@ -317,6 +429,33 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let beta_state = state.clone();
     let timer_state = state.clone();
     let restricted_state = state.clone();
+    #[cfg(target_os = "linux")]
+    let discovery = {
+        let enabled = std::env::var("ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED").as_deref() == Ok("1");
+        match orkestr_v2_server::serve_gateway_discovery(state.clone(), &home, enabled).await {
+            Ok(discovery) => discovery,
+            Err(error) => {
+                eprintln!(
+                    "capability registry: discovery socket unavailable ({})",
+                    error.kind()
+                );
+                None
+            }
+        }
+    };
+    // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
+    #[cfg(unix)]
+    let whatsapp_route = orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env_with(
+        store.clone(),
+        whatsapp_leaf,
+        orkestr_v2_server::whatsapp_route::EgressOptions {
+            // The egress producer applies Core decisions through the same
+            // window controller and release records as the HTTP routes.
+            app: Some(state.clone()),
+            ..whatsapp_egress
+        },
+    )
+    .await;
     let mut app = router_with_google_catalog(state, catalog);
     if let Some(dist) = std::env::var_os("ORKESTR_V2_UI_DIST") {
         app = orkestr_v2_server::with_static_ui(app, &PathBuf::from(dist))?;
@@ -360,6 +499,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut timers = timer_supervisor
         .map(|(supervisor, bootstrap)| timer_state.start_timers(supervisor, bootstrap));
+    #[cfg(target_os = "linux")]
+    let postfix = orkestr_v2_server::postfix::PostfixService::from_env(store.clone());
     let (shutdown, mut requested) = tokio::sync::watch::channel(false);
     let mut serving = tokio::spawn(async move {
         // Peer addresses key the authentication limits per source.
@@ -380,6 +521,19 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // An open SSE connection must not delay the owned execution fence/cleanup.
     // Stop accepting HTTP and stop the supervisor before waiting for HTTP drain.
     let _ = shutdown.send(true);
+    #[cfg(target_os = "linux")]
+    if let Some(postfix) = postfix {
+        postfix.shutdown().await;
+    }
+    #[cfg(unix)]
+    if let Some(route) = whatsapp_route {
+        route.shutdown().await;
+    }
+    registry_sweep.abort();
+    #[cfg(target_os = "linux")]
+    if let Some(discovery) = discovery {
+        discovery.abort();
+    }
     if let Some(timers) = &timers {
         timers.request_shutdown();
     }
@@ -423,7 +577,57 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_timer_daily_caps, coordinator_config_path, deep_burst_quiet_ms, PathBuf};
+    use super::{
+        agent_timer_daily_caps, coordinator_config_path, deep_burst_quiet_ms, read_v1_mcp_import,
+        PathBuf, Store, V1_MCP_IMPORT_MAX_BYTES,
+    };
+    use std::{fmt::Write, io::Read};
+
+    #[tokio::test]
+    async fn v1_mcp_import_accepts_a_maximum_journal_window() {
+        let current = 9_007_199_254_740_991_i64;
+        let after = current - 10_000;
+        let mut input = format!(
+            "{{\"oauth\":{{}},\"grants\":[],\"v1_owner\":\"fixture\",\"resource\":\"https://example.test/mcp\",\"journal\":{{\"epoch\":\"{}\",\"after\":{after},\"current\":{current},\"changes\":[",
+            "a".repeat(64)
+        );
+        let thread = r"\u0061".repeat(128);
+        let message = r"\u003a".repeat(160);
+        let agent = r"\u0062".repeat(100);
+        for cursor in after + 1..=current {
+            write!(
+                input,
+                "{{\"cursor\":{cursor},\"threadId\":\"{thread}\",\"messageId\":\"{message}\",\"type\":\"message.deleted\",\"originAgentId\":\"{agent}\"}},"
+            )
+            .unwrap();
+        }
+        input.pop();
+        input.push_str("]}}");
+        assert!(input.len() > 24_290_000);
+        let input = read_v1_mcp_import(input.as_bytes()).unwrap();
+
+        let home = std::env::temp_dir().join(format!("v1-mcp-import-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&home).unwrap();
+        let database = home.join("core.sqlite3");
+        let store = Store::open(&database).await.unwrap();
+        store
+            .setup("synthetic-owner", "fixture-hash")
+            .await
+            .unwrap();
+        store.close().await;
+        let report = orkestr_v2_server::import_v1_mcp_oauth(&database, &input).await;
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(report.unwrap().ends_with("journal_changes=10000"));
+    }
+
+    #[test]
+    fn v1_mcp_import_rejects_input_past_the_cap() {
+        let input = std::io::repeat(b' ').take(V1_MCP_IMPORT_MAX_BYTES + 1);
+        assert_eq!(
+            read_v1_mcp_import(input).unwrap_err().to_string(),
+            "mcp_oauth_import_input_too_large"
+        );
+    }
 
     #[test]
     fn coordinator_config_file_override() {

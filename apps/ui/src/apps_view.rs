@@ -1,10 +1,13 @@
-//! Apps (`#apps`): the owner's tools and apps in one place, opened from the
-//! app header. First the links the host lists (`/api/v2/app-links`,
-//! `docs/v2/app-links.md`) under the host's own headings, for example the
-//! credential store's own UI with how to sign in there; then the live sites
-//! his chats published (ORK-834), from the list the chat header and the Sites
-//! page share. Every link opens in a new tab with no opener; the page never
-//! fetches one. A new link in the host's file shows without a release.
+//! Apps (`#apps`): the owner's tools and apps in one place, opened from the app header:
+//! host-listed links first, then the live sites his chats published.
+
+// Apps (`#apps`): the owner's tools and apps in one place, opened from the app header.
+// First the links the host lists under the host's own headings, for example the
+// credential store's own UI with how to sign in there; then the live sites his chats
+// published, from the list the chat header and the Sites page share. Every link opens
+// in a new tab with no opener; the page never fetches one. A new link in the host's
+// file shows without a release.
+
 use dioxus::prelude::*;
 use orkestr_v2_ui::app_links::{self, Link, Links};
 use orkestr_v2_ui::session_scope::SessionScope;

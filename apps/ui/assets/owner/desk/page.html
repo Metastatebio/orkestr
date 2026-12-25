@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>Desk</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.4 system-ui, sans-serif; --line: #2c3a35; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: #101714; color: #eef3f0; }
+    #app { position: fixed; inset: 0 0 auto; height: 100%; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+    header { display: flex; align-items: center; gap: .5rem; padding: .35rem .6rem; border-bottom: 1px solid var(--line); }
+    h1 { font-size: 1rem; margin: 0; }
+    #status { flex: 1; min-width: 0; color: #a9b8b0; font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    a { color: #9fd3b5; }
+    main { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+    #screen { position: absolute; top: 0; left: 0; }
+    #touch { position: absolute; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #notice { position: absolute; inset: 0; overflow: auto; background: #101714; padding: 2rem 1.25rem; }
+    #notice > * { max-width: 24rem; margin-inline: auto; }
+    footer { border-top: 1px solid var(--line); padding: .35rem .5rem calc(.35rem + env(safe-area-inset-bottom)); }
+    .typing #app footer { padding-bottom: .35rem; }
+    .row { display: flex; gap: .4rem; }
+    .row + .row { margin-top: .35rem; }
+    .keys { overflow-x: auto; scrollbar-width: none; }
+    button, input { font: inherit; border: 1px solid #40534a; border-radius: .5rem; min-height: 2.75rem; }
+    button { padding: 0 .8rem; background: #1b2621; color: inherit; white-space: nowrap; touch-action: manipulation; }
+    button:active, button[aria-pressed=true] { background: #20643d; border-color: #3f9464; }
+    button:disabled { opacity: .5; }
+    .main { background: #20643d; border-color: #3f9464; }
+    input { width: 100%; min-width: 0; padding: 0 .7rem; background: #0b100e; color: inherit; }
+    label { display: block; margin: .9rem 0; }
+    label.check { display: flex; align-items: center; gap: .6rem; }
+    label.check input { width: 1.4rem; min-height: 1.4rem; }
+    #error { color: #ffb4a8; }
+    /* Focusable, inside the view so iOS does not scroll, and never seen. */
+    #live { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: .01; font-size: 16px; resize: none; }
+  </style>
+  <script type="module" src="/desk/page.js"></script>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1 id="desk"></h1><span id="status" role="status">Opening…</span><a href="/virtual-desks">All desks</a>
+    </header>
+    <main id="view">
+      <div id="screen"></div>
+      <div id="touch"></div>
+      <textarea id="live" aria-label="Type on the desk" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+      <section id="notice" hidden>
+        <p id="message"></p>
+        <p id="error" role="alert"></p>
+        <button id="start" class="main" type="button" hidden>Start desk</button>
+        <button id="retry" class="main" type="button" hidden>Try again</button>
+        <form id="signin" hidden>
+          <label>Username<input name="username" autocomplete="username" autocapitalize="off" autocorrect="off" required></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+          <label class="check"><input name="remember" type="checkbox" checked>Stay signed in on this device</label>
+          <button class="main">Sign in</button>
+        </form>
+        <noscript>Turn on JavaScript to open this desk.</noscript>
+      </section>
+    </main>
+    <footer id="controls" hidden>
+      <form id="copied" class="row" hidden>
+        <input id="copied-text" aria-label="Copied on the desk" placeholder="Waiting for the desk…" readonly>
+        <button type="submit" class="main">Copy to phone</button>
+        <button type="button" id="copied-close" aria-label="Close">✕</button>
+      </form>
+      <form id="send" class="row">
+        <input id="text" aria-label="Text for the desk" placeholder="Type or paste text here" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+        <button class="main">Send</button>
+      </form>
+      <div class="row keys">
+        <button type="button" id="keyboard" aria-pressed="false">Keyboard</button>
+        <button type="button" id="zoom">Zoom in</button>
+        <button type="button" data-key="Return">Enter</button>
+        <button type="button" data-key="Tab">Tab</button>
+        <button type="button" data-key="BackSpace" aria-label="Backspace">⌫</button>
+        <button type="button" data-key="Escape">Esc</button>
+        <button type="button" data-ctrl="c">Copy</button>
+        <button type="button" data-ctrl="v">Paste</button>
+        <button type="button" data-ctrl="a">Select all</button>
+        <button type="button" data-key="Left" aria-label="Left">←</button>
+        <button type="button" data-key="Up" aria-label="Up">↑</button>
+        <button type="button" data-key="Down" aria-label="Down">↓</button>
+        <button type="button" data-key="Right" aria-label="Right">→</button>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

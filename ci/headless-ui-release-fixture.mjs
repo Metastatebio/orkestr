@@ -7,7 +7,10 @@ import {gzipSync} from 'node:zlib';
 import {sha} from '../apps/ui/scripts/release_contract.mjs';
 
 export const latch=()=>{let release;const promise=new Promise(resolve=>release=resolve);return{promise,release};};
-const CSP="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'";
+export const CSP="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'";
+// The root files the operator's proxy sends to Core, by exact path (docs/v2/ui-release.md).
+export const INSTALL_FILES=['/manifest.json','/icon-180.png','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/favicon.ico'];
+const CORE=new Set([...INSTALL_FILES,'/orkestr_v2_ui.js','/orkestr_v2_ui_bg.wasm']);
 export async function proxyFixture(apiOrigin,snapshots){
   const assets=new Map(),bootstrap=new Map();
   const asset=(data,type)=>({data,type,gzip:gzipSync(data)});
@@ -15,13 +18,14 @@ export async function proxyFixture(apiOrigin,snapshots){
     bootstrap.set(plan.release_id,asset(await readFile(join(directory,'index.html')),'text/html; charset=utf-8'));
     for(const [name,pin]of Object.entries(manifest.assets))assets.set(plan.asset_prefix+name,asset(await readFile(join(directory,'_ui',plan.release_id,name)),pin.content_type));
   }
-  const state={active:snapshots[0].plan.release_id,requests:[],responses:[],mainHold:null,chunkHold:null,buildProbe:null};
+  const state={active:snapshots[0].plan.release_id,requests:[],responses:[],mainHold:null,chunkHold:null,buildProbe:null,earlierWorker:false};
   const server=createServer(async(req,res)=>{
     const path=new URL(req.url,'http://example.test').pathname;
     state.requests.push({path,method:req.method,cookie:req.headers.cookie,csrf:req.headers['x-orkestr-csrf']});
     // The production profile must preserve this separation, including old
     // root helper URLs. No API path is resolved against a static filesystem.
-    if(path==='/api'||path.startsWith('/api/')||!['/','/index.html'].includes(path)&&!path.startsWith('/_ui/')){
+    // `earlierWorker`: a site that still served the worker, before this profile.
+    if(path==='/api'||path.startsWith('/api/')||CORE.has(path)||path.startsWith('/snippets/')||state.earlierWorker&&path==='/sw.js'){
       const remote=request(new URL(req.url,apiOrigin),{method:req.method,headers:req.headers},async response=>{
         const hold=state.chunkHold;
         if(hold&&req.method==='PUT'&&path.includes('/encrypted-uploads/')){

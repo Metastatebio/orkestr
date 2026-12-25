@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Attach files of THIS chat's workspace to the reply a running Deep turn is writing (ORK-779).
+"""Attach files of THIS chat's workspace to the reply a running Deep turn is writing.
 
-  reply_attach.py --v2-url URL --conversation ID --workspace DIR attach FILE [FILE ...] [--request-key KEY]
+  reply_attach.py <server option> --conversation ID --workspace DIR attach FILE [FILE ...]
+                   [--request-key KEY]
   reply_attach.py --workspace DIR check FILE [FILE ...]
-  reply_attach.py instructions [--v2-url URL --conversation ID --workspace DIR --grant-dir DIR]
+  reply_attach.py instructions [<server option> --conversation ID --workspace DIR --grant-dir DIR]
 
 `attach` stores the files in this conversation's attachment store and prints
 one marker line per file on stdout. End the reply with those lines, unchanged,
@@ -30,7 +31,7 @@ A grant file must be a private regular file of the user running the tool:
 the agent, which sees the server's grant directory as its own read-only copy.
 Run as anyone else (root through a Root request or sudo, for example) the tool
 refuses with grant_file_wrong_owner: it never reads files with more rights
-than the agent has (ORK-794).
+than the agent has.
 Exit status: 0 done, 2 refused or failed (one JSON line on stderr).
 """
 import argparse
@@ -68,6 +69,17 @@ SECRET_NAME = re.compile(r'^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|(?:credenti
 MEDIA = re.compile(r'^[A-Za-z0-9!#$&^_.+-]{1,60}/[A-Za-z0-9!#$&^_.+-]{1,60}$')
 SECRET_PARTS = re.compile(r'^(?:secrets?|credentials?|vault|cookies?|tokens?|private[-_]?keys?)$', re.I)
 MARKER = re.compile(r'^\[orkestr-attachment manifest=[0-9a-f-]{36} reference=[0-9a-f-]{36}(?: [^\]\n]*)?\]$')
+
+
+class CoreResponseProcessor(request.HTTPErrorProcessor):
+    def http_response(self, req, response):
+        # Reject any 3xx before urllib reads its Location header.
+        if 300 <= response.status < 400:
+            raise error.HTTPError(req.full_url, response.status, response.reason,
+                                  response.headers, response)
+        return super().http_response(req, response)
+
+    https_response = http_response
 
 
 class AttachError(RuntimeError):
@@ -263,11 +275,14 @@ class Client:
         req = request.Request(self.url, data=body, method='POST', headers={
             'Accept': 'application/json', 'Content-Type': 'application/json', GRANT_HEADER: self.grant})
         try:
-            with request.urlopen(req, timeout=self.timeout) as response:
+            with request.build_opener(CoreResponseProcessor()).open(req, timeout=self.timeout) as response:
                 raw = response.read()
         except error.HTTPError as failure:
             try:
-                code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
+                if 300 <= failure.code < 400:
+                    code = 'unexpected_redirect'
+                else:
+                    code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
             except (ValueError, AttributeError):
                 code = 'http_error'
             finally:

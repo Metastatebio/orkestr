@@ -36,6 +36,8 @@ async function workerRegistration(win) {
 // One of: disabled (server has push off), unsupported, expired, not_remembered,
 // denied, off, on, error.
 export async function pushState(win) {
+  // The static page has no worker, so it asks nothing and offers nothing.
+  if (win.document?.querySelector('meta[name="orkestr-ui-assets"]')) return 'disabled';
   try {
     // Without a readable health answer the server's offer is unknown: show nothing.
     const health = await (await pushApi(win, 'GET', '/api/v2/health')).json();

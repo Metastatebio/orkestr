@@ -1,0 +1,34 @@
+schema_version: 1
+id: platform.owner-notify
+kind: host_tool
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [host:deliver:owner-notice, core:deliver:operator-alert]
+state:
+  path: /var/lib/orkestr/cap/platform.owner-notify
+  backup: true
+operations:
+  - name: deliver-immediate
+    permissions: [core:deliver:operator-alert]
+    input_schema: schemas/deliver-immediate.json
+  - name: deliver-batch
+    permissions: [core:deliver:operator-alert]
+    input_schema: schemas/deliver-batch.json
+  - name: enqueue
+    permissions: [host:deliver:owner-notice]
+    input_schema: schemas/enqueue.json
+trigger: null
+subscribes: []
+alert_route:
+  default: info
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

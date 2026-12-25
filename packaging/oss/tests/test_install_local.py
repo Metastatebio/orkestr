@@ -29,7 +29,11 @@ if kind=='docker':
         state.setdefault('engine_calls',[]).append({'step':step,'host':host,'context':context,'endpoint':endpoint})
 elif kind=='curl': step='page'
 else: step='host'
+if step=='host' and state.get('hang_start_delay'):
+    # Start the first Docker probe late in a whole-second Bash clock tick.
+    time.sleep((0.7 - time.time()) % 1)
 if state.get('hang')==step:
+    time.sleep(state.get('hang_start_delay', 0))
     state['hung_pid']=os.getpid()
     state_file.write_text(json.dumps(state))
     time.sleep(30)
@@ -37,6 +41,8 @@ if step=='pull' and state.get('volume_during_pull'):
     state['existing_volume']=state['volume_during_pull']
 if step=='pull' and state.get('context_during_pull'):
     state['endpoint']=state['context_during_pull']
+if step=='run' and state.get('fail')!=step:
+    state['existing_container']=args[args.index('--name')+1]
 state_file.write_text(json.dumps(state))
 print('synthetic-private-diagnostic',file=sys.stderr)
 if state.get('fail')==step: sys.exit(7)
@@ -45,7 +51,7 @@ elif kind=='curl': sys.exit(0)
 elif args[0]=='context': print(state.get('endpoint','unix:///synthetic/docker.sock'))
 elif args[0]=='info': print(state.get('platform','linux|x86_64'))
 elif args[0]=='container':
-    if state.get('existing_container'): print('orkestr')
+    if state.get('existing_container'): print(state['existing_container'])
     for name in state.get('other_containers',[]): print(name)
 elif args[0]=='volume':
     if state.get('existing_volume') and any(state['existing_volume'] in arg for arg in args):
@@ -168,7 +174,7 @@ class LocalInstaller(unittest.TestCase):
                     self.assertIsNone(call['context'])
 
     def test_existing_container_or_either_volume_is_preserved(self):
-        for state in ({'existing_container': True}, {'existing_volume': 'orkestr-state'},
+        for state in ({'existing_container': 'orkestr'}, {'existing_volume': 'orkestr-state'},
                       {'existing_volume': 'orkestr-credentials'}):
             with self.subTest(state=state):
                 result, after = self.run_install(state)
@@ -193,6 +199,19 @@ class LocalInstaller(unittest.TestCase):
         self.assertEqual(self.mutations(state), [])
         self.assertFalse(any(c[0] == 'curl' for c in state['calls']))
 
+    def test_successful_first_install_can_be_rechecked_without_recreating_resources(self):
+        first, installed = self.run_install({})
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual([call[1] for call in self.mutations(installed)], ['pull', 'run'])
+        self.assertEqual(installed['existing_container'], 'orkestr')
+        installed.pop('calls')
+        installed.pop('engine_calls')
+        second, checked = self.run_install(installed)
+        self.assertEqual(second.returncode, 2)
+        self.assertIn('Container orkestr already exists', second.stderr)
+        self.assertEqual(self.mutations(checked), [])
+        self.assertFalse(any(call[0] == 'curl' for call in checked['calls']))
+
     def test_pull_failure_never_starts_a_container(self):
         result, state = self.run_install({'fail': 'pull'})
         self.assertEqual(result.returncode, 2)
@@ -213,19 +232,27 @@ class LocalInstaller(unittest.TestCase):
         self.assertNotIn('Setup page answered', result.stdout)
 
     def test_page_failure_keeps_installation_and_does_not_claim_readiness(self):
-        result, state = self.run_install({'fail': 'page'}, '--timeout', '1')
+        # This also sets the deadline for each fake Docker command before curl.
+        result, state = self.run_install({'fail': 'page'}, '--timeout', '5', timeout=20)
         self.assertEqual(result.returncode, 2)
         self.assertIn('Keep the container and volumes', result.stderr)
         self.assertEqual([c[1] for c in self.mutations(state)], ['pull', 'run'])
+        self.assertTrue(any(c[0] == 'curl' for c in state['calls']))
         self.assertNotIn('Setup page answered', result.stdout)
 
     def test_hung_context_engine_pull_and_start_are_bounded_and_reaped(self):
         for step in ('context', 'info', 'pull', 'run'):
             with self.subTest(step=step):
+                state = {'hang': step}
+                if step == 'context':
+                    state['hang_start_delay'] = 0.6
                 started = time.monotonic()
-                result, state = self.run_install({'hang': step}, '--timeout', '1')
+                # Bash's whole-second clock can consume the first tick almost
+                # immediately. Give the fixture a full second to record its PID.
+                result, state = self.run_install(state, '--timeout', '2')
                 self.assertEqual(result.returncode, 2)
                 self.assertLess(time.monotonic() - started, 5)
+                self.assertIn('hung_pid', state, 'Expected Docker to reach the simulated hang')
                 with self.assertRaises(ProcessLookupError):
                     os.kill(state['hung_pid'], 0)
                 self.assertNotIn('Setup page answered', result.stdout)

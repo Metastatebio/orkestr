@@ -1,7 +1,6 @@
-//! The chat header's Site link (ORK-834): the open chat's newest live site,
-//! in a new tab. A chat with more sites also shows "+N", which opens the Sites
-//! page. Nothing shows for a chat without a live site, an older server, or a
-//! list that could not be read.
+//! The chat header's Site link: the open chat's newest live site, in a new tab. A chat
+//! with more sites also shows "+N", which opens the Sites page. Nothing shows for a
+//! chat without a live site, an older server, or a list that could not be read.
 use super::SitesCatalog;
 use dioxus::prelude::*;
 

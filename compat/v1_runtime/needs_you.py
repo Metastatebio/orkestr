@@ -11,6 +11,7 @@ FEATURE = "whatsapp_needs_you_v1"
 KEY = "needsYou"
 NUMBERED = re.compile(r"^[0-9]+\s+\S")
 EXPLICIT_REF = re.compile(r"^[#(\[]?R-[0-9]+\b", re.I)
+PASTED_CARD = re.compile(r"(?im)^[^\S\r\n]*(?:R-)?[0-9]+ · ")
 
 
 def prepare(worker, reply_id, text):
@@ -84,7 +85,7 @@ def capture(db, data):
     if (data.get("author") or {}).get("role") != "owner":
         return
     words = _owner_words(data["text"])
-    numbered = NUMBERED.match(words)
+    numbered = NUMBERED.match(words) or PASTED_CARD.search(words)
     quote = data.get("reply_to")
     quoted_id = (quote["message_id"] if quote and quote["is_own_reply"] and not quote["unavailable"] else None)
     if not numbered and (not quoted_id or EXPLICIT_REF.match(words)):

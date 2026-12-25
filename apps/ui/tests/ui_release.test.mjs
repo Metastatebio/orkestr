@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {compatible,encoded,LIMITS,requirements,sha,validateManifest} from '../scripts/release_contract.mjs';
 import {createManifest,prepareSnapshot} from '../scripts/ui_release.mjs';
+import {HEAD,INSTALL_ONLY,REGISTER,serviceWorker} from '../scripts/pwa_assets.mjs';
 
 const SOURCE='a'.repeat(40),BACKEND='b'.repeat(40);
 const required={api_contract_version:0,required_server_features:[]};
@@ -16,7 +17,7 @@ async function fixture(t){
   const root=await realpath(await mkdtemp(join(tmpdir(),'orkestr-ui-release-')));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const bundle=join(root,'bundle');await mkdir(bundle);
-  for(const [name,bytes]of Object.entries({'index.html':'<!doctype html><div id="main"></div>','orkestr_v2_ui.js':'export default async()=>{};','orkestr_v2_ui_bg.wasm':Buffer.from([0,97,115,109,1,0,0,0]),'encrypted_upload.js':'export const nativeDescribe=()=>{};'}))await writeFile(join(bundle,name),bytes);
+  for(const [name,bytes]of Object.entries({'index.html':`<!doctype html><div id="main"></div><script>${REGISTER}</script>`,'sw.js':serviceWorker('a'.repeat(16),'b'.repeat(16)),'orkestr_v2_ui.js':'export default async()=>{};','orkestr_v2_ui_bg.wasm':Buffer.from([0,97,115,109,1,0,0,0]),'encrypted_upload.js':'export const nativeDescribe=()=>{};'}))await writeFile(join(bundle,name),bytes);
   const manifest=await createManifest(bundle,SOURCE,[BACKEND],required);
   return {root,bundle,manifest,prepare:(changes={})=>prepareSnapshot({bundle,manifest,approvedBackend:profile,observedBackend:profile,output:join(root,'snapshot'),...changes})};
 }
@@ -30,6 +31,9 @@ test('snapshot pins a complete namespace and emits only public bytes without sel
   for(const name of ['orkestr_v2_ui.js','orkestr_v2_ui_bg.wasm'])assert.ok(html.includes(`${plan.asset_prefix}${name}?v=${f.manifest.assets[name].sha256.slice(0,16)}`));
   for(const [name,pin]of Object.entries(f.manifest.assets))assert.equal(sha(await readFile(join(output,'_ui',plan.release_id,name))),pin.sha256);
   assert.equal(sha(Buffer.from(html)),plan.bootstrap_sha256);
+  // The same page is installable: manifest and icons, without a worker.
+  assert.ok(html.includes(HEAD));assert.ok(html.includes(`<script>${INSTALL_ONLY}</script>`));assert.ok(!/sw\.js|needs-you/i.test(html));
+  for(const name of ['index.html','sw.js'])assert.doesNotMatch(await readFile(join(output,'_ui',plan.release_id,name),'utf8'),/sw\.js|needs-you|showNotification|'push'/);
   assert.equal(plan.backend_profile_sha256,sha(encoded(profile)));
 });
 

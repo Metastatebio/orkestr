@@ -17,10 +17,8 @@
 //! ordinary admission. A window whose open failed before it ran anything of its
 //! own is closed as `failed` instead (see `stranded_open.rs`). Every decision
 //! leaves an immutable audit row; observations, payloads and receipts are kept.
-#[path = "stranded_release_inputs.rs"]
 mod release_inputs;
 use release_inputs::release_inputs;
-#[path = "stranded_plan.rs"]
 mod plan;
 use super::*;
 use orkestr_v2_contracts::{
@@ -104,21 +102,16 @@ enum Planned {
     Replay(ExecutionWindowReconciliation),
 }
 
-#[path = "stranded_receipt.rs"]
 mod receipt;
 use receipt::receipt_in;
-#[path = "stranded_open.rs"]
 mod open;
-#[path = "stranded_worker.rs"]
 mod worker;
 use worker::{descendants_clear_except, failed_worker, Fail};
-#[path = "stranded_commit.rs"]
 mod commit;
-#[path = "stranded_continuation.rs"]
-mod continuation;
-#[path = "stranded_lapse.rs"]
+pub(super) mod requeue;
+pub(crate) use requeue::{keep_order, requeue_unheld, DEAD_CLAIM, NEXT_ATTEMPT, SCAN_MAX_AGE_MS};
+pub use requeue::{LeftInput, WaitingInputs};
 mod lapse;
-#[path = "stranded_released_resume.rs"]
 mod released_resume;
 use commit::commit_turns;
 

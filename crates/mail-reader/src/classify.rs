@@ -1,7 +1,6 @@
-//! Deterministic stage of the job-mail pipeline (ORK-607 §5.2): source
-//! family and sender authenticity, drop rules, the first matching event
-//! rule, then template extraction of company, role, location and job link.
-//! Mail is data: nothing here follows links or interprets instructions.
+//! Deterministic stage of the job-mail pipeline: source family and sender
+//! authenticity, drop rules, the first matching event rule, then template extraction
+//! of company, role, location and job link. Mail is data: nothing here follows links.
 use crate::envelope::Envelope;
 use crate::rules::{Condition, Direction, EventRule, Gate, RulePack, SourceRule};
 use crate::template::{Captures, Template};

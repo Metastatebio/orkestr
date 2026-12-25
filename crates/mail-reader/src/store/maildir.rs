@@ -60,8 +60,9 @@ pub(super) fn scan_maildir(
     let split =
         candidates.partition_point(|(name, _)| after.as_ref().is_some_and(|last| name <= last));
     candidates.rotate_left(split);
-    for (unique, path) in candidates {
-        if expired(limits, out) || out.stats.examined() >= limits.max_messages {
+    let attempts = limits.max_messages.saturating_sub(out.stats.examined());
+    for (index, (unique, path)) in candidates.into_iter().enumerate() {
+        if expired(limits, out) || index >= attempts {
             out.stats.truncated = true;
             break;
         }
@@ -72,6 +73,8 @@ pub(super) fn scan_maildir(
         let meta = file.metadata()?;
         if !settled(&meta, limits, now) {
             out.stats.skipped_unsettled += 1;
+            // Resume after this entry while keeping it eligible for the next rotation.
+            after = Some(unique);
             continue;
         }
         if meta.len() > limits.max_message_bytes {

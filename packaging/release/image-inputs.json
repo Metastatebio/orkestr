@@ -1,0 +1,198 @@
+{
+  "44d4ee72c97c3a8c4479d2b931fb1c68afbfde23": {
+    "run_id": 50175559944,
+    "run_attempt": 1,
+    "job_id": 154734630861,
+    "event": "merge_group",
+    "run_branch": "gh-readonly-queue/integration/pr-31-28a24363a189b0a4b97285b1b35d984682ec11f5",
+    "workflow_sha256": "4b4215a54ad617b96929032567a30fc6cac517f877dc6ad87550f33a72b7d568",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50175559944",
+      "id": 17172454954,
+      "sha256": "c64e101e0ad0dab08397b2a19f20184bedd1ea39507712256bbee7024b6abf26"
+    }
+  },
+  "2271f53a3553a371e39407cff35568df69d257a7": {
+    "run_id": 50186226020,
+    "run_attempt": 1,
+    "job_id": 154771538736,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "799c97487f2e017dc814bf9da4034ccd840ef6f2a37eedb3c7e3e81bd4078e53",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50186226020",
+      "id": 17178449400,
+      "sha256": "7891accf208e813c777e88fb43a0dd36d498702a2469e5a7f2ee63fa59a79248"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50186226020-1",
+      "id": 17179570219,
+      "sha256": "4583a494b3de2c6db8e16d06e3893fc2ee9de3230f38a511a275fe361d8478e8"
+    }
+  },
+  "22e6dd86308cc5b8801fdd7edc6beb78440c316c": {
+    "run_id": 50323379620,
+    "run_attempt": 1,
+    "job_id": 155231804466,
+    "event": "merge_group",
+    "run_branch": "gh-readonly-queue/integration/pr-38-03df949a771c1ec703d25f12b8b9ce400b83b94c",
+    "workflow_sha256": "799c97487f2e017dc814bf9da4034ccd840ef6f2a37eedb3c7e3e81bd4078e53",
+    "rollback_baseline": true,
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50323379620",
+      "id": 17239179785,
+      "sha256": "5b91a29455b5b4ce37378edb5cf486516d23540e8c12cfb6b28cc5f434f68791"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50323379620-1",
+      "id": 17239754343,
+      "sha256": "e506365a883045fd12f0beb46b9d819903de3b052d6db6d8a0efaf694650bc74"
+    }
+  },
+  "931e61498c909b87463a0c1774d0fab80e175889": {
+    "run_id": 50335262507,
+    "run_attempt": 1,
+    "job_id": 155273291701,
+    "event": "merge_group",
+    "run_branch": "gh-readonly-queue/integration/pr-44-22e6dd86308cc5b8801fdd7edc6beb78440c316c",
+    "workflow_sha256": "799c97487f2e017dc814bf9da4034ccd840ef6f2a37eedb3c7e3e81bd4078e53",
+    "rollback_baseline": true,
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50335262507",
+      "id": 17245426177,
+      "sha256": "1632a72bca0e4ed5a8c2788d3dc3b03e2211004db8e3345cc8921b274fb8448f"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50335262507-1",
+      "id": 17244379241,
+      "sha256": "123531bc832d2da48d75159898eaea86090f155fbe843c20a151a3132f12a9f2"
+    }
+  },
+  "904095d9b0858a9bb7f3f9820602f140474d73b3": {
+    "run_id": 50353029982,
+    "run_attempt": 1,
+    "job_id": 155334997459,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "799c97487f2e017dc814bf9da4034ccd840ef6f2a37eedb3c7e3e81bd4078e53",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50353029982",
+      "id": 17251968624,
+      "sha256": "8a888c868954e105ea1a420441e3ccba54019b25cc4560a35abec0bd1ba02851"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50353029982-1",
+      "id": 17253790023,
+      "sha256": "f67ade39d0224a46fb10a0d45a556bc487e1403adac66417c5ed13f1c63dc7fd"
+    }
+  },
+  "fd5d5bcbc0a6e5f5e754d590d21e08c6b93999d2": {
+    "run_id": 50550019019,
+    "run_attempt": 1,
+    "job_id": 155976811663,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50550019019",
+      "id": 17335525995,
+      "sha256": "4c8aba6f3aaf2024a737d92419327b58396cb7fe77343e15ab53c68acb4a54ea"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50550019019-1",
+      "id": 17335168070,
+      "sha256": "19c2cf7b0158acdadb84f059d1cfe004efa28c22cbdd55e9a2c1a043e9f244e1"
+    }
+  },
+  "21bdb7b7292485dd5d722e75912d28a7bd7b89a2": {
+    "run_id": 50478342038,
+    "run_attempt": 1,
+    "job_id": 155754720804,
+    "event": "merge_group",
+    "run_branch": "gh-readonly-queue/integration/pr-82-2e1c874d779eb57d23c14b357a92ad1ac05ba203",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "rollback_baseline": true,
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50478342038",
+      "id": 17306243725,
+      "sha256": "1b85d97c6b6d80446d7959c7865593ce7b2db2a26dc98bff0e560dab11b305ba"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50478342038-1",
+      "id": 17306990749,
+      "sha256": "1690d4a591b7af083d6dab10a36b68b33ba85613abd2993ba4193de6e3a3082c"
+    }
+  },
+  "9b6fb8faead8d91f8b3df709d85121234147769d": {
+    "run_id": 50586749764,
+    "run_attempt": 1,
+    "job_id": 156091583481,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50586749764",
+      "id": 17350107684,
+      "sha256": "0a3d1193152ee3a8cbc2e4e0b7387f9c9770b0be787d7903dc786931e7b670f8"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50586749764-1",
+      "id": 17349679317,
+      "sha256": "bc6ba849bf6d2fa07620ad62fa04249b68034bafd81ddc242a42d81ef64cd76e"
+    }
+  },
+  "66b06c874e7e8380cb3aab971d1620173a4632ad": {
+    "run_id": 50603089113,
+    "run_attempt": 1,
+    "job_id": 156142223179,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50603089113",
+      "id": 17357391180,
+      "sha256": "f82c607b7881af0080de7d291bf94d564e1fe1053cadd2181f5ec991ccb4875d"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50603089113-1",
+      "id": 17357461347,
+      "sha256": "33df578e9f29e73194e7159f851fd7a6a0115511bc0b71b80d50743fcf9f18cd"
+    }
+  },
+  "242d1dea2cca7bed95f3f38710432b0501de84a0": {
+    "run_id": 50642241859,
+    "run_attempt": 1,
+    "job_id": 156264814669,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50642241859",
+      "id": 17372754680,
+      "sha256": "fe0f400fd71554190f688a51998bd1c0f92044e27918fe87804221b8dbbd63da"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50642241859-1",
+      "id": 17372828960,
+      "sha256": "fde40a8e67613a52da74ae822f7993d088c644e402cf325fa4a5dcac91bcf751"
+    }
+  },
+  "45b56be463848ab43448d91136ab7f829ef1fb3d": {
+    "run_id": 50907003876,
+    "run_attempt": 1,
+    "job_id": 157141662385,
+    "event": "push",
+    "run_branch": "integration",
+    "workflow_sha256": "103a7a5ec446fb461a4a76dcfc72278b012aae3ceda1c70326dfc1020bd95124",
+    "pair": {
+      "name": "v2-linux-amd64-candidate-50907003876",
+      "id": 17483913420,
+      "sha256": "798e63a2201a1161308518bfc297e012cfa235c9b353e53824b19f72846915c3"
+    },
+    "debian": {
+      "name": "v2-linux-amd64-debian-50907003876-1",
+      "id": 17484591835,
+      "sha256": "f4153c8e5f8b35bd0327c7cbb7d4ee8f714fb3b19d53f8d78675e64865d5b27d"
+    }
+  }
+}

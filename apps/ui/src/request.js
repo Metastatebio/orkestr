@@ -29,7 +29,7 @@ const deskRequest = (input.method === 'GET' && ['/api/v2/desktops', '/api/v2/des
     (input.method === 'DELETE' && /^\/api\/v2\/desktops\/[a-z0-9][a-z0-9_-]{0,63}\/(?:reservation|viewing)$/.test(input.path));
 // The Task Ledger: the owner overview, request list, open tasks (optionally
 // one conversation, with a page size), one task, and the command endpoint.
-const ledger = (input.method === "GET" && (["/api/v2/ledger", "/api/v2/ledger/needs-you", "/api/v2/operator-alerts"].includes(input.path) ||
+const ledger = (input.method === "PUT" && input.path === "/api/v2/operator-alerts/seen") || (input.method === "GET" && (["/api/v2/ledger", "/api/v2/ledger/needs-you", "/api/v2/operator-alerts"].includes(input.path) ||
         /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/ledger\/requests\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(input.path) ||
         /^\/api\/v2\/ledger\/tasks(?:\?(?:conversation=[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}&)?closed=(?:true|false)(?:&limit=[0-9]{1,3})?)?$/.test(input.path) ||
         /^\/api\/v2\/ledger\/tasks\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(input.path))) ||
@@ -58,6 +58,8 @@ const localAccount = input.path === "/api/v2/oss-setup/account" && ["GET", "POST
 const sites = input.method === "GET" && input.path === "/api/v2/sites";
 // The host's list of the owner's tools and apps: one fixed read, never a link itself.
 const appLinks = input.method === "GET" && input.path === "/api/v2/app-links";
+// The capabilities granted to one chat (ORK-921): one fixed scoped read per conversation.
+const capabilityView = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/capabilities\/view$/.test(input.path);
 // The Files panel's chat folder: a read-only listing or preview, GET only, the
 // path one fully percent-encoded query value (the server confines it).
 const workspace = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/workspace(?:\/preview)?\?path=[A-Za-z0-9%._~-]{0,12288}$/.test(input.path);
@@ -67,7 +69,7 @@ const modelSettings = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9
 const chatSettings = (["GET", "PUT"].includes(input.method) && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\?include_goal_footer=true$/.test(input.path)) ||
     (input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\/models$/.test(input.path));
 const intelligence = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/intelligence$/.test(input.path);
-if (!ledger && !taskCenter && !goals && !sidebarGoals && !enrollment && !modelSettings && !chatSettings && !intelligence && !deskRequest && !health && !signIn && !localAccount && !sites && !appLinks && !workspace && !updates && !timerDetail && !security.test(input.path) && !vault.test(input.path) && !credentials.test(input.path) && !route.test(input.path) && !(manage.test(input.path) && !input.path.includes("..")) && !(sidebar.test(input.path) && !input.path.includes(".."))) throw new Error("Invalid API path");
+if (!ledger && !taskCenter && !goals && !sidebarGoals && !enrollment && !modelSettings && !chatSettings && !intelligence && !deskRequest && !health && !signIn && !localAccount && !sites && !appLinks && !capabilityView && !workspace && !updates && !timerDetail && !security.test(input.path) && !vault.test(input.path) && !credentials.test(input.path) && !route.test(input.path) && !(manage.test(input.path) && !input.path.includes("..")) && !(sidebar.test(input.path) && !input.path.includes(".."))) throw new Error("Invalid API path");
 const headers = {"Content-Type": "application/json"};
 if (localAccount) headers["x-orkestr-local-setup"] = "1";
 if (input.csrf && !["GET", "HEAD"].includes(input.method)) headers["x-orkestr-csrf"] = input.csrf;

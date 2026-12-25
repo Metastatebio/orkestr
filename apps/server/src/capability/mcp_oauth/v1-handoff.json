@@ -1,0 +1,188 @@
+{
+ "oauth": {
+  "clients": [
+   {
+    "clientId": "dcr_fixture",
+    "clientName": "Fixture",
+    "redirectUris": [
+     "https://chatgpt.example.test/cb"
+    ],
+    "authMethod": "client_secret_basic",
+    "secretHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "createdAt": "2026-12-12T12:00:00Z"
+   }
+  ],
+  "tokens": [
+   {
+    "clientId": "https://client.example.test/oauth/metadata.json",
+    "userId": "owner_fixture",
+    "grantId": "grant_a",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment",
+     "threads:message"
+    ],
+    "kind": "refresh",
+    "hash": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+    "expiresAt": "2099-01-01T00:00:00.000Z"
+   },
+   {
+    "clientId": "https://client.example.test/oauth/metadata.json",
+    "userId": "owner_fixture",
+    "grantId": "grant_a",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment"
+    ],
+    "kind": "access",
+    "hash": "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
+    "expiresAt": "2097-01-01T00:00:00.000Z"
+   },
+   {
+    "clientId": "dcr_fixture",
+    "userId": "owner_fixture",
+    "grantId": "grant_b",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment",
+     "threads:message"
+    ],
+    "kind": "refresh",
+    "hash": "b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5",
+    "expiresAt": "2099-01-01T00:00:00.000Z"
+   },
+   {
+    "clientId": "dcr_fixture",
+    "userId": "owner_fixture",
+    "grantId": "grant_b",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment",
+     "threads:message"
+    ],
+    "kind": "access",
+    "hash": "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6",
+    "expiresAt": "2097-01-01T00:00:00.000Z"
+   },
+   {
+    "clientId": "https://client.example.test/oauth/metadata.json",
+    "userId": "owner_fixture",
+    "grantId": "grant_old",
+    "resource": "https://app.example.test/mcp",
+    "scopes": [
+     "threads:read",
+     "threads:comment",
+     "threads:message"
+    ],
+    "kind": "refresh",
+    "hash": "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3",
+    "expiresAt": "2027-01-10T12:00:00Z"
+   }
+  ]
+ },
+ "grants": [
+  {
+   "id": "grant_a",
+   "enabled": true,
+   "ownerUserId": "owner_fixture",
+   "agentId": "mcpdoc_22a82de94d4a6dd346dacacb",
+   "agentName": "Fixture assistant",
+   "clientId": "https://client.example.test/oauth/metadata.json",
+   "issuer": "orkestr",
+   "authMethod": "orkestr-oauth",
+   "observe": "all",
+   "reply": "all",
+   "message": "all",
+   "createdAt": "2026-10-02T12:00:00Z",
+   "expiresAt": "2098-01-01T00:00:00.000Z",
+   "whatsappRead": [
+    "orkestr",
+    "german"
+   ]
+  },
+  {
+   "id": "grant_b",
+   "enabled": true,
+   "ownerUserId": "owner_fixture",
+   "agentId": "dcr_fixture",
+   "agentName": "Fixture",
+   "clientId": "dcr_fixture",
+   "issuer": "orkestr",
+   "authMethod": "orkestr-oauth",
+   "observe": [
+    "thread-fixture"
+   ],
+   "reply": "all",
+   "message": [],
+   "createdAt": "2026-10-02T12:00:00Z",
+   "expiresAt": "2098-01-01T00:00:00.000Z",
+   "files": [
+    "thread-fixture"
+   ]
+  },
+  {
+   "id": "grant_old",
+   "enabled": true,
+   "ownerUserId": "owner_fixture",
+   "agentId": "mcpdoc_22a82de94d4a6dd346dacacb",
+   "agentName": "Fixture assistant",
+   "clientId": "https://client.example.test/oauth/metadata.json",
+   "issuer": "orkestr",
+   "authMethod": "orkestr-oauth",
+   "observe": "all",
+   "reply": "all",
+   "message": "all",
+   "createdAt": "2026-10-02T12:00:00Z",
+   "expiresAt": "2026-12-20T12:00:00Z"
+  },
+  {
+   "id": "grant_off",
+   "enabled": false,
+   "ownerUserId": "someone_else",
+   "agentId": "mcpdoc_22a82de94d4a6dd346dacacb",
+   "agentName": "Fixture assistant",
+   "clientId": "https://client.example.test/oauth/metadata.json",
+   "issuer": "orkestr",
+   "authMethod": "orkestr-oauth",
+   "observe": "all",
+   "reply": "all",
+   "message": "all",
+   "createdAt": "2026-10-02T12:00:00Z",
+   "expiresAt": "2026-12-31T12:00:00Z"
+  }
+ ],
+ "v1_owner": "owner_fixture",
+ "resource": "https://app.example.test/mcp",
+ "journal": {
+  "epoch": "165174f86d2c61c0397eb25ab9ffe7a5cc79ff70432b4612714a36527542a367",
+  "after": 0,
+  "current": 3,
+  "changes": [
+   {
+    "cursor": 1,
+    "threadId": "thread-fixture",
+    "messageId": "msg:1",
+    "type": "message.created",
+    "originAgentId": null
+   },
+   {
+    "cursor": 2,
+    "threadId": "thread-fixture",
+    "messageId": "msg:2",
+    "type": "message.created",
+    "originAgentId": null
+   },
+   {
+    "cursor": 3,
+    "threadId": "thread-fixture",
+    "messageId": "msg:3",
+    "type": "message.deleted",
+    "originAgentId": null
+   }
+  ]
+ }
+}

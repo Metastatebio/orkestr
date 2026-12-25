@@ -8,8 +8,8 @@ import time
 
 from . import service_client
 
-CONFIG = "/etc/orkestr-services/operator-alerts/client.json"
-CREDENTIAL = "/etc/orkestr-services/operator-alerts/credential.json"
+CONFIG = "/etc/orkestr-operator-alerts/client.json"
+CREDENTIAL = "/etc/orkestr-operator-alerts/credential.json"
 PATH = "/api/v2/operator-alerts"
 REQUEST_MAX = 256 * 1024
 BATCH_MAX = 50
@@ -26,9 +26,26 @@ class PushFailure:
         return self.message
 
 
+def _config():
+    """The client configuration: the shared client's fields without a session cache, which this sender never uses."""
+    path = service_client.protected(CONFIG, 0o600)
+    service_client.require(path.stat().st_size <= 16384, "service_config_size_refused")
+
+    def pairs(items):
+        value = dict(items)
+        service_client.require(len(value) == len(items), "service_config_shape_refused")
+        return value
+
+    config = json.loads(path.read_text(), object_pairs_hook=pairs)
+    service_client.require(
+        type(config) is dict and set(config) == CONFIG_FIELDS and type(config["runtime_files"]) is dict
+        and set(config["runtime_files"]) == service_client.RUNTIME_FILES, "service_config_shape_refused")
+    return config
+
+
 def _authority():
     service_client.require(os.geteuid() == 0, "root_service_required")
-    config = service_client.read_config(CONFIG, fields=CONFIG_FIELDS)
+    config = _config()
     service_client.require(config["credentials_path"] == CREDENTIAL, "credential_path_refused")
     service_client.protected(CREDENTIAL, 0o600)
     client, _ = service_client.runtime(config)
@@ -37,6 +54,16 @@ def _authority():
     session = client.RustSession(**options)
     service_client.require(session.peer_descriptor_path is not None, "service_peer_descriptor_required")
     return client.PeerConnection, session, token
+
+
+def receipt(raw, count):
+    """Whether Core confirmed every event, as new or as already known."""
+    try:
+        value = json.loads(raw)
+        numbers = [value["accepted"], value["duplicates"]]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return all(type(n) is int and n >= 0 for n in numbers) and sum(numbers) == count
 
 
 def _shutdown(sock):
@@ -76,9 +103,12 @@ def _post(events):
         })
         with connection.getresponse() as response:
             status = response.status
-            if not 200 <= status < 300:
-                return PushFailure(f"Core returned HTTP {status}",
-                                   retryable=status == 429 or not 400 <= status < 500)
+            if status != 200:
+                # 401 and 403: the key was renewed or is being repaired. Only a
+                # refusal of the content itself is final.
+                return PushFailure(f"Core returned HTTP {status}", retryable=status not in (400, 413, 415, 422))
+            if not receipt(response.read(4097), len(events)):
+                return PushFailure("Core sent no receipt", retryable=True)
         return None
     finally:
         if timer is not None:

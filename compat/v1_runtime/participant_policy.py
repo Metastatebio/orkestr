@@ -1,24 +1,6 @@
-"""Map one V1 group's participant policy into an adapter binding's `participants`.
-
-Read-only. V1's scoped group relay admits a non-owner author only when all of
-these hold, so the mapping lists exactly the people who satisfy them and never
-more:
-
-* the relay config has a `participantAuthors` rule for the group's chat and
-  thread, and the author's phone JID is in its `ids` (a LID author is resolved
-  to its phone JID by the relay at runtime);
-* the V1 thread binding has `allowOtherPeople: true`, `mirrorToWhatsApp: false`
-  and lists that phone JID in `authorizedContactIds`;
-* the id is not the linked account (`ownChatId`) or an additional owner author
-  (those are the owner, not participants) and is not blocked on the binding.
-
-Each mapped person becomes role `member` with a label from the binding's
-`additionalParticipantLabels` (else the phone number). Bindings that use V1's
-participant identity v2 are refused: map those by hand. V1 still runs its own
-participant check before forwarding, so the adapter list is a second gate.
-
-    python3 -m v2.compat.v1_runtime.participant_policy \\
-        --relay-config all-threads.json --v1-threads-db threads.sqlite --thread-id ID
+"""Map one group's participant policy into an adapter binding's `participants`. Read-only.
+Lists exactly the non-owner people the group relay admits and never more.
+Retires: W3-09/W3-10
 """
 import argparse
 import json

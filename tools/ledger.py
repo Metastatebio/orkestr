@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Task Ledger of THIS conversation, from a running V2 Deep turn (ORK-887).
+"""Task Ledger of THIS conversation, from a running Deep turn.
 
 Uses only this conversation's agent grant (never owner credentials) against
-the V2 ledger API. Subcommands: snapshot [--json], task-create, task-checkpoint,
-task-complete, request-open, request-adopt-question, request-cancel, bind, pause, resume, cancel, wait,
-dependency-record, dependency-satisfy, goal-update, goal-propose, goal-event,
-goal-iteration-result, goal-iteration-decide, work-read, work-commit, work-fields, work-evidence, work-progress, work-unassigned, instructions [--version] (see `ledger.py SUBCOMMAND
---help`). Every change prints its
-command id first, on stderr. TASK_ID, REQUEST_ID and MESSAGE_ID are the UUIDs
-`snapshot` prints.
+the ledger API. Subcommands: snapshot [--json], task-create, task-checkpoint,
+task-complete, request-open, request-adopt-question, request-cancel, bind, pause, resume, cancel,
+wait, dependency-record, dependency-satisfy, goal-update, goal-propose, goal-event,
+goal-iteration-result, goal-iteration-decide, work-read, work-commit, work-fields, work-evidence,
+work-progress, work-unassigned, instructions [--version] (see `ledger.py
+SUBCOMMAND --help`). Every change prints its command id first, on stderr.
+TASK_ID, REQUEST_ID and MESSAGE_ID are the UUIDs `snapshot` prints.
 
 Command IDs hash the subcommand and arguments; goal commands use a fresh id.
 After a lost response rerun the SAME command with its printed --command-id.
@@ -63,7 +63,6 @@ def agent_instructions(args):
         tool=os.path.abspath(__file__), url=args.v2_url or '<v2 url>',
         conversation=args.conversation or '<conversation id>')
 
-
 HINTS = {
     'unauthorized': 'The ledger grant was refused (no Deep run is active or the grant is wrong).',
     'ledger_not_found': 'That task, request or message is not in this conversation.',
@@ -73,6 +72,7 @@ HINTS = {
     'ledger_task_closed': 'The task is already closed.',
     'ledger_owner_paused': 'The owner paused this task; only the owner can resume it.',
     'ledger_source_not_owner': 'That message was not written by the owner.',
+    'ledger_source_unknown': 'No message with that id exists in this conversation: cite the Core message id of the owner message, not a WhatsApp or V1 id.',
     'ledger_binding_ambiguous': 'Several open requests fit that message; nothing was bound.',
     'ledger_unavailable': 'The ledger is unavailable right now.',
     'ledger_no_running_turn': 'No Deep turn of this conversation is running, so nothing can be recorded.',
@@ -88,6 +88,14 @@ HINTS = {
     **GOALS.HINTS,
     **WORK.HINTS,
 }
+
+
+class CoreResponseProcessor(request.HTTPErrorProcessor):
+    def http_response(self, req, response):
+        if 300 <= response.status < 400:  # refuse any 3xx before urllib reads Location
+            raise error.HTTPError(req.full_url, response.status, response.reason, response.headers, response)
+        return super().http_response(req, response)
+    https_response = http_response
 
 
 class LedgerError(RuntimeError):
@@ -187,11 +195,14 @@ class Client:
             headers['Content-Type'] = 'application/json'
         req = request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
-            with request.urlopen(req, timeout=self.timeout) as response:
+            with request.build_opener(CoreResponseProcessor()).open(req, timeout=self.timeout) as response:
                 raw = response.read()
         except error.HTTPError as failure:
             try:
-                code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
+                if 300 <= failure.code < 400:
+                    code = 'unexpected_redirect'
+                else:
+                    code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
             except (ValueError, AttributeError):
                 code = 'http_error'
             finally:

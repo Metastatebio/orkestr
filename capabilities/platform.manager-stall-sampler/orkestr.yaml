@@ -1,0 +1,24 @@
+schema_version: 1
+id: platform.manager-stall-sampler
+kind: watcher
+version: 1.0.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-rust
+grants:
+  default: deny
+  chats: []
+permissions: [proc:read:manager, journal:read:pilot, fs:write:stall-dumps]
+trigger:
+  schedule: "*:0/1"
+  overlap: skip
+  deadline: 1m
+subscribes: []
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

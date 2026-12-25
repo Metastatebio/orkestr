@@ -1,1 +1,1 @@
-"""Explicit persistent service; bounded-v1 remains a separate entrypoint."""
+"""Explicit persistent service; the bounded entrypoint remains separate."""

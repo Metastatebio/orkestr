@@ -1,4 +1,4 @@
-"""Clean-container build owner: targeted release server/UI, #265 bundle and pins."""
+"""Clean-container build owner: targeted release server/UI, release bundle and pins."""
 import hashlib
 import json
 import os

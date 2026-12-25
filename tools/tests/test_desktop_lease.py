@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 
@@ -25,6 +26,8 @@ TOKEN = 'fence-aaaa-aaaa-0001'
 class FakeV2(http.server.BaseHTTPRequestHandler):
     calls = []
     lose_after = None
+    beat_status = 200
+    fail_beats = 0
 
     def log_message(self, *_):
         pass
@@ -53,6 +56,11 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
             beats = sum(1 for c in FakeV2.calls if c[1].endswith('heartbeat'))
             if FakeV2.lose_after is not None and beats > FakeV2.lose_after:
                 return self._reply(409, {'code': 'desktop_lease_lost'})
+            if FakeV2.fail_beats:
+                FakeV2.fail_beats -= 1
+                return self._reply(503, {'code': 'unavailable'})
+            if FakeV2.beat_status != 200:
+                return self._reply(FakeV2.beat_status, {'code': 'unavailable'})
             return self._reply(200, lease)
         if path == '/desktops/sales-nav/release':
             return self._reply(200, dict(lease, state='released'))
@@ -101,6 +109,9 @@ class DesktopLeaseClientTests(unittest.TestCase):
                 self.done.wait(0.5)
                 return 7
 
+            def poll(self):
+                return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
+
             def terminate(self):
                 self.done.set()
 
@@ -130,6 +141,9 @@ class DesktopLeaseClientTests(unittest.TestCase):
                 self.done.wait(5)
                 return -15
 
+            def poll(self):
+                return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
+
             def terminate(self):
                 self.done.set()
 
@@ -139,6 +153,80 @@ class DesktopLeaseClientTests(unittest.TestCase):
         status = LEASE.hold(self.client, 'sales-nav', 600000, ['browser-task'], interval=0.05, popen=Child)
         self.assertEqual(status, LEASE.LOST_EXIT)
         self.assertFalse(any(c[1].endswith('release') for c in FakeV2.calls))
+
+    def test_a_silent_server_stops_the_command_before_the_lease_can_end(self):
+        # Every heartbeat fails while Core restarts; the command would work on under someone else's lease.
+        for stubborn in (False, True):
+            FakeV2.calls = []
+            FakeV2.beat_status = 503
+            stopped = []
+
+            class Child:
+                def __init__(self, command, env):
+                    self.done = threading.Event()
+
+                def wait(self):
+                    self.done.wait(10)
+                    return -9
+
+                def poll(self):
+                    return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
+
+                def terminate(self):
+                    stopped.append(('term', time.monotonic()))
+                    if not stubborn:
+                        self.done.set()
+
+                def kill(self):
+                    stopped.append(('kill', time.monotonic()))
+                    self.done.set()
+
+            began = time.monotonic()
+            try:
+                status = LEASE.hold(self.client, 'sales-nav', 1600, ['browser-task'], interval=0.1, popen=Child)
+            finally:
+                FakeV2.beat_status = 200
+            self.assertEqual(status, LEASE.LOST_EXIT)
+            self.assertEqual([name for name, _ in stopped], ['term', 'kill'] if stubborn else ['term'])
+            self.assertGreater(stopped[0][1] - began, 1.0, 'it works on while the lease holds')
+            self.assertLess(stopped[-1][1] - began, 1.6)
+
+    def test_everything_the_command_started_ends_before_the_lease(self):
+        # A grandchild in the background, one in a group of its own (timeout), one that ignores SIGTERM and whose
+        # parent is gone.
+        with tempfile.TemporaryDirectory() as directory:
+            work = 'while :; do date +%s.%N >> "$0"; sleep 0.05; done'
+            command = (f"bash -c '{work}' {directory}/a & timeout 60 bash -c '{work}' {directory}/b & "
+                       f"(setsid bash -c 'trap \"\" TERM; {work}' {directory}/c &) ; wait")
+            began = time.time()
+            FakeV2.beat_status = 503
+            try:
+                status = LEASE.hold(self.client, 'sales-nav', 2400, ['bash', '-c', command], interval=0.1)
+            finally:
+                FakeV2.beat_status = 200
+            self.assertEqual(status, LEASE.LOST_EXIT)
+            self.assertLess(time.time() - began, 2.4)
+            time.sleep(max(0, began + 2.8 - time.time()))  # past the lease's end
+            seen = {name: float(Path(directory, name).read_text().split()[-1]) - began for name in 'abc'}
+            self.assertTrue(all(1.5 < at < 2.4 for at in seen.values()), seen)
+            self.assertEqual(LEASE.descendants(), [])
+
+    def test_an_answer_after_failed_heartbeats_keeps_the_command(self):
+        FakeV2.fail_beats = 2
+
+        class Child:
+            def __init__(self, command, env):
+                self.stopped = threading.Event()
+
+            def wait(self):
+                return -15 if self.stopped.wait(2.5) else 0
+
+            def poll(self):
+                return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
+
+            def terminate(self):
+                self.stopped.set()
+        self.assertEqual(LEASE.hold(self.client, 'sales-nav', 1600, ['browser-task'], interval=0.2, popen=Child), 0)
 
     def test_cli_reports_codes_without_secrets(self):
         out, err = io.StringIO(), io.StringIO()
@@ -184,6 +272,9 @@ class DesktopLeaseClientTests(unittest.TestCase):
 
             def wait(self):
                 return 0
+
+            def poll(self):
+                return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
 
             def terminate(self):
                 pass

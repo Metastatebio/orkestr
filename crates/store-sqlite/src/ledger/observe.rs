@@ -1,30 +1,13 @@
-//! Run observation (ORK-886): correlate open continuations with the runs the
-//! existing scheduler started for their inputs. It only reads the inbox and
-//! run state the runtime already records and moves the ledger's own
-//! correlation record; it never launches, retries, retires or completes
-//! anything, and needs no credential. Restart-safe and idempotent: every
-//! pass recomputes from durable rows.
-//!
-//! `queued`/`carried` -> `started` once a run admitted the input (the run is
-//! linked to the task); `started` -> `finished` once that run is terminal
-//! (`succeeded`, `failed` or `cancelled`; `blocked` still awaits
-//! reconciliation); an input retired before any run -> `cancelled`; a started
-//! input the runtime re-queued -> back to `queued` (or `carried` for the
-//! owner's own message). A ledger input the dispatcher dropped because its
-//! source fence failed (every `source-continuation:` intent withdrawn while
-//! the input still waits, or its source-superseded retirement) ->
-//! `held(source_superseded)`, which an owner resume retries (`rebind.rs`
-//! re-queues it once itself when a system Stop cut its source turn). A
-//! finished run never completes a task: only `task.complete` does.
-//!
-//! A ledger input a release cut passed over (retired with `cut-pass:`,
-//! ORK-902; the cut pass asks the owner, `cut_pass.rs`): a system
-//! continuation (ORK-896) is cancelled like any retired input, and an
-//! owner's web answer is held `source_superseded` like a stranded one, so
-//! the owner's Resume admits it once more.
-//! In an enrolled conversation, a web answer still held after the grace
-//! period gets a Needs you notice once per input, after any recent release
-//! cut hold (`answer_notice.rs`).
+//! Run observation: correlate open continuations with the runs started for their inputs.
+//! Read-only on runtime state; it never launches, retries, retires or completes anything.
+
+// It only reads the inbox and run state the runtime already records and moves the ledger's own
+// correlation record. Restart-safe and idempotent: every pass recomputes from durable rows.
+//
+// `queued`/`carried` -> `started` once a run admitted the input; `started` ->
+// `finished` once that run is terminal; an input retired before any run -> `cancelled`;
+// a re-queued input goes back to `queued` (or `carried` for the owner's own message).
+
 use super::*;
 
 /// One continuation that needs a step, with the facts that decide it. The

@@ -1,7 +1,6 @@
-//! Orkestr settings (`#settings`, ORK-789): what belongs to the owner account
-//! and to this server rather than to one chat. It opens from the global header
-//! like the other owner-wide views; a chat's model, replies, provider handoff
-//! and desktops stay in that chat's own settings.
+//! Orkestr settings (`#settings`): what belongs to the owner account and to this server
+//! rather than to one chat. Opens from the global header like the other owner-wide views;
+//! a chat's model, replies, provider handoff and desktops stay in its own settings.
 use dioxus::prelude::*;
 use orkestr_v2_ui::session_scope::SessionScope;
 
@@ -19,6 +18,7 @@ pub fn OrkestrSettings(
                 h2 { "Your account" }
                 p { class: "settings-scope", "Applies to your owner account in every chat." }
                 crate::owner_password_view::OwnerPassword { csrf: csrf.clone(), session_scope, onexpired }
+                a { href: "/api/v2/whatsapp-device-link", "WhatsApp device link" }
                 // Passwords, tokens and API keys have their own page (ORK-826).
                 div { class: "credentials-entry", role: "group", "aria-label": "Credentials",
                     h3 { "Credentials" }

@@ -19,8 +19,7 @@ credential file. No HTTP client supplies supervisor identity, clock or issuer.
 The reserved timer supervisor cannot publish provider readiness. It renews its
 still-current service session hourly, bounded to twelve hours per renewal;
 revoked/expired credentials cannot be resurrected. An operator must provision
-fresh authorization if downtime exceeds session expiry. See
-[the Core lifecycle contract](../timer-supervisor-lifecycle.md).
+fresh authorization if downtime exceeds session expiry.
 
 SIGINT and SIGTERM stop HTTP admission and join scheduler/execution cleanup.
 Graceful scheduler shutdown retires its exact supervisor incarnation. A killed

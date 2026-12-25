@@ -1,5 +1,5 @@
-// ORK-790: Cancel in the upload bar and Remove on an attached file, in the
-// real mounted WASM composer against the synthetic API. Synthetic files only.
+// Cancel in the upload bar and Remove on an attached file, in the real mounted WASM composer
+// against the synthetic API. Synthetic files only.
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';

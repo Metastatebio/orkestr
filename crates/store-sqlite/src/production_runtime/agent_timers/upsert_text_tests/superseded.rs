@@ -1,4 +1,4 @@
-//! Superseded timer input stays fenced across temporary platform cuts.
+//! Superseded timer input stays fenced across platform cuts.
 use super::*;
 
 #[tokio::test]

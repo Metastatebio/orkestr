@@ -1,12 +1,13 @@
-"""Plan and apply one bundled V1 thread into a V2 conversation as archived history.
-
-Dry-run is the default and never writes. Apply sends only messages after the
-target's per-source cursor (delta), in bounded ordered batches; the server is
-idempotent and quarantines conflicting content. The report holds only counts,
-identifiers and checksums, never message text.
+"""Plan and apply one bundled older-runtime thread into a conversation as archived history.
+Retires: W4-09 (history migration tooling)
 """
+
+# Dry-run is the default. Apply sends bounded batches after the per-source
+# cursor. MCP refreshes select the verified snapshot after its batches land.
+# The report holds counts, identifiers and checksums.
 import hashlib
 import json
+import re
 
 import archive_digest
 from v1_export import ExportError
@@ -15,6 +16,7 @@ import lineage
 BATCH_MESSAGES = 500
 BATCH_BYTES = 4 * 1024 * 1024
 TRANSPORT_MAX = 7 * 1024 * 1024
+MCP_SOURCE = re.compile(r'v1:([0-9a-f])[sd]:')
 
 
 def request_key(source_instance, thread_id):
@@ -52,8 +54,21 @@ def _path(conversation):
     return f'/api/v2/conversations/{conversation}/archived-history'
 
 
+def mcp_visibility(messages):
+    count, checksum = 0, ''
+    for message in messages:
+        source = message.get('source_kind') or ''
+        marker = MCP_SOURCE.match(source)
+        if marker is None:
+            raise ExportError('mcp_visibility_refresh_requires_new_export_and_existing_conversation')
+        if marker[1] == '0':
+            checksum = archive_digest.chain_next(checksum, f'{archive_digest.digest(message)}:{source}')
+            count += 1
+    return {'visible_count': count, 'visible_checksum': checksum}
+
+
 def import_thread(client, manifest, messages_by_thread, thread_id, conversation=None,
-                  create_name=None, apply=False):
+                  create_name=None, apply=False, refresh_mcp_visibility=False):
     if (conversation is None) == (create_name is None):
         raise ExportError('choose_conversation_or_create_name')
     thread = next((t for t in manifest['threads'] if t['thread_id'] == thread_id), None)
@@ -61,17 +76,29 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
         raise ExportError('thread_not_in_bundle')
     instance, snapshot = manifest['source_instance'], manifest['snapshot_id']
     messages = messages_by_thread[thread_id]
-    oversized = [m['source_message_id'] for m in messages if _size(m) > TRANSPORT_MAX]
+    if refresh_mcp_visibility:
+        if conversation is None:
+            raise ExportError('mcp_visibility_refresh_requires_new_export_and_existing_conversation')
+        # A separate archive preserves the original append-only owner history.
+        instance = f'mcp-visibility-v1:staged/{snapshot}'
     sendable = [m for m in messages if _size(m) <= TRANSPORT_MAX]
+    oversized = len(messages) - len(sendable)
     report = {
         'mode': 'apply' if apply else 'dry_run', 'snapshot_id': snapshot,
         'source_instance': instance, 'thread_id': thread_id,
         'bundle': {'source_messages': thread['source_messages'], 'exported': thread['exported'],
                    'watermark': thread['watermark'], 'unsettled_tail': thread['unsettled_tail'],
-                   'quarantined_local': thread['quarantined'], 'oversized_local': len(oversized),
+                   'quarantined_local': thread['quarantined'], 'oversized_local': oversized,
                    'attachments': thread['attachments'], 'roles': thread['roles']},
-        'expected_checksum': archive_digest.checksum(sendable),
     }
+    if refresh_mcp_visibility:
+        report['quarantined_rows'] = sum(thread['quarantined'].values()) + oversized
+        if report['quarantined_rows']:
+            # Publishing an incomplete export could hide previously verified history.
+            report.update(conversation_id=conversation, verified='skipped_quarantined_rows')
+            return report
+        report['expected_visible'] = mcp_visibility(sendable)
+    report['expected_checksum'] = archive_digest.checksum(sendable)
     created = False
     if conversation is None:
         if apply:
@@ -93,6 +120,8 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
                          'state': 'planned'}
     if not apply:
         return report
+    if refresh_mcp_visibility and thread['unsettled_tail']:
+        raise ExportError('mcp_visibility_refresh_requires_complete_export')
     inserted = duplicates = 0
     quarantined = {}
     quarantined_ids = []
@@ -105,12 +134,24 @@ def import_thread(client, manifest, messages_by_thread, thread_id, conversation=
         for item in receipt['quarantined']:
             quarantined[item['reason']] = quarantined.get(item['reason'], 0) + 1
             quarantined_ids.append(item['source_message_id'])
-    after = _source(client.get(_path(conversation) + '/status'), instance, thread_id)
     report['result'] = {'inserted': inserted, 'duplicates': duplicates,
                         'quarantined': quarantined, 'quarantined_ids': quarantined_ids}
+    if refresh_mcp_visibility:
+        if quarantined:
+            raise ExportError('mcp_visibility_refresh_quarantined')
+        expected = report['expected_visible']
+        _, selected = client.put(_path(conversation) + '/mcp-visibility', {
+            'source_thread_id': thread_id, 'snapshot_id': snapshot,
+            'message_count': len(sendable), 'checksum': report['expected_checksum'], **expected})
+        after = selected['source']
+        report['target_visible'] = {key: selected[key] for key in expected}
+        report['verified'] = (verify(after, sendable)
+                              if report['target_visible'] == expected else 'visibility_mismatch')
+    else:
+        after = _source(client.get(_path(conversation) + '/status'), instance, thread_id)
+        report['verified'] = verify(after, sendable)
     report['target_after'] = {k: after[k] for k in ('cursor', 'message_count', 'quarantined', 'checksum')} if after else None
-    report['verified'] = verify(after, sendable)
-    if after:
+    if after and not refresh_mcp_visibility:
         report['lineage']['state'] = lineage.record(client, conversation, planned_lineage)
     return report
 

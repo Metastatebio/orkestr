@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Operator provisioning of V2 thread-ask grants (idempotent).
+"""Operator provisioning of thread-ask grants (idempotent).
 
-  thread_ask_provision.py --v2-url URL --credentials FILE --grant-dir DIR
+  thread_ask_provision.py <server option> --credentials FILE --grant-dir DIR
                           (--only ID_OR_NAME ... | --all-owner-conversations)
                           (--targets ID_OR_NAME[,...] | --all-targets --i-understand | --revoke)
                           [--allow-widen] [--rotate] [--chown USER] [--dry-run]
@@ -11,7 +11,7 @@ exact names), --all-owner-conversations selects every one. The allowlist is
 explicit too: --targets names the conversations the selected ones may ask
 (the asking conversation is dropped from its own list). --all-targets
 --i-understand is the wide form: every other eligible conversation of the
-owner. Without either, the run refuses (`--only` alone used to mean "all").
+owner. Without either, the run refuses.
 For each selected eligible conversation (not restricted or archived), this
 makes sure a thread-ask grant is issued with that allowlist, installed as
 DIR/<conversation>.grant (mode 0600). That is where `thread_ask.py` looks
@@ -33,7 +33,7 @@ when ORKESTR_V2_THREAD_ASK_GRANT_DIR=DIR is set in the agent's environment.
 
 Grants are owner-scoped, not thread-isolated: any process that can read the
 grant directory can use any conversation's grant. Keep DIR private to the
-agents' user; per-run broker injection is a follow-up.
+agents' user.
 
 CREDENTIALS is a private JSON file {"username": ..., "password": ...} of the
 owner; it is used for one machine login and never printed. Grants are never
@@ -52,6 +52,17 @@ from urllib import error, parse, request
 
 # Must equal Core's THREAD_ASK_TARGETS_MAX.
 TARGETS_MAX = 256
+
+
+class CoreResponseProcessor(request.HTTPErrorProcessor):
+    def http_response(self, req, response):
+        # Reject any 3xx before urllib reads its Location header.
+        if 300 <= response.status < 400:
+            raise error.HTTPError(req.full_url, response.status, response.reason,
+                                  response.headers, response)
+        return super().http_response(req, response)
+
+    https_response = http_response
 
 
 class ProvisionError(RuntimeError):
@@ -87,11 +98,14 @@ class Api:
             headers['Authorization'] = 'Bearer ' + self.token
         req = request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
-            with request.urlopen(req, timeout=self.timeout) as response:
+            with request.build_opener(CoreResponseProcessor()).open(req, timeout=self.timeout) as response:
                 raw = response.read()
         except error.HTTPError as failure:
             try:
-                code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
+                if 300 <= failure.code < 400:
+                    code = 'unexpected_redirect'
+                else:
+                    code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
             except (ValueError, AttributeError):
                 code = 'http_error'
             finally:

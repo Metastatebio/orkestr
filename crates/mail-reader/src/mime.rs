@@ -127,6 +127,7 @@ pub struct Content {
     pub plain: Option<String>,
     pub html: Option<String>,
     pub html_links: Vec<String>,
+    pub attachment_count: u8,
 }
 
 /// Walk the MIME tree and keep the first text/plain and text/html parts
@@ -140,24 +141,40 @@ pub fn content(headers: &Headers, body: &[u8]) -> Content {
 
 fn walk(headers: &Headers, body: &[u8], depth: usize, budget: &mut usize, out: &mut Content) {
     if *budget == 0 || depth > MAX_DEPTH {
+        out.attachment_count = out.attachment_count.max(1);
         return;
     }
     *budget -= 1;
     let kind = ContentType::parse(headers.get("Content-Type"));
+    let disposition = headers.get("Content-Disposition").unwrap_or_default();
+    let is_attachment = disposition
+        .split(';')
+        .next()
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("attachment"));
+    let has_file_name = |kind: &ContentType, name: &str| {
+        kind.params.iter().any(|(key, _)| {
+            key == name
+                || key
+                    .strip_prefix(name)
+                    .is_some_and(|suffix| suffix.starts_with('*'))
+        })
+    };
+    if is_attachment
+        || has_file_name(&kind, "name")
+        || has_file_name(&ContentType::parse(Some(disposition)), "filename")
+    {
+        out.attachment_count = out.attachment_count.saturating_add(1).min(100);
+        return;
+    }
     if kind.mime.starts_with("multipart/") {
         let Some(boundary) = kind.param("boundary").filter(|b| !b.is_empty()) else {
+            out.attachment_count = out.attachment_count.max(1);
             return;
         };
         for part in multipart_parts(body, boundary) {
             let (h, b) = split(part);
             walk(&h, b, depth + 1, budget, out);
         }
-        return;
-    }
-    let attachment = headers
-        .get("Content-Disposition")
-        .is_some_and(|d| d.trim().to_ascii_lowercase().starts_with("attachment"));
-    if attachment {
         return;
     }
     let decoded = transfer_decode(headers.get("Content-Transfer-Encoding"), body);
@@ -170,7 +187,8 @@ fn walk(headers: &Headers, body: &[u8], depth: usize, budget: &mut usize, out: &
             out.html = Some(text);
             out.html_links = links;
         }
-        _ => {}
+        "text/plain" | "text/html" => {}
+        _ => out.attachment_count = out.attachment_count.saturating_add(1).min(100),
     }
 }
 

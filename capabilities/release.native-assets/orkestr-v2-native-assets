@@ -1,0 +1,390 @@
+#!/usr/bin/python3 -ISB
+"""orkestr-v2-native-assets: a content-addressed Codex native pair for the V2 host plan (otcan/orkestr#689).
+
+    sudo -n orkestr-v2-native-assets --source-repo <otcan/orkestr clone> --source <commit> [--write]
+
+Reads packaging/desktop/codex-pins.json at SOURCE (a reviewed `integration` commit; git without
+replace refs, run as the checkout's unprivileged owner): data only, no code is parsed or executed. For
+this machine it downloads the pinned `codex` and `codex-code-mode-host` tarballs from the official release
+link, checks their digests and extracts the one ELF of each (the OSS build's extract() rule). `<native> --version` then runs as a transient systemd unit (User=nobody, no network,
+read-only system, killed with its whole cgroup) and must print `codex-cli <codex-pins.json version>`.
+
+With --write both executables and manifest.json go to NATIVE_ASSETS/<identity>/ (root:<group of
+NATIVE_ASSETS>, executables 0550, manifest 0440, folder 0750); identity is the sha256 of the canonical
+manifest without its identity. Everything is written relative to a directory descriptor; an existing
+folder of that identity is accepted only if it is identical. It prints the four plan values for an
+orkestr-plan-change-v1 record. It never edits a plan, a release folder or a service.
+"""
+import argparse
+import ctypes
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import urllib.request
+
+NATIVE_ASSETS = Path('/opt/orkestr-v2-pilot/native-assets')
+FORMAT = 'orkestr-native-assets-v2'
+FILES = {'native': 'codex', 'codex-code-mode-host': 'codex-code-mode-host'}  # folder name: provider asset name
+PINS = 'packaging/desktop/codex-pins.json'
+OLD_PINS = 'v2/' + PINS  # sources from before the product moved to the repository root
+PINS_TARGET = {'x86_64': 'x86_64-unknown-linux-gnu', 'aarch64': 'aarch64-unknown-linux-gnu'}
+ELF_MACHINE = {'x86_64': b'\x3e\x00', 'aarch64': b'\xb7\x00'}
+RELEASES = 'https://github.com/openai/codex/releases/download/rust-v'
+COMMIT = re.compile(r'[0-9a-f]{40}')
+MODES = {'native': 0o550, 'codex-code-mode-host': 0o550, 'manifest.json': 0o440}
+MAX_TARBALL = 256 * 1024 * 1024
+SOURCE_BLOB_MAX = 1024 * 1024
+
+
+class Refused(Exception):
+    pass
+
+
+def require(value, code):
+    if not value:
+        raise Refused(code)
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+
+
+def identity(manifest):
+    return digest(canonical({k: v for k, v in manifest.items() if k != 'identity'}))
+
+
+def manifest_bytes(manifest):
+    return json.dumps(manifest, indent=2, sort_keys=True).encode() + b'\n'
+
+
+def git_read(repo, *arguments):
+    """(exit status, bounded output) of one git read (no checkout, no hooks, no replace refs). git runs as the owner of
+    the checkout, never as root for another user's repository: its local configuration (fsmonitor, a
+    partial-clone fetch command) then has only that user's own rights."""
+    info = os.stat(repo)
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid != 0, 'source_repo_must_be_unprivileged')
+    owner = pwd.getpwuid(info.st_uid)
+    prefix = [] if info.st_uid == os.geteuid() else [
+        '/usr/bin/setpriv', f'--reuid={owner.pw_uid}', f'--regid={owner.pw_gid}', '--clear-groups', '--no-new-privs', '--']
+    process = subprocess.Popen([*prefix, '/usr/bin/git', '--no-replace-objects', '-c', 'core.fsmonitor=false',
+                                '-c', 'core.hooksPath=/dev/null', '-C', str(repo), *arguments],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                               env={'PATH': '/usr/bin:/bin', 'HOME': owner.pw_dir, 'LANG': 'C.UTF-8',
+                                    'GIT_NO_REPLACE_OBJECTS': '1', 'GIT_NO_LAZY_FETCH': '1', 'GIT_TERMINAL_PROMPT': '0'})
+    timer = threading.Timer(60, process.kill)
+    timer.start()
+    try:
+        raw = process.stdout.read(SOURCE_BLOB_MAX + 1)  # bounded while git runs
+        if len(raw) > SOURCE_BLOB_MAX:
+            process.kill()
+        returncode = process.wait()
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        timer.cancel()
+        process.stdout.close()
+    return returncode, raw
+
+
+def source_file(repo, commit, path):
+    """One blob of SOURCE."""
+    returncode, raw = git_read(repo, 'show', f'{commit}:{path}')
+    require(returncode == 0 and len(raw) <= SOURCE_BLOB_MAX, 'source_blob_missing:' + path)
+    return raw
+
+
+def source_pins(repo, commit):
+    """The pin file at the repository root. Its place in an older source counts only if SOURCE has no entry
+    at the root path: a root file that is too large, unreadable or invalid is refused, never replaced."""
+    returncode, entry = git_read(repo, 'ls-tree', '--full-tree', commit, '--', PINS)
+    require(returncode == 0, 'source_tree_unreadable')
+    return source_file(repo, commit, PINS if entry else OLD_PINS)
+
+
+def codex_pins(raw, machine):
+    """(version, {asset name: (url, sha256)}) from codex-pins.json: data only, never code. The pin file
+    names the Linux codex tarball under `targets` and the code-mode host under `code_mode_host`; the
+    public repository's tests keep fetch_providers.py equal to it."""
+    pins = json.loads(raw)
+    require(isinstance(pins, dict) and pins.get('schema') == 1, 'pins_shape')
+    version = pins.get('version')
+    require(isinstance(version, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version), 'pins_version_shape')
+    target = PINS_TARGET[machine]
+    out = {}
+    for name, table in (('codex', pins.get('targets')), ('codex-code-mode-host', pins.get('code_mode_host'))):
+        entry = table.get(target) if isinstance(table, dict) else None
+        require(isinstance(entry, dict), 'asset_not_pinned:' + name)
+        url, expected = entry.get('url'), entry.get('sha256')
+        require(isinstance(url, str) and url.startswith(f'{RELEASES}{version}/') and '/..' not in url and
+                isinstance(expected, str) and re.fullmatch('[0-9a-f]{64}', expected), 'asset_pin_shape:' + name)
+        out[name] = (url, expected)
+    return version, out
+
+
+def download(url):
+    with urllib.request.urlopen(url, timeout=300) as response:
+        raw = response.read(MAX_TARBALL + 1)
+    require(len(raw) <= MAX_TARBALL, 'asset_too_large')
+    return raw
+
+
+def extract(raw, name, machine):
+    """The one ELF of this machine named `name` or `name-*` (fetch_providers.extract's rule); no extractall."""
+    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as archive:
+        binaries = []
+        for member in archive.getmembers():
+            base = Path(member.name).name
+            if member.isfile() and (base == name or base.startswith(name + '-')):
+                require(member.size <= 512 * 1024 * 1024, 'asset_member_too_large:' + name)
+                data = archive.extractfile(member).read()
+                if data.startswith(b'\x7fELF') and data[18:20] == ELF_MACHINE[machine]:
+                    binaries.append(data)
+    require(len(binaries) == 1, 'asset_not_one_elf:' + name)
+    return binaries[0]
+
+
+def fetch(pins, machine, get=download):
+    """{asset name: (binary, url, tarball sha256)}; every digest checked before extraction."""
+    out = {}
+    for name, (url, expected) in pins.items():
+        raw = get(url)
+        require(digest(raw) == expected, 'asset_digest_mismatch:' + name)
+        out[name] = (extract(raw, name, machine), url, expected)
+    return out
+
+
+VERSION_OUTPUT_MAX = 4096
+
+
+def version_command(executable, home, output):
+    """`--version` in a transient unit: nobody, no devices, read-only system, output to a size-limited file,
+    whole cgroup killed at exit. Sockets: AF_INET only (systemd 255 refuses an empty allow list for a
+    transient unit), inside a private network namespace without interfaces: no Unix, netlink or packet
+    sockets, and no route anywhere."""
+    return ['/usr/bin/systemd-run', '--quiet', '--wait', '--collect',
+            '--property=User=nobody', '--property=Group=nogroup', '--property=PrivateNetwork=yes',
+            '--property=RestrictAddressFamilies=AF_INET', '--property=PrivateDevices=yes',
+            '--property=SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register',
+            '--property=SystemCallArchitectures=native',
+            '--property=NoNewPrivileges=yes', '--property=ProtectSystem=strict', '--property=ProtectHome=yes',
+            f'--property=ReadWritePaths={home}', '--property=RuntimeMaxSec=60', '--property=KillMode=control-group',
+            '--property=StandardInput=null', f'--property=StandardOutput=truncate:{output}',
+            '--property=StandardError=null', f'--property=LimitFSIZE={VERSION_OUTPUT_MAX}',
+            f'--setenv=HOME={home}', f'--setenv=CODEX_HOME={home}', '--setenv=PATH=/usr/bin:/bin',
+            str(executable), '--version']
+
+
+def version_of(binary, sandboxed=True):
+    scratch = Path(tempfile.mkdtemp(prefix='orkestr-native-version-', dir='/var/tmp'))
+    try:
+        os.chmod(scratch, 0o711)
+        executable, home = scratch / 'codex', scratch / 'home'
+        executable.write_bytes(binary)
+        os.chmod(executable, 0o555)
+        home.mkdir(mode=0o700)
+        output = scratch / 'version.out'
+        if sandboxed:
+            nobody = pwd.getpwnam('nobody')
+            os.chown(home, nobody.pw_uid, nobody.pw_gid)
+            argv, sink = version_command(executable, home, output), subprocess.DEVNULL
+        else:  # tests: the same check without root, output to the same bounded file
+            argv = ['/usr/bin/env', '-i', 'PATH=/usr/bin:/bin', f'HOME={home}', f'CODEX_HOME={home}',
+                    str(executable), '--version']
+            sink = open(output, 'wb')
+        try:
+            run = subprocess.run(argv, stdout=sink, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                 timeout=90, cwd=scratch)
+        finally:
+            if sink is not subprocess.DEVNULL:
+                sink.close()
+        if run.returncode != 0 or not output.is_file():
+            return None
+        with open(output, 'rb') as stream:
+            raw = stream.read(VERSION_OUTPUT_MAX + 1)
+        if len(raw) > VERSION_OUTPUT_MAX:
+            return None
+        return raw.decode('utf-8', 'replace').strip()
+    finally:
+        shutil.rmtree(scratch)
+
+
+def build(fetched, commit, version, machine, gid):
+    files, assets = {}, {}
+    for folder_name, asset in FILES.items():
+        binary, url, tarball = fetched[asset]
+        files[folder_name] = {'sha256': digest(binary), 'bytes': len(binary), 'uid': 0, 'gid': gid,
+                              'mode': oct(MODES[folder_name])[2:].rjust(4, '0')}
+        assets[folder_name] = {'url': url, 'sha256': tarball}
+    manifest = {'format': FORMAT, 'files': files,
+                'source': {'repository': 'otcan/orkestr', 'commit': commit, 'codex_version': version, 'machine': machine,
+                           'assets': assets}}
+    manifest['identity'] = identity(manifest)
+    return manifest
+
+
+def custody(path, uid):
+    """`path` and every ancestor: real directories, owned by uid (root in production), not group/other writable."""
+    for item in (path, *path.parents):
+        info = os.lstat(item)
+        require(stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o022 and
+                (info.st_uid == uid or (item != path and info.st_uid == 0)), 'native_assets_custody')
+    return os.lstat(path)
+
+
+def read_at(dir_fd, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)  # a FIFO never blocks
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'native_assets_object')
+        with os.fdopen(os.dup(fd), 'rb') as stream:
+            return info, stream.read()
+    finally:
+        os.close(fd)
+
+
+def same_folder(base_fd, name, manifest, binaries, uid, gid):
+    """An existing folder of this identity: a real directory holding exactly these regular files."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=base_fd)
+    except OSError:  # missing, a symlink or not a directory
+        return False
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != uid or info.st_gid != gid or stat.S_IMODE(info.st_mode) != 0o750:
+            return False
+        if sorted(os.listdir(fd)) != sorted([*FILES, 'manifest.json']):
+            return False
+        expected = {**binaries, 'manifest.json': manifest_bytes(manifest)}
+        for entry, raw in expected.items():
+            entry_info, actual = read_at(fd, entry)
+            if (actual != raw or entry_info.st_uid != uid or entry_info.st_gid != gid or
+                    stat.S_IMODE(entry_info.st_mode) != MODES[entry]):
+                return False
+        return True
+    except (OSError, Refused):
+        return False
+    finally:
+        os.close(fd)
+
+
+def rename_noreplace(dir_fd, source, target):
+    """renameat2(RENAME_NOREPLACE): never replaces an existing entry, not even an empty directory."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(dir_fd, os.fsencode(source), dir_fd, os.fsencode(target), 1) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), target)
+
+
+def write(base, manifest, binaries, uid=0):
+    """Write base/<identity>/ atomically: a complete private staging folder renamed into place, all by fd."""
+    info = custody(base, uid)
+    gid = info.st_gid
+    require(all(entry['gid'] == gid for entry in manifest['files'].values()), 'native_assets_group_changed')
+    name = manifest['identity']
+    base_fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        opened = os.fstat(base_fd)
+        require((opened.st_dev, opened.st_ino) == (info.st_dev, info.st_ino), 'native_assets_custody')
+        try:
+            os.lstat(name, dir_fd=base_fd)
+            exists = True
+        except FileNotFoundError:
+            exists = False
+        if exists:
+            require(same_folder(base_fd, name, manifest, binaries, uid, gid), 'native_assets_identity_conflict')
+            return base / name, False
+        staging = f'.staging-{name[:16]}-{os.getpid()}-{os.urandom(4).hex()}'
+        os.mkdir(staging, 0o700, dir_fd=base_fd)
+        try:
+            stage_fd = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=base_fd)
+            try:
+                for entry, raw in {**binaries, 'manifest.json': manifest_bytes(manifest)}.items():
+                    fd = os.open(entry, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                                 dir_fd=stage_fd)
+                    try:
+                        view = memoryview(raw)
+                        while view:
+                            view = view[os.write(fd, view):]
+                        os.fsync(fd)
+                        os.fchown(fd, uid, gid)
+                        os.fchmod(fd, MODES[entry])
+                    finally:
+                        os.close(fd)
+                os.fsync(stage_fd)
+                os.fchown(stage_fd, uid, gid)
+                os.fchmod(stage_fd, 0o750)
+            finally:
+                os.close(stage_fd)
+            try:
+                rename_noreplace(base_fd, staging, name)
+            except OSError:
+                # A concurrent writer installed the same identity first: identical is success.
+                require(same_folder(base_fd, name, manifest, binaries, uid, gid), 'native_assets_identity_conflict')
+                shutil.rmtree(staging, dir_fd=base_fd)
+                return base / name, False
+        except BaseException:
+            try:
+                shutil.rmtree(staging, dir_fd=base_fd)
+            except FileNotFoundError:
+                pass
+            raise
+        os.fsync(base_fd)
+        return base / name, True
+    finally:
+        os.close(base_fd)
+
+
+def plan_values(folder, manifest):
+    return {'native': str(folder / 'native'), 'native_sha256': manifest['files']['native']['sha256'],
+            'code_mode_host': str(folder / 'codex-code-mode-host'),
+            'code_mode_host_sha256': manifest['files']['codex-code-mode-host']['sha256']}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--source-repo', required=True, type=Path)
+    parser.add_argument('--source', required=True)
+    parser.add_argument('--write', action='store_true')
+    args = parser.parse_args(argv)
+    require(os.geteuid() == 0, 'root_required')
+    require(sys.flags.isolated and sys.flags.dont_write_bytecode, 'isolated_python_required')
+    require(COMMIT.fullmatch(args.source), 'source_shape')
+    machine = platform.machine()
+    require(machine in PINS_TARGET, 'unsupported_machine')
+    version, pins = codex_pins(source_pins(args.source_repo, args.source), machine)
+    fetched = fetch(pins, machine)
+    require(version_of(fetched['codex'][0]) == f'codex-cli {version}', 'native_version_mismatch')
+    manifest = build(fetched, args.source, version, machine, custody(NATIVE_ASSETS, 0).st_gid)
+    binaries = {folder_name: fetched[asset][0] for folder_name, asset in FILES.items()}
+    folder, written = NATIVE_ASSETS / manifest['identity'], False
+    if args.write:
+        folder, written = write(NATIVE_ASSETS, manifest, binaries)
+    print(json.dumps({'identity': manifest['identity'], 'folder': str(folder), 'written': written,
+                      'exists': folder.exists(), 'codex_version': version, 'plan': plan_values(folder, manifest)},
+                     indent=1, sort_keys=True))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Refused as refused:
+        print(json.dumps({'refused': str(refused)}), file=sys.stderr)
+        sys.exit(2)

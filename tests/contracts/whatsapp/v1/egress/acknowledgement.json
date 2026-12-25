@@ -1,0 +1,3522 @@
+{
+ "source": "Legacy v1-live-connectors-20261217 packages/connectors/src: acknowledgement-language.js, scoped-acknowledgement-activity.js, scoped-group-acknowledgements.js",
+ "fallbackMs": 20000,
+ "texts": {
+  "en": {
+   "text": "Received ✓, working on it",
+   "queuedText": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  "tr": {
+   "text": "Alındı ✓, üzerinde çalışıyorum",
+   "queuedText": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  "de": {
+   "text": "Empfangen ✓, ich arbeite daran",
+   "queuedText": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  }
+ },
+ "policies": [
+  {
+   "text": "Got it, on it.",
+   "queuedText": "Got it, queued.",
+   "language": "en"
+  },
+  {
+   "text": "Tamam, bakıyorum.",
+   "language": "tr"
+  },
+  {
+   "text": "Configured text"
+  },
+  {
+   "text": "Ich schaue.",
+   "queuedText": "Wartet.",
+   "language": "de"
+  }
+ ],
+ "language": [
+  {
+   "text": "",
+   "detected": null
+  },
+  {
+   "text": "   ",
+   "detected": null
+  },
+  {
+   "text": "﻿",
+   "detected": null
+  },
+  {
+   "text": "ok",
+   "detected": null
+  },
+  {
+   "text": "Ok thanks",
+   "detected": "en"
+  },
+  {
+   "text": "Can you please check the logs?",
+   "detected": "en"
+  },
+  {
+   "text": "Bunu bir kontrol eder misin lütfen",
+   "detected": "tr"
+  },
+  {
+   "text": "Kannst du das bitte prüfen? Danke",
+   "detected": "de"
+  },
+  {
+   "text": "Send it to Ayşe",
+   "detected": "en"
+  },
+  {
+   "text": "Ayşe ve Ali geldi",
+   "detected": "tr"
+  },
+  {
+   "text": "Straße",
+   "detected": null
+  },
+  {
+   "text": "Größe ändern bitte",
+   "detected": "de"
+  },
+  {
+   "text": "İstanbul",
+   "detected": null
+  },
+  {
+   "text": "ISTANBUL için",
+   "detected": "tr"
+  },
+  {
+   "text": "Ich und du",
+   "detected": "de"
+  },
+  {
+   "text": "the the the",
+   "detected": "en"
+  },
+  {
+   "text": "ve ve",
+   "detected": "tr"
+  },
+  {
+   "text": "und und und the",
+   "detected": "de"
+  },
+  {
+   "text": "yes ja evet",
+   "detected": null
+  },
+  {
+   "text": "çok güzel",
+   "detected": "tr"
+  },
+  {
+   "text": "şşş",
+   "detected": null
+  },
+  {
+   "text": "ğ ş ı",
+   "detected": "tr"
+  },
+  {
+   "text": "ßä ßä",
+   "detected": "de"
+  },
+  {
+   "text": "DAS IST GUT",
+   "detected": "de"
+  },
+  {
+   "text": "Was ist das",
+   "detected": "de"
+  },
+  {
+   "text": "what is this ne",
+   "detected": "en"
+  },
+  {
+   "text": "hello merhaba hallo",
+   "detected": null
+  },
+  {
+   "text": "Ünïcødé wörds",
+   "detected": null
+  },
+  {
+   "text": "ok ok ok ok",
+   "detected": "en"
+  },
+  {
+   "text": "naïve café",
+   "detected": null
+  },
+  {
+   "text": "é combined",
+   "detected": null
+  },
+  {
+   "text": "ΣΑΣ the and",
+   "detected": "en"
+  },
+  {
+   "text": "mi mı mu mü",
+   "detected": "tr"
+  },
+  {
+   "text": "123 456 the 789 and",
+   "detected": "en"
+  },
+  {
+   "text": "the_and is",
+   "detected": "en"
+  },
+  {
+   "text": "you are here",
+   "detected": "en"
+  },
+  {
+   "text": "Ich bin hier, aber du nicht",
+   "detected": "de"
+  },
+  {
+   "text": "teşekkürler abi",
+   "detected": "tr"
+  },
+  {
+   "text": "Şimdi değil",
+   "detected": "tr"
+  },
+  {
+   "text": "Thanks! Will do.",
+   "detected": "en"
+  },
+  {
+   "text": "Bitte, danke",
+   "detected": "de"
+  },
+  {
+   "text": "dans le jardin",
+   "detected": null
+  },
+  {
+   "text": "IŞIK",
+   "detected": null
+  },
+  {
+   "text": "äää",
+   "detected": null
+  },
+  {
+   "text": "ä",
+   "detected": null
+  },
+  {
+   "text": "Ä Ä Ä und",
+   "detected": null
+  }
+ ],
+ "wording": [
+  {
+   "body": "",
+   "groupLanguage": null,
+   "policy": 0,
+   "lang": "en",
+   "active": "Got it, on it.",
+   "queued": "Got it, queued."
+  },
+  {
+   "body": "",
+   "groupLanguage": null,
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "",
+   "groupLanguage": null,
+   "policy": 2,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "",
+   "groupLanguage": null,
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "",
+   "groupLanguage": "tr",
+   "policy": 0,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "",
+   "groupLanguage": "tr",
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "",
+   "groupLanguage": "tr",
+   "policy": 2,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "",
+   "groupLanguage": "tr",
+   "policy": 3,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "",
+   "groupLanguage": "fr",
+   "policy": 0,
+   "lang": "en",
+   "active": "Got it, on it.",
+   "queued": "Got it, queued."
+  },
+  {
+   "body": "",
+   "groupLanguage": "fr",
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "",
+   "groupLanguage": "fr",
+   "policy": 2,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "",
+   "groupLanguage": "fr",
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "",
+   "groupLanguage": "de",
+   "policy": 0,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "",
+   "groupLanguage": "de",
+   "policy": 1,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "",
+   "groupLanguage": "de",
+   "policy": 2,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "",
+   "groupLanguage": "de",
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": null,
+   "policy": 0,
+   "lang": "en",
+   "active": "Got it, on it.",
+   "queued": "Got it, queued."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": null,
+   "policy": 1,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": null,
+   "policy": 2,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": null,
+   "policy": 3,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "tr",
+   "policy": 0,
+   "lang": "en",
+   "active": "Got it, on it.",
+   "queued": "Got it, queued."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "tr",
+   "policy": 1,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "tr",
+   "policy": 2,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "tr",
+   "policy": 3,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "fr",
+   "policy": 0,
+   "lang": "en",
+   "active": "Got it, on it.",
+   "queued": "Got it, queued."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "fr",
+   "policy": 1,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "fr",
+   "policy": 2,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "fr",
+   "policy": 3,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "de",
+   "policy": 0,
+   "lang": "en",
+   "active": "Got it, on it.",
+   "queued": "Got it, queued."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "de",
+   "policy": 1,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "de",
+   "policy": 2,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Can you please check this?",
+   "groupLanguage": "de",
+   "policy": 3,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": null,
+   "policy": 0,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": null,
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": null,
+   "policy": 2,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": null,
+   "policy": 3,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "tr",
+   "policy": 0,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "tr",
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "tr",
+   "policy": 2,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "tr",
+   "policy": 3,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "fr",
+   "policy": 0,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "fr",
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "fr",
+   "policy": 2,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "fr",
+   "policy": 3,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "de",
+   "policy": 0,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "de",
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "de",
+   "policy": 2,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Bunu kontrol eder misin lütfen",
+   "groupLanguage": "de",
+   "policy": 3,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": null,
+   "policy": 0,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": null,
+   "policy": 1,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": null,
+   "policy": 2,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": null,
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "tr",
+   "policy": 0,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "tr",
+   "policy": 1,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "tr",
+   "policy": 2,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "tr",
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "fr",
+   "policy": 0,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "fr",
+   "policy": 1,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "fr",
+   "policy": 2,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "fr",
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "de",
+   "policy": 0,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "de",
+   "policy": 1,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "de",
+   "policy": 2,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "Kannst du das bitte machen",
+   "groupLanguage": "de",
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": null,
+   "policy": 0,
+   "lang": "en",
+   "active": "Got it, on it.",
+   "queued": "Got it, queued."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": null,
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": null,
+   "policy": 2,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": null,
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "tr",
+   "policy": 0,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "tr",
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "tr",
+   "policy": 2,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "tr",
+   "policy": 3,
+   "lang": "tr",
+   "active": "Alındı ✓, üzerinde çalışıyorum",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "fr",
+   "policy": 0,
+   "lang": "en",
+   "active": "Got it, on it.",
+   "queued": "Got it, queued."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "fr",
+   "policy": 1,
+   "lang": "tr",
+   "active": "Tamam, bakıyorum.",
+   "queued": "Alındı; mesaj bu sohbetteki mevcut görevin arkasında bekliyor. O bitince yanıtlayacağım."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "fr",
+   "policy": 2,
+   "lang": "en",
+   "active": "Received ✓, working on it",
+   "queued": "Received, queued behind the current task in this chat; I'll answer when it finishes."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "fr",
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "de",
+   "policy": 0,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "de",
+   "policy": 1,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "de",
+   "policy": 2,
+   "lang": "de",
+   "active": "Empfangen ✓, ich arbeite daran",
+   "queued": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist."
+  },
+  {
+   "body": "ok",
+   "groupLanguage": "de",
+   "policy": 3,
+   "lang": "de",
+   "active": "Ich schaue.",
+   "queued": "Wartet."
+  }
+ ],
+ "activity": [
+  {
+   "own": "none",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": true
+   }
+  },
+  {
+   "own": "none",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999994000
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "none",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": false,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "none",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false,
+    "queued": true
+   }
+  },
+  {
+   "own": "none",
+   "answer": {
+    "ok": true,
+    "supported": false,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "none",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "completed",
+    "active": false,
+    "finalReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "native_output_ready"
+   }
+  },
+  {
+   "own": "none",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "fastReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "native_output_ready"
+   }
+  },
+  {
+   "own": "none",
+   "answer": {
+    "ok": false
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "none",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1800000000001,
+    "publicMessageId": "other"
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999994000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": false,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": true,
+    "supported": false,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "completed",
+    "active": false,
+    "finalReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "fastReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": false
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "no_reply",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1800000000001,
+    "publicMessageId": "other"
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "no_reply"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999994000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": false,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": true,
+    "supported": false,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "completed",
+    "active": false,
+    "finalReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "fastReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": false
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1800000000001,
+    "publicMessageId": "other"
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "useful_output_delivered"
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": true
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999994000
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": false,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false,
+    "queued": true
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": true,
+    "supported": false,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "completed",
+    "active": false,
+    "finalReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "native_output_ready"
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "fastReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "native_output_ready"
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": false
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_blank",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1800000000001,
+    "publicMessageId": "other"
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": true
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999994000
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": false,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false,
+    "queued": true
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": true,
+    "supported": false,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "completed",
+    "active": false,
+    "finalReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "native_output_ready"
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "fastReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "native_output_ready"
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": false
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "delivered_no_ids",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1800000000001,
+    "publicMessageId": "other"
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": true
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1799999994000
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": false,
+    "observedAtMs": 1799999999000
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false,
+    "queued": true
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": true,
+    "supported": false,
+    "phase": "queued",
+    "active": false
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "completed",
+    "active": false,
+    "finalReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "native_output_ready"
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "fastReady": true,
+    "observedAtMs": 1800000000000
+   },
+   "result": {
+    "active": false,
+    "covered": true,
+    "reason": "native_output_ready"
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": false
+   },
+   "result": {
+    "active": false
+   }
+  },
+  {
+   "own": "pending",
+   "answer": {
+    "ok": true,
+    "supported": true,
+    "phase": "running",
+    "active": true,
+    "observedAtMs": 1800000000001,
+    "publicMessageId": "other"
+   },
+   "result": {
+    "active": false
+   }
+  }
+ ],
+ "config": [
+  {
+   "name": "valid",
+   "policy": {
+    "text": "ok",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": null
+  },
+  {
+   "name": "blank_text",
+   "policy": {
+    "text": " \n",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": "group_acknowledgement_configuration_invalid"
+  },
+  {
+   "name": "bom_text",
+   "policy": {
+    "text": "﻿",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": "group_acknowledgement_configuration_invalid"
+  },
+  {
+   "name": "long_text",
+   "policy": {
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": "group_acknowledgement_configuration_invalid"
+  },
+  {
+   "name": "text_at_limit",
+   "policy": {
+    "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": null
+  },
+  {
+   "name": "text_over_limit_units",
+   "policy": {
+    "text": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": "group_acknowledgement_configuration_invalid"
+  },
+  {
+   "name": "blank_queued",
+   "policy": {
+    "text": "ok",
+    "queuedText": " ",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": "group_queued_acknowledgement_configuration_invalid"
+  },
+  {
+   "name": "bad_language",
+   "policy": {
+    "text": "ok",
+    "language": "fr",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": "group_acknowledgement_language_invalid"
+  },
+  {
+   "name": "good_language",
+   "policy": {
+    "text": "ok",
+    "language": "tr",
+    "since": "2026-01-01T00:00:00Z"
+   },
+   "error": null
+  }
+ ],
+ "timing": [
+  {
+   "name": "active_at_twenty_seconds",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "send": "i1",
+     "text": "Got it, on it.",
+     "requestIsKey": true
+    },
+    {
+     "at": 21000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "queued_wording",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "queued"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "queued"
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "queued"
+    },
+    {
+     "at": 21000,
+     "send": "i1",
+     "text": "Got it, queued.",
+     "requestIsKey": true
+    },
+    {
+     "at": 21000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "idle_then_active",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": null
+     },
+     {
+      "from": 47000,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 21000,
+     "armed": [
+      26000
+     ]
+    },
+    {
+     "at": 26000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 27000,
+     "armed": [
+      31000
+     ]
+    },
+    {
+     "at": 31000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 33000,
+     "armed": [
+      36000
+     ]
+    },
+    {
+     "at": 36000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 36000,
+     "armed": [
+      41000
+     ]
+    },
+    {
+     "at": 41000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 42000,
+     "armed": [
+      46000
+     ]
+    },
+    {
+     "at": 46000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 48000,
+     "armed": [
+      51000
+     ]
+    },
+    {
+     "at": 51000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 51000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 51000,
+     "send": "i1",
+     "text": "Got it, on it.",
+     "requestIsKey": true
+    },
+    {
+     "at": 51000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "idle_until_window_ends",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": null
+     },
+     {
+      "from": 302000,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 21000,
+     "armed": [
+      26000
+     ]
+    },
+    {
+     "at": 26000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 27000,
+     "armed": [
+      31000
+     ]
+    },
+    {
+     "at": 31000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 33000,
+     "armed": [
+      36000
+     ]
+    },
+    {
+     "at": 36000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 36000,
+     "armed": [
+      41000
+     ]
+    },
+    {
+     "at": 41000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 42000,
+     "armed": [
+      46000
+     ]
+    },
+    {
+     "at": 46000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 48000,
+     "armed": [
+      51000
+     ]
+    },
+    {
+     "at": 51000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 51000,
+     "armed": [
+      56000
+     ]
+    },
+    {
+     "at": 56000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 57000,
+     "armed": [
+      61000
+     ]
+    },
+    {
+     "at": 61000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 63000,
+     "armed": [
+      66000
+     ]
+    },
+    {
+     "at": 66000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 66000,
+     "armed": [
+      71000
+     ]
+    },
+    {
+     "at": 71000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 72000,
+     "armed": [
+      76000
+     ]
+    },
+    {
+     "at": 76000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 78000,
+     "armed": [
+      81000
+     ]
+    },
+    {
+     "at": 81000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 81000,
+     "armed": [
+      86000
+     ]
+    },
+    {
+     "at": 86000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 87000,
+     "armed": [
+      91000
+     ]
+    },
+    {
+     "at": 91000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 93000,
+     "armed": [
+      96000
+     ]
+    },
+    {
+     "at": 96000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 96000,
+     "armed": [
+      101000
+     ]
+    },
+    {
+     "at": 101000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 102000,
+     "armed": [
+      106000
+     ]
+    },
+    {
+     "at": 106000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 108000,
+     "armed": [
+      111000
+     ]
+    },
+    {
+     "at": 111000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 111000,
+     "armed": [
+      116000
+     ]
+    },
+    {
+     "at": 116000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 117000,
+     "armed": [
+      121000
+     ]
+    },
+    {
+     "at": 121000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 123000,
+     "armed": [
+      126000
+     ]
+    },
+    {
+     "at": 126000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 126000,
+     "armed": [
+      131000
+     ]
+    },
+    {
+     "at": 131000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 132000,
+     "armed": [
+      136000
+     ]
+    },
+    {
+     "at": 136000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 138000,
+     "armed": [
+      141000
+     ]
+    },
+    {
+     "at": 141000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 141000,
+     "armed": [
+      146000
+     ]
+    },
+    {
+     "at": 146000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 147000,
+     "armed": [
+      151000
+     ]
+    },
+    {
+     "at": 151000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 153000,
+     "armed": [
+      156000
+     ]
+    },
+    {
+     "at": 156000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 156000,
+     "armed": [
+      161000
+     ]
+    },
+    {
+     "at": 161000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 162000,
+     "armed": [
+      166000
+     ]
+    },
+    {
+     "at": 166000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 168000,
+     "armed": [
+      171000
+     ]
+    },
+    {
+     "at": 171000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 171000,
+     "armed": [
+      176000
+     ]
+    },
+    {
+     "at": 176000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 177000,
+     "armed": [
+      181000
+     ]
+    },
+    {
+     "at": 181000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 183000,
+     "armed": [
+      186000
+     ]
+    },
+    {
+     "at": 186000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 186000,
+     "armed": [
+      191000
+     ]
+    },
+    {
+     "at": 191000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 192000,
+     "armed": [
+      196000
+     ]
+    },
+    {
+     "at": 196000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 198000,
+     "armed": [
+      201000
+     ]
+    },
+    {
+     "at": 201000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 201000,
+     "armed": [
+      206000
+     ]
+    },
+    {
+     "at": 206000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 207000,
+     "armed": [
+      211000
+     ]
+    },
+    {
+     "at": 211000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 213000,
+     "armed": [
+      216000
+     ]
+    },
+    {
+     "at": 216000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 216000,
+     "armed": [
+      221000
+     ]
+    },
+    {
+     "at": 221000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 222000,
+     "armed": [
+      226000
+     ]
+    },
+    {
+     "at": 226000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 228000,
+     "armed": [
+      231000
+     ]
+    },
+    {
+     "at": 231000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 231000,
+     "armed": [
+      236000
+     ]
+    },
+    {
+     "at": 236000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 237000,
+     "armed": [
+      241000
+     ]
+    },
+    {
+     "at": 241000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 243000,
+     "armed": [
+      246000
+     ]
+    },
+    {
+     "at": 246000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 246000,
+     "armed": [
+      251000
+     ]
+    },
+    {
+     "at": 251000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 252000,
+     "armed": [
+      256000
+     ]
+    },
+    {
+     "at": 256000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 258000,
+     "armed": [
+      261000
+     ]
+    },
+    {
+     "at": 261000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 261000,
+     "armed": [
+      266000
+     ]
+    },
+    {
+     "at": 266000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 267000,
+     "armed": [
+      271000
+     ]
+    },
+    {
+     "at": 271000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 273000,
+     "armed": [
+      276000
+     ]
+    },
+    {
+     "at": 276000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 276000,
+     "armed": [
+      281000
+     ]
+    },
+    {
+     "at": 281000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 282000,
+     "armed": [
+      286000
+     ]
+    },
+    {
+     "at": 286000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 288000,
+     "armed": [
+      291000
+     ]
+    },
+    {
+     "at": 291000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 291000,
+     "armed": [
+      296000
+     ]
+    },
+    {
+     "at": 296000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 297000,
+     "armed": [
+      301000
+     ]
+    },
+    {
+     "at": 301000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 303000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "covered_by_answer",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "covered"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "covered"
+    },
+    {
+     "at": 21000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "covered_after_idle",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": null
+     },
+     {
+      "from": 30000,
+      "value": "covered"
+     },
+     {
+      "from": 40000,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 21000,
+     "armed": [
+      26000
+     ]
+    },
+    {
+     "at": 26000,
+     "check": "i1",
+     "value": "idle"
+    },
+    {
+     "at": 27000,
+     "armed": [
+      31000
+     ]
+    },
+    {
+     "at": 31000,
+     "check": "i1",
+     "value": "covered"
+    },
+    {
+     "at": 33000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "real_send_before_due",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [
+    {
+     "at": 9000,
+     "id": "i1"
+    }
+   ],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 9000,
+     "mark": "i1"
+    },
+    {
+     "at": 9000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "participant_never",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check",
+     "owner": false
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "before_since",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T10:00:05Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797674405000,
+   "events": [
+    {
+     "at": 0,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "group_without_consent",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us"
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "updates_off_in_config",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": false,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "updates_on_in_group",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": false,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true,
+     "forwardProgressUpdates": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "send": "i1",
+     "text": "Got it, on it.",
+     "requestIsKey": true
+    },
+    {
+     "at": 21000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "updates_off_in_group",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true,
+     "forwardProgressUpdates": false
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "send_unconfirmed_retries",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "sendFailures": 2,
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "send": "i1",
+     "text": "Got it, on it.",
+     "requestIsKey": true
+    },
+    {
+     "at": 21000,
+     "armed": [
+      26000
+     ]
+    },
+    {
+     "at": 26000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 26000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 26000,
+     "send": "i1",
+     "text": "Got it, on it.",
+     "requestIsKey": true
+    },
+    {
+     "at": 27000,
+     "armed": [
+      31000
+     ]
+    },
+    {
+     "at": 31000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 31000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 31000,
+     "send": "i1",
+     "text": "Got it, on it.",
+     "requestIsKey": true
+    },
+    {
+     "at": 33000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "turkish_input_built_in",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Bunu kontrol eder misin lütfen",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "send": "i1",
+     "text": "Alındı ✓, üzerinde çalışıyorum",
+     "requestIsKey": true
+    },
+    {
+     "at": 21000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "group_language_de",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true,
+     "language": "de"
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "ok",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "queued"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "queued"
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "queued"
+    },
+    {
+     "at": 21000,
+     "send": "i1",
+     "text": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist.",
+     "requestIsKey": true
+    },
+    {
+     "at": 21000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "two_inputs",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": 1000,
+     "body": "Can you check the build please",
+     "owner": true
+    },
+    {
+     "id": "i2",
+     "chat": "g1@g.us",
+     "at": 13000,
+     "body": "Und das bitte auch",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ],
+    "i2": [
+     {
+      "from": 0,
+      "value": "queued"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      21000,
+      33000
+     ]
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "check": "i1",
+     "value": "active"
+    },
+    {
+     "at": 21000,
+     "send": "i1",
+     "text": "Got it, on it.",
+     "requestIsKey": true
+    },
+    {
+     "at": 21000,
+     "armed": [
+      33000
+     ]
+    },
+    {
+     "at": 33000,
+     "check": "i2",
+     "value": "queued"
+    },
+    {
+     "at": 33000,
+     "check": "i2",
+     "value": "queued"
+    },
+    {
+     "at": 33000,
+     "send": "i2",
+     "text": "Empfangen, die Nachricht wartet hinter der aktuellen Aufgabe in diesem Chat. Ich antworte, sobald diese abgeschlossen ist.",
+     "requestIsKey": true
+    },
+    {
+     "at": 33000,
+     "armed": []
+    }
+   ]
+  },
+  {
+   "name": "late_input_after_old",
+   "start": 1797674400000,
+   "until": 330000,
+   "policy": {
+    "text": "Got it, on it.",
+    "queuedText": "Got it, queued.",
+    "language": "en",
+    "since": "2026-12-19T09:00:00Z"
+   },
+   "forwardProgressUpdates": true,
+   "groups": [
+    {
+     "chatId": "g1@g.us",
+     "deterministicAcknowledgement": true
+    }
+   ],
+   "marks": [],
+   "inputs": [
+    {
+     "id": "i1",
+     "chat": "g1@g.us",
+     "at": -400000,
+     "body": "Can you check the build please",
+     "owner": true
+    },
+    {
+     "id": "i2",
+     "chat": "g1@g.us",
+     "at": 2000,
+     "body": "Can you check the build please",
+     "owner": true
+    }
+   ],
+   "activity": {
+    "i1": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ],
+    "i2": [
+     {
+      "from": 0,
+      "value": "active"
+     }
+    ]
+   },
+   "sinceMs": 1797670800000,
+   "events": [
+    {
+     "at": 0,
+     "armed": [
+      22000
+     ]
+    },
+    {
+     "at": 22000,
+     "check": "i2",
+     "value": "active"
+    },
+    {
+     "at": 22000,
+     "check": "i2",
+     "value": "active"
+    },
+    {
+     "at": 22000,
+     "send": "i2",
+     "text": "Got it, on it.",
+     "requestIsKey": true
+    },
+    {
+     "at": 24000,
+     "armed": []
+    }
+   ]
+  }
+ ]
+}

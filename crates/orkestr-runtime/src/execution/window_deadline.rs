@@ -1,18 +1,10 @@
-//! The window's work deadline, told to the Deep turn it bounds (ORK-860).
-//!
-//! A window stops a still-running Deep turn at its work deadline. The turn
-//! could not know that time, so long host tools started near the end were cut
-//! and their results lost (2026-12-02: a PR merge cut mid-work at a 4-hour
-//! window deadline). A Deep turn inside a window now ends its input with one
-//! closed line: the absolute deadline (UTC) and the minutes left when Core
-//! dispatched it. Both inputs come from the dispatch, so every rendering of
-//! the same turn (broker validation, native write, retry) is identical.
+//! The window's work deadline, told to the Deep turn it bounds.
 //! Context only: nothing here changes, extends or enforces the deadline.
-//!
-//! The window's writer extends the deadline while its turn works, up to the
-//! window's lifetime ceiling. When the writer reports that ceiling the line
-//! names both: the current deadline alone can be seconds away for an input
-//! that joins an idle window, and such a turn gave up (2026-12-03).
+
+// A Deep turn inside a window ends its input with one closed line: the absolute
+// deadline (UTC) and the minutes left at dispatch, so every rendering of the same turn
+// is identical. When the writer reports the window's lifetime ceiling the line names
+// both. Context only: nothing here changes, extends or enforces the deadline.
 
 /// The window's current work deadline and, when the writer can still extend
 /// it while the turn works, how far (both Unix ms).

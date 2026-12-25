@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "description": "Host configuration, read from environment variables set by the host (for example in an env file).",
+  "properties": {
+    "ORKESTR_DESK_AUTOSTART_EXCLUDE": {
+      "type": "string",
+      "description": "Comma separated desk slugs that are never started. Default: empty."
+    },
+    "ORKESTR_DESK_AUTOSTART_EXCLUDE_FILE": {
+      "type": "string",
+      "description": "Path of a file with one desk slug per line, added to the deny-list. Default: unset."
+    },
+    "ORKESTR_DESK_AUTOSTART_CORE_URL": {
+      "type": "string",
+      "description": "Core's loopback URL for the lease check (http://127.0.0.1:<port> only). Default: http://127.0.0.1:19822."
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,35 +1,11 @@
-//! House rules for a Deep turn that came without chat rules (ORK-794).
-//!
-//! Chat rules reach a conversation only through its WhatsApp binding: the
-//! adapter starts each intake with a `[Chat rules v...: read <file>]` line. A
-//! conversation created in the web app has no binding, so its Deep turns never
-//! learned how to hand the owner a file and answered with links to host paths
-//! that nobody can open. A Deep turn without that line now starts with this
-//! note: no links to host paths, and this conversation's reply attachment
-//! command (`tools/reply_attach.py`). The note also names the scoped timer
-//! tool so web conversations can discover supported schedules and check access.
-//! A turn that carries chat rules is
-//! unchanged (its rules file has its own section), and so are Fast and Worker
-//! turns and read-only parallel Deep slots. The note is added only while the
-//! whole turn still fits the providers' 32 KiB input bound; a turn too large
-//! for it is sent without it.
-//!
-//! ORK-804: the note (and a new chat's generated files section) also names
-//! this conversation's local folder command (`tools/local_files.py`): run
-//! it in the agent's own shell, never through Root. Since ORK-810 a write
-//! applies on its own while the folder is connected (no "Allow write", no
-//! ten-minute wait, no asking before many files). A Deep
-//! turn of a WhatsApp-bound conversation that was typed in the web app gets
-//! the chat rules line from Core (`store-sqlite` `fast_rules::earlier_line`),
-//! so it reads the chat's rules like a WhatsApp-typed turn.
-//!
-//! ORK-887: the task ledger note is separate. A configured ledger tool alone
-//! reaches no conversation. Only a Deep turn of a conversation that Core finds
-//! enrolled in the ledger, in the dispatch transaction, gets the note, with or
-//! without chat rules. A new chat's generated rules never carry it, so
-//! unenrolling removes it from the next turn. Shared thread operating policy
-//! travels with the bounded work context, including compatibility inputs;
-//! this module supplies the existing tool entry points and their constraints.
+//! House rules note for a Deep turn without chat rules, e.g. one in a web-app conversation.
+
+// Conversations created in the web app have no WhatsApp binding, so no chat rules line
+// reaches them. Such a Deep turn starts with a note: no links to host paths, the
+// conversation's reply attachment command (`tools/reply_attach.py`) and the scoped
+// timer tool. Turns that carry chat rules, Fast and Worker turns are unchanged; the
+// note is added only while the whole turn fits the providers' 32 KiB input bound.
+
 use std::sync::OnceLock;
 
 /// Largest turn input both provider brokers accept (bytes).

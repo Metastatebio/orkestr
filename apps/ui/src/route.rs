@@ -1,29 +1,28 @@
-//! Deep-linkable locations. Every workspace view has a URL fragment, so
-//! reload keeps the view and back/forward move between views:
-//!
-//! - `#conversation/<id>` (chat) or `#conversation/<id>/<tab>`
-//! - `#conversation/<id>?question=<event>&at=<sequence>` (accepted question)
-//! - `#conversation/<id>/history?input=<message>&at=<sequence>` (owner input)
-//! - `#v1/<thread>`: a linked V1 chat
-//! - `#host` (overview) and `#host/details?range=15m|1h|24h|7d`
-//! - `/virtual-desks`: owner-wide desks (old `#conversation/<id>/virtual-desks`
-//!   links open it too)
-//! - `#settings`: Orkestr settings, owned by the account and this server
-//!   (password, credentials, provider sign-in, installation). A conversation's
-//!   own settings stay at `#conversation/<id>/settings` (ORK-789).
-//! - `#credentials`: the owner's passwords, tokens and API keys (ORK-826),
-//!   opened from Orkestr settings.
-//! - `#sites`: the sites and apps the owner's chats published (ORK-834),
-//!   opened from Orkestr settings, a chat's Site link or the Apps page.
-//! - Today opens at `#ledger` and the old overview/threads/goals/coverage
-//!   bookmarks. `#ledger/all` opens Catch up and links to `#ledger/alerts`.
-//!   A conversation-filtered task link opens Current work.
-//! - `#apps`: the owner's tools and apps the host lists (for example the
-//!   credential store's own UI) and his live sites, opened from the header.
-//!
-//! Navigation groups (ORK-786): a conversation shows [`Tab::PRIMARY`] and
-//! keeps the rest under "More" ([`Tab::MORE`]); [`Tab::GLOBAL`] views belong
-//! to the app header and never take a conversation's scope.
+//! Deep-linkable locations: every workspace view has a URL fragment, so reload keeps the view
+//! and back/forward move between views. A conversation shows [`Tab::PRIMARY`] and keeps the rest
+//! under "More" ([`Tab::MORE`]); [`Tab::GLOBAL`] views belong to the app header, never a chat's scope.
+
+// Locations:
+// - `#conversation/<id>` (chat) or `#conversation/<id>/<tab>`
+// - `#conversation/<id>?question=<event>&at=<sequence>` (accepted question)
+// - `#conversation/<id>/history?input=<message>&at=<sequence>` (owner input)
+// - a linked older-runtime chat, addressed by its thread id
+// - `#host` (overview) and `#host/details?range=15m|1h|24h|7d`
+// - `/virtual-desks`: owner-wide desks (`#conversation/<id>/virtual-desks` links open
+//   it too)
+// - `#settings`: Orkestr settings, owned by the account and this server (password,
+//   credentials, provider sign-in, installation). A conversation's own settings stay
+//   at `#conversation/<id>/settings`.
+// - `#credentials`: the owner's passwords, tokens and API keys, opened from Orkestr
+//   settings.
+// - `#sites`: the sites and apps the owner's chats published, opened from Orkestr
+//   settings, a chat's Site link or the Apps page.
+// - Today opens at `#ledger`, as do the overview/threads/goals/coverage bookmarks.
+//   `#ledger/all` opens Catch up and links to `#ledger/alerts`. A
+//   conversation-filtered task link opens Current work.
+// - `#apps`: the owner's tools and apps the host lists (for example the credential
+//   store's own UI) and his live sites, opened from the header.
+
 use crate::task_center::TaskFilters;
 use orkestr_v2_contracts::{ledger::QuestionAnchor, EventId, HostMetricsRange};
 

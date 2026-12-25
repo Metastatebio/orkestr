@@ -1,19 +1,21 @@
-// "Local folder" control of one conversation: grant a folder from this
-// computer, see while it is connected and what the chat did in it, and
-// revoke it. Connect (or Reconnect) asks the browser once, in that click, to
-// let the site view and change the folder (ORK-810); after that a write the
-// chat queues applies on its own, with no card and no browser prompt, and is
-// listed in Folder activity. Disconnect stops all access at once.
-// The folder handle may be remembered in this browser (IndexedDB) so the
-// owner can reconnect with one click; nothing is connected without a click.
-// Its full controls (state in words, folder_state.mjs; connect, reconnect,
-// disconnect), the connected folder's own files and the activity log live at
-// the top of the conversation's Files panel (`root`, `logRoot`; ORK-809). The
-// composer has one chip (`chipRoot`): the state, and Connect or Reconnect in
-// one click; while a folder is connected it links to the Files panel
-// (`filesHref`). When the browser refuses (a blocked picker, a refused
-// permission) the chip says why at once, beside the composer, and offers a
-// fresh pick instead of repeating a Reconnect the browser keeps refusing.
+// "Local folder" control of one conversation: grant a folder from this computer, see its
+// activity while connected, and revoke it.
+
+// "Local folder" control of one conversation: grant a folder from this computer, see
+// while it is connected and what the chat did in it, and revoke it. Connect (or
+// Reconnect) asks the browser once, in that click, to let the site view and change the
+// folder; after that a write the chat queues applies on its own, with no card and no
+// browser prompt, and is listed in Folder activity. Disconnect stops all access at once.
+// The folder handle may be remembered in this browser (IndexedDB) so the owner can
+// reconnect with one click; nothing is connected without a click.
+// Its full controls (state in words, folder_state.mjs; connect, reconnect, disconnect),
+// the connected folder's own files and the activity log live at the top of the
+// conversation's Files panel (`root`, `logRoot`). The composer has one chip
+// (`chipRoot`): the state, and Connect or Reconnect in one click; while a folder is
+// connected it links to the Files panel (`filesHref`). When the browser refuses (a
+// blocked picker, a refused permission) the chip says why at once, beside the composer,
+// and offers a fresh pick instead of repeating a Reconnect the browser keeps refusing.
+
 import {encryptedUploadClient} from '../attachments/encrypted_upload.mjs';
 import {setTitleMark} from '../title_marks.mjs';
 import {listFolder} from './folder.mjs';

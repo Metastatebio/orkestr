@@ -1,25 +1,22 @@
 """One shared, append-only view of a binding's Core journal.
-
-Before, every reader (the serial head input, each Fast watch, each web
-watch) read Core's event stream from its own cursor, one short stream read
-per input per pass. After a burst every later input re-read the hundreds of
-events the earlier ones had already read, at about one page per pass, so a
-Deep final Core had accepted reached WhatsApp many minutes late (moteks,
-2026-10-27: 20 and 29 minutes).
-
-Core's journal is append-only and the client validates each envelope's scope
-and cursor order once, so an event read once can serve every reader of the
-same binding. Each reader still keeps its own cursor and still matches only
-its own exact source tuple; the cache only removes repeated transport.
-
-The cache covers one contiguous span (base, top]: every event of the
-conversation with base < sequence <= top. Sequences may have gaps (the
-journal is shared across aggregates), which is why coverage is tracked
-separately from the events themselves. A read inside the span is served
-from memory; a read at its end fetches from Core and extends it. A read
-below the span goes to Core and is joined to the span when it reaches it.
-The span is bounded (MAX_EVENTS) by dropping its oldest events.
+One cache serves every reader of a binding; each keeps its own cursor and its own source tuple.
+The cache covers one contiguous span (base, top] of events, bounded by MAX_EVENTS.
+Retires: W3-09/W3-10 (V1 runtime adapter)
 """
+
+# Every reader of a binding (the serial head input, each Fast watch, each web watch) can be served
+# from one cache: Core's journal is append-only and the client validates each envelope's scope and
+# cursor order once, so an event read once serves every reader of the same binding. Each reader still
+# keeps its own cursor and still matches only its own exact source tuple; the cache only removes
+# repeated transport.
+#
+# The cache covers one contiguous span (base, top]: every event of the conversation with
+# base < sequence <= top. Sequences may have gaps (the journal is shared across aggregates), which is
+# why coverage is tracked separately from the events themselves. A read inside the span is served from
+# memory; a read at its end fetches from Core and extends it. A read below the span goes to Core and
+# is joined to the span when it reaches it. The span is bounded (MAX_EVENTS) by dropping its oldest
+# events.
+
 import bisect
 import time
 
