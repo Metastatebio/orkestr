@@ -155,6 +155,18 @@ async fn unstarted_follow_up_blocks_idle_switch_and_is_handed_to_the_successor_o
         .retire_terminal_supervisor(cap.credential(), &p.run.run_id)
         .await
         .unwrap();
+    // Fast had answered both, which is no Deep turn.
+    for joined in [&direct, &claimed] {
+        sqlx::query("INSERT INTO production_runs(id,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state,role)
+ SELECT ?1,context_id,incarnation_id,owner_id,conversation_id,session_id,native_session_id,provider_kind,binding_generation,?2,?3,(SELECT sequence FROM events WHERE id=?3),0,?1,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,1,'succeeded',dispatch_state,'fast' FROM production_runs WHERE id=?4")
+            .bind(Uuid::new_v4().to_string())
+            .bind(joined.input_message_id.to_string())
+            .bind(joined.input_event_id.to_string())
+            .bind(p.run.run_id.to_string())
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+    }
     bound
         .retire_execution_window(
             cap.credential(),

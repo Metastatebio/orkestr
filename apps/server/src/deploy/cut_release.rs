@@ -553,12 +553,12 @@ impl crate::AppState {
     /// this process lives. Returns the shared state for the observer's ticks.
     pub async fn start_cut_release(&self, started_ms: i64) -> Arc<CutReleases> {
         let releases = self.cut_releases.clone();
-        let previous = self.deploy_drain.take_previous_episode();
+        let previous = self.deploy_drain.take_previous_episodes();
         releases
             .accept_from(
                 &self.store,
                 self.release_interruptions.as_deref(),
-                previous.as_slice(),
+                &previous,
                 (None, started_ms),
                 started_ms,
             )
@@ -567,7 +567,7 @@ impl crate::AppState {
             .accept_turns(
                 &self.store,
                 self.release_interruptions.as_deref(),
-                previous.as_slice(),
+                &previous,
                 (None, started_ms),
                 started_ms,
             )

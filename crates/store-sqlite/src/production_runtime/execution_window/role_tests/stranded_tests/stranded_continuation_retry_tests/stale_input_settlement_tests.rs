@@ -48,6 +48,9 @@ async fn accept(store: &Store, w: &Window, run: &ProviderAdmission, done: &Event
         .unwrap();
 }
 
+const INTENT_LEFT: &str =
+    "UPDATE execution_window_queue SET state='dispatched',window_id=?2 WHERE event_id=?3 AND ?1=?1";
+
 /// Deep answers the window's input; results come back for it. A Deep claim
 /// takes the first and lapses, Fast answers the second, a third (only with
 /// `untouched`) waits. The owner accepts both turns, then the window is
@@ -117,21 +120,24 @@ async fn stale(untouched: bool) -> Stale {
         2 + usize::from(untouched.is_some())
     );
     assert_eq!(window_state(&fresh, w.status.window_id).await, "closed");
-    // Core takes the dead claim back itself and queues the result again.
+    // Core takes the dead claim back itself and queues the result again, also the one Fast read.
     assert_eq!(
         inbox(&fresh, &claimed.input_event_id).await,
         ("queued".into(), None)
     );
-    assert_eq!(queue(&fresh, &claimed.input_event_id).await.0, "queued");
-    // The shape an older Core left: still claimed, its intent dispatched.
-    for sql in [
-        "UPDATE reasoning_inbox SET state='claimed',claimant_session_id=?1,claim_deadline_ms=CAST((julianday('now')-2440588.5)*86400000 AS INTEGER) WHERE event_id=?3 AND ?2=?2",
-        "UPDATE execution_window_queue SET state='dispatched',window_id=?2 WHERE event_id=?3 AND ?1=?1",
+    for waits in [&claimed, &fast_done] {
+        assert_eq!(queue(&fresh, &waits.input_event_id).await.0, "queued");
+    }
+    // The shape an older Core left: one still claimed, both intents dispatched.
+    for (input, sql) in [
+        (&claimed, "UPDATE reasoning_inbox SET state='claimed',claimant_session_id=?1,claim_deadline_ms=CAST((julianday('now')-2440588.5)*86400000 AS INTEGER) WHERE event_id=?3 AND ?2=?2"),
+        (&claimed, INTENT_LEFT),
+        (&fast_done, INTENT_LEFT),
     ] {
         sqlx::query(sql)
             .bind(w.roles.deep.session_id.to_string())
             .bind(w.status.window_id.to_string())
-            .bind(claimed.input_event_id.to_string())
+            .bind(input.input_event_id.to_string())
             .execute(&fresh.pool)
             .await
             .unwrap();

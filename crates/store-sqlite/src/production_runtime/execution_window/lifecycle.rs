@@ -191,7 +191,7 @@ impl Store {
             .await
             .map_err(db)?;
             // The claims of this window end with it: nobody can start a turn in it any more.
-            sqlx::query("UPDATE reasoning_inbox AS i SET state='queued',claimant_session_id=NULL,claim_deadline_ms=NULL WHERE i.state='claimed' AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND i.event_id IN (SELECT event_id FROM execution_window_inputs WHERE window_id=?) AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=i.event_id)")
+            sqlx::query("UPDATE reasoning_inbox AS i SET state='queued',claimant_session_id=NULL,claim_deadline_ms=NULL WHERE i.state='claimed' AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND i.event_id IN (SELECT event_id FROM execution_window_inputs WHERE window_id=?) AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=i.event_id AND r.role='deep')")
                 .bind(window.to_string()).execute(&mut *tx).await.map_err(db)?;
             let mut left = Vec::new();
             for event in unstarted {

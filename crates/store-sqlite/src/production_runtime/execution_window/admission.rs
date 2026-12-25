@@ -192,13 +192,13 @@ async fn release_unstarted(tx: &mut SqliteConnection, window: Uuid, event: &str)
     Ok(true)
 }
 
-/// Drop the window membership of an input no run took. `false`: nothing changes.
+/// Drop the window membership of an input no Deep run took (Fast only presents it). `false`: nothing changes.
 pub(super) async fn leave_unstarted(
     tx: &mut SqliteConnection,
     window: Uuid,
     event: &str,
 ) -> Result<bool> {
-    let left = sqlx::query("DELETE FROM execution_window_inputs AS wi WHERE wi.window_id=? AND wi.event_id=? AND EXISTS(SELECT 1 FROM reasoning_inbox i WHERE i.event_id=wi.event_id AND i.state='queued') AND NOT EXISTS(SELECT 1 FROM execution_windows w WHERE w.id=wi.window_id AND w.input_event_id=wi.event_id) AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=wi.event_id)")
+    let left = sqlx::query("DELETE FROM execution_window_inputs AS wi WHERE wi.window_id=? AND wi.event_id=? AND EXISTS(SELECT 1 FROM reasoning_inbox i WHERE i.event_id=wi.event_id AND i.state='queued') AND NOT EXISTS(SELECT 1 FROM execution_windows w WHERE w.id=wi.window_id AND w.input_event_id=wi.event_id) AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=wi.event_id AND r.role='deep')")
         .bind(window.to_string()).bind(event).execute(&mut *tx).await.map_err(db)?;
     Ok(left.rows_affected() == 1)
 }

@@ -8,8 +8,7 @@
 //! source predicate, so a held, retired or superseded input never starts here.
 //!
 //! An input is never run twice: it goes back only while it is unclaimed, in no
-//! window, and no run of it exists except a reservation that lapsed before the
-//! provider saw it.
+//! window, and no Deep run of it exists.
 use super::*;
 use crate::production_runtime::cut_turn::CONTINUATION_PREFIX;
 
@@ -48,10 +47,9 @@ const WAITING: &str = "m.actor_kind='owner'
   OR (q.state='withdrawn' AND q.withdrawal='reconciliation_required'))
  AND (q.event_id IS NULL OR substr(q.request_key,1,14)!='ledger-window:'
   OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.message_id=i.message_id AND s.state='admitted'))";
-/// No turn of it began. An input that opened a window in which turns ran is
+/// No Deep turn of it began; a Fast run only presented it, and Core gives Fast no input twice. An input that opened a window in which turns ran is
 /// not proven either: the manager refuses it a second window.
-const NEVER_RAN: &str = "NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=i.event_id
- AND NOT (r.role='fast' AND r.dispatch_state='reserved' AND EXISTS(SELECT 1 FROM production_run_lapses l WHERE l.run_id=r.id)))
+const NEVER_RAN: &str = "NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=i.event_id AND r.role='deep')
  AND NOT EXISTS(SELECT 1 FROM execution_window_released_inputs p JOIN execution_windows w ON w.id=p.window_id WHERE p.event_id=i.event_id AND w.input_event_id=p.event_id)";
 
 /// The request key of an input's next attempt after the one under `last`.
