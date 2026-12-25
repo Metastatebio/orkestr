@@ -120,6 +120,7 @@ async fn reset(
         owner: &owner,
     };
     // Restarts a desk only under the chat's own live lease on it.
+    let _settled = state.desktop_host.settle(&slug).await;
     state
         .store
         .desktop_lease_live(

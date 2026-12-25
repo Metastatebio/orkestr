@@ -95,7 +95,7 @@
       "desk-reserve.mjs": {
        "host": "ops/desk-reserve/desk-reserve.mjs",
        "host_sha256": "078be55aa47efea365cc1c37fbce892501b38311b79ef736cde4915dbad91a83",
-       "product_sha256": "746a6f4cb27519c7f794c800dff600cd3fb538f7ab74a6f4858f1d9f9f357a0c",
+       "product_sha256": "852789596f7a82fbb3b36973f7e8066299860dd717da24009b2a1e3ede7fd93b",
        "transform": "label-scrub"
       },
       "tests/desk-reserve.test.mjs": {

@@ -117,6 +117,7 @@ async fn stop(
     let owner = browser::owner(&state, &headers).await?;
     let credential = browser::credential(&headers)?;
     let Json(request) = request.map_err(|_| invalid())?;
+    let _settled = state.desktop_host.settle(&slug).await;
     let before = current(&state, &owner, &credential, &slug).await?;
     let confirm = || {
         conflict(

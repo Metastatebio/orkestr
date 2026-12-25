@@ -3,13 +3,15 @@
 
 // The service listens on a Unix socket the host creates (`ORKESTR_DESKS_SOCKET`, else
 // `/run/orkestr-desks/desks.sock`) and answers one JSON line per connection:
-//   {"verb":"list"} -> {"ok":true,"desks":[{"slug","label","state","web_port"}]}
+//   {"verb":"list"} -> {"ok":true,"desks":[{"slug","label","state","web_port"}]}; web_port is null
+//     while no process of the desk itself listens there
 //   {"verb":"start"|"stop"|"restart","slug":"…"} -> {"ok":true,"state":"…"}
 //   any refusal -> {"ok":false,"error":"unknown_desk"|"not_allowed"|…}
 // It decides nothing about who may use a desk: Core checks that before it asks.
 use crate::*;
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,7 +35,8 @@ pub(crate) struct Desk {
     pub(crate) slug: String,
     pub(crate) label: String,
     pub(crate) state: String,
-    pub(crate) web_port: u16,
+    /// The desk's web port while the desk itself listens there; `None` otherwise.
+    pub(crate) web_port: Option<u16>,
 }
 
 pub(crate) struct Sample {
@@ -64,6 +67,8 @@ pub(crate) struct DesktopHost {
     socket: PathBuf,
     /// Held while a list is read, so concurrent callers share one read.
     sample: tokio::sync::Mutex<Option<Arc<Sample>>>,
+    /// Desks with a stop or an acquire under way ([`DesktopHost::settle`]).
+    settling: std::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
 }
 
 pub(crate) fn not_found() -> Error {
@@ -86,7 +91,26 @@ impl DesktopHost {
         Self {
             socket,
             sample: tokio::sync::Mutex::default(),
+            settling: std::sync::Mutex::default(),
         }
+    }
+
+    /// Held from the check to the end of a stop, and while a lease is recorded: a desk that is
+    /// being stopped gets no new holder, and the check before a stop sees every holder.
+    pub(crate) async fn settle(&self, slug: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut all = self.settling.lock().unwrap_or_else(|e| e.into_inner());
+            all.retain(|_, lock| lock.strong_count() > 0);
+            match all.get(slug).and_then(std::sync::Weak::upgrade) {
+                Some(lock) => lock,
+                None => {
+                    let lock = Arc::<tokio::sync::Mutex<()>>::default();
+                    all.insert(slug.to_owned(), Arc::downgrade(&lock));
+                    lock
+                }
+            }
+        };
+        lock.lock_owned().await
     }
 
     /// The host's desks, at most `max_age` old.
@@ -187,14 +211,14 @@ impl DesktopHost {
     }
 }
 
-/// Each slug once, each port unprivileged. Two desks may share a port (only one runs).
+/// Each slug once, each port unprivileged.
 fn valid(desks: &[Desk]) -> bool {
     let mut seen = std::collections::HashSet::new();
     desks.len() <= 1000
         && desks.iter().all(|desk| {
             desktop_slug_valid(&desk.slug)
                 && seen.insert(desk.slug.as_str())
-                && desk.web_port >= 1024
+                && desk.web_port.is_none_or(|port| port >= 1024)
                 && [&desk.label, &desk.state].iter().all(|text| {
                     (1..=256).contains(&text.len()) && !text.chars().any(char::is_control)
                 })

@@ -183,6 +183,7 @@ async fn acquire(
         lease_id: format!("core:{}", uuid::Uuid::new_v4().simple()),
         fencing_token: browser::session_token(),
     };
+    let _settled = state.desktop_host.settle(&slug).await;
     match store
         .record_desktop_acquired(
             scope,
