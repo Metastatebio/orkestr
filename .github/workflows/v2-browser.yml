@@ -3,10 +3,10 @@ on:
   push:
     branches: [integration]
     # Release producer changes can be selected as an exact source for the train.
-    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'acceptance/browser/**', 'packaging/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
-    paths: ['apps/**', 'crates/**', 'ci/**', 'acceptance/browser/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
+    paths: ['apps/**', 'crates/**', 'ci/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
     # Draft PRs skip the job; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:

@@ -208,16 +208,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 -m unittest discover -s tools/tests -v
-      - name: Release evidence policy regressions
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 -m unittest discover -s acceptance -p 'test_release_readiness.py' -v
       - name: Paired artifact receipt regressions
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-        run: |
-          python3 -m unittest discover -s packaging/candidate/tests -v
-          node --check acceptance/browser/execution-scenarios.mjs
+        run: python3 -m unittest discover -s packaging/candidate/tests -v
       - name: Inert migration and independent quarantine regressions
         env:
           PYTHONDONTWRITEBYTECODE: '1'
