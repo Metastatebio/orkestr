@@ -303,7 +303,15 @@ impl From<&Message> for Input {
             .filter(|latest| latest.kind == MessageRevisionKind::Edit)
             .and_then(|latest| latest.text.as_deref())
             .unwrap_or(&value.text);
-        let text = without_rules_line(shown);
+        let shown = if latest.is_some_and(|latest| {
+            latest.kind == MessageRevisionKind::Edit
+                && latest.source == MessageRevisionSource::Whatsapp
+        }) {
+            crate::message_file_refs::with_original_files(shown, &value.text)
+        } else {
+            shown.to_owned()
+        };
+        let text = without_rules_line(&shown);
         let text = if deleted {
             String::new()
         } else if value.reply_to.is_some() {

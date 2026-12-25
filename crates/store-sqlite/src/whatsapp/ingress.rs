@@ -3,6 +3,7 @@ use crate::{db, ConversationId, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::Serialize;
 
+pub(crate) mod copies;
 mod grants;
 mod reservation;
 #[cfg(test)]
@@ -13,6 +14,7 @@ pub use command::{
     CommandReply, IngressCommand, LANES_CAPABILITY,
 };
 pub use completion::Completion;
+pub use copies::CopyTried;
 pub use grants::{AccountGrant, AliasGrant, BindingGrant, BindingState};
 pub use media::media_limits;
 pub use refused::IngressRefusal;

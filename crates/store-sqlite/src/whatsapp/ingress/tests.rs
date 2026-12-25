@@ -89,6 +89,7 @@ async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_
         sender_id: "unknown",
         from_me: true,
         expects_media: false,
+        placeholder: false,
         kind: EventKind::Message,
         observed_at_ms: 9_100_000_000_000_000_000,
         replay_only: false,
@@ -349,11 +350,13 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
         provider_message_id: wire("provider-first"),
     });
     let second_payload = InboundChange::Message {
+        skipped: vec![],
         text: "Second input came back first.".into(),
         quote,
         attachments: vec![],
     };
     let first_payload = InboundChange::Message {
+        skipped: vec![],
         text: "First input.".into(),
         quote: None,
         attachments: vec![],
@@ -473,6 +476,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
                 &forbidden,
                 3,
                 InboundChange::Message {
+                    skipped: vec![],
                     text: "Invite someone to the group.".into(),
                     attachments: vec![],
                     quote: None,
@@ -496,6 +500,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
             edit,
             4,
             InboundChange::Edit {
+                skipped: vec![],
                 text: "Correction.".into(),
                 attachments: vec![],
             },
@@ -542,6 +547,7 @@ fn fixture_input<'a>(
         kind,
         from_me: false,
         expects_media: false,
+        placeholder: false,
         observed_at_ms: 20,
         replay_only: false,
     }
@@ -637,10 +643,23 @@ mod review_regressions {
 
     fn message(text: &str) -> InboundChange {
         InboundChange::Message {
+            skipped: vec![],
             text: text.into(),
             quote: None,
             attachments: vec![],
         }
+    }
+
+    /// The text of the admitted message.
+    async fn input(store: &Store, receipt: &IngressReceipt) -> String {
+        let IngressDisposition::Admitted { message_id, .. } = &receipt.disposition else {
+            panic!("not admitted: {receipt:?}");
+        };
+        sqlx::query_scalar("SELECT text FROM messages WHERE id=?")
+            .bind(message_id.to_string())
+            .fetch_one(&store.pool)
+            .await
+            .unwrap()
     }
 
     fn replayed(reservation: Reservation) -> IngressReceipt {
@@ -689,7 +708,7 @@ mod review_regressions {
     }
 
     #[tokio::test]
-    async fn invalid_media_settles_and_replays_across_restart() {
+    async fn invalid_media_settles_with_its_caption_and_replays_across_restart() {
         let dir = crate::capability_registry::tests::Scratch::new();
         let path = dir.db();
         let (store, _, _, session) = setup(&path).await;
@@ -711,7 +730,6 @@ mod review_regressions {
                 reason: HoldReason::EarlierInput,
             }
         );
-        let mut refused = None;
         for _ in 0..5 {
             let receipt = store
                 .record_whatsapp_ingress_failure(
@@ -724,22 +742,26 @@ mod review_regressions {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(receipt.disposition, REFUSED);
-            assert_eq!(*refused.get_or_insert_with(|| receipt.clone()), receipt);
+            // The leaf reports the caption after the failure.
+            assert_eq!(
+                receipt.disposition,
+                IngressDisposition::Held {
+                    reason: HoldReason::MediaPending,
+                }
+            );
         }
         store.close().await;
 
         let store = Store::open(&path).await.unwrap();
         let session = start_session(&store).await;
-        assert_eq!(
-            complete(
-                &store,
-                &session,
-                &completion(&media, first.sequence, message("caption")),
-            )
+        let caption = completion(&media, first.sequence, message("caption"));
+        let admitted = complete(&store, &session, &caption).await.unwrap();
+        assert!(input(&store, &admitted)
             .await
-            .unwrap(),
-            refused.unwrap()
+            .contains("caption\n\n[WhatsApp file not received: its content could not be fetched."));
+        assert_eq!(
+            complete(&store, &session, &caption).await.unwrap(),
+            admitted
         );
         assert!(matches!(
             replayed(reserve(&store, &session, &tail).await).disposition,
@@ -805,8 +827,8 @@ mod review_regressions {
         for (observed_at_ms, expected) in [
             (first_attempt, pending.clone()),
             (31, pending.clone()),
-            (30, pending),
-            (32, REFUSED),
+            (30, pending.clone()),
+            (32, pending),
         ] {
             let receipt = store
                 .record_whatsapp_ingress_failure(
@@ -821,13 +843,10 @@ mod review_regressions {
                 .unwrap();
             assert_eq!(receipt.disposition, expected);
         }
-        assert_eq!(
-            complete(&store, &session, &caption)
-                .await
-                .unwrap()
-                .disposition,
-            REFUSED
-        );
+        let admitted = complete(&store, &session, &caption).await.unwrap();
+        assert!(input(&store, &admitted)
+            .await
+            .contains("caption\n\n[WhatsApp file not received"));
         assert!(matches!(
             replayed(reserve(&store, &session, &tail).await).disposition,
             IngressDisposition::Admitted { .. }
@@ -939,6 +958,7 @@ mod review_regressions {
             &edit,
             reservation.sequence,
             InboundChange::Edit {
+                skipped: vec![],
                 text: edit_body.into(),
                 attachments: vec![],
             },
