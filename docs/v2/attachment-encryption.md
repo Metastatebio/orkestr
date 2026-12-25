@@ -2,7 +2,7 @@
 
 Attachment objects in the conversation attachment store are age ciphertext
 (X25519 recipients) for the owner's enrolled browsers, the model of the V1
-app (`docs/attachment-encryption.md`). The server never holds a private
+app. The server never holds a private
 identity for them.
 
 ## Keys

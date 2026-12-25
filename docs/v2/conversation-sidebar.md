@@ -157,9 +157,6 @@ Until lineage is recorded, the sidebar fills the parent from the live V1
 registry. That covers only threads V1 still knows about, so run the backfill
 once after deploying.
 
-Retiring and archiving sub-chats later is planned in
-[sub-thread-archive-plan.md](sub-thread-archive-plan.md).
-
 ## Sub-chat toggle placement
 
 A parent's sub-chat toggle (`N ▸`) sits at the right edge of its row. Earlier

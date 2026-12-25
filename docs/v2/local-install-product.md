@@ -181,10 +181,7 @@ root/existing-home/tamper/symlink refusal, lifecycle ownership, environment
 exclusion, health identity and gated restore. No server, listener, Docker,
 provider, existing home or credentials are used. No heavy build was run.
 
-The isolated Linux real-server checkpoint is recorded in
-[installation HTTP evidence](local-install-http-checkpoint.md). It exercises a
-historical mixed-revision binary/UI pair, not current candidate browser or
-execution acceptance. Same-binary version-label upgrade tests package selection,
+Same-binary version-label upgrade tests package selection,
 restart and history only; cross-version schema compatibility is unexecuted.
 
 Pending/unexecuted: remote CI, macOS, cross-version schema upgrade, browser
