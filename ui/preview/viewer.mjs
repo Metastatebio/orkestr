@@ -5,6 +5,7 @@ import {detect,extension} from './detect.mjs';
 import {button,el,size} from './dom.mjs';
 import {entered,left,trackBack} from './back.mjs';
 import {compute} from './compute.mjs';
+export {addressed} from './addressed.mjs';
 
 // Above this a file is only fetched after a tap, to protect a phone's memory.
 export const ASK_BYTES=100*1024*1024;
@@ -16,7 +17,7 @@ const text=()=>import('./view_text.mjs');
 const FORMATTED={
   markdown:{limit:FORMATTED_PAGE,show:async(view,content)=>(await import('./view_markdown.mjs')).markdownView(view,content)},
   html:{limit:FORMATTED_JSON,show:async(view,content)=>(await import('./view_page.mjs')).pageView(view,content)},
-  table:{limit:Infinity,show:async(view,content,file)=>(await import('./view_table.mjs')).tableView(view,await(await import('./csv.mjs')).openCsv(content,extension(file.name),pause(view.signal)))},
+  table:{limit:Infinity,show:async(view,content,file)=>(await import('./view_table.mjs')).tableView(view,await(await import('./csv.mjs')).openCsv(content,extension(file.name),view.pause))},
   json:{limit:FORMATTED_JSON,show:async(view,content)=>(await text()).textView(view,await compute('json',content,view.signal))},
 };
 // Lets the page answer a tap, such as Close, between two pieces of work.
@@ -40,7 +41,7 @@ const VIEWS={
   zip:async(view,file)=>(await import('./view_zip.mjs')).zipView(view,file),
   image:picture,video:media,audio:media,
   svg:async(view,file)=>view.source?textual(view,{...file,kind:'text'}):(view.tools.append(button('Source',()=>view.reload({source:true}))),picture(view,{...file,type:'image/svg+xml'})),
-  office:async(view,file)=>view.explain(`${file.label}: Orkestr cannot show this format yet. Use Download.`),
+  office:async(view,file)=>file.format?(await import('./view_office.mjs')).officeView(view,file):view.explain(`${file.label}: there is no viewer for this format. Use Download.`),
   binary:async(view,file)=>{
     const head=new Uint8Array(await file.blob.slice(0,2048).arrayBuffer()),lines=[];
     for(let at=0;at<head.length;at+=8){const part=[...head.subarray(at,at+8)];lines.push(`${at.toString(16).padStart(4,'0')}  ${part.map(b=>b.toString(16).padStart(2,'0')).join(' ').padEnd(23)}  ${part.map(b=>b>31&&b<127?String.fromCharCode(b):'.').join('')}`);}
@@ -57,7 +58,9 @@ function save(file){
 /**
  * Shows sources[index]. A source is {name, type, size, load(signal, progress)} and may
  * add describe(signal), which returns verified {name, type, size} before the bytes are
- * fetched, and `refusal`, the reason it cannot be opened. Returns {close}.
+ * fetched, `refusal`, the reason it cannot be opened, and `limited` when
+ * the server itself refuses files too large for this device. load may answer with `part`, a
+ * note that these bytes are only a part, which is then neither saved nor shared. Returns {close}.
  */
 export function openViewer(sources,index=0,{onclose=()=>{}}={}){
   const levels=[],title=el('strong'),detail=el('small'),stages=el('div',{className:'fp-stages'}),foot=el('footer');
@@ -74,8 +77,8 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
     const source=level.sources[level.index],shown=level.file??source,many=level.sources.length;
     title.textContent=shown.name||'File';
     detail.textContent=[shown.size==null?'':size(shown.size),many>1?`${(level.index+1).toLocaleString()} of ${many.toLocaleString()}`:''].filter(Boolean).join(' \u00b7 ');
-    back.hidden=levels.length<2;download.disabled=!level.file?.blob;
-    let can=false;try{can=Boolean(level.file?.blob&&navigator.canShare?.({files:[shared(level.file)]}));}catch{/* This browser shares no files. */}
+    back.hidden=levels.length<2;download.disabled=!level.file?.blob||Boolean(level.file.part);
+    let can=false;try{can=Boolean(level.file?.blob&&!level.file.part&&navigator.canShare?.({files:[shared(level.file)]}));}catch{/* This browser shares no files. */}
     share.hidden=!can;
     for(const other of levels){other.stage.classList.toggle('fp-under',other!==level);other.stage.inert=other!==level;}
     foot.replaceChildren(...(many>1?[button('\u2039',()=>move(-1),{ariaLabel:'Previous file',className:'fp-icon',disabled:level.index===0})]:[]),level.tools,...(many>1?[button('\u203a',()=>move(1),{ariaLabel:'Next file',className:'fp-icon',disabled:level.index===many-1})]:[]));
@@ -95,20 +98,20 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
         if(source.refusal){say(source.refusal);return;}
         say('Loading\u2026');
         const known=source.describe?await source.describe(signal):source;if(signal.aborted)return;
-        if(known.size>ASK_BYTES&&!options.whole){
+        if(known.size>ASK_BYTES&&!known.limited&&!options.whole){
           level.file={...known,blob:null};header(level);level.file=null;
           say(`This file has ${size(known.size)}. Showing it loads all of it into this device's memory.`,button('Show anyway',()=>show(level,{whole:true})));return;
         }
         const loaded=await source.load(signal,(done,total)=>{const line=level.stage.querySelector('.fp-message p');if(line)line.textContent=`Loading\u2026 ${size(done)} of ${size(total)}`;});
         if(signal.aborted)return;
         const head=new Uint8Array(await loaded.blob.slice(0,4096).arrayBuffer());if(signal.aborted)return;
-        level.file={...loaded,...detect(head,loaded.name,loaded.type),declared:loaded.type,size:loaded.blob.size};
+        level.file={...loaded,...detect(head,loaded.name,loaded.type),declared:loaded.type,size:loaded.part?loaded.size:loaded.blob.size};
         header(level);
       }
-      if(!level.file.size){say('This file is empty.');return;}
+      if(!level.file.blob.size){say('This file is empty.');return;}
       const notes=el('div',{className:'fp-notes'}),stage=el('div',{className:'fp-view'});
-      level.stage.replaceChildren(notes,stage);
-      const cleanup=await(VIEWS[level.file.kind]??textual)({stage,tools:level.tools,signal,explain:say,open:(files,at)=>{if(!signal.aborted)push(files,at);},...options,
+      level.stage.replaceChildren(notes,stage);if(level.file.part)notes.append(el('p',{role:'status'},level.file.part));
+      const cleanup=await(VIEWS[level.file.kind]??textual)({stage,tools:level.tools,signal,explain:say,pause:pause(signal),open:(files,at)=>{if(!signal.aborted)push(files,at);},...options,
         notice:(message,...more)=>notes.append(el('p',{role:'status'},message,...more)),reload:change=>{if(!signal.aborted)void show(level,{...options,...change});}},level.file);
       if(signal.aborted)cleanup?.();else level.cleanup=cleanup;
     }catch(error){

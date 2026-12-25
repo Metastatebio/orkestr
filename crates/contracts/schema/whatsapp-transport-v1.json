@@ -373,6 +373,12 @@
                 }
               ]
             },
+            "skipped": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SkippedAttachment"
+              }
+            },
             "text": {
               "type": "string"
             },
@@ -395,6 +401,12 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/Attachment"
+              }
+            },
+            "skipped": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SkippedAttachment"
               }
             },
             "text": {
@@ -634,6 +646,44 @@
     "Sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"
+    },
+    "SkipReason": {
+      "type": "string",
+      "enum": [
+        "too_large",
+        "unavailable"
+      ]
+    },
+    "SkippedAttachment": {
+      "description": "A file the leaf could not hand over. Core names it to the agent.",
+      "type": "object",
+      "properties": {
+        "filename": {
+          "type": "string"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/SkipReason"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Decimal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "filename",
+        "media_type",
+        "reason"
+      ]
     },
     "VersionV1": {
       "type": "integer",

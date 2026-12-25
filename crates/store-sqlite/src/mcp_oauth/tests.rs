@@ -182,7 +182,7 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
         .unwrap();
     assert_eq!(
         store
-            .mcp_refresh(&pair.refresh_token, "mcp_fixture", NOW + 12)
+            .mcp_refresh(&pair.refresh_token, "mcp_fixture", NOW + 10 + RETRY_MS)
             .await
             .unwrap(),
         None
@@ -371,6 +371,41 @@ async fn a_connection_has_no_end_date_however_rarely_it_is_used() {
 }
 
 #[tokio::test]
+async fn a_refresh_whose_answer_was_lost_can_be_repeated_for_a_minute() {
+    let (store, owner) = store().await;
+    let (grant, first) = connected(&store, &owner, "client_a").await;
+    let refresh = |token: &str, at: i64| {
+        let (store, token) = (store.clone(), token.to_owned());
+        async move { store.mcp_refresh(&token, "client_a", at).await.unwrap() }
+    };
+    let lost = refresh(&first.refresh_token, NOW).await.unwrap();
+    let other = store.mcp_refresh(&first.refresh_token, "client_b", NOW + 1);
+    assert_eq!(other.await.unwrap(), None, "another client");
+    // Each repeat works, and none makes the time longer.
+    let mut repeated = lost.clone();
+    for at in [NOW + 1, NOW + RETRY_MS - 1] {
+        repeated = refresh(&first.refresh_token, at).await.unwrap();
+        let access = store.mcp_principal(&repeated.access_token, RESOURCE, at);
+        assert!(access.await.unwrap().is_some());
+    }
+    let next = refresh(&repeated.refresh_token, NOW + RETRY_MS - 1).await;
+    assert!(next.is_some(), "the repeated pair goes on");
+    // Later reuse is theft: the whole sign-in ends.
+    let late = NOW + RETRY_MS;
+    assert_eq!(refresh(&first.refresh_token, late).await, None);
+    for token in [&lost.refresh_token, &next.unwrap().refresh_token] {
+        assert_eq!(refresh(token, late).await, None);
+    }
+
+    // After Disconnect a repeat gives nothing.
+    let (_, pair) = connected(&store, &owner, "client_a").await;
+    refresh(&pair.refresh_token, NOW).await.unwrap();
+    let revoked = store.mcp_revoke_connection(&owner, &grant.grant_id, NOW);
+    assert!(revoked.await.unwrap());
+    assert_eq!(refresh(&pair.refresh_token, NOW + 1).await, None);
+}
+
+#[tokio::test]
 async fn a_start_removes_end_dates_of_live_connections_and_revives_nothing() {
     let (store, owner) = store().await;
     let start = NOW + DAY;
@@ -391,7 +426,8 @@ async fn a_start_removes_end_dates_of_live_connections_and_revives_nothing() {
         if name == "reused" {
             let spent = pair.refresh_token.clone();
             pair = store.mcp_refresh(&spent, name, NOW).await.unwrap().unwrap();
-            assert_eq!(store.mcp_refresh(&spent, name, NOW).await.unwrap(), None);
+            let reuse = store.mcp_refresh(&spent, name, NOW + RETRY_MS).await;
+            assert_eq!(reuse.unwrap(), None);
         }
         end_at(&store, &grant, start + grant_end, start + refresh_end).await;
         pairs.push((name, grant.agent_id, pair));
@@ -739,7 +775,7 @@ async fn v1_reimport_preserves_spent_and_revoked_token_tombstones() {
     assert_eq!(repeated.tokens, 0);
     assert_eq!(
         store
-            .mcp_refresh("old-refresh", "mcp_a", NOW + 3)
+            .mcp_refresh("old-refresh", "mcp_a", NOW + 1 + RETRY_MS)
             .await
             .unwrap(),
         None

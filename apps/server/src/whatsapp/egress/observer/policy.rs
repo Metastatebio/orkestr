@@ -2,7 +2,7 @@
 
 use super::super::adapter_exports::Audience;
 use super::super::sources::RelaySettings;
-use orkestr_v2_store_sqlite::whatsapp_egress::{EgressPresentation, EgressSettings};
+use orkestr_v2_store_sqlite::whatsapp_egress::{AnswersSince, EgressPresentation, EgressSettings};
 use serde_json::Value;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -46,9 +46,9 @@ pub struct BindingPolicy {
     pub acknowledgement: Option<Value>,
     /// Owner web messages are mirrored (`Worker.web_mirror`, always on).
     pub web_mirror: bool,
-    /// Host results admitted before this time are never answered in the
-    /// chat; without it none is.
-    pub host_answers_since_ms: Option<i64>,
+    /// Host results and notes admitted before their time are never answered
+    /// in the chat.
+    pub answers_since: AnswersSince,
     /// Conversation sequence at the handoff: observers adopt nothing at or
     /// before it.
     pub switched_sequence: i64,
@@ -75,7 +75,7 @@ impl BindingPolicy {
             relay,
             acknowledgement: None,
             web_mirror: true,
-            host_answers_since_ms: None,
+            answers_since: AnswersSince::default(),
             switched_sequence,
             reviewed: None,
         }

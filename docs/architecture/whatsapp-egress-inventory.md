@@ -96,7 +96,7 @@ footer (quota and queue lines).
 | --- | --- | --- | --- | --- | --- |
 | `reply_final` | Canonical acceptance of the Deep run of a person's input (owner or member) | `/accepted-results`, payload text, `/settings/render`, observed run identity, Needs-you and goals footers | Reply settings (NO_REPLY silent), attachment markers stripped, local paths rewritten, work + Needs you + goals blocks | Route `final`; quotes the input only for grouped Deep (legacy) | Export `final:<input>`; ack settles the input |
 | `reply_files` | Same final with `[orkestr-attachment …]` markers | Agent attachment manifests, Core export files | Up to 8 files, 64 MiB | Route only: files after the text, image/video/audio inline up to 16 MiB, else document; Core sends SVG and SVGZ as a ZIP document | Request `reply:` + sha256(input:answer:file:id); 3 attempts |
-| `reply_files_not_sent` | A marked file cannot be attached or sent | File state | `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.` | Inline in the final, or its own text after 3 relay attempts; an unconfirmed Core file send ends in a `post_operator` line that it may not have arrived | Request `…:not-sent`, once |
+| `reply_files_not_sent` | A marked file cannot be attached or sent | File state | `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.` | Inline in the final, or its own `post_operator` line, stored with the refusal of the send; an unconfirmed file send ends in one that it may not have arrived | Request `…:not-sent`, once |
 | `reply_long_document` | Reply text over the 40,000 unit budget or 16 parts | The final text | First part + `… (full reply attached)` + footer, then `reply-<sha256[:10]>.md` | `send-document`, `text/markdown` | Journal hash over the document envelope |
 | `timer_final` | Acceptance of a timer occurrence's Deep run | `/timer-inputs`, `/timer-outcomes` (deliver false = silent), payload | As `reply_final`; silent runs export `NO_REPLY` | Timer, header `⏰ <label>` | Pseudo parent `v2timer-<uuid5(TIMER)>`; `no_reply` ack |
 | `ledger_continuation_final` | Acceptance of a task-ledger system continuation (`origin: ledger`) | `/timer-inputs?include=ledger` | As `timer_final` | Timer, no header (`source_timer_id` `ledger`) | As `timer_final` |
@@ -116,7 +116,7 @@ footer (quota and queue lines).
 | `web_progress` | A new progress payload of that run (`progress_updates`, the first 3 at least 60 s apart, then the newest at most every 10 min) | Run status, payload | 3,500 characters, scrub | Timer `progress`, parent `🖥️ (web) progress: <excerpt>` | `uuid5(WEB, progress:<id>:<payload>)` |
 | `thread_ask_answer` | Acceptance of the turn a returned thread-ask answer started | `/thread-ask-inputs` | As `web_answer` | Timer, parent `↩ from <thread>` (`(progress)` for notes) | Web watch keyed by the Core message ID |
 | `task_update` | Acceptance of an internal-context turn or a message correction | Snapshot rows, internal-context registry | As `web_answer` | Timer, `task-update` / `task-update-progress` | Same |
-| `host_result_answer` | Acceptance of the turn a host tool result started | Core's admission records of the host tool broker | As `web_answer`, no progress | Timer, `task-update`; Core only, checked again before each send | `uuid5(WEB, answer-reply:<id>)`; kept as `web_answer`; refused only when recorded before these answers were switched on or when the chat is no longer the only one |
+| `host_result_answer` | Acceptance of the turn a host tool result or a note from another thread or the operator session started | Core's admission records of the host tool broker or the note | As `web_answer`, no progress | Timer, `task-update`; Core only, checked again before each send | `uuid5(WEB, answer-reply:<id>)`; kept as `web_answer`; refused only when recorded before these answers were switched on or when the chat is no longer the only one |
 | `local_reply_mirror` | A nonempty final or refusal of a V1-local input with `group_mirror` | Export of that input | `↩` header (localized), 80-character excerpt, file names; connected assistant silent final → `Noted.` | Timer, `local-reply` | `uuid5(LOCAL_REPLY, …)` |
 
 ### In-run lines
@@ -191,7 +191,7 @@ captured only in a chat granted `orkestr.coordinator-lanes`.
 | --- | --- | --- | --- |
 | `relay_working_ack` | 20 s after an owner input with no answer yet, within 300 s, from the adapter's `/activity` hints | `Received ✓, working on it` or the queued variant (en/tr/de or private config) | Plain text, no prefix, no footer |
 | `relay_input_refusal` | A definite adapter intake refusal (409/422/400) or 30 min of transient failures | `The Rust runtime did not accept this message (<reason>). It was not run.` | Route `final`, prefix, no footer |
-| `mark_read` | A consumed-input proof with an enabled receipt grant | Mark-read operation | Off on this host |
+| `mark_read` | A message Core has admitted | Read receipt, sent by the leaf | Not a send; see [read receipts](../whatsapp-read-receipts.md) |
 
 Operator notices (`opnotice:` host alerts), V1-native timer notices and group
 pictures are produced by host tools or V1-native threads, not by the adapter
@@ -320,8 +320,8 @@ R-J uses migration **0145** for every W3 schema change. It applies after
 
 Before a work send, `ReplyTransport` checks the current reviewed policy
 and activity. It withdraws the queued work output when the issue time,
-deadline or task signatures fail admission. On an authenticated terminal
-file failure, it queues the stable not-sent line. Uncertain delivery keeps
+deadline or task signatures fail admission. The Store records the
+not-sent line in the transaction that refuses a file. Uncertain delivery keeps
 its own receipt. The ordinary sender retry policy applies to the line.
 
 ## Parity
@@ -394,6 +394,7 @@ the 0145 policy table exists.
 - Policy-enrolled sends also require export plans under the frozen cut.
   Core's observer must use the cut's producer mapping before the sender
   can dispatch those outputs.
-- `first_response`, `grouped_deep_quote` and `mark_read` are not produced by
-  the live configuration (`legacy_companions` absent; mark-read off). A
-  binding whose adapter enables either must not switch.
+- `first_response` and `grouped_deep_quote` are not produced by the live
+  configuration (`legacy_companions` absent). A binding whose adapter enables
+  either must not switch. `mark_read` is no send: the leaf marks the messages
+  Core has admitted.

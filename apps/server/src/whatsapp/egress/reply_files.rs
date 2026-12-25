@@ -6,12 +6,10 @@
 //! copy present) and names every other one after the text:
 //! `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.`
 //!
-//! The relay names a file once more on its own message when the file cannot
-//! go after all: Core has no copy of it, or its send failed
-//! [`FILE_ATTEMPTS`] times. [`relay_skip`] makes that decision from the file
-//! send's evidence and [`not_sent_output`] is the message, queued once under
-//! `<file send>:not-sent`. A file whose send stays unconfirmed is
-//! named as possibly missing when the Store releases that send.
+//! A file the sender refuses later is named by the Store, in the transaction
+//! that records the refusal; one whose send stays unconfirmed is named as
+//! possibly missing when the Store releases that send. [`relay_skip`] and
+//! [`not_sent_output`] keep the earlier relay's rules for its pinned cases.
 
 use super::kinds;
 use super::producer::Output;
@@ -19,7 +17,8 @@ use super::text::py_strip;
 use crate::whatsapp::automatic_reply_transport::{file_part, sent_length};
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::{
-    AttachmentManifest, AttachmentReference, AttachmentState, ConversationId, OwnerId,
+    attachment_name, name_attachments, AttachmentManifest, AttachmentReference, AttachmentState,
+    ConversationId, OwnerId,
 };
 use orkestr_v2_store_sqlite::{
     attachment_store::AttachmentError, whatsapp_egress::ReplyPart, Store,
@@ -67,8 +66,12 @@ impl Marker {
 /// marker is still silent.
 pub fn set_aside(text: &str) -> (String, String) {
     let (clean, markers) = split(text);
+    (clean, marker_lines(&markers))
+}
+
+pub fn marker_lines(markers: &[Marker]) -> String {
     let lines: Vec<String> = markers.iter().map(Marker::line).collect();
-    (clean, lines.join("\n"))
+    lines.join("\n")
 }
 
 /// One marker line: lowercase IDs and its optional `name="…"`.
@@ -131,7 +134,7 @@ fn marker(line: &str) -> Option<Marker> {
     Some(Marker {
         manifest: manifest.to_ascii_lowercase(),
         reference: reference.to_ascii_lowercase(),
-        name: name_attribute(attributes),
+        name: attachment_name(attributes).map(str::to_owned),
     })
 }
 
@@ -143,21 +146,6 @@ fn uuid_prefix(text: &str) -> Option<(&str, &str)> {
         _ => byte.is_ascii_hexdigit(),
     });
     valid.then(|| (id, &text[36..]))
-}
-
-/// The first `name="([^"\n]{1,120})"` match.
-fn name_attribute(attributes: &str) -> Option<String> {
-    let mut search = attributes;
-    while let Some(at) = search.find("name=\"") {
-        let value = &search[at + 6..];
-        let end = value.find(['"', '\n']).unwrap_or(value.len());
-        let count = value[..end].chars().count();
-        if value[end..].starts_with('"') && (1..=120).contains(&count) {
-            return Some(value[..end].to_owned());
-        }
-        search = &search[at + 1..];
-    }
-    None
 }
 
 /// `re.sub(r"\n{3,}", "\n\n", text)`.
@@ -271,19 +259,7 @@ pub fn fit(output: &Output, files: &[AttachmentReference]) -> (Output, Vec<Attac
 /// digest flattens and cuts the answers it sums up, so a marker there is no
 /// line of its own and may lack its end.
 pub fn name_inline_markers(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("[orkestr-attachment ") {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        let end = tail.find([']', '\n']).map_or(tail.len(), |end| {
-            end + usize::from(tail[end..].starts_with(']'))
-        });
-        out.push_str(name_attribute(&tail[..end]).as_deref().unwrap_or("file"));
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
+    name_attachments(text).0
 }
 
 /// Core reads of the reply-file step.

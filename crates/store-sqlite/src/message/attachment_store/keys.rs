@@ -122,14 +122,14 @@ async fn record_by_id(
 
 /// `(fingerprint, recipient)` of the owner's active recipients, in a stable order.
 pub(crate) async fn active_recipients(
-    tx: &mut Transaction<'_, Sqlite>,
+    tx: &mut sqlx::SqliteConnection,
     owner: &OwnerId,
 ) -> Result<Vec<(String, String)>> {
     let rows = sqlx::query(
         "SELECT fingerprint,recipient FROM attachment_recipients WHERE owner_id=? AND status='active' ORDER BY created_at,id",
     )
     .bind(owner.to_string())
-    .fetch_all(&mut **tx)
+    .fetch_all(tx)
     .await
     .map_err(db)?;
     rows.iter()
@@ -210,15 +210,9 @@ pub(super) async fn seal_plaintext_in(
             Some(&bytes),
         )
         .map_err(|_| AttachmentError::Unavailable)?;
-        insert_sealed(
-            tx,
-            &reference,
-            &recipients,
-            &r.filename,
-            &r.media_type,
-            &bytes,
-        )
-        .await?;
+        let object = seal::seal(&recipients, &r.filename, &r.media_type, &bytes)
+            .map_err(|_| AttachmentError::Unavailable)?;
+        insert_sealed(tx, &reference, &object).await?;
         sealed += 1;
     }
     Ok(sealed)
@@ -228,13 +222,8 @@ pub(super) async fn seal_plaintext_in(
 pub(super) async fn insert_sealed(
     tx: &mut Transaction<'_, Sqlite>,
     reference: &str,
-    recipients: &[(String, String)],
-    filename: &str,
-    media_type: &str,
-    bytes: &[u8],
+    sealed: &seal::Sealed,
 ) -> Result<()> {
-    let sealed = seal::seal(recipients, filename, media_type, bytes)
-        .map_err(|_| AttachmentError::Unavailable)?;
     sqlx::query("UPDATE attachment_objects SET bytes=NULL WHERE reference_id=? AND removed=0")
         .bind(reference)
         .execute(&mut **tx)

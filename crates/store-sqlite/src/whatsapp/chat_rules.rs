@@ -11,6 +11,11 @@ use std::sync::{OnceLock, RwLock};
 pub(crate) struct ChatRules {
     manifest: RwLock<Option<BTreeMap<String, ReviewedBinding>>>,
     new_chat_dir: OnceLock<PathBuf>,
+    /// Where files that arrive with a message are copied for the agents.
+    #[cfg(unix)]
+    pub(super) attachment_export: OnceLock<crate::attachment_files::ExportDir>,
+    #[cfg(unix)]
+    pub(super) copies: super::ingress::copies::AgentCopies,
 }
 
 struct ReviewedBinding {
@@ -61,6 +66,12 @@ impl Store {
             .write()
             .map_err(|_| StoreError::Unavailable)? = Some(bindings);
         Ok(())
+    }
+
+    /// Trusted startup only. Every handle of this store shares the first value.
+    #[cfg(unix)]
+    pub fn configure_attachment_export(&self, export: crate::attachment_files::ExportDir) {
+        let _ = self.whatsapp_chat_rules.attachment_export.set(export);
     }
 
     /// Same directory as the Core new-chat provisioner uses to write rules.

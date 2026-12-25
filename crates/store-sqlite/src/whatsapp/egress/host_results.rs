@@ -1,4 +1,11 @@
-//! Which owner API messages are host tool results, from Core's own records.
+//! Which owner API messages start a turn whose answer belongs in the chat
+//! although the message itself never does, from Core's own records: host tool
+//! results, and notes from another thread or the operator session.
+//!
+//! A note came through an owner's own session as an agent's message, has the
+//! note tool's request key and starts with its header. A local input came
+//! through a service's session and has its own group copy. A participant's message has
+//! a WhatsApp ingress record and a person as its author, whatever it says.
 //!
 //! A host result starts a turn whose answer belongs in the chat, while the
 //! result itself never does. Core admits one only through the host tool
@@ -8,10 +15,36 @@
 //! fence to a run of this conversation.
 use super::*;
 
-/// The kind of the answers to host results ([`parse_effect`]).
+/// The kind of the answers to host results and notes ([`parse_effect`]).
 pub const HOST_RESULT_ANSWER: &str = "host_result_answer";
 
-/// One host result the chat may still get an answer to.
+/// From when on such messages are answered in the chat, in milliseconds;
+/// without a time none of that sort is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AnswersSince {
+    pub host_results: Option<i64>,
+    pub notes: Option<i64>,
+}
+
+/// The binding `?3` is the only enabled chat of conversation `?2`.
+const ONLY_CHAT: &str = "EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
+      WHERE b.binding_id=?3 AND b.owner_id=?1 AND b.conversation_id=?2 AND b.enabled=1)
+  AND NOT EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
+      WHERE b.binding_id!=?3 AND b.owner_id=?1 AND b.conversation_id=?2 AND b.enabled=1)";
+
+/// Whether `text` starts with a note header, after the chat rules line the
+/// note tool may put before it.
+fn note(text: &str) -> bool {
+    let text = match text.split_once('\n') {
+        Some((line, rest)) if line.starts_with("[Chat rules ") => rest.trim_start(),
+        _ => text,
+    };
+    ["[Note from thread ", "[Peer note pn-"]
+        .iter()
+        .any(|header| text.starts_with(header))
+}
+
+/// One host result or note the chat may still get an answer to.
 #[derive(Clone, Debug, Eq, PartialEq, sqlx::FromRow)]
 pub struct HostResult {
     pub message_id: String,
@@ -19,18 +52,18 @@ pub struct HostResult {
 }
 
 impl Store {
-    /// The host results of `conversation` admitted at or after `from_ms`
-    /// whose answers may be sent to `binding_id`. Empty unless that binding
-    /// is the conversation's only enabled chat. Discovery and the send gate
-    /// both decide by this one read.
+    /// The host results and notes of `conversation` admitted since their
+    /// start whose answers may be sent to `binding_id`. Empty unless that
+    /// binding is the conversation's only enabled chat. Discovery and the
+    /// send gate both decide by this one read.
     pub async fn whatsapp_host_results(
         &self,
         owner: &str,
         conversation: &str,
         binding_id: &str,
-        from_ms: i64,
+        since: AnswersSince,
     ) -> Result<Vec<HostResult>> {
-        sqlx::query_as(
+        let mut found: Vec<HostResult> = sqlx::query_as(&format!(
             "SELECT m.id AS message_id,
                     CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms
              FROM messages m
@@ -49,20 +82,67 @@ impl Store {
              WHERE m.owner_id=?1 AND m.conversation_id=?2
                AND m.request_key>='automatic-host-result-' AND m.request_key<'automatic-host-result.'
                AND unixepoch(e.occurred_at,'subsec')*1000>=?4
-               AND EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
-                          WHERE b.binding_id=?3 AND b.owner_id=?1
-                            AND b.conversation_id=?2 AND b.enabled=1)
-               AND NOT EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
-                          WHERE b.binding_id!=?3 AND b.owner_id=?1
-                            AND b.conversation_id=?2 AND b.enabled=1)",
-        )
+               AND {ONLY_CHAT}"
+        ))
         .bind(owner)
         .bind(conversation)
         .bind(binding_id)
-        .bind(from_ms)
+        .bind(since.host_results)
         .fetch_all(&self.pool)
         .await
-        .map_err(db)
+        .map_err(db)?;
+        let notes: Vec<(String, i64, String)> = sqlx::query_as(&format!(
+            "SELECT m.id,CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER),m.text
+             FROM messages m
+             JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
+             JOIN message_authors a ON a.message_id=m.id AND a.author='v1_agent'
+             JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id
+              AND s.service_credential_id IS NULL
+             WHERE m.owner_id=?1 AND m.conversation_id=?2
+               AND m.request_key>='peer-note-' AND m.request_key<'peer-note.'
+               AND unixepoch(e.occurred_at,'subsec')*1000>=?4
+               AND NOT EXISTS(SELECT 1 FROM whatsapp_ingress_events w WHERE w.message_id=m.id)
+               AND {ONLY_CHAT}"
+        ))
+        .bind(owner)
+        .bind(conversation)
+        .bind(binding_id)
+        .bind(since.notes)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        found.extend(notes.into_iter().filter(|(_, _, text)| note(text)).map(
+            |(message_id, admitted_ms, _)| HostResult {
+                message_id,
+                admitted_ms,
+            },
+        ));
+        Ok(found)
+    }
+
+    /// Whether `message` is an input the chat is never shown: written by an
+    /// agent or by Core itself.
+    pub async fn whatsapp_internal_input(
+        &self,
+        owner: &str,
+        conversation: &str,
+        message: &str,
+    ) -> Result<bool> {
+        let input: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT m.request_key,a.author FROM messages m
+             LEFT JOIN message_authors a ON a.message_id=m.id
+             WHERE m.id=? AND m.owner_id=? AND m.conversation_id=?",
+        )
+        .bind(message)
+        .bind(owner)
+        .bind(conversation)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        Ok(input.is_some_and(|(key, author)| {
+            author.as_deref() == Some("v1_agent")
+                || !matches!(crate::intake::message_origin(&key), "web" | "api")
+        }))
     }
 
     /// Whether a part of this send's export already left Core: the rest of

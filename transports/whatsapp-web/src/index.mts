@@ -1,4 +1,5 @@
 import { AckCorrelations } from './ack-correlations.mjs';
+import { runChatSignals } from './chat-signals.mjs';
 import { connectCore, type CoreIdentity } from './core-peer.mjs';
 import { GroupJournal } from './group-journal.mjs';
 import { createProvider, type ExistingProfile } from './provider.mjs';
@@ -45,6 +46,12 @@ export async function openWhatsAppWeb(options: WhatsAppWebOptions) {
     }, options.timeoutMs, () => browser.abort(), correlations, groupJournal, options.observer);
     const session = transport;
     void session.start().catch(() => core.close());
+    void runChatSignals({
+      core, provider, session: { account_id: options.accountId, session_epoch: epoch },
+      signal: AbortSignal.any([session.signal, core.signal]),
+      ready: () => session.state === 'ready',
+      failed: operation => options.observer?.signalFailed?.(operation, epoch),
+    }).catch(() => {});
     return {
       signal: session.signal,
       epoch,

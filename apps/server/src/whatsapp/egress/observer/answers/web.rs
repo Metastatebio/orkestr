@@ -8,9 +8,12 @@
 //! awaited while the message waits or its run works, a failed or silent run drops the watch, and
 //! an operator note's silent answer is acknowledged with `Noted.`. Message
 //! corrections and host tool results are awaited as task updates without a
-//! mirror. A host result qualifies by Core's own admission records, once per
+//! mirror, and so are notes from another thread or the operator session. A
+//! host result or note qualifies by Core's own admission records, once per
 //! message, only for the conversation's one chat and only from the recorded
-//! start of these answers on. Only its final answer is sent, no progress.
+//! start of these answers on. Only its final answer is sent, no progress. When
+//! the owner replies to an input the chat is never shown, the mirror leaves
+//! out its excerpt.
 
 use super::super::super::adapter_exports::{self, web_excerpt, web_text};
 use super::super::super::inrun::{self, progress, run::RunStatus, state::WebWatchState};
@@ -133,11 +136,12 @@ pub async fn discover<V: CoreView>(
     }
     let mut cursor = state.start(state.web_cursor, policy.switched_sequence);
     let mut own: Option<BTreeSet<String>> = None;
-    let from_ms = policy.host_answers_since_ms;
-    let mut host_results: Option<Vec<HostResult>> = None;
     let mut out = Vec::new();
     for _ in 0..WEB_PAGES {
         let value = pass.view.snapshot(Some(cursor), WEB_PAGE).await?;
+        // Read after the page: one read before it can lack a message that was
+        // admitted in between, and the cursor would pass that message.
+        let mut host_results: Option<Vec<HostResult>> = None;
         let rows = value
             .get("messages")
             .and_then(Value::as_array)
@@ -169,14 +173,11 @@ pub async fn discover<V: CoreView>(
             let author = row.get("actor_kind").and_then(Value::as_str);
             if origin == Some("api") && author == Some("v1_agent") {
                 if host_results.is_none() {
-                    host_results = Some(match from_ms {
-                        None => Vec::new(),
-                        Some(from_ms) => match pass.view.host_results(from_ms).await {
-                            Ok(found) => found,
-                            // Keep what this pass found; the row is read again.
-                            Err(_) if !out.is_empty() => return Ok(out),
-                            Err(error) => return Err(error.into()),
-                        },
+                    host_results = Some(match pass.view.host_results(policy.answers_since).await {
+                        Ok(found) => found,
+                        // Keep what this pass found; the row is read again.
+                        Err(_) if !out.is_empty() => return Ok(out),
+                        Err(error) => return Err(error.into()),
                     });
                 }
                 let found = host_results
@@ -207,6 +208,15 @@ pub async fn discover<V: CoreView>(
                 }
                 if !own.as_ref().is_some_and(|ids| ids.contains(message_id)) {
                     uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
+                    let text = match quoted_input(row, text) {
+                        Some((quoted, own_text)) => match pass.view.internal_input(quoted).await {
+                            Ok(true) => own_text,
+                            Ok(false) => text,
+                            Err(_) if !out.is_empty() => return Ok(out),
+                            Err(error) => return Err(error.into()),
+                        },
+                        None => text,
+                    };
                     let body = web_text(text, policy.attachments);
                     if !body.is_empty() {
                         out.extend(mirror(pass, state, row, message_id, sequence, &body));
@@ -222,6 +232,15 @@ pub async fn discover<V: CoreView>(
         }
     }
     Ok(out)
+}
+
+/// The message ID the owner's reply quotes, and the text without the line that
+/// holds its excerpt.
+fn quoted_input<'a>(row: &'a Value, text: &'a str) -> Option<(&'a str, &'a str)> {
+    let quoted = row.pointer("/reply_to/message_id")?.as_str()?;
+    let (line, own_text) = text.split_once("\n\n")?;
+    line.starts_with("[Replying to ")
+        .then_some((quoted, own_text))
 }
 
 /// `Ledger.enqueue_web`: the mirror and its watch, once per message.

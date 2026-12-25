@@ -61,7 +61,9 @@ anything. The server answers `deliver: true|false` and records the outcome
   `LOW_SIGNAL: summary` is held for the digest (delivered normally when the
   timer has no digest). A marker later in the body never hides real news.
 
-The summary of silent and low-signal runs feeds the digest. The timer list shows
+The summary of silent and low-signal runs feeds the digest. The files of
+such an answer are sent with the digest, at most seven per message; more follow
+in further messages. A file that cannot be sent is named with the reason. The timer list shows
 the last result and the number of silent runs since the last delivered result.
 
 ## Digest

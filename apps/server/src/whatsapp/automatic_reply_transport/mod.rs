@@ -17,8 +17,8 @@ use orkestr_v2_contracts::whatsapp_transport::{
 use orkestr_v2_contracts::{ConversationId, EventId, OwnerId};
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::{
-        AckCorrelation, CorrelatedOutcome, DeliveryState, Dispatch, ProviderAck, SendScope,
-        SenderPeer, SenderStatus,
+        AckCorrelation, AnswersSince, CorrelatedOutcome, DeliveryState, Dispatch, ProviderAck,
+        SendScope, SenderPeer, SenderStatus,
     },
     AutomaticReplyProducer, Store,
 };
@@ -51,7 +51,7 @@ pub struct ReplyTransport<'a> {
     peer: SenderPeer,
     export_root: &'a std::path::Path,
     work_notices: Option<super::egress::observer::work::SharedNotices>,
-    host_answers_since_ms: Option<i64>,
+    answers_since: AnswersSince,
 }
 
 impl<'a> ReplyTransport<'a> {
@@ -71,13 +71,13 @@ impl<'a> ReplyTransport<'a> {
             peer,
             export_root,
             work_notices: None,
-            host_answers_since_ms: None,
+            answers_since: AnswersSince::default(),
         }
     }
 
-    /// Without it no answer to a host tool result is sent.
-    pub fn with_host_answers_since(mut self, since_ms: Option<i64>) -> Self {
-        self.host_answers_since_ms = since_ms;
+    /// Without it no answer to a host tool result or a note is sent.
+    pub fn with_answers_since(mut self, since: AnswersSince) -> Self {
+        self.answers_since = since;
         self
     }
 
@@ -209,14 +209,7 @@ impl<'a> ReplyTransport<'a> {
         }
         let envelope =
             serde_json::from_value(observation).map_err(|_| RuntimeStoreError::InvalidInput)?;
-        match record_leaf_report(self.store, &self.peer, envelope).await? {
-            ReportFollowUp::None => Ok(()),
-            ReportFollowUp::FileNotSent {
-                scope,
-                send_id,
-                attempt_id,
-            } => self.queue_file_failure(&scope, &send_id, &attempt_id).await,
-        }
+        record_leaf_report(self.store, &self.peer, envelope).await
     }
 
     /// Release one verified frame on this exclusive peer after the Store transaction.
@@ -245,24 +238,13 @@ impl<'a> ReplyTransport<'a> {
     }
 }
 
-/// What the sender does after a recorded leaf report.
-pub(crate) enum ReportFollowUp {
-    None,
-    /// A file part was never attempted: queue its stable not-sent line.
-    FileNotSent {
-        scope: SendScope,
-        send_id: String,
-        attempt_id: String,
-    },
-}
-
 /// Record one leaf egress report (`receipt`, a send `failure` or `session`)
 /// against the exact authenticated sender peer. Any other envelope is invalid.
 pub(crate) async fn record_leaf_report(
     store: &Store,
     peer: &SenderPeer,
     envelope: EnvelopeV1,
-) -> Result<ReportFollowUp> {
+) -> Result<()> {
     let check = |account: &WireId, epoch: &Decimal| -> Result<()> {
         if account.as_str() != peer.account_id || number(epoch)? != peer.epoch {
             return Err(RuntimeStoreError::Fenced);
@@ -291,8 +273,7 @@ pub(crate) async fn record_leaf_report(
                     number(&observed_at_ms)?,
                     &result,
                 )
-                .await?;
-            Ok(ReportFollowUp::None)
+                .await
         }
         EnvelopeV1::Failure {
             account_id,
@@ -334,15 +315,7 @@ pub(crate) async fn record_leaf_report(
                     number(&observed_at_ms)?,
                     &outcome,
                 )
-                .await?;
-            if dispatch == DispatchState::NotAttempted {
-                return Ok(ReportFollowUp::FileNotSent {
-                    scope,
-                    send_id: send_id.as_str().to_owned(),
-                    attempt_id: attempt_id.as_str().to_owned(),
-                });
-            }
-            Ok(ReportFollowUp::None)
+                .await
         }
         EnvelopeV1::Session {
             account_id,
@@ -360,8 +333,7 @@ pub(crate) async fn record_leaf_report(
             };
             store
                 .record_whatsapp_sender_session(peer, number(&sequence)?, state)
-                .await?;
-            Ok(ReportFollowUp::None)
+                .await
         }
         _ => Err(RuntimeStoreError::InvalidInput),
     }

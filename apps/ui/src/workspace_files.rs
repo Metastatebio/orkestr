@@ -1,7 +1,8 @@
 //! The Files panel's folder view: the conversation's working folder on the host, read-only.
 //! Pure presentation: paths, breadcrumbs, URLs and wording. The server and the workspace
 //! reader decide what may be shown.
-use orkestr_v2_contracts::{WorkspaceListing, WorkspaceRootKind, WorkspaceState};
+use orkestr_v2_contracts::{WorkspaceEntry, WorkspaceListing, WorkspaceRootKind, WorkspaceState};
+use serde_json::{json, Value};
 
 /// Percent-encode a query value (every byte outside unreserved characters).
 pub fn encode(value: &str) -> String {
@@ -28,17 +29,22 @@ pub fn preview_url(conversation: &str, path: &str) -> String {
         encode(path)
     )
 }
-/// The file's bytes: an attachment download, or an image shown in the page.
-pub fn file_url(conversation: &str, path: &str, inline: bool) -> String {
-    let base = format!(
+pub fn file_url(conversation: &str, path: &str) -> String {
+    format!(
         "/api/v2/conversations/{conversation}/workspace/file?path={}",
         encode(path)
-    );
-    if inline {
-        format!("{base}&inline=true")
-    } else {
-        base
-    }
+    )
+}
+/// What the file viewer needs of one file: `{name, size, url, head}`. `head` is the
+/// address of a text's beginning, for a file the server does not serve whole.
+pub fn viewer_source(conversation: &str, folder: &str, entry: &WorkspaceEntry) -> Value {
+    let path = child(folder, &entry.name);
+    json!({
+        "name": entry.name,
+        "size": entry.size,
+        "url": file_url(conversation, &path),
+        "head": preview_url(conversation, &path),
+    })
 }
 
 /// `path` with `name` appended (the folder itself is the empty path).

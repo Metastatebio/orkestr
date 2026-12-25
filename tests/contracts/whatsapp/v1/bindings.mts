@@ -29,15 +29,26 @@ export interface QuoteUnavailable {
 
 export type Quote = QuoteResolved | QuoteUnavailable;
 
+export type SkipReason = "too_large" | "unavailable";
+
+export interface SkippedAttachment {
+  filename: string;
+  media_type: string;
+  reason: SkipReason;
+  size_bytes?: Decimal | null;
+}
+
 export interface InboundChangeMessage {
   attachments: Array<Attachment>;
   quote?: Quote | null;
+  skipped?: Array<SkippedAttachment>;
   text: string;
   type: "message";
 }
 
 export interface InboundChangeEdit {
   attachments: Array<Attachment>;
+  skipped?: Array<SkippedAttachment>;
   text: string;
   type: "edit";
 }

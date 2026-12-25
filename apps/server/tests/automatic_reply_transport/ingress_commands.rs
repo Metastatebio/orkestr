@@ -122,6 +122,7 @@ impl Ingress {
                     sender_id: sender,
                     from_me: false,
                     expects_media: false,
+                    placeholder: false,
                     kind: EventKind::Message,
                     observed_at_ms: 1,
                     replay_only: false,
@@ -142,6 +143,7 @@ impl Ingress {
                     from_me: false,
                     sequence: reserved.sequence,
                     change: InboundChange::Message {
+                        skipped: vec![],
                         text: text.into(),
                         attachments: vec![],
                         quote: None,

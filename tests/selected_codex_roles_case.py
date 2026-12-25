@@ -127,7 +127,7 @@ class SelectedRolesCase(FastCase):
                    'ORKESTR_V2_BOOTSTRAP_TOKEN':self.bootstrap}
             self.process = subprocess.Popen([str(self.bootstrap_server)], env=env, user=UID, group=GID, extra_groups=[],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        wait_for(self.owned_listener, 'exact owned ordinary listener')
+        wait_for(self.owned_listener, 'exact owned ordinary listener', START_SECONDS)
         def healthy():
             assert self.process.poll() is None, 'ordinary owned child exited during health'
             try:

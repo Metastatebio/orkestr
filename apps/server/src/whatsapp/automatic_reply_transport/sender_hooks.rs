@@ -2,8 +2,6 @@ use super::*;
 use crate::whatsapp::egress::{
     identity::{uuid5, POST, WEB},
     observer::{inrun::waiting_line_of, work},
-    producer,
-    reply_files::{not_sent_output, relay_skip, FileEvidence},
     work_notices,
 };
 use orkestr_v2_contracts::CONVERSATION_POST_PAGE_MAX;
@@ -82,16 +80,13 @@ impl ReplyTransport<'_> {
         if self.store.whatsapp_export_started(id).await? {
             return Ok(true);
         }
-        let Some(from_ms) = self.host_answers_since_ms else {
-            return Ok(false);
-        };
         let results = self
             .store
             .whatsapp_host_results(
                 &meta.owner.to_string(),
                 &meta.conversation.to_string(),
                 &meta.scope.binding_id,
-                from_ms,
+                self.answers_since,
             )
             .await?;
         Ok(results
@@ -161,32 +156,5 @@ impl ReplyTransport<'_> {
                     gate,
                 )
         }))
-    }
-
-    pub(crate) async fn queue_file_failure(
-        &self,
-        scope: &SendScope,
-        send: &str,
-        attempt: &str,
-    ) -> Result<()> {
-        let Some(name) = self
-            .store
-            .whatsapp_unsent_file_name(&self.peer, scope, send, attempt)
-            .await?
-        else {
-            return Ok(());
-        };
-        if let Some(reason) = relay_skip(FileEvidence::Refused) {
-            let output = not_sent_output(send, Some(&name), reason);
-            producer::enqueue(
-                self.producer_store,
-                self.credential,
-                self.producer,
-                scope,
-                &output,
-            )
-            .await?;
-        }
-        Ok(())
     }
 }
