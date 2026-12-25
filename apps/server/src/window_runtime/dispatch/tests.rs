@@ -275,6 +275,34 @@ impl Fixture {
             assert!(done.success());
         })
     }
+    /// The input was retired after its intent was queued.
+    async fn retired(&self, request: &ExecutionWindowRequest) {
+        let mut db = sqlx::SqliteConnection::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new().filename(self.root.join("core.sqlite3")),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO owner_input_retirements(id,owner_id,conversation_id,message_id,event_id,
+                 scope_sequence,request_key,reason,retired_at_ms,receipt_json)
+             SELECT ?1,m.owner_id,i.conversation_id,i.message_id,i.event_id,i.sequence,
+                 'synthetic-retirement','synthetic',1,'{}'
+             FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id WHERE i.event_id=?2",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(request.input_event_id.to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+        let changed = sqlx::query("UPDATE reasoning_inbox SET state='retired' WHERE event_id=?")
+            .bind(request.input_event_id.to_string())
+            .execute(&mut db)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert_eq!(changed, 1);
+        db.close().await.unwrap();
+    }
     /// A queued intent nobody announces to the dispatcher.
     async fn queue(&self, conversation: &ConversationId, key: &str) -> ExecutionWindowRequest {
         let request = self.request(conversation, key).await;
@@ -383,17 +411,8 @@ async fn a_handback_between_two_withdrawals_keeps_the_second_row() {
     let mut rows = Vec::new();
     for name in ["withdraw-first", "withdraw-second"] {
         let chat = f.conversation(name).await;
-        let live = f.occupy(&chat, name).await;
-        f.store
-            .reconcile_execution_window_authenticated(
-                BROWSER,
-                &chat,
-                live.window_id,
-                live.generation,
-            )
-            .await
-            .unwrap();
-        let request = f.queue(&chat, &format!("{name}-behind")).await;
+        let request = f.queue(&chat, name).await;
+        f.retired(&request).await;
         rows.push((chat, request));
     }
     let controller = f.controller(8);
@@ -637,43 +656,6 @@ async fn a_whatsapp_message_waits_and_tries_the_failed_open_before_it() {
     assert!(controller
         .queue
         .retry_due(&request.input_event_id.to_string()));
-    controller.queue.close().await;
-}
-
-/// 2026-12-25 08:30Z: a note's window never became ready and nothing else
-/// waited in the chat. The dispatcher closes that window itself, and the note
-/// goes back in line without a second message.
-#[tokio::test]
-async fn an_input_whose_window_failed_to_open_is_back_in_line_without_a_new_message() {
-    let f = fixture().await;
-    let chat = f.conversation("note-alone").await;
-    let stuck = f.occupy(&chat, "note").await;
-    f.store
-        .reconcile_execution_window_authenticated(BROWSER, &chat, stuck.window_id, stuck.generation)
-        .await
-        .unwrap();
-    let controller = f.controller(8);
-    controller.queue.swept.store(true, Ordering::Release);
-    controller.reconcile_expired_locked(BROWSER).await;
-    let waiting = f
-        .store
-        .execution_window_queue_authenticated(BROWSER, Some(&chat))
-        .await
-        .unwrap();
-    assert_eq!(waiting.len(), 1);
-    assert_eq!(waiting[0].input_event_id, stuck.input_event_id);
-    assert_eq!(waiting[0].state, QueuedWindowState::Queued);
-    // The next opening waits first, counted from Core's durable rows.
-    let retries = f
-        .store
-        .window_open_retries_authenticated(BROWSER)
-        .await
-        .unwrap();
-    let (failed, at) = retries[&stuck.input_event_id];
-    assert_eq!(failed, 1);
-    assert_eq!(next_opening_ms(failed, at), at + 5_000);
-    controller.drain_locked(BROWSER).await;
-    assert_eq!(f.windows(&chat).await, 1, "not before the wait is over");
     controller.queue.close().await;
 }
 

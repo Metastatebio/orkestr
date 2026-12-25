@@ -1,9 +1,8 @@
 //! When the next window may start to open.
 //!
-//! An opening has a fixed time to get its provider ready. On 2026-12-25 six
-//! chats opened within twenty seconds on a loaded host and four of them ran
-//! out of that time, because each one slowed the others down. So the next
-//! opening waits while a running one is slow. What counts is how fast this
+//! An opening has a fixed time to get its provider ready. On a loaded host
+//! openings slow each other down until they run out of that time, so the next
+//! one waits while a running one is slow. What counts is how fast this
 //! host opens windows right now, not a number of chats: while they open
 //! quickly, any number may follow each other.
 use super::controller::Controller;
