@@ -15,6 +15,10 @@ use orkestr_v2_store_sqlite::ProductionSupervisorStore;
 const BROKER: &str = "browser:fixture-host-tools";
 const OTHER: &str = "browser:fixture-other-service";
 const RESULT: &str = "Host tool result for operation";
+/// What the note tool sends: the chat rules line, the header and the note.
+pub(super) const NOTE: &str =
+    "[Chat rules v0123456789ab: before answering, read /synthetic.md]\n\n\
+    [Note from thread Example (0123abcd), not typed by the owner]\n\nSynthetic note body.";
 
 pub(super) struct Deep<'a> {
     h: &'a Harness,
@@ -96,6 +100,34 @@ impl<'a> Deep<'a> {
         let operation = Uuid::new_v4();
         self.record(operation, source).await;
         self.admit(BROKER, Some(source), operation).await;
+    }
+
+    /// A note from another thread, sent through the owner's session.
+    pub(super) async fn note(&self, text: &str) {
+        let key = format!("peer-note-{}", Uuid::new_v4());
+        self.agent_input(&key, text).await;
+    }
+
+    async fn agent_input(&self, key: &str, text: &str) {
+        let input = MessageInput {
+            client_message_id: key.into(),
+            text: text.into(),
+        };
+        self.h
+            .store
+            .admit_authenticated_attributed(
+                &self.h.token,
+                &self.owner,
+                &self.conversation,
+                &input,
+                None,
+                None,
+                None,
+                Some(InputAuthor::V1Agent),
+                None,
+            )
+            .await
+            .unwrap();
     }
 
     async fn admit(&self, session: &str, source: Option<&RunId>, operation: Uuid) {
@@ -424,6 +456,71 @@ async fn another_service_or_an_unclear_chat_gets_no_host_result_answer() {
     route.shutdown().await;
 }
 
+/// The answer to a note is sent once, the note itself never, and nothing for
+/// a silent answer, an input that is no note or a note from before the start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_note_answer_is_sent_once_and_nothing_else_is() {
+    let h = Harness::with_manifest_policy(true).await;
+    let (route, deep, _) = cut(&h).await;
+    deep.note(NOTE).await;
+    deep.answer("Answer to the first note.").await;
+    let (effect, _) = wait_send_text(&h, "Answer to the first note.").await;
+    assert!(
+        effect.starts_with("whatsapp-egress:host_result_answer:"),
+        "{effect}"
+    );
+    deep.note("[Peer note pn-example]\n\nSynthetic note body.")
+        .await;
+    deep.answer("Answer to the second note.").await;
+    wait_send_text(&h, "Answer to the second note.").await;
+    deep.note(NOTE).await;
+    deep.answer("NO_REPLY").await;
+    deep.agent_input("canary:1", NOTE).await;
+    deep.answer("Answer to another agent.").await;
+    deep.note("No header. [Note from thread Example] Synthetic note body.")
+        .await;
+    deep.answer("Answer without a header.").await;
+    // A participant can write the header. It stays an ordinary message.
+    super::queued::receive(&h, "faked-event-1", NOTE).await;
+    deep.answer("Answer to a person.").await;
+    let (effect, _) = wait_send_text(&h, "Answer to a person.").await;
+    assert!(
+        effect.starts_with("whatsapp-egress:reply_final:"),
+        "{effect}"
+    );
+    deep.settled("before-the-restart").await;
+    route.shutdown().await;
+
+    // What arrived while Core was away is sent; an earlier release's is not.
+    deep.note(NOTE).await;
+    deep.answer("Answer during the restart.").await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    wait_send_text(&h, "Answer during the restart.").await;
+    route.shutdown().await;
+    std::fs::remove_file(h.pki.path(since::NOTES)).unwrap();
+    deep.note(NOTE).await;
+    deep.answer("Answer an older release missed.").await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    let texts = deep.settled("after-the-restart").await;
+    for (text, times) in [
+        ("Answer to the first note.", 1),
+        ("Answer to the second note.", 1),
+        ("Answer to a person.", 1),
+        ("Answer during the restart.", 1),
+        ("Answer to another agent.", 0),
+        ("Answer without a header.", 0),
+        ("Answer an older release missed.", 0),
+        ("Synthetic note body", 0),
+        ("Noted", 0),
+        ("NO_REPLY", 0),
+    ] {
+        assert_eq!(count(&texts, text), times, "{text}: {texts:?}");
+    }
+    route.shutdown().await;
+}
+
 /// A queued answer is checked again right before it would leave.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_host_result_answer_is_refused_once_it_no_longer_qualifies() {
@@ -448,7 +545,7 @@ async fn a_queued_host_result_answer_is_refused_once_it_no_longer_qualifies() {
                 .await
                 .unwrap();
                 std::fs::remove_file(&since).unwrap();
-                since::read_or_record(&h.pki.dir, CUT, 1).unwrap();
+                since::read_or_record(&h.pki.dir, since::FILE, CUT, 1).unwrap();
             }
             "second_chat" => {
                 second_chat(&h, "whatsapp_ingress_bindings").await;
@@ -499,7 +596,7 @@ async fn an_answer_after_more_than_five_hours_still_arrives() {
     age().await;
     route.shutdown().await;
     std::fs::remove_file(h.pki.path(since::FILE)).unwrap();
-    since::read_or_record(&h.pki.dir, CUT, 1).unwrap();
+    since::read_or_record(&h.pki.dir, since::FILE, CUT, 1).unwrap();
     // An answer accepted right before Core went down for hours was never queued.
     deep.answer("Late answer 1.").await;
     age().await;
@@ -604,10 +701,11 @@ async fn a_start_without_a_granted_route_records_no_start() {
     let authority = Arc::new(EgressAuthority::bind(bound, h.token.clone(), &restarted).await);
     assert_eq!(authority.route_count(), 0);
     restarted.install(Some(authority));
-    assert_eq!(restarted.host_answers_since_ms(), None);
+    assert_eq!(restarted.answers_since(), Default::default());
     assert!(!h.pki.path(since::FILE).exists());
 
     restarted.add_binding(BINDING, conversation).await.unwrap();
-    assert!(restarted.host_answers_since_ms().is_some());
+    let since = restarted.answers_since();
+    assert!(since.host_results.is_some() && since.notes.is_some());
     assert!(h.pki.path(since::FILE).exists());
 }

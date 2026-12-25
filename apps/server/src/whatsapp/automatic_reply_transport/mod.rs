@@ -17,8 +17,8 @@ use orkestr_v2_contracts::whatsapp_transport::{
 use orkestr_v2_contracts::{ConversationId, EventId, OwnerId};
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::{
-        AckCorrelation, CorrelatedOutcome, DeliveryState, Dispatch, ProviderAck, SendScope,
-        SenderPeer, SenderStatus,
+        AckCorrelation, AnswersSince, CorrelatedOutcome, DeliveryState, Dispatch, ProviderAck,
+        SendScope, SenderPeer, SenderStatus,
     },
     AutomaticReplyProducer, Store,
 };
@@ -51,7 +51,7 @@ pub struct ReplyTransport<'a> {
     peer: SenderPeer,
     export_root: &'a std::path::Path,
     work_notices: Option<super::egress::observer::work::SharedNotices>,
-    host_answers_since_ms: Option<i64>,
+    answers_since: AnswersSince,
 }
 
 impl<'a> ReplyTransport<'a> {
@@ -71,13 +71,13 @@ impl<'a> ReplyTransport<'a> {
             peer,
             export_root,
             work_notices: None,
-            host_answers_since_ms: None,
+            answers_since: AnswersSince::default(),
         }
     }
 
-    /// Without it no answer to a host tool result is sent.
-    pub fn with_host_answers_since(mut self, since_ms: Option<i64>) -> Self {
-        self.host_answers_since_ms = since_ms;
+    /// Without it no answer to a host tool result or a note is sent.
+    pub fn with_answers_since(mut self, since: AnswersSince) -> Self {
+        self.answers_since = since;
         self
     }
 

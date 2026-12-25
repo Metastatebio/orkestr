@@ -1,6 +1,7 @@
-//! When this Core home first sent answers to host tool results.
+//! When this Core home first sent answers to host tool results, and to notes
+//! from another thread or the operator session. Each has its own record.
 //!
-//! Answers to results admitted earlier were missed by older releases and are
+//! Answers to messages admitted earlier were missed by older releases and are
 //! not sent later, all at once. The record is written when Core first has a
 //! granted route under a cut, never by a start that fails before that, and
 //! read at every later start under the same cut. Another cut gets a new time,
@@ -14,6 +15,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 pub(super) const FILE: &str = "whatsapp-host-result-answers-since";
+pub(super) const NOTES: &str = "whatsapp-note-answers-since";
 const FORMAT: &str = "orkestr-host-result-answers-since-v1";
 const MAX_RECORD: u64 = 256;
 
@@ -26,14 +28,15 @@ fn record(cut: i64, since_ms: i64) -> String {
 
 /// The time recorded for `cut` in milliseconds, recording `now_ms` when there
 /// is none or it belongs to another cut.
-pub(super) fn read_or_record(home: &Path, cut: i64, now_ms: i64) -> Result<i64> {
-    read_or_record_with(home, cut, now_ms, |home| {
+pub(super) fn read_or_record(home: &Path, file: &str, cut: i64, now_ms: i64) -> Result<i64> {
+    read_or_record_with(home, file, cut, now_ms, |home| {
         std::fs::File::open(home)?.sync_all()
     })
 }
 
 fn read_or_record_with(
     home: &Path,
+    file: &str,
     cut: i64,
     now_ms: i64,
     sync_directory: impl Fn(&Path) -> Result<()>,
@@ -41,14 +44,14 @@ fn read_or_record_with(
     if !home.is_absolute() {
         return Err(Error::from(ErrorKind::InvalidInput));
     }
-    let path = home.join(FILE);
+    let path = home.join(file);
     match read(&path) {
         Ok((recorded, since_ms)) if recorded == cut => return Ok(since_ms),
         Ok(_) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let temporary = home.join(format!(".{FILE}-{}", uuid::Uuid::new_v4()));
+    let temporary = home.join(format!(".{file}-{}", uuid::Uuid::new_v4()));
     let written = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -76,16 +79,23 @@ fn read_or_record_with(
     recorded
 }
 
-/// Forget the record when Legacy takes the route back.
+/// Forget the records when Legacy takes the route back.
 pub(crate) fn clear(home: &Path) -> Result<()> {
     if !home.is_absolute() {
         return Ok(());
     }
-    match std::fs::remove_file(home.join(FILE)) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-        Ok(()) => std::fs::File::open(home)?.sync_all(),
+    let removed = [FILE, NOTES].map(|file| match std::fs::remove_file(home.join(file)) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        removed => removed.map(|()| true),
+    });
+    let mut any = false;
+    for removed in removed {
+        any |= removed?;
     }
+    if any {
+        std::fs::File::open(home)?.sync_all()?;
+    }
+    Ok(())
 }
 
 fn read(path: &Path) -> Result<(i64, i64)> {
@@ -125,17 +135,27 @@ mod tests {
     fn the_first_time_of_a_cut_stays_until_the_next_cut_or_legacy() {
         let home = home();
         let (first, later) = (1_798_000_000_000, 1_799_000_000_000);
-        assert_eq!(read_or_record(&home, 7, first).unwrap(), first);
-        assert_eq!(read_or_record(&home, 7, later).unwrap(), first);
-        assert_eq!(read_or_record(&home, 8, later).unwrap(), later);
-        assert_eq!(read_or_record(&home, 8, later + 1).unwrap(), later);
+        assert_eq!(read_or_record(&home, FILE, 7, first).unwrap(), first);
+        assert_eq!(read_or_record(&home, FILE, 7, later).unwrap(), first);
+        assert_eq!(read_or_record(&home, FILE, 8, later).unwrap(), later);
+        assert_eq!(read_or_record(&home, FILE, 8, later + 1).unwrap(), later);
         assert_eq!(std::fs::read_dir(&home).unwrap().count(), 1);
+        // Notes started with a later release and have their own time.
+        assert_eq!(
+            read_or_record(&home, NOTES, 8, later + 1).unwrap(),
+            later + 1
+        );
+        assert_eq!(read_or_record(&home, FILE, 8, later + 1).unwrap(), later);
         clear(&home).unwrap();
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
         clear(&home).unwrap();
-        assert_eq!(read_or_record(&home, 8, later + 2).unwrap(), later + 2);
+        assert_eq!(
+            read_or_record(&home, FILE, 8, later + 2).unwrap(),
+            later + 2
+        );
         std::fs::remove_dir_all(&home).unwrap();
-        assert!(read_or_record(&home, 7, 1).is_err());
-        assert!(read_or_record(Path::new(""), 7, 1).is_err());
+        assert!(read_or_record(&home, FILE, 7, 1).is_err());
+        assert!(read_or_record(Path::new(""), FILE, 7, 1).is_err());
         clear(Path::new("")).unwrap();
     }
 
@@ -143,10 +163,11 @@ mod tests {
     fn a_start_that_cannot_make_its_record_durable_leaves_none() {
         let home = home();
         let (failed, served) = (1_798_000_000_000, 1_799_000_000_000);
-        let refused = read_or_record_with(&home, 7, failed, |_| Err(Error::other("synthetic")));
+        let refused =
+            read_or_record_with(&home, FILE, 7, failed, |_| Err(Error::other("synthetic")));
         assert!(refused.is_err());
         assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
-        assert_eq!(read_or_record(&home, 7, served).unwrap(), served);
+        assert_eq!(read_or_record(&home, FILE, 7, served).unwrap(), served);
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -168,7 +189,7 @@ mod tests {
         for text in damaged {
             std::fs::write(&path, &text).unwrap();
             assert!(
-                read_or_record(&home, 7, 1_799_000_000_000).is_err(),
+                read_or_record(&home, FILE, 7, 1_799_000_000_000).is_err(),
                 "{text:?}"
             );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
@@ -188,14 +209,14 @@ mod tests {
             0,
         )
         .unwrap();
-        assert!(read_or_record(&home, 7, 1).is_err());
+        assert!(read_or_record(&home, FILE, 7, 1).is_err());
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(read_or_record(&home, 7, 1).is_err());
+        assert!(read_or_record(&home, FILE, 7, 1).is_err());
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(home.join("elsewhere"), record(7, 5)).unwrap();
         std::os::unix::fs::symlink(home.join("elsewhere"), &path).unwrap();
-        assert!(read_or_record(&home, 7, 1).is_err());
+        assert!(read_or_record(&home, FILE, 7, 1).is_err());
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

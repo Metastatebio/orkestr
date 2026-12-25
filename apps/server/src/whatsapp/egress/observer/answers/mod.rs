@@ -85,7 +85,7 @@ pub struct Watch {
     pub thread_ask: Option<String>,
     pub thread_name: Option<String>,
     pub internal_context: bool,
-    /// The internal context is a host tool result.
+    /// The internal context is a host tool result or a note.
     pub host_result: bool,
     pub progress: Option<super::super::inrun::state::WebWatchState>,
 }

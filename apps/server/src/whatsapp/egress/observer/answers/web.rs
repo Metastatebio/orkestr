@@ -8,7 +8,8 @@
 //! awaited while the message waits or its run works, a failed or silent run drops the watch, and
 //! an operator note's silent answer is acknowledged with `Noted.`. Message
 //! corrections and host tool results are awaited as task updates without a
-//! mirror. A host result qualifies by Core's own admission records, once per
+//! mirror, and so are notes from another thread or the operator session. A
+//! host result or note qualifies by Core's own admission records, once per
 //! message, only for the conversation's one chat and only from the recorded
 //! start of these answers on. Only its final answer is sent, no progress.
 
@@ -133,7 +134,6 @@ pub async fn discover<V: CoreView>(
     }
     let mut cursor = state.start(state.web_cursor, policy.switched_sequence);
     let mut own: Option<BTreeSet<String>> = None;
-    let from_ms = policy.host_answers_since_ms;
     let mut host_results: Option<Vec<HostResult>> = None;
     let mut out = Vec::new();
     for _ in 0..WEB_PAGES {
@@ -169,14 +169,11 @@ pub async fn discover<V: CoreView>(
             let author = row.get("actor_kind").and_then(Value::as_str);
             if origin == Some("api") && author == Some("v1_agent") {
                 if host_results.is_none() {
-                    host_results = Some(match from_ms {
-                        None => Vec::new(),
-                        Some(from_ms) => match pass.view.host_results(from_ms).await {
-                            Ok(found) => found,
-                            // Keep what this pass found; the row is read again.
-                            Err(_) if !out.is_empty() => return Ok(out),
-                            Err(error) => return Err(error.into()),
-                        },
+                    host_results = Some(match pass.view.host_results(policy.answers_since).await {
+                        Ok(found) => found,
+                        // Keep what this pass found; the row is read again.
+                        Err(_) if !out.is_empty() => return Ok(out),
+                        Err(error) => return Err(error.into()),
                     });
                 }
                 let found = host_results

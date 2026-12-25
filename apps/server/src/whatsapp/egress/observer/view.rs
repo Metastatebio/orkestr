@@ -85,11 +85,11 @@ pub trait CoreView: Sync {
         async { Ok(Vec::new()) }
     }
 
-    /// The host tool results admitted since `from_ms` whose answers this
-    /// chat may get.
+    /// The host tool results and notes admitted since their start whose
+    /// answers this chat may get.
     fn host_results(
         &self,
-        _from_ms: i64,
+        _since: orkestr_v2_store_sqlite::whatsapp_egress::AnswersSince,
     ) -> impl Future<Output = ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::HostResult>>> + Send
     {
         async { Ok(Vec::new()) }
