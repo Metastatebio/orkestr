@@ -96,7 +96,7 @@ footer (quota and queue lines).
 | --- | --- | --- | --- | --- | --- |
 | `reply_final` | Canonical acceptance of the Deep run of a person's input (owner or member) | `/accepted-results`, payload text, `/settings/render`, observed run identity, Needs-you and goals footers | Reply settings (NO_REPLY silent), attachment markers stripped, local paths rewritten, work + Needs you + goals blocks | Route `final`; quotes the input only for grouped Deep (legacy) | Export `final:<input>`; ack settles the input |
 | `reply_files` | Same final with `[orkestr-attachment …]` markers | Agent attachment manifests, Core export files | Up to 8 files, 64 MiB | Route only: files after the text, image/video/audio inline up to 16 MiB, else document; Core sends SVG and SVGZ as a ZIP document | Request `reply:` + sha256(input:answer:file:id); 3 attempts |
-| `reply_files_not_sent` | A marked file cannot be attached or sent | File state | `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.` | Inline in the final, or its own text after 3 relay attempts; an unconfirmed Core file send ends in a `post_operator` line that it may not have arrived | Request `…:not-sent`, once |
+| `reply_files_not_sent` | A marked file cannot be attached or sent | File state | `Not sent on WhatsApp: <name> (<reason>). It is in the Orkestr app.` | Inline in the final, or its own `post_operator` line, stored with the refusal of the send; an unconfirmed file send ends in one that it may not have arrived | Request `…:not-sent`, once |
 | `reply_long_document` | Reply text over the 40,000 unit budget or 16 parts | The final text | First part + `… (full reply attached)` + footer, then `reply-<sha256[:10]>.md` | `send-document`, `text/markdown` | Journal hash over the document envelope |
 | `timer_final` | Acceptance of a timer occurrence's Deep run | `/timer-inputs`, `/timer-outcomes` (deliver false = silent), payload | As `reply_final`; silent runs export `NO_REPLY` | Timer, header `⏰ <label>` | Pseudo parent `v2timer-<uuid5(TIMER)>`; `no_reply` ack |
 | `ledger_continuation_final` | Acceptance of a task-ledger system continuation (`origin: ledger`) | `/timer-inputs?include=ledger` | As `timer_final` | Timer, no header (`source_timer_id` `ledger`) | As `timer_final` |
@@ -320,8 +320,8 @@ R-J uses migration **0145** for every W3 schema change. It applies after
 
 Before a work send, `ReplyTransport` checks the current reviewed policy
 and activity. It withdraws the queued work output when the issue time,
-deadline or task signatures fail admission. On an authenticated terminal
-file failure, it queues the stable not-sent line. Uncertain delivery keeps
+deadline or task signatures fail admission. The Store records the
+not-sent line in the transaction that refuses a file. Uncertain delivery keeps
 its own receipt. The ordinary sender retry policy applies to the line.
 
 ## Parity

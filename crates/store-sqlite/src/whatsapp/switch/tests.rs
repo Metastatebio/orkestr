@@ -1164,6 +1164,74 @@ async fn an_unclear_send_settled_by_its_ack_frees_the_chat_without_a_notice() {
     assert!(posts.is_empty());
 }
 
+/// WhatsApp took the text and reported "pending", but never a confirmation,
+/// and the leaf stays connected.
+#[tokio::test]
+async fn a_send_that_stays_pending_holds_the_chat_for_a_minute_at_most() {
+    let f = Rehearsal::new().await;
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.switch(RouteOwner::Legacy, RouteOwner::Core).await;
+    let egress = Egress::new(&f).await;
+    let peer = egress.connect(&f).await;
+    let mut wire = vec![];
+    let b_input = egress.input("reply-b").await;
+    let b = egress.queue(b_input, "effect-b").await.unwrap().remove(0);
+    egress.transmit(&peer, &b, None, &mut wire).await.unwrap();
+    let c_input = egress.input("reply-c").await;
+    let c = egress.queue(c_input, "effect-c").await.unwrap().remove(0);
+    let correlation = AckCorrelation {
+        binding_id: binding(0),
+        send_id: b.clone(),
+        attempt_id: wire[0].attempt_id.clone(),
+    };
+    let ack = |ack, observed_ms| ProviderAck {
+        chat_id: chat(0),
+        provider_message_id: "true_fixture-group-000@g.us_B".into(),
+        observed_ms,
+        ack,
+    };
+    f.store
+        .record_whatsapp_correlated_ack(&peer, &correlation, &ack(0, 10))
+        .await
+        .unwrap();
+    assert_eq!(send_state(&f, &b).await, "in_flight");
+
+    age_send(&f, &b, 30).await;
+    f.store.release_due_whatsapp_unknowns().await.unwrap();
+    assert_eq!(send_state(&f, &b).await, "in_flight");
+    assert_eq!(
+        egress.transmit(&peer, &c, None, &mut wire).await,
+        Err(RuntimeStoreError::Fenced)
+    );
+
+    age_send(&f, &b, 60).await;
+    f.store.release_due_whatsapp_unknowns().await.unwrap();
+    f.store.release_due_whatsapp_unknowns().await.unwrap();
+    assert_eq!(send_state(&f, &b).await, "terminal_unknown");
+    assert_eq!(f.report().await.unknown_released, 1);
+    let due = f
+        .store
+        .whatsapp_dispatch_candidates(&peer.account_id, 8, &[])
+        .await
+        .unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].send_id, c);
+    assert_eq!(
+        egress.transmit(&peer, &b, None, &mut wire).await,
+        Err(RuntimeStoreError::Fenced),
+        "never sent twice"
+    );
+    egress.transmit(&peer, &c, None, &mut wire).await.unwrap();
+    assert_eq!(wire.len(), 2);
+
+    // The confirmation comes after all.
+    f.store
+        .record_whatsapp_correlated_ack(&peer, &correlation, &ack(1, 20))
+        .await
+        .unwrap();
+    assert_eq!(send_state(&f, &b).await, "accepted");
+}
+
 #[tokio::test]
 async fn unknown_releases_later_replies_once_and_accepts_a_late_ack() {
     let f = Rehearsal::new().await;

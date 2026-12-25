@@ -5,9 +5,7 @@
 //! Core's sends against this connection's sender grant; `read_attachment`
 //! releases a reply file through the egress runtime.
 
-use super::automatic_reply_transport::{
-    record_leaf_report, record_provider_ack, ReplyTransport, ReportFollowUp,
-};
+use super::automatic_reply_transport::{record_leaf_report, record_provider_ack, ReplyTransport};
 use crate::whatsapp::egress::refusals::{CoreRefusal, ObservedRefusal};
 use crate::whatsapp::egress::runtime::EgressHandle;
 use crate::whatsapp::leaf_link::{FrameWriter, LeafLink, LeafLinks};
@@ -478,9 +476,9 @@ impl Peer {
         let peer = self.sender_peer().ok_or(StoreError::NotFound)?;
         let mut delay = REPORT_RETRY_FIRST;
         let mut attempts = 0;
-        let follow_up = loop {
+        loop {
             match record_leaf_report(&self.store, &peer, report.clone()).await {
-                Ok(follow_up) => break follow_up,
+                Ok(()) => return Ok(Value::Null),
                 Err(RuntimeStoreError::InvalidInput) => return Err(StoreError::Invalid),
                 Err(RuntimeStoreError::Busy | RuntimeStoreError::Unavailable) => {
                     attempts += 1;
@@ -496,37 +494,7 @@ impl Peer {
                     return Ok(Value::Null);
                 }
             }
-        };
-        if let ReportFollowUp::FileNotSent {
-            scope,
-            send_id,
-            attempt_id,
-        } = follow_up
-        {
-            let queued = match self
-                .egress
-                .as_ref()
-                .and_then(|egress| egress.sender(&scope.binding_id))
-            {
-                Some(sender) => {
-                    ReplyTransport::new(
-                        &self.store,
-                        sender.store(),
-                        sender.producer(),
-                        sender.credential(),
-                        peer,
-                        sender.export_root(),
-                    )
-                    .queue_file_failure(&scope, &send_id, &attempt_id)
-                    .await
-                }
-                None => Err(RuntimeStoreError::Fenced),
-            };
-            if let Err(error) = queued {
-                eprintln!("whatsapp_leaf file_not_sent_unqueued reason={error:?}");
-            }
         }
-        Ok(Value::Null)
     }
 
     /// Answer one `read_attachment` request with the verified bytes, or a
