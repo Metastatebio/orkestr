@@ -533,6 +533,17 @@ impl Binding<'_> {
                     output.parts = vec![text.clone()];
                 }
             }
+            // The confirmation can arrive between the notice and this step.
+            if self
+                .store
+                .whatsapp_unconfirmed_post_settled(
+                    &self.conversation.to_string(),
+                    &post.request_key,
+                )
+                .await?
+            {
+                output = None;
+            }
             if !self.queue(output, &files).await? {
                 report.fenced = true;
                 return Ok(report);

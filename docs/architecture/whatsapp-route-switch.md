@@ -128,11 +128,13 @@ without a policy.
 - **Lost ACKs.** A `terminal_unknown` send holds later sends in the same
   binding for 60 seconds after its last update. A send the leaf took but
   nobody confirmed, for example one WhatsApp keeps as pending, becomes
-  `terminal_unknown` after the same 60 seconds. A file that is still in
-  flight, or whose upload the leaf stopped waiting for, gets three minutes
-  instead: WhatsApp Web may still be uploading it. The listener checks the
+  `terminal_unknown` after the same 60 seconds. A file holds for three minutes
+  from the start of its attempt instead, also across a restart: WhatsApp Web
+  may still be uploading it. A file that takes longer is overtaken by later
+  replies on purpose; it must not stop the chat. The listener checks the
   deadline every five seconds, records the release, and posts one notice in
-  the binding's conversation. The account's `RouteReport.unknown_released` counts
+  the binding's conversation. The notice is not sent when the confirmation
+  came first, and an unconfirmed notice makes no further one. The account's `RouteReport.unknown_released` counts
   these releases. The unresolved send stays
   `terminal_unknown` and is ineligible for dispatch. A late provider ACK
   with the durable binding, send and attempt correlation can still settle it

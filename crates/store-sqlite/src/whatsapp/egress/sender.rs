@@ -1,19 +1,17 @@
 use super::*;
 
-/// An unclear send is never dispatched again, so the hold only gives its
-/// provider ACK time to arrive before later sends continue.
-/// How long, in milliseconds, the unconfirmed send `alias` holds the later
-/// sends of its chat, counted from its last update: a minute, and three for a
-/// file whose upload may still be running. The leaf gives up on a slow upload
-/// (`transport_timeout`), but WhatsApp Web carries on with it.
-fn unknown_hold_ms(alias: &str) -> String {
+/// When, in Unix milliseconds, the unconfirmed send `alias` stops holding the
+/// later sends of its chat. It is never dispatched again; the hold only gives
+/// its provider ACK time to arrive. A text holds for a minute after its last
+/// update. A file may still be uploading in WhatsApp Web, whatever happened to
+/// the leaf: it holds for three minutes from the moment it was handed over.
+fn hold_ends_ms(alias: &str) -> String {
     format!(
         "(CASE WHEN EXISTS(SELECT 1 FROM whatsapp_send_files f WHERE f.send_id={alias}.send_id)
-             AND ({alias}.state='in_flight' OR EXISTS(
-                 SELECT 1 FROM whatsapp_send_attempts t JOIN whatsapp_send_evidence e USING(attempt_id)
-                 WHERE t.send_id={alias}.send_id AND e.kind='failure'
-                   AND json_extract(e.observation_json,'$.code')='transport_timeout'))
-           THEN 180000 ELSE 60000 END)"
+           THEN COALESCE((SELECT t.created_ms FROM whatsapp_send_attempts t
+                          WHERE t.send_id={alias}.send_id ORDER BY t.attempt_number DESC LIMIT 1),
+                         {alias}.updated_ms)+180000
+           ELSE {alias}.updated_ms+60000 END)"
     )
 }
 
@@ -376,10 +374,10 @@ pub(super) async fn dispatch_authority(
            AND NOT EXISTS(SELECT 1 FROM whatsapp_sends predecessor
                WHERE predecessor.binding_id=s.binding_id AND predecessor.sequence<s.sequence
                  AND (predecessor.state IN ('queued','in_flight','retry_wait')
-                      OR (predecessor.state='terminal_unknown' AND predecessor.updated_ms>unixepoch()*1000-{}
+                      OR (predecessor.state='terminal_unknown' AND {}>unixepoch()*1000
                           AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
                                           WHERE evidence_id='unknown-released:' || predecessor.send_id))))",
-        unknown_hold_ms("predecessor")
+        hold_ends_ms("predecessor")
     ))
     .bind(send_id)
     .bind(peer.account_id.as_str())
@@ -407,10 +405,10 @@ fn due_unknowns() -> String {
     format!(
         "FROM whatsapp_sends s JOIN whatsapp_sender_accounts a USING(account_id)
          WHERE a.owner_kind='core' AND s.state='terminal_unknown'
-           AND s.updated_ms<=unixepoch()*1000-{}
+           AND {}<=unixepoch()*1000
            AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
                           WHERE evidence_id='unknown-released:' || s.send_id)",
-        unknown_hold_ms("s")
+        hold_ends_ms("s")
     )
 }
 
@@ -419,8 +417,8 @@ fn due_unknowns() -> String {
 fn due_in_flight() -> String {
     format!(
         "FROM whatsapp_sends s JOIN whatsapp_sender_accounts a USING(account_id)
-         WHERE a.owner_kind='core' AND s.state='in_flight' AND s.updated_ms<=unixepoch()*1000-{}",
-        unknown_hold_ms("s")
+         WHERE a.owner_kind='core' AND s.state='in_flight' AND {}<=unixepoch()*1000",
+        hold_ends_ms("s")
     )
 }
 
@@ -447,8 +445,32 @@ impl Store {
         .map_err(db)
     }
 
-    /// Let later sends of a chat go on once one nobody confirmed has held them
-    /// for [`unknown_hold_ms`]. It stays `terminal_unknown`, is never sent
+    /// Whether a post says that a send is unconfirmed although WhatsApp has
+    /// confirmed that send since.
+    pub async fn whatsapp_unconfirmed_post_settled(
+        &self,
+        conversation: &str,
+        request_key: &str,
+    ) -> Result<bool> {
+        let Some(send_id) = [TEXT_UNCONFIRMED_POST, super::queue::FILE_UNCONFIRMED_POST]
+            .iter()
+            .find_map(|prefix| request_key.strip_prefix(prefix))
+        else {
+            return Ok(false);
+        };
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_sends WHERE send_id=? AND conversation_id=?
+               AND state IN ('accepted','delivered','read'))",
+        )
+        .bind(send_id)
+        .bind(conversation)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)
+    }
+
+    /// Let later sends of a chat go on once the hold of one nobody confirmed
+    /// ends ([`hold_ends_ms`]). It stays `terminal_unknown`, is never sent
     /// again, and a late ACK can still settle it.
     pub async fn release_due_whatsapp_unknowns(&self) -> Result<()> {
         let in_flight = due_in_flight();
@@ -481,6 +503,31 @@ impl Store {
         record_unknown_releases(&mut tx, None).await?;
         tx.commit().await.map_err(db)
     }
+}
+
+/// Key prefix of a release and of the post about an unconfirmed text.
+const TEXT_UNCONFIRMED_POST: &str = "unknown-released:";
+
+/// Whether the send itself brings such a post to the chat. An unconfirmed one
+/// makes no further post: without ACKs each would cause the next.
+async fn carries_unconfirmed_post(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    send_id: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_sends s JOIN conversation_posts p
+             ON p.owner_id=s.owner_id AND p.conversation_id=s.conversation_id
+           WHERE s.send_id=?1 AND s.source_effect_id GLOB 'whatsapp-egress:post_operator:*'
+             AND p.author='operator'
+             AND (p.request_key GLOB ?2 || '*' OR p.request_key GLOB ?3 || '*')
+             AND instr(json_extract(s.action_json,'$.text'),p.text)>0)",
+    )
+    .bind(send_id)
+    .bind(TEXT_UNCONFIRMED_POST)
+    .bind(super::queue::FILE_UNCONFIRMED_POST)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)
 }
 
 /// The original name of the file `send_id` carries, if it carries one.
@@ -519,7 +566,7 @@ async fn record_unknown_releases(
     let now = crate::conversation_resources::now_ms().max(1);
     for row in rows {
         let send_id: &str = row.get("send_id");
-        let key = format!("unknown-released:{send_id}");
+        let key = format!("{TEXT_UNCONFIRMED_POST}{send_id}");
         let (post_key, text) = match send_file_name(tx, send_id).await? {
             Some(name) => (
                 format!("{}{send_id}", super::queue::FILE_UNCONFIRMED_POST),
@@ -545,6 +592,9 @@ async fn record_unknown_releases(
         .execute(&mut **tx)
         .await
         .map_err(db)?;
+        if carries_unconfirmed_post(tx, send_id).await? {
+            continue;
+        }
         crate::conversation_posts::insert_core_alert_post(
             tx,
             row.get("owner_id"),

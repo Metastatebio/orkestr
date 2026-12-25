@@ -114,52 +114,119 @@ async fn a_refused_svg_is_named_without_the_archive_suffix() {
     c.cleanup().await;
 }
 
-/// A slow upload is neither called missing nor overtaken while it may still
-/// run: in flight, or after the leaf stopped waiting for it.
+/// Move the moment the file was handed over `seconds` into the past.
+async fn age_file(c: &Case, seconds: i64) {
+    sql(
+        c,
+        &format!(
+            "UPDATE whatsapp_send_attempts SET created_ms=(unixepoch()-{seconds})*1000
+             WHERE send_id=(SELECT send_id FROM whatsapp_sends WHERE sequence=1)"
+        ),
+    )
+    .await;
+}
+
+/// A slow upload is neither called missing nor overtaken for three minutes
+/// from its start, whatever the leaf reported and also across a restart.
 #[tokio::test]
 async fn a_slow_file_holds_the_chat_for_three_minutes() {
-    for (code, open) in [
-        (None, "in_flight"),
-        (Some("transport_timeout"), "terminal_unknown"),
-        (Some("transport_unavailable"), "terminal_unknown"),
+    for case in [
+        "pending",
+        "transport_timeout",
+        "transport_unavailable",
+        "restart",
     ] {
         let c = Case::new(true).await;
         let scope = c.provision_whatsapp().await;
         let (peer, _, send) = sent_svg(&c, &scope).await;
-        if let Some(code) = code {
-            whatsapp(&c, &peer)
+        age_file(&c, 170).await;
+        match case {
+            "pending" => {}
+            "restart" => c.store.retire_whatsapp_sender(&peer).await.unwrap(),
+            code => whatsapp(&c, &peer)
                 .observe(&failure(&send, code, "unknown"))
                 .await
-                .unwrap();
+                .unwrap(),
         }
         let driver = binding(&c, send_scope(&scope));
-        // Only the upload itself is slow; a lost connection ends it.
-        let slow = code != Some("transport_unavailable");
-        for (age, state, notices) in [
-            (50, open, 0),
-            (170, open, usize::from(!slow)),
-            (180, "terminal_unknown", usize::from(slow)),
-        ] {
-            sql(
-                &c,
-                &format!("UPDATE whatsapp_sends SET created_ms=0,updated_ms=(unixepoch()-{age})*1000 WHERE sequence=1"),
-            )
-            .await;
+        let open = if case == "pending" {
+            "in_flight"
+        } else {
+            "terminal_unknown"
+        };
+        for (age, state, notices) in [(170, open, 0), (180, "terminal_unknown", 1)] {
+            age_file(&c, age).await;
             c.store.release_due_whatsapp_unknowns().await.unwrap();
             let sent: String =
                 sqlx::query_scalar("SELECT state FROM whatsapp_sends WHERE sequence=1")
                     .fetch_one(&mut database(&c).await)
                     .await
                     .unwrap();
-            assert_eq!(sent, state, "{code:?} {age}");
-            assert_eq!(
-                driver.drive_posts().await.unwrap(),
-                notices,
-                "{code:?} {age}"
-            );
+            assert_eq!(sent, state, "{case} {age}");
+            assert_eq!(driver.drive_posts().await.unwrap(), notices, "{case} {age}");
         }
         c.cleanup().await;
     }
+}
+
+/// The confirmation arrives after the hold ended and before the notice went
+/// out: the chat is not told that the file may be missing.
+#[tokio::test]
+async fn a_file_confirmed_before_its_notice_went_out_is_not_named() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let (peer, _, send) = sent_svg(&c, &scope).await;
+    age_file(&c, 180).await;
+    c.store.release_due_whatsapp_unknowns().await.unwrap();
+    whatsapp(&c, &peer)
+        .observe(&json_bytes(&json!({
+            "schema_version": 1, "kind": "receipt", "receipt_id": "receipt:late",
+            "scope": send["scope"], "session_epoch": send["session_epoch"],
+            "send_id": send["send_id"], "attempt_id": send["attempt_id"],
+            "observed_at_ms": "20",
+            "result": {"state": "accepted", "provider_message_id": "provider:late"},
+        })))
+        .await
+        .unwrap();
+    let driver = binding(&c, send_scope(&scope));
+    driver.drive_posts().await.unwrap();
+    assert_eq!(sends(&c).await.len(), 1);
+    // The post is done with, not waiting for the next pass.
+    assert_eq!(driver.drive_posts().await.unwrap(), 0);
+    c.cleanup().await;
+}
+
+/// WhatsApp confirms nothing any more: the notice about the file is not
+/// followed by one about the notice.
+#[tokio::test]
+async fn an_unconfirmed_notice_makes_no_further_notice() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let (peer, _, _) = sent_svg(&c, &scope).await;
+    age_file(&c, 180).await;
+    c.store.release_due_whatsapp_unknowns().await.unwrap();
+    let driver = binding(&c, send_scope(&scope));
+    assert_eq!(driver.drive_posts().await.unwrap(), 1);
+    let notice: String = sqlx::query_scalar("SELECT send_id FROM whatsapp_sends WHERE sequence=2")
+        .fetch_one(&mut database(&c).await)
+        .await
+        .unwrap();
+    send_whatsapp(&whatsapp(&c, &peer), &notice, &mut Vec::new()).await;
+    sql(
+        &c,
+        "UPDATE whatsapp_sends SET created_ms=0,updated_ms=unixepoch()*1000-60000
+         WHERE sequence=2",
+    )
+    .await;
+    c.store.release_due_whatsapp_unknowns().await.unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM whatsapp_sends WHERE sequence=2")
+        .fetch_one(&mut database(&c).await)
+        .await
+        .unwrap();
+    assert_eq!(state, "terminal_unknown");
+    assert_eq!(driver.drive_posts().await.unwrap(), 0);
+    assert_eq!(sends(&c).await.len(), 2);
+    c.cleanup().await;
 }
 
 /// Whatever the leaf reported after it called WhatsApp Web, the file may have
@@ -182,11 +249,7 @@ async fn an_unconfirmed_file_is_named_as_possibly_missing_in_its_own_chat() {
         c.store.release_due_whatsapp_unknowns().await.unwrap();
         let mut driver = binding(&c, send_scope(&scope));
         assert_eq!(driver.drive_posts().await.unwrap(), 0);
-        sql(
-            &c,
-            "UPDATE whatsapp_sends SET created_ms=0,updated_ms=unixepoch()*1000-900000",
-        )
-        .await;
+        age_file(&c, 900).await;
         for _ in 0..2 {
             c.store.release_due_whatsapp_unknowns().await.unwrap();
         }
