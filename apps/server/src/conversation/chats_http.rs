@@ -1,15 +1,14 @@
 //! Owner reads over all his chats, by the rule connected assistants have too:
 //! the host's peer-note tool answers a chat's `list` and `read` from them.
-//!
-//! - `GET /api/v2/chats`: every chat that is neither hidden nor archived.
-//! - `GET /api/v2/chats/{id}/messages?after=ID&limit=N`: the newest messages, or
-//!   those after `after`. Results of host tools are left out.
 
 use crate::archived_history_http::owner_credential;
 use crate::*;
 use axum::extract::{rejection::QueryRejection, Path, Query};
 use orkestr_v2_store_sqlite::ResourceError;
 
+/// - `GET /api/v2/chats`: every chat that is neither hidden nor archived.
+/// - `GET /api/v2/chats/{id}/messages?after=ID&limit=N`: the newest messages, or
+///   those after `after`. Results of host tools are left out.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v2/chats", get(list))
