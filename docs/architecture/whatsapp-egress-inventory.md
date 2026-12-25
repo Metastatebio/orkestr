@@ -213,15 +213,14 @@ adapter, to prove the pin.
 | `tests/contracts/whatsapp/v1/egress/recovery.json` | `gen_recovery.py` | Real `Worker` observe tail under `foreground.drive`, `recovery.recover`, `model_recovery`, `held_carry`, `auto_steer.resolve`/`hold_expired`, `Ledger.refuse`/`continue_notice`/`expire_stale` over multi-step timelines with a stub client and clock | `egress::recovery` |
 | `tests/contracts/whatsapp/v1/egress/commands.json` | `gen_commands.py` | Real command handlers with stub clients and a stub switch tool | `egress::commands` |
 | `tests/contracts/whatsapp/v1/egress/answers.json` | `gen_answers.py` | Real `Worker.discover_web`, `drive_web`, `web_answer`, `thread_ask_relay.discover`, `discover_timers` and the accepted-final path of `Worker.observe`, over a scripted stub Core and an injected clock | `egress::observer::answers` |
-| `tests/contracts/whatsapp/v1/egress/relay.json` | `gen_relay.mjs <legacy connectors>` | `whatsapp-scoped-group-formatting.js` and the timer header composition | `egress::relay` |
+| `tests/contracts/whatsapp/v1/egress/relay.json` | recorded once | `whatsapp-scoped-group-formatting.js` and the timer header composition | `egress::relay` |
 | `tests/contracts/whatsapp/v1/egress/ingress.json` | `gen_ingress.py` | Real `server.Handler.intake` (refusal order, command capture, author roles) and `participants.membership_request` | store `whatsapp::ingress`, `egress::refusals`, `egress::command_answers` |
-| `tests/contracts/whatsapp/v1/egress/relay_refusals.json` | `gen_relay_refusals.mjs <legacy connectors>` | `whatsapp-scoped-relay-remote.js` refusal decision and text | `egress::refusals` |
 | `tests/contracts/whatsapp/v1/rendering-baseline.json` | existing | Footers, Needs you, goals, NO_REPLY | `rendering` |
 | `tests/contracts/whatsapp/v1/egress/reply_files.json` | `gen_reply_files.py` | `reply_files.split` and `prepare` with real delivery copies | `egress::reply_files` |
-| `tests/contracts/whatsapp/v1/egress/relay_reply_files.json` | `gen_relay_reply_files.mjs <legacy connectors>` | `createRelayReplyFiles` poll timelines (skips, three attempts, not-sent lines) | `egress::reply_files` |
+| `tests/contracts/whatsapp/v1/egress/relay_reply_files.json` | recorded once | `createRelayReplyFiles` poll timelines (skips, three attempts, not-sent lines) | `egress::reply_files` |
 | `tests/contracts/whatsapp/v1/egress/local_reply_mirror.json` | `gen_local_reply_mirror.py` | Real `Ledger._export` → `local_reply_mirror.copy` → `Ledger.listing()` | `egress::local_reply_mirror` |
 | `tests/contracts/whatsapp/v1/egress/work_notices.json` | `gen_work_notices.py` | Real `work_notices.observe`, `work_delivery.admit`, `Ledger.acknowledge`, background `Ledger.enqueue_post`, injected clock | `egress::work_notices` |
-| `tests/contracts/whatsapp/v1/egress/acknowledgement.json` | `gen_acknowledgement.mjs <legacy connectors>` | `acknowledgement-language.js`, `acknowledgementActivity`, `createScopedAcknowledgements` under fake timers | `egress::acknowledgement` |
+| `tests/contracts/whatsapp/v1/egress/acknowledgement.json` | recorded once | `acknowledgement-language.js`, `acknowledgementActivity`, `createScopedAcknowledgements` under fake timers | `egress::acknowledgement` |
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_adapter_exports.py --check
@@ -233,11 +232,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/ge
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_reply_files.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_work_notices.py --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_local_reply_mirror.py --check
-node tests/contracts/whatsapp/v1/egress/gen_relay.mjs /path/to/legacy/connectors --check
-node tests/contracts/whatsapp/v1/egress/gen_relay_reply_files.mjs /path/to/legacy/connectors --check
-node tests/contracts/whatsapp/v1/egress/gen_acknowledgement.mjs /path/to/legacy/connectors --check
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/egress/gen_ingress.py --check
-node tests/contracts/whatsapp/v1/egress/gen_relay_refusals.mjs /path/to/legacy/connectors --check
 cargo test --locked -p orkestr-v2-server --lib whatsapp::
 cargo test --locked -p orkestr-v2-server --test automatic_reply_transport
 cargo test --locked -p orkestr-v2-store-sqlite --lib whatsapp::
