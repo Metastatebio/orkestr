@@ -22,8 +22,9 @@ pub(crate) const SAMPLE_EVERY: Duration = Duration::from_secs(10);
 const FORGET_AFTER: Duration = Duration::from_secs(15 * 60);
 const SHOWN_BY_CPU: usize = 20;
 const SHOWN_BY_MEMORY: usize = 10;
-const WORKSPACE_ROOTS: [&str; 2] = [
+const WORKSPACE_ROOTS: [&str; 3] = [
     "/opt/orkestr/workspace/",
+    "/opt/orkestr-workspaces/native/",
     "/var/lib/orkestr-workspace-exec/projects/",
 ];
 const OWNED_EXECUTIONS: &str = "/owned-executions/";
