@@ -29,7 +29,7 @@ def build(checkout, output, source, version, wrapper, cargo_home, rustup_home, g
                         'explicit executable wasm-bindgen directory required')
     # Reuse native path identity guards on the host, never inside overlay images.
     import sys
-    sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'local-install'))
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local'))
     from install_state import fresh_path
     output = fresh_path(output,[checkout,wrapper,cargo_home,rustup_home]+([bindgen_bin] if bindgen_bin is not None else []))
     output.mkdir(mode=0o700)

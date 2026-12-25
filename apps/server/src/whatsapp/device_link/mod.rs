@@ -15,11 +15,11 @@ const PAGE: &str = "/api/v2/whatsapp-device-link";
 const API: &str = PAGE;
 const PAGE_HTML: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../ui/owner/whatsapp-device-link/page.html"
+    "/../ui/assets/owner/whatsapp-device-link/page.html"
 ));
 const PAGE_SCRIPT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../ui/owner/whatsapp-device-link/page.js"
+    "/../ui/assets/owner/whatsapp-device-link/page.js"
 ));
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const QR_POLICY: &str = "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'";

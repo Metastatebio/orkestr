@@ -18,7 +18,7 @@ import install_state as state
 import launcher
 import recovery
 
-SPEC = importlib.util.spec_from_file_location("package_builder", LOCAL.parent / "packaging" / "package.py")
+SPEC = importlib.util.spec_from_file_location("package_builder", LOCAL.parent / "package.py")
 builder = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(builder)
 
