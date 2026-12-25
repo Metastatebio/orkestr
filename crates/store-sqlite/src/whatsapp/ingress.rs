@@ -3,11 +3,13 @@ use crate::{db, ConversationId, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::Serialize;
 
+mod chat_signals;
 mod grants;
 mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use chat_signals::ChatSignal;
 pub use command::{
     capture as capture_command, capture_body as capture_command_body, CapturedCommand, CommandKind,
     CommandReply, IngressCommand, LANES_CAPABILITY,

@@ -191,7 +191,7 @@ captured only in a chat granted `orkestr.coordinator-lanes`.
 | --- | --- | --- | --- |
 | `relay_working_ack` | 20 s after an owner input with no answer yet, within 300 s, from the adapter's `/activity` hints | `Received ✓, working on it` or the queued variant (en/tr/de or private config) | Plain text, no prefix, no footer |
 | `relay_input_refusal` | A definite adapter intake refusal (409/422/400) or 30 min of transient failures | `The Rust runtime did not accept this message (<reason>). It was not run.` | Route `final`, prefix, no footer |
-| `mark_read` | A consumed-input proof with an enabled receipt grant | Mark-read operation | Off on this host |
+| `mark_read` | A message Core has admitted | Read receipt, sent by the leaf | Not a send; see [read receipts](../whatsapp-read-receipts.md) |
 
 Operator notices (`opnotice:` host alerts), V1-native timer notices and group
 pictures are produced by host tools or V1-native threads, not by the adapter
@@ -394,6 +394,7 @@ the 0145 policy table exists.
 - Policy-enrolled sends also require export plans under the frozen cut.
   Core's observer must use the cut's producer mapping before the sender
   can dispatch those outputs.
-- `first_response`, `grouped_deep_quote` and `mark_read` are not produced by
-  the live configuration (`legacy_companions` absent; mark-read off). A
-  binding whose adapter enables either must not switch.
+- `first_response` and `grouped_deep_quote` are not produced by the live
+  configuration (`legacy_companions` absent). A binding whose adapter enables
+  either must not switch. `mark_read` is no send: the leaf marks the messages
+  Core has admitted.

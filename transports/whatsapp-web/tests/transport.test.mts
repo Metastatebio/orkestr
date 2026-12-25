@@ -56,6 +56,8 @@ class MockProvider extends EventEmitter<ProviderEvents> implements Provider {
   async fetchRecent(): Promise<ProviderMessage[]> { return []; }
   acks = new Map<string, number>();
   async currentAck(id: string) { return this.acks.get(id); }
+  async markRead() {}
+  async typing() {}
   groupCalls: string[] = [];
   async createGroup() { this.groupCalls.push('createGroup'); return { ok: false, stage: 'prepared' }; }
   async listGroups() { this.groupCalls.push('listGroups'); return []; }

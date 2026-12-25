@@ -333,35 +333,6 @@ impl Store {
         self.changes.wake_window_intents();
         Ok(settled)
     }
-
-    /// Read eligibility is derived from the exact scoped source and a consumed
-    /// Core inbox row. Ingress itself does not emit a mark-read operation.
-    pub async fn whatsapp_read_eligible(
-        &self,
-        mark_read_enabled: bool,
-        binding_id: &str,
-        provider_message_id: &str,
-    ) -> Result<bool> {
-        if !mark_read_enabled {
-            return Ok(false);
-        }
-        sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_events e
-             JOIN whatsapp_ingress_bindings b ON b.binding_id=e.binding_id
-             JOIN whatsapp_transport_accounts a ON a.account_id=b.account_id
-             JOIN reasoning_inbox i ON i.message_id=e.message_id AND i.event_id=e.accepted_event_id
-                 AND i.conversation_id=b.conversation_id
-             WHERE b.binding_id=? AND e.provider_message_id=? AND e.kind='message'
-               AND e.state='admitted' AND e.from_me=0 AND i.state='consumed'
-               AND b.state='enabled' AND b.read_receipts_enabled=1 AND a.enabled=1
-               AND e.grant_generation=b.grant_generation)",
-        )
-        .bind(binding_id)
-        .bind(provider_message_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(db)
-    }
 }
 
 pub(super) async fn binding(
