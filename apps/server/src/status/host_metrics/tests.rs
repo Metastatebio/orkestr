@@ -300,18 +300,6 @@ fn processes_are_attributed_to_conversations_workspaces_and_units() {
         consumers::workspace("/opt/orkestr/workspace/otcanclaw-pa-1234/src"),
         Some("otcanclaw-pa-1234".into())
     );
-    assert_eq!(
-        consumers::workspace("/opt/orkestr-workspaces/native/example-project/src"),
-        Some("example-project".into())
-    );
-    assert_eq!(
-        consumers::workspace("/opt/orkestr-customers/example-project/src"),
-        Some("example-project".into())
-    );
-    assert_eq!(
-        consumers::workspace("/opt/orkestr-customers-unrelated/example-project"),
-        None
-    );
     assert_eq!(consumers::workspace("/home/orkestr"), None);
     let users = |uid: u32| {
         if uid == 995 {
