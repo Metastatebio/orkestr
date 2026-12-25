@@ -1,6 +1,6 @@
 # File viewer
 
-Preview on an attached file opens a full-screen viewer (`ui/preview/`) with Close,
+Preview on an attached file opens a full-screen viewer (`apps/ui/assets/preview/`) with Close,
 Download, Share where the browser can share files, and the previous and next file of
 the same answer. The bytes are fetched, decrypted and verified in the browser by the
 attachment clients; the viewer only sees the verified result. Seeking in a video

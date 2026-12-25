@@ -78,8 +78,7 @@ Core must provide:
 
 1. A side-effect-free, owner-authorized count-only workflow inventory API. It must
    enumerate configured kinds and omitted/unsupported categories without history,
-   credential/profile reads, schema initialization, native sync or dispatch. See
-   [source inventory](source-inventory.md) for why current GETs are insufficient.
+   credential/profile reads, schema initialization, native sync or dispatch. Current GETs are insufficient for this.
 2. A redacted, coherent snapshot producer with versioned export receipt, all
    independently persisted authorities, a consistency boundary/watermark and
    tombstone/retention handling. It must explicitly resolve owner/scope and retain

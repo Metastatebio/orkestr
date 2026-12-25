@@ -1,24 +1,7 @@
 # acceptance
 
-## Purpose
+Three checks that CI runs:
 
-Black-box acceptance harnesses run against a built candidate: Rust fixture checks, Python release-readiness and qualification scripts, and the managed-browser suites.
-
-## Entry points
-
-- `release_readiness.py`, `production_slice.py`
-- `browser/runner.mjs`
-- `fixture_*.rs`
-
-## Depends on / used by
-
-Depends on: built server and UI, `fixtures/`. Used by: the release train and CI.
-
-## Invariants
-
-- Harnesses never touch production services or existing browser profiles.
-- Evidence records exact source commits and hashes.
-
-## How to test
-
-`python3 -I -S -B -m unittest discover -s acceptance -p 'test_*.py'`; browser suites: see `acceptance/browser/README.md`
+- `test_ci_hygiene.py`: tests of the hygiene scanner.
+- `migration_quarantine_replay.py`: replays the migration samples in `fixtures/migration-audit`.
+- `thread_history_e2e.py`: moves a thread history into a real server binary.

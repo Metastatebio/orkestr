@@ -15,7 +15,7 @@ use orkestr_v2_contracts::{
 };
 use sqlx::SqliteConnection;
 
-/// The longest input `orkestr_v2_domain::message` accepts.
+/// The longest input `source::validation::message` accepts.
 const MESSAGE_BYTES: usize = 32 * 1024;
 
 mod membership;
@@ -130,7 +130,7 @@ pub(super) async fn commit_input(
         client_message_id: key,
         text: words,
     };
-    if orkestr_v2_domain::message(&input.client_message_id, &input.text).is_err() {
+    if crate::source::validation::message(&input.client_message_id, &input.text).is_err() {
         return refuse(RefusalReason::UnsupportedInput);
     }
     let admission = admit_with_request_source_in(

@@ -18,8 +18,6 @@ Before building, retain a private pre-execution receipt containing:
   Use coordinator-assigned target under its lock. Do not create a second build
   lane or rebuild an already sealed identical pair.
 
-The generic `candidate/build_pair.py` currently does not inject component-specific
-`ORKESTR_V2_BUILD_IDENTITY`. Do not invoke it unchanged for this stamped pair.
 Use separate native/web environments below and retain each exact environment.
 The variables are explicit private build-plan inputs, not product defaults:
 

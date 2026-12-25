@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Agent skills shipped with the product. Today: `orkestr-desktop`, which handles mobile desktop access requests.
+Agent skills shipped with the product. Today: `orkestr-desktop`, which gives the owner a link to a desk and runs desk tools under a lease.
 
 ## Entry points
 
@@ -18,4 +18,4 @@ Depends on: the `orkestr` CLI on the agent's host. Used by: Codex agents of mana
 
 ## How to test
 
-TODO: no automated test; review `SKILL.md` against the CLI manually
+Compare the commands in `SKILL.md` with `orkestr --help` and `orkestr desk --help`.

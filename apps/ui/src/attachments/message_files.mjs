@@ -2,7 +2,7 @@ import {createAttachmentClient} from './client.mjs';
 import {ageOpenSealed,ageDecodePayload} from './age.mjs';
 import {encryptedUploadClient} from './encrypted_upload.mjs';
 import {downloadType,MEMORY_DOWNLOAD_LIMIT} from './preview_policy.mjs';
-import {blobParts} from '../../../../ui/preview/blob_parts.mjs';
+import {blobParts} from '../../assets/preview/blob_parts.mjs';
 
 const humanSize=bytes=>bytes<1000?`${bytes} B`:bytes<1e6?`${Math.ceil(bytes/1000)} KB`:`${(bytes/1e6).toFixed(1)} MB`;
 // The viewer is a separate file of the same bundle, fetched on the first preview.

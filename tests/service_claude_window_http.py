@@ -215,6 +215,27 @@ def fast_lost(case):
     return {"runs": runs, "texts": [text, text2]}
 
 
+def signed_out(case, real):
+    """An empty Claude account ends in one truthful failure and no reply."""
+    select_claude(case, real)
+    if not real:
+        case.fixture.write_private(case.claude_workspace / "signed-out", b"1")
+    admit(case, "signed-out:1", "Reply with exactly: pong")
+    def ended():
+        runs = case.rows("SELECT id FROM production_runs WHERE role='deep'")
+        if not runs:
+            return None
+        value = expect(case, path(case.conversation) + "/execution?run_id=" + runs[0]["id"])
+        return value if value["phase"] not in ("queued", "starting", "running") else None
+    status = wait_for(ended, "failure of the signed-out account", 60)
+    assert status["phase"] == "failed" and not status.get("progress"), status
+    assert status.get("failure") == {"class": "authentication"}, status.get("failure")
+    assert not case.rows("SELECT * FROM production_payloads"), "the notice must not become a reply"
+    runs = case.rows("SELECT role,state FROM production_runs ORDER BY rowid")
+    assert [run["state"] for run in runs if run["role"] == "deep"] == ["failed"], runs
+    return {"runs": runs, "failure": status["failure"]}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -223,12 +244,13 @@ if __name__ == "__main__":
     parser.add_argument("--executable")
     parser.add_argument("--account")
     parser.add_argument("--keep-logs")
-    parser.add_argument("--scenario", choices=("turns", "fast-lost", "policy"), default="turns")
+    parser.add_argument("--scenario", choices=("turns", "fast-lost", "policy", "signed-out"), default="turns")
     args = parser.parse_args()
     real = args.executable is not None
     record = {"source": args.source, "binary_sha256": hashlib.sha256(args.binary.read_bytes()).hexdigest(),
               "actual_provider": real, "passed": False}
-    case = ClaudeWindowCase(args.source, args.executable, args.account)
+    case = ClaudeWindowCase(args.source, args.executable,
+                            None if args.scenario == "signed-out" else args.account)
     record["fixture"] = str(case.root)
     started = time.monotonic()
     try:
@@ -237,6 +259,8 @@ if __name__ == "__main__":
             assert not real, "policy fixture is synthetic only"
             from service_claude_policy_case import run as policy_case
             result = policy_case(case, admit=admit, expect=expect, select_claude=select_claude)
+        elif args.scenario == "signed-out":
+            result = signed_out(case, real)
         else:
             result = fast_lost(case) if args.scenario == "fast-lost" else run(case, real)
         record.update(result, passed=True)

@@ -1,6 +1,5 @@
 {
  "source": "Legacy v1-live-connectors-20261217 packages/connectors/src: whatsapp-scoped-relay-reply-files.js",
- "generator": "tests/contracts/whatsapp/v1/egress/gen_relay_reply_files.mjs",
  "notSentExample": "Not sent on WhatsApp: file (unavailable). It is in the Orkestr app.",
  "maxBytes": 67108864,
  "cases": [
