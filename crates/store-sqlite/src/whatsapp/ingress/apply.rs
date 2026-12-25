@@ -109,7 +109,7 @@ pub(super) async fn commit_input(
         client_message_id: key,
         text: chat_rules::prefix(line.as_deref(), rendered),
     };
-    if orkestr_v2_domain::message(&input.client_message_id, &input.text).is_err() {
+    if crate::source::validation::message(&input.client_message_id, &input.text).is_err() {
         return refuse(RefusalReason::UnsupportedInput);
     }
     let admission = admit_with_request_source_in(

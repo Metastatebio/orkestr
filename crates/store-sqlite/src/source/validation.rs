@@ -1,38 +1,38 @@
-//! Pure ingress validation. No persistence, HTTP or runtime dependencies.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ValidationError {
-    InvalidRequestKey,
-    InvalidText,
-    InvalidName,
-}
-pub fn request_key(key: &str) -> Result<(), ValidationError> {
+//! Limits for admitted messages, projects and request keys.
+use orkestr_v2_application::{Result, StoreError};
+
+pub(crate) fn request_key(key: &str) -> Result<()> {
     if key.is_empty()
         || key.len() > 128
         || !key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
     {
-        return Err(ValidationError::InvalidRequestKey);
+        return Err(StoreError::Invalid);
     }
     Ok(())
 }
-pub fn message(key: &str, text: &str) -> Result<(), ValidationError> {
+
+pub(crate) fn message(key: &str, text: &str) -> Result<()> {
     request_key(key)?;
     if text.trim().is_empty() || text.len() > 32768 {
-        return Err(ValidationError::InvalidText);
+        return Err(StoreError::Invalid);
     }
     Ok(())
 }
-pub fn project(key: &str, name: &str) -> Result<(), ValidationError> {
+
+pub(crate) fn project(key: &str, name: &str) -> Result<()> {
     request_key(key)?;
     if name.trim().is_empty() || name.len() > 200 {
-        return Err(ValidationError::InvalidName);
+        return Err(StoreError::Invalid);
     }
     Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn limits_and_keys() {
         assert!(message("a-1", "hello").is_ok());
