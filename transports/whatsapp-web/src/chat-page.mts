@@ -29,6 +29,15 @@ export async function browserMarkRead({ chatId, messageIds }: { chatId: string; 
   });
 }
 
+/** The groups whose newest message is at `sinceMs` or later. Reads the page's own list and asks WhatsApp nothing. */
+export async function browserActiveGroups(sinceMs: number): Promise<string[]> {
+  const page = globalThis as unknown as PageModules;
+  return page.require('WAWebCollections').Chat.getModelsArray()
+    .map((chat: any) => ({ id: String(chat.id?._serialized ?? chat.id?.$1), at: chat.t * 1000 }))
+    .filter((chat: any) => chat.id.endsWith('@g.us') && chat.at >= sinceMs)
+    .map((chat: any) => chat.id);
+}
+
 /** Shows or clears "typing…". WhatsApp forwards it only while the account is available. */
 export async function browserTyping({ chatId, active }: { chatId: string; active: boolean }): Promise<void> {
   const page = globalThis as unknown as PageModules;

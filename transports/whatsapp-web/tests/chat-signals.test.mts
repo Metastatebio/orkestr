@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, test } from 'node:test';
 import type { CorePort } from '../src/core-peer.mjs';
-import { browserMarkRead, browserTyping } from '../src/chat-page.mjs';
+import { browserActiveGroups, browserMarkRead, browserTyping } from '../src/chat-page.mjs';
 import { runChatSignals } from '../src/chat-signals.mjs';
 
 const chat = '100-200@g.us';
@@ -166,4 +166,13 @@ test('typing makes the account available first and clears with a pause', async (
   await browserTyping({ chatId: chat, active: true });
   await browserTyping({ chatId: chat, active: false });
   assert.deepEqual(calls, ['available', `composing ${chat}`, `paused ${chat}`]);
+});
+
+test('the page names the groups with a message since a time', async () => {
+  const rows = [
+    { id: { _serialized: '1@g.us' }, t: 10 }, { id: { $1: '2@g.us' }, t: 11 }, { id: { _serialized: '3@g.us' }, t: 9 },
+    { id: { _serialized: '4@c.us' }, t: 11 }, { id: { _serialized: '5@g.us' } },
+  ];
+  page.require = () => ({ Chat: { getModelsArray: () => rows } });
+  assert.deepEqual(await browserActiveGroups(10_000), ['1@g.us', '2@g.us']);
 });

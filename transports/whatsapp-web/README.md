@@ -102,8 +102,16 @@ The cursor advances across consecutive replayed and live messages with a final
 Core result: no route or a final receipt. After each initial message's
 completion, the leaf looks up its receipt with `replay_only: true`, so long
 uptime keeps the cursor current. A reservation without a final receipt,
-including an event held for media, is fed again after the next ready. Recovery
-does not create history for chats without a cursor.
+including an event held for media, is fed again after the next ready.
+
+A group without a cursor can have been bound while the leaf was away. After
+each ready the leaf takes the groups in the page's chat list that have a
+message at or after the newest cursor of all chats, and offers Core their messages since
+then, at most `max_messages_per_chat` each. Core returns no route for a group it does not
+have, so nothing starts there. Older history of a new group is not replayed.
+Reading all of them takes at most 30 seconds. A failure logs
+`ALERT whatsapp_leaf recovery_new_groups_unread groups=<n>`, and the next ready of the
+same process tries again. A direct chat without a cursor is not covered.
 
 The gap report lists changes made while the leaf was away:
 
