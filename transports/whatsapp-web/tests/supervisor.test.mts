@@ -49,6 +49,31 @@ test('the supervisor caps its backoff, resets it after a healthy session and clo
   assert.deepEqual([record.maxOpen, record.open, record.closed], [1, 0, 7]);
 });
 
+const away = () => ({ fail: new Error('core_peer_not_authenticated') });
+
+async function delays(steps: Parameters<typeof sessions>[0], coreStartMs?: number) {
+  const { open } = sessions([...steps, { lifetimeMs: 0, state: 'authentication_required' }]);
+  const lines: string[] = [];
+  await supervise({
+    open, signal: new AbortController().signal, log: line => lines.push(line), backoffMs: [1, 2, 3, 4], closeTimeoutMs: 1_000,
+    ...(coreStartMs !== undefined && { coreStartMs }),
+  });
+  return lines.map(line => /delay_ms=(\d+)/.exec(line)?.[1]).join(' ');
+}
+
+test('while Core starts, the leaf keeps to the first two delays', { timeout: 5_000 }, async () => {
+  assert.equal(await delays(Array.from({ length: 6 }, away)), '1 2 2 2 2 2');
+});
+
+test('a Core that stays away gets the full ladder after the start window', { timeout: 5_000 }, async () => {
+  assert.equal(await delays(Array.from({ length: 5 }, away), 0), '1 2 3 4 4');
+});
+
+test('waiting for Core does not lengthen or reset the ladder of other failures', { timeout: 5_000 }, async () => {
+  const lost = { lifetimeMs: 0, state: 'disconnected' as const };
+  assert.equal(await delays([lost, lost, away(), away(), away(), lost, away(), lost]), '1 2 1 2 2 3 1 4');
+});
+
 test('open failures retry with a stable reason and authentication required stops permanently', { timeout: 5_000 }, async () => {
   const failing = Object.assign(new Error('connect ENOENT /private/path'), { code: 'ENOENT' });
   const { open, record } = sessions([

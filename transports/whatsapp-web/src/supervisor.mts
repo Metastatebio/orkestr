@@ -16,11 +16,19 @@ export interface SupervisorOptions {
   log(line: string): void;
   backoffMs?: readonly number[];
   healthyMs?: number;
+  coreStartMs?: number;
   closeTimeoutMs: number;
 }
 
 export const BACKOFF_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 30_000];
 const HEALTHY_MS = 5 * 60_000;
+/**
+ * The leaf starts together with Core, which listens about 20 s later. Until then an open fails
+ * at Core's local socket, before any browser or WhatsApp contact, so quick retries cost nothing.
+ * For this long after the first such failure the delay stays within the ladder's first two steps.
+ */
+const CORE_START_MS = 10 * 60_000;
+const CORE_AWAY = 'core_peer_not_authenticated';
 
 /** A stable snake_case code for logs. Other error text can carry paths or provider detail. */
 export function failureCode(error: unknown) {
@@ -75,7 +83,9 @@ async function closeWithin(session: SupervisedSession, timeoutMs: number) {
 export async function supervise(options: SupervisorOptions): Promise<'stopped' | 'authentication_required'> {
   const ladder = options.backoffMs ?? BACKOFF_MS;
   const healthyMs = options.healthyMs ?? HEALTHY_MS;
+  const coreStartMs = options.coreStartMs ?? CORE_START_MS;
   let step = 0;
+  let coreAway: { since: number; tries: number } | undefined;
   while (!options.signal.aborted) {
     let reason = 'open_failed';
     let session: SupervisedSession | undefined;
@@ -94,8 +104,11 @@ export async function supervise(options: SupervisorOptions): Promise<'stopped' |
       reason = state === 'disconnected' ? 'provider_disconnected' : 'core_closed';
     }
     if (options.signal.aborted) break;
-    const delayMs = ladder[Math.min(step, ladder.length - 1)] ?? 30_000;
-    step += 1;
+    if (reason === CORE_AWAY) coreAway ??= { since: Date.now(), tries: 0 };
+    else coreAway = undefined;
+    const starting = coreAway !== undefined && Date.now() - coreAway.since < coreStartMs;
+    const position = starting ? Math.min(coreAway!.tries++, 1) : step++;
+    const delayMs = ladder[Math.min(position, ladder.length - 1)] ?? 30_000;
     options.log(`whatsapp_leaf state=reconnecting delay_ms=${delayMs} reason=${reason}`);
     await delay(delayMs, undefined, { signal: options.signal }).catch(() => {});
   }
