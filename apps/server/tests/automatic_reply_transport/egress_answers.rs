@@ -9,10 +9,11 @@ use orkestr_v2_server::whatsapp_egress::{
     observer::{
         self,
         answers::{self, Emit},
-        replay::{key, ReplayView},
+        replay::{canonical, key, ReplayView},
         store_view::StoreView,
         Action, BindingPolicy, CoreAction, EgressLedger, ObserverError, ObserverState, Pass,
     },
+    reply_files,
     sources::{self, RelaySettings},
 };
 use orkestr_v2_server::whatsapp_rendering::DebugFooter;
@@ -147,6 +148,27 @@ async fn run_op<V: observer::CoreView>(
     }
 }
 
+/// The script with the file markers taken off its reply-settings texts: the
+/// adapter sends them along to be rendered, Core sets them aside first.
+fn without_markers(script: &Value) -> Value {
+    const RENDER: &str = "POST /settings/render ";
+    let clean = |text: &Value| json!(reply_files::set_aside(text.as_str().unwrap()).0);
+    let mut out = serde_json::Map::new();
+    for (key, entry) in script.as_object().unwrap() {
+        let (mut key, mut entry) = (key.clone(), entry.clone());
+        if entry["body"]["text"].is_string() {
+            if let Some(Ok(mut body)) = key.strip_prefix(RENDER).map(serde_json::from_str::<Value>)
+            {
+                body["text"] = clean(&body["text"]);
+                entry["body"]["text"] = clean(&entry["body"]["text"]);
+                key = format!("{RENDER}{}", canonical(&body));
+            }
+        }
+        out.insert(key, entry);
+    }
+    Value::Object(out)
+}
+
 #[tokio::test]
 async fn answers_match_the_pinned_adapter() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
@@ -173,7 +195,7 @@ async fn answers_match_the_pinned_adapter() {
         let ledger = EgressLedger::default();
         let mut state = answers::State::default();
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
-            let view = ReplayView::from_script(&step["script"]);
+            let view = ReplayView::from_script(&without_markers(&step["script"]));
             let now_ms = step["now_ms"].as_i64().unwrap();
             let pass = Pass {
                 binding: &binding,
@@ -896,10 +918,7 @@ async fn an_svg_reply_file_is_queued_as_a_zip_document() {
 #[tokio::test]
 async fn every_kind_of_answer_queues_its_file() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
-    let c = Case::new(true).await;
-    let scope = send_scope(&c.provision_whatsapp().await);
     let (manifest, reference) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
-    c.export_attachment_with_ids(manifest, reference).await;
     let marker = format!("[orkestr-attachment manifest={manifest} reference={reference}]");
     let expected = [
         (
@@ -920,9 +939,13 @@ async fn every_kind_of_answer_queues_its_file() {
         ),
     ];
     for (name, kind, answer) in expected {
+        // The fixture's cases share their event IDs.
+        let c = Case::new(true).await;
+        let scope = send_scope(&c.provision_whatsapp().await);
+        c.export_attachment_with_ids(manifest, reference).await;
         let cases = fixture["cases"].as_array().unwrap();
         let case = cases.iter().find(|case| case["name"] == name).unwrap();
-        let mut driver = binding(&c, scope.clone(), BindingPolicy::new(relay(), 10), None);
+        let mut driver = binding(&c, scope, BindingPolicy::new(relay(), 10), None);
         driver.export_root = Some(&c.root);
         let ledger = EgressLedger::default();
         let mut state = answers::State::default();
@@ -959,13 +982,40 @@ async fn every_kind_of_answer_queues_its_file() {
             output.parts[0].contains("\u{1f4ce} fixture.txt"),
             "{name}: {output:?}"
         );
-        let before = sends(&c).await.len();
         observer::action::enqueue_with_files(&driver, driver.export_root, output, files)
             .await
             .unwrap();
         let rows = sends(&c).await;
-        assert_eq!(rows.len(), before + 2, "{name}");
-        assert_eq!(rows[before + 1].1, "", "{name}: the file part");
+        assert_eq!(rows.len(), 2, "{name}");
+        assert_eq!(rows[1].1, "", "{name}: the file part");
+        c.cleanup().await;
     }
-    c.cleanup().await;
+}
+
+/// The reply settings see the answer without its marker lines: a prefix never
+/// joins a marker, and `NO_REPLY` with a file stays silent.
+#[tokio::test]
+async fn reply_settings_never_see_a_marker() {
+    use orkestr_v2_server::whatsapp_egress::observer::answers::accepted::render_final;
+    let marker = "[orkestr-attachment manifest=6a0e0c1a-0000-4000-8000-000000000001 reference=6a0e0c1a-0000-4000-8000-000000000002 name=\"a b.pdf\"]";
+    let rendered = |outcome: Value| {
+        let view = ReplayView::default();
+        view.push("POST /settings/render *".into(), 200, outcome);
+        view
+    };
+    let deliver =
+        json!({"outcome": "deliver", "text": "Bot: Done.\n\nFooter", "settings_revision": 1});
+    let silent = json!({"outcome": "suppressed", "reason": "no_reply", "settings_revision": 1});
+    for (outcome, answer, expected) in [
+        (
+            &deliver,
+            format!("Done.\n{marker}"),
+            Some(format!("Bot: Done.\n\nFooter\n{marker}")),
+        ),
+        (&deliver, marker.to_owned(), Some(marker.to_owned())),
+        (&silent, format!("NO_REPLY\n{marker}"), None),
+    ] {
+        let view = rendered(outcome.clone());
+        assert_eq!(render_final(&view, &answer).await.unwrap(), expected);
+    }
 }

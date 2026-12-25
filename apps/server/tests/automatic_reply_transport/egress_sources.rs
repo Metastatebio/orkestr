@@ -190,21 +190,13 @@ async fn adapter_served_binding_keeps_posts_and_digests_pending() {
 #[tokio::test]
 async fn long_post_queues_its_first_part_then_the_stored_document() {
     use orkestr_v2_server::message_attachments::ExportDir;
-    use orkestr_v2_server::whatsapp_egress::{relay, sources::SourceError};
+    use orkestr_v2_server::whatsapp_egress::relay;
     let c = Case::new(true).await;
     let scope = send_scope(&c.provision_whatsapp().await);
     let text = "Sentence number one is here. ".repeat(60);
     let id = post(&c, "long", ConversationPostAuthor::Coordinator, &text).await;
     let mut driver = binding(&c, scope.clone());
     driver.relay.limit = 1_000;
-    // Without an export directory the document cannot go: the post stays pending.
-    assert!(matches!(
-        driver.drive_posts().await,
-        Err(SourceError::Unsupported(
-            "reply_document_export_unavailable"
-        ))
-    ));
-    assert!(sends(&c).await.is_empty());
     let export = ExportDir {
         dir: c.root.join("exports"),
         gid: None,
@@ -408,7 +400,7 @@ async fn posts_and_digests_carry_their_files() {
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(c.conversation.to_string())
     .bind(format!(
-        "Digest with files.\n{marker}\n[orkestr-attachment manifest={unknown} reference={unknown} name=\"lost.pdf\"]"
+        "Digest with files.\n{marker}\n[orkestr-attachment manifest={unknown} reference={unknown} name=\"lost.pdf\"]\n- 07:00 Low signal {marker}"
     ))
     .execute(&mut db)
     .await
@@ -428,5 +420,141 @@ async fn posts_and_digests_carry_their_files() {
     assert!(texts[0].contains("Post with a file.") && texts[1].is_empty());
     assert!(texts[2].contains("Digest with files.") && texts[3].is_empty());
     assert!(texts[2].contains("Not sent on WhatsApp: lost.pdf (unavailable)."));
+    // A digest line that carries a flattened marker shows no raw marker.
+    assert!(texts[2].contains("- 07:00 Low signal "));
+    assert!(!texts[2].contains("orkestr-attachment"), "{}", texts[2]);
+    c.cleanup().await;
+}
+
+async fn raw(c: &Case) -> SqliteConnection {
+    SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(c.root.join("core.sqlite3"))
+            .foreign_keys(false),
+    )
+    .await
+    .unwrap()
+}
+
+/// `count` distinct agent files; their marker lines.
+async fn files(c: &Case, count: usize) -> String {
+    let mut markers = Vec::new();
+    for index in 0..count {
+        let name = format!("file-{index}.txt");
+        let (manifest, reference) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        markers.push(
+            c.export_file(manifest, reference, (&name, "text/plain"), name.as_bytes())
+                .await,
+        );
+    }
+    markers.join("\n")
+}
+
+/// The generated document takes one of the eight places: the last file is
+/// named, everything else goes, and so does the next post.
+#[tokio::test]
+async fn a_long_post_with_eight_files_names_the_one_that_does_not_fit() {
+    use orkestr_v2_server::message_attachments::ExportDir;
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let text = "Sentence number one is here. ".repeat(60);
+    let markers = files(&c, 8).await;
+    let author = ConversationPostAuthor::Coordinator;
+    post(&c, "long", author, &format!("{text}\n{markers}")).await;
+    post(&c, "next", author, "The next post.").await;
+    let export = ExportDir {
+        dir: c.root.clone(),
+        gid: None,
+    };
+    let mut driver = binding(&c, scope);
+    driver.relay.limit = 1_000;
+    driver.attachment_export = Some(&export);
+    assert_eq!(driver.drive_posts().await.unwrap(), 2);
+    let rows = sends(&c).await;
+    // Preview, "Not sent" line, document, seven files, the next post.
+    assert_eq!(rows.len(), 11, "{rows:?}");
+    assert_eq!(
+        rows[1].2,
+        "Not sent on WhatsApp: file-7.txt (more than 8 files). It is in the Orkestr app."
+    );
+    assert!(rows[2..10].iter().all(|row| row.2.is_empty()));
+    assert!(rows[10].2.contains("The next post."));
+    c.cleanup().await;
+}
+
+/// Without a place for the document the texts go alone, once, and later posts
+/// follow.
+#[tokio::test]
+async fn refused_file_parts_are_named_and_hold_nothing_back() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let text = "Sentence number one is here. ".repeat(60);
+    let author = ConversationPostAuthor::Coordinator;
+    let id = post(&c, "long", author, &text).await;
+    post(&c, "next", author, "The next post.").await;
+    let mut driver = binding(&c, scope);
+    driver.relay.limit = 1_000;
+    assert_eq!(driver.drive_posts().await.unwrap(), 2);
+    assert_eq!(driver.drive_posts().await.unwrap(), 0);
+    let rows = sends(&c).await;
+    let reply = identity::uuid5(identity::POST, &format!("reply:{id}"));
+    let name = orkestr_v2_server::whatsapp_egress::relay::document_name(&reply.to_string());
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows[0].2.contains("Sentence number one"));
+    assert_eq!(
+        rows[1].2,
+        format!("Not sent on WhatsApp: {name} (could not be sent). It is in the Orkestr app.")
+    );
+    assert!(rows[2].2.contains("The next post."));
+    c.cleanup().await;
+}
+
+/// The document was stored, but its post was not queued; then the copy of a
+/// file disappears and the text changes. The stored document goes.
+#[tokio::test]
+async fn a_document_stored_before_an_interrupted_enqueue_is_used_again() {
+    use orkestr_v2_server::message_attachments::ExportDir;
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let marker = files(&c, 1).await;
+    let text = "Sentence number one is here. ".repeat(60);
+    let author = ConversationPostAuthor::Coordinator;
+    post(&c, "long", author, &format!("{text}\n{marker}")).await;
+    let export = ExportDir {
+        dir: c.root.clone(),
+        gid: None,
+    };
+    let mut driver = binding(&c, scope);
+    driver.relay.limit = 1_000;
+    driver.attachment_export = Some(&export);
+    let mut db = raw(&c).await;
+    sqlx::query(
+        "CREATE TRIGGER interrupted BEFORE INSERT ON whatsapp_sends
+         BEGIN SELECT RAISE(ABORT,'interrupted'); END",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+    assert!(driver.drive_posts().await.is_err());
+    sqlx::query("DROP TRIGGER interrupted")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    let folder = c.root.join(c.conversation.to_string());
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|extension| extension == "txt") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    assert_eq!(driver.drive_posts().await.unwrap(), 1);
+    let rows = sends(&c).await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let bytes: i64 = sqlx::query_scalar("SELECT byte_length FROM whatsapp_send_files")
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    assert_eq!(bytes, text.trim().len() as i64);
     c.cleanup().await;
 }

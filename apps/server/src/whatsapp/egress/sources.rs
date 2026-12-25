@@ -8,10 +8,9 @@
 //! pending for the adapter and alerts the refused check.
 
 use super::adapter_exports::{self, Audience, ExportIdentity, NeedsYouFooter, PseudoExport};
-use super::documents::DocumentStore;
 use super::fence_alerts::{self, Stage};
 use super::kinds::{self, Kind};
-use super::producer::{self, Document, Output};
+use super::producer::{Document, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
 use super::reply_files::{self, CoreStaging, FilePolicy, Prepared};
 use crate::message_attachments::ExportDir;
@@ -95,8 +94,8 @@ pub struct Binding<'a> {
     pub agent: ExportIdentity,
     pub relay: RelaySettings,
     pub footer: DebugFooter,
-    /// Where a reply document's delivery copy goes; without it an output that
-    /// needs a document fails `Unsupported("reply_document_export_unavailable")`.
+    /// Where a reply document's delivery copy goes; without it a reply that
+    /// needs a document goes without one and names it as not sent.
     pub attachment_export: Option<&'a ExportDir>,
     /// The binding's work-notice gate (relay work notices on, verified
     /// owner-only chat, `progress_updates` and `deep_heartbeat`). A
@@ -370,52 +369,8 @@ impl Binding<'_> {
         if self.already_queued(&output).await? {
             return Ok(true);
         }
-        if !files.is_empty() {
-            let root = self.files_root();
-            let queued = super::observer::action::enqueue_with_files(self, root, &output, files);
-            return self.queued(queued.await).await;
-        }
-        let document = match (&output.document, self.attachment_export) {
-            (None, _) => None,
-            (Some(_), None) => {
-                return Err(SourceError::Unsupported(
-                    "reply_document_export_unavailable",
-                ))
-            }
-            (Some(_), Some(export)) => {
-                if !self.core_sends().await? {
-                    return Ok(false);
-                }
-                let documents = DocumentStore {
-                    store: self.store,
-                    credential: self.credential,
-                    owner: &self.owner,
-                    conversation: &self.conversation,
-                    export,
-                };
-                documents
-                    .file_part(&output, &output.document_effect())
-                    .await?
-            }
-        };
-        let queued = producer::enqueue_with_document(
-            self.producer_store,
-            self.credential,
-            self.producer,
-            &self.scope,
-            &output,
-            document,
-        )
-        .await;
-        self.queued(queued).await
-    }
-
-    /// The outcome of an enqueue; a refused one is alerted.
-    async fn queued(
-        &self,
-        outcome: orkestr_v2_application::runtime::Result<Vec<String>>,
-    ) -> Result<bool, SourceError> {
-        match outcome {
+        let root = self.files_root();
+        match super::observer::action::enqueue_with_files(self, root, &output, files).await {
             Ok(_) => {
                 fence_alerts::open(&self.scope.binding_id, Stage::Enqueue);
                 Ok(true)
@@ -575,7 +530,7 @@ impl Binding<'_> {
             if file_binding.is_some() {
                 // A bare line, like the one for a file refused before its upload.
                 if let Some(output) = &mut output {
-                    output.parts = vec![post.text.clone()];
+                    output.parts = vec![text.clone()];
                 }
             }
             if !self.queue(output, &files).await? {
@@ -623,7 +578,7 @@ impl Binding<'_> {
             let (rendered, files) = match rendered {
                 Some(text) => {
                     let (text, files) = self.source_files(&text).await?;
-                    (Some(text), files)
+                    (Some(reply_files::name_inline_markers(&text)), files)
                 }
                 None => (None, Vec::new()),
             };

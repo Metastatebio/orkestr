@@ -194,3 +194,48 @@ async fn the_files_of_an_answer_reach_the_chat() {
     }
     route.shutdown().await;
 }
+
+/// One text and eight files fill a whole group. After a restart the answer is
+/// looked at again; its copies are gone by then, and it must neither go out
+/// twice nor hold back the next answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_after_a_full_group_does_not_hold_back_the_next_answer() {
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    receive(&h, "files-event-2", "Please send me all eight.").await;
+    let deep = deep(&h).await;
+    let names = [
+        "1.zip", "2.zip", "3.zip", "4.zip", "5.zip", "6.zip", "7.zip", "8.zip",
+    ];
+    let files: Vec<File> = names
+        .iter()
+        .map(|name| {
+            (
+                *name,
+                "application/zip",
+                "document",
+                name.as_bytes().to_vec(),
+            )
+        })
+        .collect();
+    let markers = attach_all(&h, &deep, &files).await;
+    deep.answer(&format!("All eight.\n{markers}")).await;
+    let (mut leaf, _) = h.connect().await;
+    delivered(&mut leaf, "All eight.", files).await;
+    until(&h, "accepted", 9).await;
+    drop(leaf);
+    route.shutdown().await;
+
+    std::fs::remove_dir_all(h.pki.path("exports")).unwrap();
+    let route = h.start().await;
+    wait_authority(&route).await;
+    let (mut leaf, _) = h.connect().await;
+    receive(&h, "files-event-3", "And now?").await;
+    deep.answer("The next answer.").await;
+    let send = next_send(&mut leaf).await;
+    let text = send["action"]["text"].as_str().unwrap();
+    assert!(text.contains("The next answer."), "{text}");
+    report(&mut leaf, accepted(&send, "true_fixture_NEXT")).await;
+    route.shutdown().await;
+}

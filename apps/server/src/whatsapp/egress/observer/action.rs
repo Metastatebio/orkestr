@@ -7,6 +7,7 @@
 use super::super::documents::DocumentStore;
 use super::super::kinds::Kind;
 use super::super::producer::{Output, PARTS_PER_INPUT};
+use super::super::reply_files;
 use super::super::sources::Binding;
 use crate::whatsapp::automatic_reply_transport::prepared_file_part;
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
@@ -106,26 +107,132 @@ pub fn identities(export_id: Uuid, parts: usize) -> Vec<String> {
         .collect()
 }
 
-/// Register and queue `output` with its files for the binding: its texts,
-/// then its Markdown document (a reply over the relay budget), then the
-/// marked agent files. File parts are staged under the effect of the input
-/// group they land in, so a replay stages the same custody tokens.
+/// Queue `output` with its files for the binding: its texts, then its
+/// Markdown document (a reply over the relay budget), then the marked agent
+/// files.
+///
+/// Files never keep an answer back, since a binding's outputs go in order and
+/// a refused one is tried again before every later one:
+/// - an output whose sends are committed counts as queued and is not built
+///   again (its files or their copies may be gone by now);
+/// - files that do not fit next to the document are named in a "Not sent" line;
+/// - when the parts are refused for good, the texts go alone with such a line
+///   for the document and every file.
 pub async fn enqueue_with_files(
     binding: &Binding<'_>,
     export_root: Option<&Path>,
     output: &Output,
     files: &[AttachmentReference],
 ) -> Result<Vec<String>> {
+    if let Some(sends) = committed(binding, output).await? {
+        return Ok(sends);
+    }
     if files.is_empty() && output.document.is_none() {
-        return super::super::producer::enqueue(
-            binding.producer_store,
+        return texts_only(binding, output).await;
+    }
+    // A binding Core does not send for stores no document either.
+    binding
+        .producer_store
+        .whatsapp_core_route(binding.credential, binding.producer, &binding.scope)
+        .await?;
+    let (fitted, files) = reply_files::fit(output, files);
+    let groups = match groups(binding, export_root, &fitted, &files).await {
+        Ok(groups) => groups,
+        // The Store is busy; nothing is wrong with the parts.
+        Err(error @ (RuntimeStoreError::Busy | RuntimeStoreError::Unavailable)) => {
+            return Err(error)
+        }
+        Err(error) => return without_files(binding, &fitted, &files, error).await,
+    };
+    match super::super::producer::queue_groups(
+        binding.producer_store,
+        binding.credential,
+        binding.producer,
+        &binding.scope,
+        &fitted,
+        groups,
+        None,
+    )
+    .await
+    {
+        Err(error @ (RuntimeStoreError::InvalidInput | RuntimeStoreError::Conflict)) => {
+            without_files(binding, &fitted, &files, error).await
+        }
+        queued => queued,
+    }
+}
+
+/// The sends of `output` when it was committed before. A plan commits all its
+/// parts at once; outside a cut, a full first group without a recorded part
+/// count may still lack its tail and is replayed.
+async fn committed(binding: &Binding<'_>, output: &Output) -> Result<Option<Vec<String>>> {
+    let effect = output.effect(&output.export_id.to_string());
+    let sends = binding
+        .producer_store
+        .whatsapp_egress_outputs(
             binding.credential,
             binding.producer,
             &binding.scope,
-            output,
+            &[effect],
         )
-        .await;
-    }
+        .await?;
+    let Some(first) = sends.first() else {
+        return Ok(None);
+    };
+    let whole = sends.len() < PARTS_PER_INPUT
+        || first.output_parts.is_some()
+        || binding
+            .producer_store
+            .whatsapp_export_context(&binding.scope.account_id, &binding.scope.binding_id)
+            .await?
+            .is_some();
+    Ok(whole.then(|| sends.into_iter().map(|send| send.send_id).collect()))
+}
+
+async fn texts_only(binding: &Binding<'_>, output: &Output) -> Result<Vec<String>> {
+    super::super::producer::enqueue(
+        binding.producer_store,
+        binding.credential,
+        binding.producer,
+        &binding.scope,
+        output,
+    )
+    .await
+}
+
+/// Queue the texts alone, naming the document and every file as not sent.
+async fn without_files(
+    binding: &Binding<'_>,
+    output: &Output,
+    files: &[AttachmentReference],
+    error: RuntimeStoreError,
+) -> Result<Vec<String>> {
+    eprintln!(
+        "ALERT whatsapp_egress_files_refused kind={} files={} reason={error:?}",
+        output.kind.id,
+        files.len()
+    );
+    let mut output = output.clone();
+    let document = output.document.take();
+    let names = document
+        .iter()
+        .map(|document| document.filename.as_str())
+        .chain(files.iter().map(|file| file.filename.as_str()));
+    let lines: Vec<String> = names
+        .map(|name| reply_files::not_sent_line(name, reply_files::SEND_FAILED))
+        .collect();
+    output.parts.push(lines.join("\n"));
+    texts_only(binding, &output).await
+}
+
+/// Register the inputs of `output` and build its groups. File parts are
+/// staged under the effect of the input group they land in.
+async fn groups(
+    binding: &Binding<'_>,
+    export_root: Option<&Path>,
+    output: &Output,
+    files: &[AttachmentReference],
+) -> Result<Vec<ExportGroup>> {
     let texts = output.actions()?;
     let documents = usize::from(output.document.is_some());
     let total = texts.len() + documents + files.len();
@@ -176,14 +283,5 @@ pub async fn enqueue_with_files(
             parts,
         });
     }
-    super::super::producer::queue_groups(
-        binding.producer_store,
-        binding.credential,
-        binding.producer,
-        &binding.scope,
-        output,
-        groups,
-        None,
-    )
-    .await
+    Ok(groups)
 }

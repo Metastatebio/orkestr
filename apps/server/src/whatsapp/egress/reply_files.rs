@@ -50,6 +50,27 @@ pub fn not_sent_line(name: &str, reason: &str) -> String {
     format!("Not sent on WhatsApp: {name} ({reason}). It is in the Orkestr app.")
 }
 
+impl Marker {
+    fn line(&self) -> String {
+        let name = self.name.as_ref();
+        format!(
+            "{MARKER_START}{} reference={}{}]",
+            self.manifest,
+            self.reference,
+            name.map_or_else(String::new, |name| format!(" name=\"{name}\"")),
+        )
+    }
+}
+
+/// `text` with its marker lines moved to the end: the reply settings then see
+/// the answer alone, so a prefix never joins a marker and a `NO_REPLY` with a
+/// marker is still silent.
+pub fn set_aside(text: &str) -> (String, String) {
+    let (clean, markers) = split(text);
+    let lines: Vec<String> = markers.iter().map(Marker::line).collect();
+    (clean, lines.join("\n"))
+}
+
 /// One marker line: lowercase IDs and its optional `name="…"`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Marker {
@@ -215,6 +236,54 @@ impl Prepared {
         }
         (text, files)
     }
+}
+
+/// `output` with the files that fit next to its document. The Store's limits
+/// count the document, which exists only after the reply-file step; files
+/// over them are named in one more text.
+pub fn fit(output: &Output, files: &[AttachmentReference]) -> (Output, Vec<AttachmentReference>) {
+    let document = output.document.as_ref();
+    let mut total = document.map_or(0, |document| document.text.len() as u64);
+    let places = MAX_FILES - usize::from(document.is_some());
+    let mut kept: Vec<AttachmentReference> = Vec::new();
+    let mut not_sent = Vec::new();
+    for file in files {
+        let size = sent_length(file);
+        let reason = if kept.len() >= places {
+            TOO_MANY
+        } else if total + size > MAX_BYTES {
+            TOO_LARGE
+        } else {
+            total += size;
+            kept.push(file.clone());
+            continue;
+        };
+        not_sent.push(not_sent_line(&file.filename, reason));
+    }
+    let mut output = output.clone();
+    if !not_sent.is_empty() {
+        output.parts.push(not_sent.join("\n"));
+    }
+    (output, kept)
+}
+
+/// `text` with every marker inside a line replaced by its file name. A timer
+/// digest flattens and cuts the answers it sums up, so a marker there is no
+/// line of its own and may lack its end.
+pub fn name_inline_markers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("[orkestr-attachment ") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let end = tail.find([']', '\n']).map_or(tail.len(), |end| {
+            end + usize::from(tail[end..].starts_with(']'))
+        });
+        out.push_str(name_attribute(&tail[..end]).as_deref().unwrap_or("file"));
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Core reads of the reply-file step.

@@ -3,7 +3,7 @@
 //! reply settings, the Needs-you footer and reply-file markers.
 
 use super::super::super::adapter_exports::{ExportIdentity, NeedsYouFooter};
-use super::super::super::reply_files::{FilePolicy, Prepared};
+use super::super::super::reply_files::{self, FilePolicy, Prepared};
 use super::super::super::text::py_strip;
 use super::super::view::{identity_of, matching_run_ids};
 use super::super::{Binding, CoreView, ObserverError, Pass};
@@ -189,6 +189,20 @@ pub async fn render_final<V: CoreView>(
     view: &V,
     text: &str,
 ) -> Result<Option<String>, ObserverError> {
+    let (text, markers) = reply_files::set_aside(text);
+    if markers.is_empty() {
+        return render_text(view, &text).await;
+    }
+    if text.is_empty() {
+        // Files alone: `answer_parts` names them.
+        return Ok(Some(markers));
+    }
+    Ok(render_text(view, &text)
+        .await?
+        .map(|text| format!("{text}\n{markers}")))
+}
+
+async fn render_text<V: CoreView>(view: &V, text: &str) -> Result<Option<String>, ObserverError> {
     let value = match view.render_reply(text).await {
         Ok(value) => value,
         Err(error) if error.status == Some(404) => {
