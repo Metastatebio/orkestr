@@ -94,9 +94,11 @@ login, a local stand-in for the Responses API) behind the broker's own
   one; 0.173 would drop it on its next save).
 
 `-c` is deprecated since 0.175 and limited to a fixed key list, which includes
-every key the broker passes. Changed defaults to know: the skill list in the
-prompt has names and paths only (`omit_skill_descriptions`), and a thread
-without any configured model starts on `gpt-6.3-astra`. Lost initialize replies
+every key the broker passes. Changed defaults to know: a thread without any
+configured model starts on `gpt-6.3-astra`, and the skill list in the prompt
+would have names and paths only. The host Fast, Deep and Worker launches keep
+the descriptions with `--disable omit_skill_descriptions`, which 0.173.0 accepts
+too. Lost initialize replies
 on early stdin EOF are as common as before (12 of 30 runs on a busy host, 9 of
 30 with 0.173.0), so the probe now makes up to eight attempts. Not covered: a
 turn against the real service, and the aarch64, macOS and Windows natives, whose

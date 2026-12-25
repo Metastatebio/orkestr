@@ -197,6 +197,8 @@ FAST_DISABLED_FEATURES = (
     "in_app_local_automation", "multi_agent", "multi_agent_v2", "memories", "goals",
     "worktrees", "workspace_dependencies", "skill_mcp_dependency_install",
     "image_generation", "hooks",
+    # Not a tool family: keeps skill descriptions in the prompt, as for Deep below.
+    "omit_skill_descriptions",
 )
 # Thread defaults for Fast. Core sends the owner's Fast model/effort (else these
 # same defaults) on every turn; this keeps a Fast native from ever falling back
@@ -210,7 +212,9 @@ FAST_DEFAULT_EFFORT = "low"
 # goal the agent sets wedges the thread: every later resume is refused before
 # its turn commits (2026-11-28/29). Disabled at launch, whatever the operator's
 # Codex config says; Fast disables goals with its own list below.
-HOST_DISABLED_FEATURES = ("goals",)
+# `omit_skill_descriptions` (on by default since 0.180) would list skills by name
+# and path only; chats keep the descriptions they choose skills by.
+HOST_DISABLED_FEATURES = ("goals", "omit_skill_descriptions")
 
 
 def host_options(package):

@@ -94,24 +94,26 @@ static void held_turn(int input, const char *mode) {
 }
 
 /* Host Deep and Worker natives launch with "--disable goals" (a Codex thread
-   goal starts turns the broker never started). The checks below see argv
-   without that pair, so host and isolated launches share one oracle. */
-static int without_disabled_goals(int argc, char **argv) {
-    for (int i = 2; i + 2 < argc; i++) {
-        /* Only the Deep/Worker pair: right after app-server (or its MCP -c
+   goal starts turns the broker never started) and "--disable
+   omit_skill_descriptions". The checks below see argv without that exact run
+   of options, so host and isolated launches share one oracle. */
+static int without_host_disabled(int argc, char **argv) {
+    static const char *const run[] = {"--disable", "goals", "--disable", "omit_skill_descriptions", "--listen"};
+    for (int i = 2; i + 4 < argc; i++) {
+        /* Only the Deep/Worker run: right after app-server (or its MCP -c
            option) and right before --listen. Fast's own list is untouched. */
-        int after = !strcmp(argv[i - 1], "app-server") || (i > 2 && !strcmp(argv[i - 2], "-c"));
-        if (after && !strcmp(argv[i], "--disable") && !strcmp(argv[i + 1], "goals") &&
-            !strcmp(argv[i + 2], "--listen")) {
-            for (int j = i; j + 2 <= argc; j++) argv[j] = argv[j + 2];
-            return argc - 2;
+        int match = !strcmp(argv[i - 1], "app-server") || (i > 2 && !strcmp(argv[i - 2], "-c"));
+        for (int k = 0; match && k < 5; k++) match = !strcmp(argv[i + k], run[k]);
+        if (match) {
+            for (int j = i; j + 4 <= argc; j++) argv[j] = argv[j + 4];
+            return argc - 4;
         }
     }
     return argc;
 }
 
 int main(int argc, char **argv) {
-    argc = without_disabled_goals(argc, argv);
+    argc = without_host_disabled(argc, argv);
     alarm(90); umask(0077);
     setvbuf(stdin, NULL, _IONBF, 0);
     if (argc != 6 || strcmp(argv[1], "-c") || strcmp(argv[2], "features.plugins=false") ||
