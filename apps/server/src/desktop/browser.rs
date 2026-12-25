@@ -113,12 +113,8 @@ pub(crate) async fn guard(
         // The HTML form carries a single-use token bound to the owner session.
         return same_origin(state, headers);
     }
-    if matches!(
-        path,
-        crate::mcp_oauth::REVOKE_FORM | crate::mcp_oauth::RENEW_FORM
-    ) && *method == Method::POST
-    {
-        // These HTML forms carry the session's CSRF token in the body, which
+    if path == crate::mcp_oauth::REVOKE_FORM && *method == Method::POST {
+        // This HTML form carries the session's CSRF token in the body, which
         // the handler checks with `form_token_matches`.
         return same_origin(state, headers);
     }

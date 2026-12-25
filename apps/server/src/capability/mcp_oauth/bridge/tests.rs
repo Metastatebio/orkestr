@@ -3,7 +3,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::Request;
 use orkestr_v2_contracts::{ConversationId, ConversationInput};
 use orkestr_v2_store_sqlite::{
-    mcp_oauth::{FilePermission, Grant, Permission, GRANT_TTL_MS, SCOPES},
+    mcp_oauth::{FilePermission, Grant, Permission, SCOPES},
     Store,
 };
 use tower::ServiceExt;
@@ -106,12 +106,20 @@ async fn linked_fixture(provisioned: bool) -> (TempDir, AppState, Grant, String,
         )
         .await
         .unwrap();
+    let mut db = <sqlx::SqliteConnection as sqlx::Connection>::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    // The pinned answers know one thread: hide the conversation every owner starts with.
+    sqlx::query(
+        "INSERT INTO sidebar_hidden_entries(owner_id,entry_key,hidden_at_ms)
+         SELECT owner_id,'v2:'||id,1 FROM conversations WHERE standalone=0",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
     if provisioned {
-        let mut db = <sqlx::SqliteConnection as sqlx::Connection>::connect_with(
-            &sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("core.sqlite3")),
-        )
-        .await
-        .unwrap();
         sqlx::query(
             "INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,
                 remote_thread_id,stage,created_at_ms,updated_at_ms) VALUES(?,?,?,'Fixture',?,?,6,1,1)",
@@ -173,7 +181,6 @@ async fn linked_fixture(provisioned: bool) -> (TempDir, AppState, Grant, String,
         files: FilePermission::All,
         whatsapp_read: Vec::new(),
         created_at_ms: now,
-        expires_at_ms: now + GRANT_TTL_MS,
     };
     store.mcp_upsert_grant(&grant).await.unwrap();
     let pair = store
@@ -795,16 +802,68 @@ async fn wait_deadline_runs_while_the_request_body_is_arriving() {
 
 #[tokio::test]
 async fn pinned_fixture_operation_errors_and_core_writes() {
-    pinned_operations(fixture().await).await;
+    pinned_operations(fixture().await, false).await;
 }
 
 #[tokio::test]
 async fn a_provisioned_chat_without_lineage_has_every_pinned_operation() {
-    pinned_operations(linked_fixture(true).await).await;
+    pinned_operations(linked_fixture(true).await, false).await;
+}
+
+#[tokio::test]
+async fn a_conversation_id_names_a_linked_chat_in_every_pinned_operation() {
+    pinned_operations(fixture().await, true).await;
+}
+
+#[tokio::test]
+async fn a_chat_created_on_core_is_listed_written_to_and_followed_by_its_own_id() {
+    let (dir, state, _grant, token, _) = fixture().await;
+    let input = ConversationInput {
+        client_request_id: "fixture-core-chat".into(),
+        name: "Core chat".into(),
+    };
+    let chat = state
+        .store
+        .create_conversation_authenticated(&"ab".repeat(32), &input)
+        .await
+        .unwrap()
+        .0
+        .conversation_id
+        .to_string();
+    let app = crate::router(state.with_mcp_oauth(dir.path()));
+    let call = async |tool: &str, input: Value| {
+        let body = modern_body("tools/call", tool, input);
+        let (status, answer) = request(&app, &token, &modern("tools/call", tool), &body).await;
+        assert_eq!(status, 200, "{tool}: {answer}");
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_ne!(answer["result"]["isError"], true, "{tool}: {answer}");
+        answer["result"]["structuredContent"].clone()
+    };
+    let listed = call("list_threads", json!({})).await;
+    let threads = listed["threads"].as_array().unwrap();
+    assert!(threads
+        .iter()
+        .any(|t| t["id"] == chat && t["name"] == "Core chat"));
+    let cursor = &listed["changesCursor"];
+    let message = json!({"thread_id":chat,"text":"Synthetic","deliver_to_whatsapp":false,"request_id":"core-chat-1"});
+    let sent = call("send_message", message).await;
+    assert_eq!(sent["threadId"], chat);
+    let comment = json!({"thread_id":chat,"text":"Synthetic note","request_id":"core-chat-2"});
+    call("comment_on_thread", comment).await;
+    let history = call("read_thread", json!({"thread_id":chat})).await;
+    assert_eq!(history["messages"].as_array().unwrap().len(), 2);
+    let status = call("get_thread_status", json!({"thread_id":chat})).await;
+    assert_eq!(status["threadId"], chat);
+    let changes = call("read_changes", json!({"cursor":cursor})).await;
+    assert!(changes["threadIds"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(chat)));
 }
 
 async fn pinned_operations(
     (dir, state, grant, token, conversation): (TempDir, AppState, Grant, String, ConversationId),
+    by_conversation: bool,
 ) {
     let cases: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
     // Neither file exists: the answer for "no reading".
@@ -820,6 +879,9 @@ async fn pinned_operations(
         let mut input = case["input"].clone();
         if let Some(actual) = input["message_id"].as_str().and_then(|id| ids.get(id)) {
             input["message_id"] = actual.clone().into();
+        }
+        if by_conversation && input["thread_id"] == "thread-fixture" {
+            input["thread_id"] = conversation.to_string().into();
         }
         let deny_files = case["expected"]["error"] == "bridge_files_not_granted";
         if deny_files {

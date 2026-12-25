@@ -51,7 +51,7 @@ impl Call {
             .await
             .map_err(|_| "bridge_error")?
             .into_iter()
-            .find(|row| row.v1_thread_id == thread)
+            .find(|row| row.thread_id == thread)
             .ok_or("bridge_thread_not_found")
     }
 }
@@ -87,6 +87,21 @@ pub(super) async fn run(
     operation: Operation,
     input: &Value,
 ) -> Output {
+    // A caller may name a conversation by either id; below only its thread id counts.
+    let given = string(input, "thread_id");
+    let Ok(thread) = cx
+        .state
+        .store
+        .mcp_thread_id(&principal.grant.owner_id, given)
+        .await
+    else {
+        return outcome::<Value>(Err("bridge_error"));
+    };
+    let mut named = input.clone();
+    if thread != given {
+        named["thread_id"] = thread.into();
+    }
+    let input = &named;
     let thread = string(input, "thread_id");
     match operation {
         Operation::ListThreads => outcome(list(cx, principal).await),
@@ -213,7 +228,7 @@ async fn changes(cx: &Call, principal: &Principal, input: &Value) -> Result<Valu
         .map_err(|_| "bridge_error")?;
     let thread_ids: Vec<&str> = threads
         .iter()
-        .map(|thread| thread.v1_thread_id.as_str())
+        .map(|thread| thread.thread_id.as_str())
         .collect();
     page.events.retain(|event| {
         thread_ids.contains(&event.thread_id.as_str())

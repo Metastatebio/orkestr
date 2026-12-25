@@ -26,7 +26,7 @@ fn scopes(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 
-fn grant(owner: &str, client_id: &str, expires_at_ms: i64) -> Grant {
+fn grant(owner: &str, client_id: &str) -> Grant {
     let agent_id = agent_id_for_client(client_id);
     Grant {
         grant_id: grant_id_for_agent(&agent_id),
@@ -40,7 +40,6 @@ fn grant(owner: &str, client_id: &str, expires_at_ms: i64) -> Grant {
         files: FilePermission::None,
         whatsapp_read: vec![],
         created_at_ms: NOW,
-        expires_at_ms,
     }
 }
 
@@ -107,7 +106,7 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
     );
 
     assert_eq!(store.mcp_single_owner().await.unwrap(), Some(owner.clone()));
-    let grant = grant(&owner, "mcp_fixture", NOW + GRANT_TTL_MS);
+    let grant = grant(&owner, "mcp_fixture");
     store.mcp_upsert_grant(&grant).await.unwrap();
     let all = scopes(&SCOPES);
     let code = store
@@ -233,13 +232,9 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
 }
 
 #[tokio::test]
-async fn tokens_never_outlive_their_grant_and_revocation_tombstones_them() {
+async fn an_ended_grant_ends_its_tokens_and_revocation_tombstones_them() {
     let (store, owner) = store().await;
-    let grant = grant(
-        &owner,
-        "https://client.example.test/meta.json",
-        NOW + 10 * 60 * 1000,
-    );
+    let grant = grant(&owner, "https://client.example.test/meta.json");
     assert!(grant.agent_id.starts_with("mcpdoc_") && grant.agent_id.len() == 31);
     store.mcp_upsert_grant(&grant).await.unwrap();
     let read = scopes(&["threads:read"]);
@@ -247,26 +242,25 @@ async fn tokens_never_outlive_their_grant_and_revocation_tombstones_them() {
         .mcp_issue_tokens(&grant.client_id, &grant.grant_id, RESOURCE, &read, NOW)
         .await
         .unwrap();
-    assert_eq!(pair.expires_in_s, 600);
-    let expiries: Vec<i64> = sqlx::query_scalar("SELECT expires_at_ms FROM mcp_oauth_tokens")
-        .fetch_all(&store.pool)
-        .await
-        .unwrap();
-    assert!(expiries.iter().all(|e| *e == grant.expires_at_ms));
+    let end = NOW + 10 * 60 * 1000;
+    end_at(&store, &grant, end, end + DAY).await;
     assert_eq!(
         store
-            .mcp_principal(&pair.access_token, RESOURCE, grant.expires_at_ms)
+            .mcp_principal(&pair.access_token, RESOURCE, end)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .mcp_refresh(&pair.refresh_token, &grant.client_id, end)
             .await
             .unwrap(),
         None
     );
 
-    // Consent again renews the same grant id; then the owner revokes it.
-    let renewed = Grant {
-        expires_at_ms: NOW + GRANT_TTL_MS,
-        ..grant.clone()
-    };
-    store.mcp_upsert_grant(&renewed).await.unwrap();
+    // Consent again opens the same grant id; then the owner revokes it.
+    store.mcp_upsert_grant(&grant).await.unwrap();
     let pair = store
         .mcp_issue_tokens(&grant.client_id, &grant.grant_id, RESOURCE, &read, NOW)
         .await
@@ -313,7 +307,7 @@ async fn tokens_never_outlive_their_grant_and_revocation_tombstones_them() {
         vec![],
     ] {
         assert!(matches!(
-            store.mcp_issue_code(&code_for(&renewed, bad), NOW).await,
+            store.mcp_issue_code(&code_for(&grant, bad), NOW).await,
             Err(StoreError::Invalid)
         ));
     }
@@ -321,214 +315,127 @@ async fn tokens_never_outlive_their_grant_and_revocation_tombstones_them() {
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
-/// Renew the fixture grant as the page that showed it would, at `now`.
-async fn renew(store: &Store, grant: &Grant, now: i64) -> Renewal {
-    store
-        .mcp_renew_connection(
-            &grant.owner_id,
-            &grant.grant_id,
-            grant.created_at_ms,
-            || now,
-        )
-        .await
-        .unwrap()
-}
-
-async fn token_expiry(store: &Store, token: &str) -> i64 {
-    sqlx::query_scalar("SELECT expires_at_ms FROM mcp_oauth_tokens WHERE token_hash = ?")
-        .bind(secret_hash(token))
-        .fetch_one(&store.pool)
-        .await
-        .unwrap()
-}
-
-#[tokio::test]
-async fn renewal_extends_a_live_grant_and_its_live_refresh_tokens() {
-    let (store, owner) = store().await;
-    let end = NOW + 40 * DAY;
-    let grant = grant(&owner, "client_renewal", end);
-    store.mcp_upsert_grant(&grant).await.unwrap();
-    let read = scopes(&["threads:read"]);
-    let issue =
-        |now| store.mcp_issue_tokens(&grant.client_id, &grant.grant_id, RESOURCE, &read, now);
-    let lapsed = issue(NOW).await.unwrap();
-    // Its own lifetime ends while the grant is still live.
-    let idle = issue(NOW + 9 * DAY).await.unwrap();
-    let now = end - 2 * DAY;
-    let spent = issue(now).await.unwrap();
-    let rotated = store
-        .mcp_refresh(&spent.refresh_token, &grant.client_id, now)
-        .await
-        .unwrap()
-        .unwrap();
-
-    for (owner, created) in [
-        ("another-owner", grant.created_at_ms),
-        (owner.as_str(), grant.created_at_ms - 1),
+/// Give the grant and its tokens the end dates an earlier release stored.
+async fn end_at(store: &Store, grant: &Grant, grant_end: i64, refresh_end: i64) {
+    for (update, end) in [
+        (
+            "UPDATE delegated_agent_grants SET expires_at_ms = ? WHERE grant_id = ?",
+            grant_end,
+        ),
+        (
+            "UPDATE mcp_oauth_tokens SET expires_at_ms = ? WHERE grant_id = ? AND kind = 'refresh'",
+            refresh_end,
+        ),
     ] {
-        let refused = store.mcp_renew_connection(owner, &grant.grant_id, created, || now);
-        assert_eq!(refused.await.unwrap(), Renewal::Ended);
+        sqlx::query(update)
+            .bind(end)
+            .bind(&grant.grant_id)
+            .execute(&store.pool)
+            .await
+            .unwrap();
     }
-    let renewed = Renewal::Renewed {
-        previous_expires_at_ms: end,
-        expires_at_ms: now + GRANT_TTL_MS,
-    };
-    assert_eq!(renew(&store, &grant, now).await, renewed);
-    let connections = store.mcp_connections(&owner, now).await.unwrap();
-    assert_eq!(connections[0].expires_at_ms, now + GRANT_TTL_MS);
-    for token in [&idle.refresh_token, &rotated.refresh_token] {
-        assert_eq!(token_expiry(&store, token).await, now + REFRESH_TTL_MS);
-    }
-    for (token, unchanged) in [
-        (&lapsed.refresh_token, NOW + REFRESH_TTL_MS),
-        (&spent.refresh_token, end),
-        (&rotated.access_token, now + ACCESS_TTL_MS),
-    ] {
-        assert_eq!(token_expiry(&store, token).await, unchanged);
-    }
-    // A later expiry is never shortened.
-    renew(&store, &grant, now - DAY).await;
-    let connections = store.mcp_connections(&owner, now).await.unwrap();
-    assert_eq!(connections[0].expires_at_ms, now + GRANT_TTL_MS);
-    assert_eq!(
-        token_expiry(&store, &idle.refresh_token).await,
-        now + REFRESH_TTL_MS
-    );
-
-    // Neither an expired nor a disconnected connection comes back.
-    let late = now + GRANT_TTL_MS;
-    assert_eq!(renew(&store, &grant, late).await, Renewal::Ended);
-    assert!(store
-        .mcp_revoke_connection(&owner, &grant.grant_id, now)
-        .await
-        .unwrap());
-    assert_eq!(renew(&store, &grant, now).await, Renewal::Ended);
-    assert!(store.mcp_connections(&owner, now).await.unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn renewal_changes_nothing_without_a_live_refresh_token() {
-    let (store, owner) = store().await;
-    let grant = grant(&owner, "client_idle", NOW + GRANT_TTL_MS);
+async fn connected(store: &Store, owner: &str, client: &str) -> (Grant, TokenPair) {
+    let grant = grant(owner, client);
     store.mcp_upsert_grant(&grant).await.unwrap();
-    assert_eq!(renew(&store, &grant, NOW).await, Renewal::SignInNeeded);
     let read = scopes(&["threads:read"]);
     let pair = store
-        .mcp_issue_tokens(&grant.client_id, &grant.grant_id, RESOURCE, &read, NOW)
+        .mcp_issue_tokens(client, &grant.grant_id, RESOURCE, &read, NOW)
         .await
         .unwrap();
-    let lapsed = NOW + REFRESH_TTL_MS;
-    assert_eq!(renew(&store, &grant, lapsed).await, Renewal::SignInNeeded);
-    let connections = store.mcp_connections(&owner, lapsed).await.unwrap();
-    assert_eq!(connections[0].expires_at_ms, grant.expires_at_ms);
-    assert_eq!(token_expiry(&store, &pair.refresh_token).await, lapsed);
-    // One millisecond earlier the token still works, so renewal does too.
-    assert!(matches!(
-        renew(&store, &grant, lapsed - 1).await,
-        Renewal::Renewed { .. }
-    ));
+    (grant, pair)
 }
 
 #[tokio::test]
-async fn renewal_reads_the_clock_after_it_got_the_write_lock() {
-    use std::sync::atomic::{AtomicI64, Ordering};
+async fn a_connection_has_no_end_date_however_rarely_it_is_used() {
     let (store, owner) = store().await;
-    let grant = grant(&owner, "client_waiting", NOW + DAY);
-    store.mcp_upsert_grant(&grant).await.unwrap();
-    let read = scopes(&["threads:read"]);
-    store
-        .mcp_issue_tokens(&grant.client_id, &grant.grant_id, RESOURCE, &read, NOW)
-        .await
-        .unwrap();
-    let clock = AtomicI64::new(NOW);
-    let writer = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    let renewal = store.mcp_renew_connection(&owner, &grant.grant_id, grant.created_at_ms, || {
-        clock.load(Ordering::SeqCst)
-    });
-    let expiry = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        clock.store(grant.expires_at_ms, Ordering::SeqCst);
-        writer.rollback().await.unwrap();
-    };
-    let (outcome, ()) = tokio::join!(renewal, expiry);
-    assert_eq!(outcome.unwrap(), Renewal::Ended);
-}
-
-#[tokio::test]
-async fn a_renewed_v1_connection_still_refreshes_after_its_v1_end_date() {
-    let (store, owner) = store().await;
-    let end = "2026-12-31T20:30:47.073Z";
-    let state = V1OAuthState {
-        journal: None,
-        clients: vec![],
-        // V1 gave this token a later date than its grant.
-        tokens: vec![v1_token(
-            "mrt_v1",
-            "refresh",
-            DOC,
-            "2027-01-23T08:35:38.000Z",
-            &ALL,
-        )],
-    };
-    store
-        .mcp_import_v1(
-            &state,
-            &[v1_grant(DOC, end)],
-            &owner,
-            "v1-owner",
-            RESOURCE,
-            NOW,
-        )
-        .await
-        .unwrap();
-    let connection = store.mcp_connections(&owner, NOW).await.unwrap().remove(0);
-    let end = connection.expires_at_ms;
-    assert_eq!(token_expiry(&store, "mrt_v1").await, end);
-
-    let now = NOW + 5 * DAY;
-    let renewed = store
-        .mcp_renew_connection(
-            &owner,
-            &connection.grant_id,
-            connection.created_at_ms,
-            || now,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        renewed,
-        Renewal::Renewed {
-            previous_expires_at_ms: end,
-            expires_at_ms: now + GRANT_TTL_MS,
-        }
-    );
-    // The client stays idle past the old end, then uses the token V1 gave it
-    // and rotates monthly until just before the new end.
-    let mut token = "mrt_v1".to_owned();
-    for at in [end + DAY, end + 30 * DAY, end + 59 * DAY, now + 89 * DAY] {
-        let pair = store
-            .mcp_refresh(&token, DOC, at)
-            .await
-            .unwrap()
-            .expect("the connection continues");
-        let principal = store
-            .mcp_principal(&pair.access_token, RESOURCE, at)
-            .await
-            .unwrap()
-            .expect("the new access token works");
-        assert_eq!(principal.grant.whatsapp_read, ["orkestr"]);
-        assert_eq!(principal.grant.message, Permission::All);
-        assert_eq!(principal.grant.files, FilePermission::All);
+    let (grant, pair) = connected(&store, &owner, "client_rare").await;
+    let mut token = pair.refresh_token;
+    for years in [1, 10, 50] {
+        let at = NOW + years * 365 * DAY;
+        let pair = store.mcp_refresh(&token, "client_rare", at).await;
+        let pair = pair.unwrap().expect("still connected");
+        assert_eq!(pair.expires_in_s, ACCESS_TTL_MS / 1000);
+        let principal = store.mcp_principal(&pair.access_token, RESOURCE, at).await;
+        assert_eq!(principal.unwrap().unwrap().grant, grant);
+        let later = at + ACCESS_TTL_MS;
+        let principal = store.mcp_principal(&pair.access_token, RESOURCE, later);
+        assert_eq!(principal.await.unwrap(), None, "access tokens stay short");
+        assert_eq!(store.mcp_connections(&owner, at).await.unwrap().len(), 1);
         token = pair.refresh_token;
     }
-    assert_eq!(
-        store
-            .mcp_refresh(&token, DOC, now + GRANT_TTL_MS)
-            .await
-            .unwrap(),
-        None,
-        "the renewed grant ends too"
-    );
+    // The client gives its token back: the owner sees no connection any more.
+    store.mcp_revoke_token(&token, "client_rare").await.unwrap();
+    assert!(store.mcp_connections(&owner, NOW).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_start_removes_end_dates_of_live_connections_and_revives_nothing() {
+    let (store, owner) = store().await;
+    let start = NOW + DAY;
+    let mut pairs = Vec::new();
+    for (name, grant_end, refresh_end) in [
+        ("live", 90 * DAY, 30 * DAY),
+        ("last_moment", 1, 1),
+        ("grant_ended", 0, 30 * DAY),
+        ("unused_too_long", 90 * DAY, 0),
+        ("disconnected", 90 * DAY, 30 * DAY),
+        ("reused", 90 * DAY, 30 * DAY),
+    ] {
+        let (grant, mut pair) = connected(&store, &owner, name).await;
+        if name == "disconnected" {
+            let revoked = store.mcp_revoke_connection(&owner, &grant.grant_id, NOW);
+            assert!(revoked.await.unwrap());
+        }
+        if name == "reused" {
+            let spent = pair.refresh_token.clone();
+            pair = store.mcp_refresh(&spent, name, NOW).await.unwrap().unwrap();
+            assert_eq!(store.mcp_refresh(&spent, name, NOW).await.unwrap(), None);
+        }
+        end_at(&store, &grant, start + grant_end, start + refresh_end).await;
+        pairs.push((name, grant.agent_id, pair));
+    }
+    for _ in 0..2 {
+        store.mcp_remove_end_dates(|| start).await.unwrap();
+    }
+    let later = start + 1000 * DAY;
+    let listed = store.mcp_connections(&owner, later).await.unwrap();
+    for (name, agent, pair) in &pairs {
+        let live = ["live", "last_moment"].contains(name);
+        assert_eq!(listed.iter().any(|c| c.agent_id == *agent), live, "{name}");
+        let refreshed = store.mcp_refresh(&pair.refresh_token, name, later).await;
+        assert_eq!(refreshed.unwrap().is_some(), live, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_connection_with_only_an_access_token_is_listed_until_that_ends() {
+    let (store, owner) = store().await;
+    let (grant, _) = connected(&store, &owner, "client_a").await;
+    end_at(&store, &grant, NOW + DAY, NOW).await;
+    for (at, listed) in [(NOW, 1), (NOW + ACCESS_TTL_MS, 0)] {
+        let connections = store.mcp_connections(&owner, at).await.unwrap();
+        assert_eq!(connections.len(), listed);
+    }
+}
+
+#[tokio::test]
+async fn a_start_reads_the_time_once_it_may_write() {
+    let (store, owner) = store().await;
+    let (grant, _) = connected(&store, &owner, "client_a").await;
+    end_at(&store, &grant, NOW + 1, NOW + 1).await;
+    let writer = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let clock = std::sync::atomic::AtomicI64::new(NOW);
+    let ordering = std::sync::atomic::Ordering::SeqCst;
+    let (removed, ()) = tokio::join!(store.mcp_remove_end_dates(|| clock.load(ordering)), async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        clock.store(NOW + 1, ordering);
+        writer.commit().await.unwrap();
+    });
+    removed.unwrap();
+    let connections = store.mcp_connections(&owner, NOW + 1).await.unwrap();
+    assert!(connections.is_empty(), "it ended during the wait");
 }
 
 #[tokio::test]
@@ -753,7 +660,6 @@ async fn v1_import_keeps_hashes_scopes_grants_and_expiry_without_widening() {
         .unwrap();
     assert_eq!(principal.scopes, scopes(&ALL));
     assert_eq!(principal.grant.grant_id, "grant_mcp_registered");
-    assert_eq!(principal.grant.expires_at_ms, short_expiry);
     assert_eq!(principal.grant.whatsapp_read, vec!["orkestr".to_string()]);
     let refresh_expiry: i64 =
         sqlx::query_scalar("SELECT expires_at_ms FROM mcp_oauth_tokens WHERE token_hash = ?")
@@ -965,6 +871,14 @@ async fn v1_import_refuses_widened_or_mismatched_tokens_and_commits_nothing() {
     ));
 }
 
+/// The conversation every owner starts with.
+async fn home(store: &Store) -> String {
+    sqlx::query_scalar("SELECT id FROM conversations WHERE standalone = 0")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+}
+
 async fn conversation(store: &Store, owner: &str, v1_thread: Option<&str>) -> String {
     linked_conversation(store, owner, v1_thread, None).await
 }
@@ -1019,10 +933,10 @@ async fn provision(
         .unwrap();
 }
 
-/// The bridge once knew only lineage and lost the chats created from WhatsApp.
 #[tokio::test]
-async fn a_provisioned_chat_is_reached_by_its_v1_thread_without_lineage() {
+async fn a_chat_is_reached_by_its_v1_thread_else_by_its_own_id() {
     let (store, owner) = store().await;
+    let home = home(&store).await;
     let mut chats = Vec::new();
     for (thread, lineage, archived) in [
         ("fixture-provisioned", None, false),
@@ -1040,21 +954,59 @@ async fn a_provisioned_chat_is_reached_by_its_v1_thread_without_lineage() {
         .execute(&store.pool)
         .await
         .unwrap();
-    let grant = grant(&owner, "mcp_fixture", NOW + GRANT_TTL_MS);
+    let grant = grant(&owner, "mcp_fixture");
     store.mcp_upsert_grant(&grant).await.unwrap();
     for access in [Access::Observe, Access::Reply, Access::Message] {
         let reached = store.mcp_bridge_conversations(&grant, access).await;
         let reached = reached.unwrap().into_iter();
         assert_eq!(
             reached
-                .map(|c| (c.conversation_id, c.v1_thread_id))
+                .map(|c| (c.conversation_id, c.thread_id))
                 .collect::<Vec<_>>(),
             [
+                (home.clone(), home.clone()),
                 (chats[0].clone(), "fixture-provisioned".to_owned()),
                 (chats[1].clone(), "fixture-lineage".to_owned()),
+                (chats[4].clone(), chats[4].clone()),
             ]
         );
     }
+    let named = store.mcp_thread_id(&owner, &chats[0]).await.unwrap();
+    assert_eq!(named, "fixture-provisioned");
+
+    // The group of the first two chats is now the last one's: a chat known
+    // only by its setup is a leftover, one with a lineage stays.
+    sqlx::raw_sql(&format!(
+        "UPDATE whatsapp_chat_provisions SET chat_id = 'group@fixture' WHERE conversation_id IN ('{}', '{}');
+         INSERT INTO whatsapp_transport_accounts(account_id, peer_id) VALUES ('fixture-account', 'fixture-peer');
+         INSERT INTO whatsapp_ingress_bindings(binding_id, account_id, chat_id, chat_kind, owner_id, conversation_id, state, pending_limit)
+         VALUES ('fixture-binding', 'fixture-account', 'group@fixture', 'group', '{owner}', '{}', 'enabled', 8)",
+        chats[0], chats[1], chats[4]
+    ))
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let reached = store
+        .mcp_bridge_conversations(&grant, Access::Observe)
+        .await;
+    let reached = reached.unwrap().into_iter().map(|c| c.conversation_id);
+    assert_eq!(
+        reached.collect::<Vec<_>>(),
+        [home, chats[1].clone(), chats[4].clone()]
+    );
+    for (given, thread) in [
+        (&chats[1], "fixture-lineage"),
+        (&chats[4], &chats[4]),
+        (&"fixture-lineage".to_owned(), "fixture-lineage"),
+    ] {
+        assert_eq!(store.mcp_thread_id(&owner, given).await.unwrap(), thread);
+    }
+    // An id that also is another chat's thread id names that thread.
+    let twin = conversation(&store, &owner, Some(&chats[1])).await;
+    let named = store.mcp_thread_id(&owner, &chats[1]).await.unwrap();
+    assert_eq!(named, chats[1]);
+    let named = store.mcp_bridge_conversation(&grant, Access::Observe, &chats[1]);
+    assert_eq!(named.await.unwrap().unwrap().conversation_id, twin);
     let other = Grant {
         owner_id: "fixture-other-owner".into(),
         ..grant
@@ -1066,7 +1018,7 @@ async fn a_provisioned_chat_is_reached_by_its_v1_thread_without_lineage() {
 }
 
 #[tokio::test]
-async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
+async fn all_covers_the_owners_visible_conversations() {
     let (store, owner) = store().await;
     let linked = conversation(&store, &owner, Some("fixture-thread-1")).await;
     let second = conversation(&store, &owner, Some("fixture-thread-2")).await;
@@ -1097,26 +1049,23 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
             .await
             .unwrap();
     }
-    let mut grant = grant(&owner, "mcp_fixture", NOW + GRANT_TTL_MS);
+    let mut grant = grant(&owner, "mcp_fixture");
     store.mcp_upsert_grant(&grant).await.unwrap();
     let ids = |list: Vec<BridgeConversation>| {
         list.into_iter()
             .map(|c| c.conversation_id)
             .collect::<Vec<_>>()
     };
+    let home = home(&store).await;
     let all = ids(store
         .mcp_bridge_conversations(&grant, Access::Observe)
         .await
         .unwrap());
-    assert_eq!(all, vec![linked.clone(), second.clone()]);
-    for excluded in [
-        &native,
-        &archived,
-        &hidden_v1,
-        &child,
-        &grandchild,
-        &wa_archived,
-    ] {
+    assert_eq!(
+        all,
+        vec![home, linked.clone(), second.clone(), native.clone()]
+    );
+    for excluded in [&archived, &hidden_v1, &child, &grandchild, &wa_archived] {
         assert!(store
             .mcp_bridge_conversation(&grant, Access::Message, excluded)
             .await
@@ -1130,14 +1079,18 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
         .unwrap();
     assert_eq!(by_thread.conversation_id, linked);
 
-    // A named list stays within the same set; a V2-only id never widens it.
-    grant.message = Permission::Threads(vec!["fixture-thread-2".into(), native.clone()]);
+    // A named list stays within the same set; a hidden id never widens it.
+    grant.message = Permission::Threads(vec![
+        "fixture-thread-2".into(),
+        native.clone(),
+        archived.clone(),
+    ]);
     assert_eq!(
         ids(store
             .mcp_bridge_conversations(&grant, Access::Message)
             .await
             .unwrap()),
-        vec![second]
+        vec![second, native]
     );
     // Another owner's grant reaches none of these conversations.
     let other = Grant {
@@ -1216,7 +1169,7 @@ async fn v1_journal_handoff_keeps_tombstones_origin_and_bounded_cursors() {
 async fn passive_comment_keeps_v1_utf16_length_and_exactly_once_receipt() {
     let (store, owner) = store().await;
     let conversation = conversation(&store, &owner, Some("fixture-thread")).await;
-    let grant = grant(&owner, "mcp_fixture", NOW + GRANT_TTL_MS);
+    let grant = grant(&owner, "mcp_fixture");
     store.mcp_upsert_grant(&grant).await.unwrap();
     let pair = store
         .mcp_issue_tokens(
@@ -1278,7 +1231,7 @@ async fn passive_comment_keeps_v1_utf16_length_and_exactly_once_receipt() {
 #[tokio::test]
 async fn principal_requires_the_grants_client_and_agent() {
     let (store, owner) = store().await;
-    let grant = grant(&owner, "mcp_fixture", NOW + GRANT_TTL_MS);
+    let grant = grant(&owner, "mcp_fixture");
     store.mcp_upsert_grant(&grant).await.unwrap();
     let read = scopes(&["threads:read"]);
     let pair = store

@@ -82,9 +82,7 @@ impl Store {
         let thread = bridge_conversations_on(&mut tx, &grant, Access::Reply)
             .await?
             .into_iter()
-            .find(|thread| {
-                thread.v1_thread_id == request.thread_id && identifier(request.thread_id)
-            })
+            .find(|thread| thread.thread_id == request.thread_id && identifier(request.thread_id))
             .ok_or(CommentError::ThreadNotFound)?;
         let text = js_trim(request.text);
         let cause = request
