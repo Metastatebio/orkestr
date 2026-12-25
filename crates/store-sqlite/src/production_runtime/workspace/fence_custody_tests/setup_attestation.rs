@@ -343,6 +343,68 @@ async fn a_one_shot_operation_queued_behind_a_writer_burst_still_runs() {
     );
 }
 
+/// Setup authority to continue the native session of an accepted turn.
+async fn resumed(f: &Case) -> (BoundSessionMetadata, NativeSessionConfirmation) {
+    prepared(f).await;
+    let (prior, decision) = crate::production_runtime::acceptance_tests::proposal(f).await;
+    f.store
+        .accept_execution_authenticated(&f.token, &f.conversation, &decision)
+        .await
+        .unwrap();
+    let binding = f
+        .handle
+        .ensure_role_bindings(&f.owner, &f.conversation)
+        .await
+        .unwrap()
+        .deep;
+    let metadata = f
+        .handle
+        .authorize_accepted_session_metadata(&f.token, &prior.run.run_id, &binding)
+        .await
+        .unwrap();
+    let evidence = NativeSessionConfirmation {
+        expected_generation: binding.generation,
+        native_session_id: binding.native_session_id.clone().unwrap(),
+        ..confirmation(&metadata)
+    };
+    (metadata, evidence)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resumed_session_queued_behind_a_writer_burst_is_still_confirmed() {
+    let f = setup().await;
+    let (metadata, evidence) = resumed(&f).await;
+    let burst = core_writer_burst(&f, 3, Duration::from_millis(150), || {});
+    let started = Instant::now();
+    let confirmed = f.handle.confirm_metadata_session(metadata, evidence).await;
+    let waited = started.elapsed();
+    burst.join().unwrap();
+    assert!(
+        waited >= Duration::from_millis(100),
+        "the confirmation did not queue behind the burst ({waited:?})"
+    );
+    assert!(
+        confirmed.is_ok(),
+        "a resumed session was refused only because it queued for Core's writer"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_change_while_a_resumed_session_queues_still_fences() {
+    let f = setup().await;
+    let (metadata, evidence) = resumed(&f).await;
+    let project = f.root.with_extension("project");
+    let burst = core_writer_burst(&f, 1, Duration::from_millis(300), move || {
+        std::fs::write(project.join("written-while-queued"), b"output").unwrap();
+    });
+    let confirmed = f.handle.confirm_metadata_session(metadata, evidence).await;
+    burst.join().unwrap();
+    assert!(
+        confirmed.is_err(),
+        "a change made while the confirmation queued was accepted"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_project_change_while_a_one_shot_operation_queues_still_fences() {
     let f = setup().await;
