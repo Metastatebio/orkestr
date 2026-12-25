@@ -204,8 +204,8 @@
      "files": {
       "orkestr-v2-native-assets": {
        "host": "ops/native-assets/usr/local/sbin/orkestr-v2-native-assets",
-       "host_sha256": "dc6b639fce66b26cc972fb1ece3acde073329efe2616fad63da51f8ee7f4a154",
-       "product_sha256": "dc6b639fce66b26cc972fb1ece3acde073329efe2616fad63da51f8ee7f4a154",
+       "host_sha256": "3563940c8a1047e4967aaac724b03b90ca3abf2e1ce9d4bee3a48446790ff006",
+       "product_sha256": "3563940c8a1047e4967aaac724b03b90ca3abf2e1ce9d4bee3a48446790ff006",
        "transform": "identity"
       }
      },

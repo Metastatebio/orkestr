@@ -3,7 +3,7 @@
 
     sudo -n orkestr-v2-native-assets --source-repo <otcan/orkestr clone> --source <commit> [--write]
 
-Reads v2/packaging/desktop/codex-pins.json at SOURCE (a reviewed `integration` commit; git without
+Reads packaging/desktop/codex-pins.json at SOURCE (a reviewed `integration` commit; git without
 replace refs, run as the checkout's unprivileged owner): data only, no code is parsed or executed. For
 this machine it downloads the pinned `codex` and `codex-code-mode-host` tarballs from the official release
 link, checks their digests and extracts the one ELF of each (the OSS build's extract() rule). `<native> --version` then runs as a transient systemd unit (User=nobody, no network,
@@ -37,7 +37,8 @@ import urllib.request
 NATIVE_ASSETS = Path('/opt/orkestr-v2-pilot/native-assets')
 FORMAT = 'orkestr-native-assets-v2'
 FILES = {'native': 'codex', 'codex-code-mode-host': 'codex-code-mode-host'}  # folder name: provider asset name
-PINS = 'v2/packaging/desktop/codex-pins.json'
+PINS = 'packaging/desktop/codex-pins.json'
+OLD_PINS = 'v2/' + PINS  # sources from before the product moved to the repository root
 PINS_TARGET = {'x86_64': 'x86_64-unknown-linux-gnu', 'aarch64': 'aarch64-unknown-linux-gnu'}
 ELF_MACHINE = {'x86_64': b'\x3e\x00', 'aarch64': b'\xb7\x00'}
 RELEASES = 'https://github.com/openai/codex/releases/download/rust-v'
@@ -102,6 +103,19 @@ def source_file(repo, commit, path):
         process.stdout.close()
     require(returncode == 0 and len(raw) <= SOURCE_BLOB_MAX, 'source_blob_missing:' + path)
     return raw
+
+
+def source_pins(repo, commit):
+    """The pin file at the repository root, else at its place in an older source."""
+    try:
+        return source_file(repo, commit, PINS)
+    except Refused as error:
+        if str(error) != 'source_blob_missing:' + PINS:
+            raise
+    try:
+        return source_file(repo, commit, OLD_PINS)
+    except Refused:
+        raise Refused('source_blob_missing:' + PINS) from None
 
 
 def codex_pins(raw, machine):
@@ -354,7 +368,7 @@ def main(argv=None):
     require(COMMIT.fullmatch(args.source), 'source_shape')
     machine = platform.machine()
     require(machine in PINS_TARGET, 'unsupported_machine')
-    version, pins = codex_pins(source_file(args.source_repo, args.source, PINS), machine)
+    version, pins = codex_pins(source_pins(args.source_repo, args.source), machine)
     fetched = fetch(pins, machine)
     require(version_of(fetched['codex'][0]) == f'codex-cli {version}', 'native_version_mismatch')
     manifest = build(fetched, args.source, version, machine, custody(NATIVE_ASSETS, 0).st_gid)

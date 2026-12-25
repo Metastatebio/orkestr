@@ -187,7 +187,10 @@ def import_rollout(state_root, codex_home, native):
 # removed compatibility flag (accepted, no effect); its create/list worktree
 # tools are TUI dynamic tools that this broker never registers. No new stable
 # feature adds a model tool family; the new ones are under development (off).
-FAST_FEATURES_VERIFIED_FOR = "0.173.0"
+# 0.180.0 (2026-12-25): every name below is still listed. With these options an
+# offline Fast turn offers the same tools as 0.173.0 except the read-only
+# `list_agent_models` (new) and `request_user_input` (gone).
+FAST_FEATURES_VERIFIED_FOR = "0.180.0"
 FAST_DISABLED_FEATURES = (
     "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external",
     "browser_use_full_cdp_access", "computer_use", "in_app_browser",
