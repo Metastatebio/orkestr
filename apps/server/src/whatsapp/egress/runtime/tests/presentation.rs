@@ -418,7 +418,9 @@ impl Told {
     }
 
     /// Deliver a new post that shows as `text`: the producer has adopted the
-    /// prefix, and its pass has read the activity before the post.
+    /// prefix, and its pass has read the activity before the post. A pass that
+    /// was running during the edit may still take a post under the old prefix;
+    /// the next post then tells.
     async fn adopted(&mut self, text: &str) {
         let (_, marker) = text.split_once(' ').unwrap();
         let (_, owner, _) = self
@@ -428,32 +430,38 @@ impl Told {
             .await
             .unwrap()
             .unwrap();
-        self.h
-            .store
-            .create_conversation_post(
-                &self.h.token,
-                &OwnerId(owner.parse().unwrap()),
-                &ConversationId(self.chat.parse().unwrap()),
-                &ConversationPostRequest {
-                    request_key: marker.into(),
-                    author: ConversationPostAuthor::Coordinator,
-                    label: None,
-                    text: marker.into(),
-                    provider: None,
-                    model: None,
-                    reasoning_effort: None,
-                    include_needs_you_footer: false,
-                },
+        for attempt in 0.. {
+            let key = format!("{marker}-{attempt}");
+            self.h
+                .store
+                .create_conversation_post(
+                    &self.h.token,
+                    &OwnerId(owner.parse().unwrap()),
+                    &ConversationId(self.chat.parse().unwrap()),
+                    &ConversationPostRequest {
+                        request_key: key.clone(),
+                        author: ConversationPostAuthor::Coordinator,
+                        label: None,
+                        text: marker.into(),
+                        provider: None,
+                        model: None,
+                        reasoning_effort: None,
+                        include_needs_you_footer: false,
+                    },
+                )
+                .await
+                .unwrap();
+            let send = deliver_until(&mut self.leaf, marker).await;
+            report(
+                &mut self.leaf,
+                accepted(&send, &format!("true_fixture_{key}")),
             )
-            .await
-            .unwrap();
-        let send = deliver_until(&mut self.leaf, marker).await;
-        assert_eq!(send["action"]["text"], text);
-        report(
-            &mut self.leaf,
-            accepted(&send, &format!("true_fixture_{marker}")),
-        )
-        .await;
+            .await;
+            if send["action"]["text"] == text {
+                return;
+            }
+            assert!(attempt < 3, "{} is not {text}", send["action"]["text"]);
+        }
     }
 }
 

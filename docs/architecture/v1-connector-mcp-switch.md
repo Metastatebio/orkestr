@@ -99,13 +99,13 @@ connections keep working after an edge route flip.
   `POST /mcp-oauth/token`, `POST /mcp-oauth/revoke`,
   `GET /api/v2/mcp-oauth/authorize`, `POST /api/v2/mcp-oauth/decide`,
   `GET /api/v2/mcp-oauth/connections`,
-  `POST /api/v2/mcp-oauth/connections/{grant}/revoke`,
-  `POST /api/v2/mcp-oauth/connections/renew` (90 days from now for a live
-  connection, from the owner page), and the pending `/mcp` endpoint (`POST` tools,
+  `POST /api/v2/mcp-oauth/connections/{grant}/revoke`, and the pending
+  `/mcp` endpoint (`POST` tools,
   `GET` setup page with connections and revoke, `DELETE` 405).
 - **Rules carried over.** PKCE S256 only. Codes are single use for 5 minutes,
-  access tokens last 1 hour, refresh tokens 30 days and rotate on use, grants
-  last 90 days, consent ids 10 minutes and are bound to the owner session.
+  access tokens last 1 hour, refresh tokens rotate on use, consent ids last 10
+  minutes and are bound to the owner session. Unlike V1, neither a grant nor
+  its refresh token has an end date: a connection stays until it is revoked.
   The consent id and the owner session are stored only as SHA-256 hashes.
   DCR accepts 1 to 5 HTTPS redirect URIs on the allowed hosts (default
   `chatgpt.com`, `chat.openai.com`; loopback only when enabled). Client ID
@@ -128,18 +128,20 @@ connections keep working after an edge route flip.
   `reply` and `message` (V1 consent writes `all`), the consented WhatsApp
   read accounts and the expiry. Revoking removes every token and code of the
   grant, effective on the next request.
-- **What `all` covers.** Exactly what it covers in V1: the grant owner's own
-  conversations that came from a V1 thread (by lineage or WhatsApp provision) and are not
-  hidden or archived in Core. It never covers a V2-only conversation (canary,
-  test, coordinator or any conversation created in Core). A named list covers
-  only listed threads within that same set. Reaching any other conversation
-  needs a new consent with a new scope. The set is evaluated on every call, so
-  hiding or archiving a conversation removes it at once.
+- **What `all` covers.** The grant owner's own conversations that are not
+  hidden or archived in Core, including ones created in Core later (owner's
+  decision of 2026-12-25; before, only those that came from a V1 thread).
+  Canary and test conversations stay out by being hidden. So does the
+  leftover of a chat whose WhatsApp group now belongs to another conversation.
+  A named list covers only listed threads within that same set. The set is
+  evaluated on every call, so hiding or archiving a conversation removes it at
+  once.
 - **Gate per call.** Resolve the token; re-read the grant and the capability
   row (lifecycle active, health healthy); validate arguments against the
   operation schema before any effect; check the operation's scope; resolve
-  `thread_id` (a V1 thread id through Core's V1 link table, or a conversation
-  id) and check it against the grant; then run the Core handler. Writes keep
+  `thread_id` (the V1 thread id of a conversation that has one, else its
+  conversation id; both are accepted) and check it against the grant; then run
+  the Core handler. Writes keep
   V1's idempotency (`request_id`), the 30 per hour message budget, passive
   source labelling and no command parsing. Each request records operation,
   outcome class, era and duration, never arguments.
