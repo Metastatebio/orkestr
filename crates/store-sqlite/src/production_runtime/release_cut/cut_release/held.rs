@@ -42,7 +42,7 @@ pub(in crate::production_runtime) async fn holds_pending(
 
 fn held_sql() -> String {
     format!(
-        "SELECT ({ingress} OR substr(m.request_key,1,length(?2))=?2) AS recovered,
+        "SELECT (substr(m.request_key,1,{ingress_len})='{INGRESS_REQUEST_PREFIX}' OR substr(m.request_key,1,length(?2))=?2) AS recovered,
   h.event_id,h.message_id,b.owner_id,b.conversation_id,b.through_scope_sequence AS through,i.sequence,
   (EXISTS(SELECT 1 FROM owner_input_retirements x WHERE x.event_id=h.event_id)
    OR EXISTS(SELECT 1 FROM cut_timer_retry_dispositions x WHERE x.event_id=h.event_id)) AS settled,
@@ -75,7 +75,7 @@ fn held_sql() -> String {
  WHERE b.event_id=?1 AND h.reason='stop_boundary'
  ORDER BY i.sequence",
         explicit_stop("oc"),
-        ingress = format!("substr(m.request_key,1,{})='{INGRESS_REQUEST_PREFIX}'", INGRESS_REQUEST_PREFIX.len()),
+        ingress_len = INGRESS_REQUEST_PREFIX.len(),
         accepted = occurred_ms("e"),
         restorable = restorable_key("q.request_key"),
     )
