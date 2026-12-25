@@ -885,7 +885,7 @@ mod plan_tests {
         let case = crate::conversation_resources::tests_settings::Case::new().await;
         let plan: Vec<String> = sqlx::query(&format!(
             "EXPLAIN QUERY PLAN {} SELECT * FROM ordered",
-            ordered_history()
+            ordered_history(true)
         ))
         .fetch_all(&case.store.pool)
         .await
