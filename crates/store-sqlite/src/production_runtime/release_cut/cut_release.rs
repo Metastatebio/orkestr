@@ -375,6 +375,17 @@ async fn release_one(tx: &mut SqliteConnection, held: &Held) -> Result<Option<Re
         point.rollback().await.map_err(db)?;
         return Ok(None);
     }
+    // A cancelled firing, or one of a timer the owner turned off or changed.
+    let held_still: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ordinary_input_holds WHERE event_id=?)")
+            .bind(event)
+            .fetch_one(&mut *point)
+            .await
+            .map_err(db)?;
+    if held_still {
+        point.rollback().await.map_err(db)?;
+        return Ok(None);
+    }
     let restored = held.intent.as_deref() != Some("queued");
     let mut requeue = restored && !held.restorable;
     if held.restorable {
