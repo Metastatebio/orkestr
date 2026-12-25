@@ -31,7 +31,13 @@ impl Chat {
         }
     }
 
-    async fn observe(&mut self, event: &str, sender: &str, class: &str, kind: &str) -> Value {
+    async fn observe(
+        &mut self,
+        event: &str,
+        sender: &str,
+        class: &str,
+        kind: impl serde::Serialize,
+    ) -> Value {
         let observation = json!({
             "account_id":"fixture-account","chat_id":"2000@c.us","chat_kind":"direct",
             "session_epoch":self.epoch,"event_id":event,"provider_message_id":event,
@@ -128,6 +134,32 @@ async fn input(scratch: &Scratch, message: &str) -> String {
         .fetch_one(&mut database(scratch).await)
         .await
         .unwrap()
+}
+
+/// The connection broke between the reservation and the completion, and the message was
+/// deleted before the leaf read it again.
+#[tokio::test]
+async fn a_message_deleted_before_its_completion_does_not_block_the_chat() {
+    const NONE: Option<&str> = None;
+    let scratch = Scratch::new();
+    let store = open(&scratch).await;
+    setup_peer(&store).await;
+    let mut leaf = Chat::connect(&store).await;
+    for (event, class, kind) in [("text", "chat", NONE), ("voice", "ptt", Some("voice_note"))] {
+        assert!(leaf.observe(event, "2000@c.us", class, kind).await["sequence"].is_string());
+    }
+    leaf.close().await;
+    let mut leaf = Chat::connect(&store).await;
+    for event in ["text", "voice", "never-seen"] {
+        assert_eq!(
+            leaf.observe(event, "2000@c.us", "revoked", NONE).await,
+            Value::Null
+        );
+    }
+    let route = leaf.observe("later", "2000@c.us", "chat", NONE).await;
+    let change = json!({"type":"message","text":"synthetic later message","attachments":[]});
+    leaf.complete(&route, "later", "2000@c.us", change).await;
+    leaf.close().await;
 }
 
 #[tokio::test]
