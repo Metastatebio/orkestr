@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, readdir, rm, utimes } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, readlink, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { after, test } from 'node:test';
+import puppeteer, { type LaunchOptions } from 'puppeteer';
 import whatsapp from 'whatsapp-web.js';
 import type { MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
 import exchange from '../../../tests/contracts/whatsapp/v1/exchange.json' with { type: 'json' };
@@ -840,6 +842,35 @@ test('the pinned provider disables Chrome\'s own sandbox only when it runs as ro
   assert.deepEqual(launch?.args, chromeArgs(process.getuid?.()));
   assert.equal(launch?.executablePath, '/usr/bin/fixture-chrome');
   assert.equal(launch?.headless, true);
+});
+
+test('the account\'s Chrome opens no network port', { skip: process.platform !== 'linux' }, async t => {
+  const chrome = [await puppeteer.executablePath(), '/usr/bin/google-chrome'].find(path => existsSync(path));
+  assert(chrome, 'this test needs Chrome');
+  const directory = await mkdtemp(join(tmpdir(), 'orkestr-wa-profile-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let launch: LaunchOptions | undefined;
+  t.mock.method(whatsapp.Client.prototype, 'initialize', async function (this: { options: { puppeteer: LaunchOptions } }) {
+    launch = this.options.puppeteer;
+  });
+  await createProvider({ directory, clientId: 'fixture', chromeExecutable: chrome }, new AbortController().signal).initialize();
+  // The options are the leaf's. Chrome's own sandbox is off because CI machines may not allow it.
+  const browser = await puppeteer.launch({ ...launch, args: ['--no-sandbox'], userDataDir: directory });
+  t.after(() => browser.close());
+  assert.equal((await browser.pages()).length, 1);
+  const process = browser.process()!;
+  assert(!process.spawnargs.some(arg => arg.startsWith('--remote-debugging-port')), process.spawnargs.join(' '));
+  const listening = new Set<string>();
+  for (const table of ['tcp', 'tcp6']) {
+    for (const row of (await readFile(`/proc/${process.pid}/net/${table}`, 'utf8')).split('\n')) {
+      const [, , , state, , , , , , inode] = row.trim().split(/\s+/);
+      if (state === '0A') listening.add(`socket:[${inode}]`);
+    }
+  }
+  const files = await readdir(`/proc/${process.pid}/fd`);
+  const open = await Promise.all(files.map(file => readlink(`/proc/${process.pid}/fd/${file}`).catch(() => '')));
+  assert(open.some(file => file.startsWith('socket:')));
+  assert.deepEqual(open.filter(file => listening.has(file)), []);
 });
 
 test('each ready re-reports a stored correlation with its Core IDs until two sessions saw it accepted', async () => {
