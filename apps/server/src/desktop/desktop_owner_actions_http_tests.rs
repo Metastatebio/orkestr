@@ -217,7 +217,7 @@ async fn a_link_is_the_owners_own_view_and_keeps_chats_off_a_free_stop() {
     let (c, host) = setup().await;
     let (status, value) = post(&c, "/api/v2/desktops/desk-a/link", &browser(&c), "{}").await;
     assert_eq!(status, 200, "{value}");
-    assert_eq!(value["url"], crate::desktop_proxy_http::view_url("desk-a"));
+    assert_eq!(value["url"], "/desk/desk-a");
     assert_eq!(value["viewer_recorded"], true);
     let (status, value) = stop_with(&c, STOP_FREE).await;
     assert_eq!(

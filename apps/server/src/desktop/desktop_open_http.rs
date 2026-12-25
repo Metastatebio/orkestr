@@ -27,7 +27,7 @@ pub(crate) async fn opened(
         state, owner, credential, slug, watching,
     )
     .await;
-    Json(json!({"url": crate::desktop_proxy_http::view_url(slug),
+    Json(json!({"url": crate::desktop_page::url(slug),
         "viewer_until_ms": until, "viewer_recorded": until.is_some()}))
     .into_response()
 }

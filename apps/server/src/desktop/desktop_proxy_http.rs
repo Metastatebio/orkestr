@@ -68,13 +68,6 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/v2/desktops/{slug}/view/{*rest}", any(view_rest))
 }
 
-/// The view path of a desk's client, relative to the app origin.
-pub(crate) fn view_url(slug: &str) -> String {
-    format!(
-        "/api/v2/desktops/{slug}/view/vnc.html?path=api/v2/desktops/{slug}/view/websockify&autoconnect=true&resize=remote"
-    )
-}
-
 enum Viewer {
     Owner(HeaderMap),
     Holder {

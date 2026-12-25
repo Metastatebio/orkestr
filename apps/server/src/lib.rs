@@ -44,8 +44,8 @@ use deploy::{
 pub use deploy::{build_identity, cut_release, deploy_drain};
 use desktop::{
     browser, browser_devices, desktop_broker, desktop_host, desktop_http, desktop_inventory_http,
-    desktop_open_http, desktop_owner_actions_http, desktop_proxy_http, desktop_reservation_http,
-    desktop_sharing_http,
+    desktop_open_http, desktop_owner_actions_http, desktop_page, desktop_proxy_http,
+    desktop_reservation_http, desktop_sharing_http,
 };
 pub use http::restricted_http;
 use http::{
@@ -894,6 +894,7 @@ pub fn router_with_google_catalog(
         .merge(desktop_sharing_http::router())
         .merge(desktop_reservation_http::router())
         .merge(desktop_proxy_http::router())
+        .merge(desktop_page::router())
         .merge(sidebar_http::router())
         .merge(message_attachments::router())
         .merge(encrypted_upload_http::router())

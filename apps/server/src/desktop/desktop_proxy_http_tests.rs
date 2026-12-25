@@ -771,7 +771,7 @@ async fn the_owner_watches_a_working_chat_and_resets_the_desk_only_under_its_lea
     let open = f.a.path(&format!("/desktops/{PROBE}/open"));
     let (status, value) = send(&f.case.state, "POST", &open, &[&auth], "{}").await;
     assert_eq!(status, 200, "{value}");
-    assert_eq!(value["url"], view_url(PROBE));
+    assert_eq!(value["url"], format!("/desk/{PROBE}"));
     assert_eq!(value["viewer_recorded"], true);
     let reset = f.a.path(&format!("/desktops/{PROBE}/reset"));
     for (token, header, expected) in [
@@ -784,5 +784,35 @@ async fn the_owner_watches_a_working_chat_and_resets_the_desk_only_under_its_lea
         assert_eq!(status, expected, "{value}");
     }
     assert_eq!(f.host.lock().unwrap().actions, [format!("restart {PROBE}")]);
+    f.case.finish().await;
+}
+
+#[tokio::test]
+async fn the_desk_page_opens_without_a_session_and_tells_nothing_about_desks() {
+    let f = fixture().await;
+    let app = crate::router(f.case.state.clone());
+    let get = |path: &str| {
+        let request = axum::http::Request::get(path)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        tower::ServiceExt::oneshot(app.clone(), request)
+    };
+    let mut pages = Vec::new();
+    for path in ["/desk/desk-a", "/desk/no-such-desk"] {
+        let response = get(path).await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.headers()["content-security-policy"],
+            crate::desktop_page::POLICY
+        );
+        pages.push(
+            axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(pages[0], pages[1]);
+    assert_eq!(get("/desk/page.js").await.unwrap().status(), 200);
+    assert_eq!(get("/desk/Not%20a%20desk").await.unwrap().status(), 404);
     f.case.finish().await;
 }
