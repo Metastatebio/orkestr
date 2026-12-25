@@ -515,6 +515,30 @@ async fn while_the_owner_views_a_desk_only_the_chat_holding_its_task_goes_on() {
         .record_owner_viewer(t, o, "desk-a", None)
         .await
         .unwrap();
+    // What the chat reserved itself stays when he leaves early.
+    let asked = now_ms();
+    let reserved = case
+        .store
+        .change_desktop_reservation(
+            first.caller(),
+            &first.id,
+            "desk-a",
+            &request(Reserve, Some(30)),
+        )
+        .await
+        .unwrap()
+        .reservation
+        .unwrap()
+        .reserved_until_ms
+        .unwrap();
+    assert!((asked + 30 * 60_000..=now_ms() + 30 * 60_000).contains(&reserved));
+    assert!(task().await.until_ms > reserved);
+    assert!(case.store.end_owner_viewer(t, o, "desk-a").await.unwrap());
+    assert_eq!(task().await.until_ms, reserved);
+    case.store
+        .record_owner_viewer(t, o, "desk-a", None)
+        .await
+        .unwrap();
     // Without a task the desk is the owner's while the window lasts.
     case.store
         .change_desktop_reservation(
@@ -598,7 +622,7 @@ async fn while_the_owner_views_a_desk_only_the_chat_holding_its_task_goes_on() {
         ResourceError::Conflict("desk_busy"),
         "the owner's viewing stays"
     );
-    // End viewing drops the window and names the V1 link to revoke.
+    // End viewing drops the window.
     assert!(case.store.end_owner_viewer(t, o, "desk-a").await.unwrap());
     assert!(!case.store.end_owner_viewer(t, o, "desk-a").await.unwrap());
     step(&case, &second, "desk-a", 5).await.unwrap();
@@ -628,11 +652,7 @@ async fn while_the_owner_views_a_desk_only_the_chat_holding_its_task_goes_on() {
     let task = after.reservation.unwrap();
     assert_eq!(
         (task.kind, task.until_ms, task.reserved_until_ms),
-        (
-            DesktopReservationKind::Task,
-            window.until_ms,
-            Some(window.until_ms)
-        )
+        (DesktopReservationKind::Task, window.until_ms, None)
     );
     step(&case, &first, "desk-a", 7).await.unwrap();
     case.store

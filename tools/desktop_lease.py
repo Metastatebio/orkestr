@@ -14,7 +14,8 @@ the server API.
 ORKESTR_DESKTOP_THREAD_ID, ORKESTR_DESKTOP_FENCING_TOKEN and
 ORKESTR_DESKTOP_FENCING_VERSION, heartbeats (renewing expiry) while it runs,
 stops it if the lease is lost (exit 75) and always releases afterwards. When
-the server does not answer, it stops COMMAND before the lease can run out.
+the server does not answer, it stops COMMAND before the lease can run out,
+with every process COMMAND started, also those in groups of their own.
 `--system-step` marks a system job's step (a sync or token renewal on the
 chat's desk): the server refuses it on a reserved desk like any step, but it makes
 or extends no desk reservation for the chat.
@@ -22,6 +23,7 @@ The grant comes from ORKESTR_V2_DESKTOP_GRANT or a private --grant-file and
 is never printed. No browser is launched and no profile is touched here.
 """
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -37,7 +39,7 @@ GRANT_HEADER = 'X-Orkestr-Desktop-Grant'
 LOST_EXIT = 75
 # The server ends a lease nobody heartbeats for 15 minutes, whatever its expiry.
 IDLE_SECONDS = 15 * 60
-# The command gets SIGTERM this long before the lease can end, and SIGKILL at half of it.
+# The command gets SIGTERM this long before the lease can end, and SIGKILL at about half of it.
 MARGIN_SECONDS = 10.0
 
 
@@ -128,6 +130,57 @@ class Client:
         return self.call('POST', f'/desktops/{parse.quote(slug)}/release', body)
 
 
+def adopt_orphans():
+    """A process whose parent ends stays below this one, so `descendants` finds it (Linux only)."""
+    try:
+        ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
+    except (OSError, AttributeError):
+        pass
+
+
+def descendants():
+    """Every living process below this one."""
+    children = {}
+    for name in os.listdir('/proc') if os.path.isdir('/proc') else ():
+        if name.isdigit():
+            try:
+                with open(f'/proc/{name}/stat', encoding='utf-8', errors='replace') as stream:
+                    state, parent = stream.read().rsplit(')', 1)[1].split()[:2]
+            except OSError:
+                continue
+            if state not in 'ZX':
+                children.setdefault(int(parent), []).append(int(name))
+    found, look = [], [os.getpid()]
+    while look:
+        below = children.get(look.pop(), [])
+        found += below
+        look += below
+    return found
+
+
+def stop_all(child, seconds):
+    """Ends the command and all it started: SIGTERM, and SIGKILL for what is left after half of `seconds`."""
+    child.terminate()
+    term_until, end = time.monotonic() + seconds / 2, time.monotonic() + seconds
+    asked, killed = set(), False
+    while True:
+        left = descendants()
+        kill = time.monotonic() >= term_until
+        if not left and (child.poll() is not None or killed) or time.monotonic() >= end:
+            return
+        if kill and not killed and child.poll() is None:
+            child.kill()
+        killed = kill
+        for pid in left:
+            if kill or pid not in asked:
+                asked.add(pid)
+                try:
+                    os.kill(pid, signal.SIGKILL if kill else signal.SIGTERM)
+                except OSError:  # it just ended
+                    pass
+        time.sleep(0.05)
+
+
 def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subprocess.Popen,
          system_step=False):
     """Run `command` while holding the lease; returns the exit status."""
@@ -143,6 +196,7 @@ def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subpr
     env.pop('ORKESTR_V2_DESKTOP_GRANT', None)
     interval = interval or max(5.0, min(60.0, ttl_ms / 3000.0))
     stop, lost = threading.Event(), threading.Event()
+    adopt_orphans()
     try:
         child = popen(command, env=env)
     except OSError:
@@ -166,9 +220,7 @@ def hold(client, slug, ttl_ms, command, purpose=None, interval=None, popen=subpr
                     wait = min(interval, 5.0)  # no answer: ask again soon, while the lease still holds
             if gone:
                 lost.set()
-                child.terminate()
-                if not stop.wait(margin / 2):
-                    child.kill()
+                stop_all(child, margin * 0.9)
                 return
     previous = {sig: signal.signal(sig, lambda s, _f: child.send_signal(s))
                 for sig in (signal.SIGTERM, signal.SIGINT)} if threading.current_thread() is threading.main_thread() else {}

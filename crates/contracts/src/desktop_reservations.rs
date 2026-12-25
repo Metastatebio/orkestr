@@ -209,12 +209,13 @@ pub fn reservation_change(
             if viewer.is_some() && mine.is_none() {
                 return Err("desk_busy");
             }
-            let until = (now + ms(DESK_RESERVE_DEFAULT_MS)).max(mine.map_or(0, |c| c.until_ms));
+            let reserved = (now + ms(DESK_RESERVE_DEFAULT_MS))
+                .max(mine.and_then(|c| c.reserved_until_ms).unwrap_or(0));
             Ok(ClaimChange::Write {
                 kind: DesktopReservationKind::Task,
                 since_ms: mine.map_or(now, |c| c.since_ms),
-                until_ms: until,
-                reserved_until_ms: Some(until),
+                until_ms: reserved.max(mine.map_or(0, |c| c.until_ms)),
+                reserved_until_ms: Some(reserved),
             })
         }
         DesktopReservationOp::Handoff => {
@@ -301,13 +302,18 @@ pub fn extended_task(
 }
 
 /// After the release of a step: the chat's own task ends [`DESK_TASK_GRACE_MS`]
-/// from now, or at its explicit `reserve`'s end if that is later. Never
-/// longer than it was; `None` leaves it as it is.
-pub fn released_task(claim: Option<&DesktopReservationView>, now: i64) -> Option<i64> {
+/// from now, or at the end of its explicit `reserve` or of the owner's viewing
+/// window if that is later. Never longer than it was; `None` leaves it as it is.
+pub fn released_task(
+    claim: Option<&DesktopReservationView>,
+    viewer: Option<&DesktopReservationView>,
+    now: i64,
+) -> Option<i64> {
     match claim {
         Some(c) if c.mine && c.kind == DesktopReservationKind::Task => {
             let until = (now + DESK_TASK_GRACE_MS)
                 .max(c.reserved_until_ms.unwrap_or(0))
+                .max(viewer.map_or(0, |v| v.until_ms))
                 .min(c.until_ms);
             (until != c.until_ms && until > c.since_ms).then_some(until)
         }

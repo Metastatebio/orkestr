@@ -109,6 +109,9 @@ class DesktopLeaseClientTests(unittest.TestCase):
                 self.done.wait(0.5)
                 return 7
 
+            def poll(self):
+                return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
+
             def terminate(self):
                 self.done.set()
 
@@ -138,6 +141,9 @@ class DesktopLeaseClientTests(unittest.TestCase):
                 self.done.wait(5)
                 return -15
 
+            def poll(self):
+                return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
+
             def terminate(self):
                 self.done.set()
 
@@ -163,6 +169,9 @@ class DesktopLeaseClientTests(unittest.TestCase):
                     self.done.wait(10)
                     return -9
 
+                def poll(self):
+                    return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
+
                 def terminate(self):
                     stopped.append(('term', time.monotonic()))
                     if not stubborn:
@@ -182,6 +191,26 @@ class DesktopLeaseClientTests(unittest.TestCase):
             self.assertGreater(stopped[0][1] - began, 1.0, 'it works on while the lease holds')
             self.assertLess(stopped[-1][1] - began, 1.6)
 
+    def test_everything_the_command_started_ends_before_the_lease(self):
+        # A grandchild in the background, one in a group of its own (timeout), one that ignores SIGTERM and whose
+        # parent is gone.
+        with tempfile.TemporaryDirectory() as directory:
+            work = 'while :; do date +%s.%N >> "$0"; sleep 0.05; done'
+            command = (f"bash -c '{work}' {directory}/a & timeout 60 bash -c '{work}' {directory}/b & "
+                       f"(setsid bash -c 'trap \"\" TERM; {work}' {directory}/c &) ; wait")
+            began = time.time()
+            FakeV2.beat_status = 503
+            try:
+                status = LEASE.hold(self.client, 'sales-nav', 2400, ['bash', '-c', command], interval=0.1)
+            finally:
+                FakeV2.beat_status = 200
+            self.assertEqual(status, LEASE.LOST_EXIT)
+            self.assertLess(time.time() - began, 2.4)
+            time.sleep(max(0, began + 2.8 - time.time()))  # past the lease's end
+            seen = {name: float(Path(directory, name).read_text().split()[-1]) - began for name in 'abc'}
+            self.assertTrue(all(1.5 < at < 2.4 for at in seen.values()), seen)
+            self.assertEqual(LEASE.descendants(), [])
+
     def test_an_answer_after_failed_heartbeats_keeps_the_command(self):
         FakeV2.fail_beats = 2
 
@@ -191,6 +220,9 @@ class DesktopLeaseClientTests(unittest.TestCase):
 
             def wait(self):
                 return -15 if self.stopped.wait(2.5) else 0
+
+            def poll(self):
+                return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
 
             def terminate(self):
                 self.stopped.set()
@@ -240,6 +272,9 @@ class DesktopLeaseClientTests(unittest.TestCase):
 
             def wait(self):
                 return 0
+
+            def poll(self):
+                return -15 if (self.stopped if hasattr(self, 'stopped') else self.done).is_set() else None
 
             def terminate(self):
                 pass
