@@ -10,7 +10,7 @@ pub(super) async fn resolve(
     requested: &ReplyTo,
 ) -> Result<(MessageInput, Option<ReplyTo>)> {
     let body = without_headers(&input.text, false);
-    orkestr_v2_domain::message(&input.client_message_id, &body).map_err(|_| StoreError::Invalid)?;
+    crate::source::validation::message(&input.client_message_id, &body)?;
     let Some(id) = requested
         .message_id
         .as_deref()

@@ -78,6 +78,24 @@ impl ProductionCheckpoint {
         }
     }
 }
+/// The waiting parent acts as soon as the marker exists, so it appears with its
+/// whole content. An existing marker is refused.
+pub(crate) fn publish_marker(marker: &std::path::Path, name: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let partial = marker.with_extension("partial");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&partial)?;
+    file.write_all(name.as_bytes())?;
+    file.sync_all()?;
+    std::fs::hard_link(&partial, marker)?;
+    std::fs::remove_file(partial)
+}
 pub(crate) struct ArmedCheckpoint {
     stage: ProductionCheckpoint,
     marker: std::path::PathBuf,
@@ -192,18 +210,7 @@ impl Store {
         if armed.stage.name() != name {
             return Ok(());
         }
-        use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut marker = options.open(&armed.marker).map_err(db)?;
-        marker.write_all(name.as_bytes()).map_err(db)?;
-        marker.sync_all().map_err(db)?;
-        drop(marker);
+        publish_marker(&armed.marker, name).map_err(db)?;
         if matches!(
             armed.stage,
             ProductionCheckpoint::ExecutionFenceAfterActionRollback

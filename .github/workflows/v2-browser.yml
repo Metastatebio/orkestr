@@ -3,10 +3,10 @@ on:
   push:
     branches: [integration]
     # Release producer changes can be selected as an exact source for the train.
-    paths: ['apps/**', 'ui/owner/**', 'ui/preview/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'acceptance/browser/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
-    paths: ['apps/**', 'ui/owner/**', 'ui/preview/**', 'crates/**', 'ci/**', 'acceptance/browser/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
+    paths: ['apps/**', 'crates/**', 'ci/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
     # Draft PRs skip the job; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -91,7 +91,7 @@ jobs:
         env:
           SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
         run: |
-          node --test ui/preview/preview.test.mjs apps/ui/src/attachments/preview_policy.test.mjs
+          node --test apps/ui/assets/preview/preview.test.mjs apps/ui/src/attachments/preview_policy.test.mjs
           node ci/headless-file-preview.mjs
       - name: Local folder worker with a synthetic directory handle
         run: node --test apps/ui/src/local_files/folder.test.mjs apps/ui/src/local_files/relay.test.mjs apps/ui/src/local_files/panel.test.mjs
@@ -109,6 +109,10 @@ jobs:
         env:
           SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
         run: node ci/headless-local-files.mjs
+      - name: Desk page with phone and mouse input against a stand-in desk
+        env:
+          SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
+        run: node ci/headless-desk-page.mjs
       - name: CI headless rendering with synthetic data
         run: node ci/headless-rendering.mjs
       - name: Live channel push, stall fallback and recovery against a synthetic API

@@ -28,6 +28,15 @@ class OfflineToolTests(unittest.TestCase):
             frame=call();frame['params']['arguments']['source']=source
             with self.assertRaises(Refused):validate_call(frame,'synthetic-native','synthetic-turn')
 
+    def test_result_format_offered_by_codex_0_180_is_checked_and_never_forwarded(self):
+        expected=validate_call(call(),'synthetic-native','synthetic-turn')
+        for value in ('structuredContent',None):
+            frame=call();frame['params'].update(namespace=None,supportedResultFormat=value)
+            self.assertEqual(validate_call(frame,'synthetic-native','synthetic-turn'),expected)
+        for value in ('other',True,['structuredContent'],{}):
+            frame=call();frame['params']['supportedResultFormat']=value
+            with self.assertRaises(Refused):validate_call(frame,'synthetic-native','synthetic-turn')
+
     def test_exact_result_no_urls_or_extra_commands(self):
         frame={'id':7,'result':{'contentItems':[{'type':'inputText','text':'synthetic output'}],'success':True}}
         self.assertEqual(validate_result(frame,7),frame)

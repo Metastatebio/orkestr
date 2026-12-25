@@ -103,19 +103,14 @@
       }
     },
     "desk-attest": {
-      "packages": {
-        "desk.attest": {
-          "manifest": "capabilities/desk/browser-desk/desk.attest/orkestr.yaml",
-          "sha256": "c1f243fe7e4d5a25dd2c12c83bb6ee5a78ff733a948f43ebcda628d833de2f57",
-          "status": "in_source"
-        }
-      }
+      "disposition": "retired",
+      "packages": {}
     },
     "desk-autostart": {
       "packages": {
         "desk.autostart": {
           "manifest": "capabilities/desk/browser-desk/desk.autostart/orkestr.yaml",
-          "sha256": "91be9d86803dd3da3947f0e56e3e905b5e550020c5bbd866bbe503725af5449b",
+          "sha256": "9b0c1f5f03c1b9f7d139bbe9b0be9866d05b9f5c1333b2806004ebf2b2f84766",
           "status": "provenance_hold"
         }
       }
@@ -124,7 +119,7 @@
       "packages": {
         "desk.idle-stop": {
           "manifest": "capabilities/desk/browser-desk/desk.idle-stop/orkestr.yaml",
-          "sha256": "86aa6bac88ebba740ff77d0260d78fad051de853cdcb6734121fc1f48a708c05",
+          "sha256": "04d3922bc01ac72061ed46466e3cb9117df82f8cbf0de1383b780b46514a0159",
           "status": "provenance_hold"
         }
       }

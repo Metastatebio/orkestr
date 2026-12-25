@@ -481,7 +481,7 @@ impl Producer {
                 tracked.state.restart().await;
             }
         }
-        tracked.policy.host_answers_since_ms = shared.host_answers_since_ms();
+        tracked.policy.answers_since = shared.answers_since();
         let credential = authority.credential();
         let settings = store
             .conversation_settings(credential, &tracked.owner, &tracked.conversation)

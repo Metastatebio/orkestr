@@ -18,7 +18,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-from owned_execution_http import wait_for
+from owned_execution_http import START_SECONDS, wait_for
 from service_roles_case import ServiceRolesCase
 from service_roles_http import accept, expect, intake, path, ready, review, window_request, windows
 
@@ -27,7 +27,7 @@ def restart(case):
     f = case.fixture
     case.spawn([str(f.package / "manager.py"), case.receipt["manifest_sha256"]],
                {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, label="manager-restarted")
-    wait_for(lambda: case.listener(f.package / "server"), "restarted configured listener", 15)
+    wait_for(lambda: case.listener(f.package / "server"), "restarted configured listener", START_SECONDS)
     assert case.request("/api/v2/health", browser=False)[0] == 200
 
 

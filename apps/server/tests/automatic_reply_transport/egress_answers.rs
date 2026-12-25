@@ -1019,3 +1019,47 @@ async fn reply_settings_never_see_a_marker() {
         assert_eq!(render_final(&view, &answer).await.unwrap(), expected);
     }
 }
+
+/// Whether a message is a note or a host result is read after the page that
+/// shows it, so one admitted while an earlier page was read is not passed by.
+#[tokio::test]
+async fn a_note_admitted_between_two_pages_is_awaited() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let id = |n: u8| format!("00000000-0000-4000-8000-0000000000{n:02}");
+    let row = |n: u8| {
+        json!({"message_id": id(n), "sequence": n, "actor_kind": "v1_agent",
+               "origin": "api", "text": "Synthetic input."})
+    };
+    let page = |after: u8| {
+        let after = ("after", after.to_string());
+        key("GET", "", &[after, ("limit", "50".into())], None)
+    };
+    let view = ReplayView::from_script(&json!({
+        page(10): {"body": {"messages": [row(11)], "next_cursor": 11}},
+        page(11): {"body": {"messages": [row(12)], "next_cursor": null}},
+        "GET /host-results": [
+            {"body": []},
+            {"status": 503},
+            {"body": [{"message_id": id(12), "admitted_ms": 1}]},
+        ],
+    }));
+    let driver = binding(&c, scope, BindingPolicy::new(relay(), 10), None);
+    let ledger = EgressLedger::default();
+    let pass = Pass {
+        binding: &driver,
+        view: &view,
+        ledger: &ledger,
+        now_ms: 1,
+        monotonic_ms: 1,
+    };
+    let mut state = answers::State::default();
+    // A failed read leaves the cursor before the unknown message.
+    assert!(run_op("web", &pass, &mut state).await.is_err());
+    assert_eq!(state.web_cursor, Some(11));
+    run_op("web", &pass, &mut state).await.unwrap();
+    assert_eq!(state.web_cursor, Some(12));
+    let awaited: Vec<_> = state.watches.iter().map(|w| &w.message_id).collect();
+    assert_eq!(awaited, [&id(12)]);
+    c.cleanup().await;
+}

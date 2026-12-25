@@ -7,6 +7,7 @@
 //! `desk_handed_to_owner` with the holder and up to three free desks.
 use crate::archived_history_http::owner_credential;
 use crate::conversation_resources_http::{conversation, failure, invalid};
+use crate::desktop_host::RECENT;
 use crate::desktop_http::caller;
 use crate::*;
 use axum::extract::{
@@ -14,10 +15,7 @@ use axum::extract::{
     Path, Query,
 };
 use orkestr_v2_store_sqlite::{DesktopCaller, ResourceError};
-use serde_json::{json, Value};
-use std::collections::HashMap;
-
-const V1_BODY_CAP: usize = 1024 * 1024;
+use serde_json::json;
 
 pub(crate) fn router() -> Router<AppState> {
     let base = "/api/v2/conversations/{id}";
@@ -52,39 +50,9 @@ fn candidates(list: Option<&str>) -> Result<Vec<String>, Error> {
     Ok(desks)
 }
 
-/// The desks V1 serves and the V1 thread holding each one's lease (expired
-/// leases too: V1 refuses another thread then). `None` when V1 cannot be read.
-async fn v1_holders(state: &AppState) -> Option<HashMap<String, Option<String>>> {
-    let broker = state.desktop_broker.as_deref()?;
-    let (status, value) = broker
-        .read("/api/browser-sessions?inventory=owner", V1_BODY_CAP)
-        .await
-        .ok()?;
-    if status != 200 || value.get("ok") != Some(&Value::Bool(true)) {
-        return None;
-    }
-    let sessions = value.get("sessions")?.as_array()?;
-    Some(
-        sessions
-            .iter()
-            .filter_map(|session| {
-                let slug = session.get("slug")?.as_str()?.to_owned();
-                let holder = session.get("lease").filter(|l| !l.is_null()).map(|lease| {
-                    lease
-                        .get("threadId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned()
-                });
-                Some((slug, holder))
-            })
-            .collect(),
-    )
-}
-
-/// Up to three desks `conversation` may use instead of `slug`: free in Core
-/// (no other chat's claim, no handoff or owner viewing, no running step) and,
-/// when V1 can be read, served by V1 with no lease of another V1 thread.
+/// Up to three desks `conversation` may use instead of `slug`: free in Core (no other chat's
+/// claim, no handoff or owner viewing, no running step) and, when the list can be read, on this
+/// host.
 pub(crate) async fn free_desks(
     state: &AppState,
     caller: DesktopCaller<'_>,
@@ -92,23 +60,19 @@ pub(crate) async fn free_desks(
     slug: &str,
     preferred: &[String],
 ) -> Vec<String> {
-    let Ok((thread, desks)) = state
+    let Ok(desks) = state
         .store
         .desktop_free_candidates(caller, conversation, slug, preferred)
         .await
     else {
         return Vec::new();
     };
-    let v1 = v1_holders(state).await;
+    let host = state.desktop_host.desks(RECENT).await.ok();
     desks
         .into_iter()
-        .filter(|desk| match &v1 {
-            Some(view) => match view.get(desk) {
-                Some(None) => true,
-                Some(Some(holder)) => *holder == thread,
-                None => false,
-            },
-            None => true,
+        .filter(|desk| {
+            host.as_ref()
+                .is_none_or(|host| host.desks.iter().any(|known| known.slug == *desk))
         })
         .take(DESK_FREE_DESKS_MAX)
         .collect()
@@ -219,7 +183,7 @@ async fn list(
 
 /// The owner frees a desk: the chat's claim on it (a task or a handoff) ends
 /// now. The owner's own viewing window stays (see `end_viewing`); lease rows
-/// and V1 are untouched.
+/// are untouched.
 async fn clear(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -237,10 +201,7 @@ async fn clear(
     Ok(Json(json!({"desk": slug, "ended": ended})).into_response())
 }
 
-/// The owner ends viewing a desk: the viewing window ends now and the V1 link
-/// it recorded is revoked, so chats may take the desk again and the link no
-/// longer opens it. `link_revoked` is false when the link could not be
-/// revoked or no link was recorded (the link then works until it expires).
+/// The owner ends viewing a desk: the window ends now, so chats may take the desk again.
 async fn end_viewing(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -250,56 +211,28 @@ async fn end_viewing(
     if !desktop_slug_valid(&slug) {
         return Err(invalid());
     }
-    let (ended, share) = state
+    let ended = state
         .store
         .end_owner_viewer(&credential, &owner, &slug)
         .await
         .map_err(failure)?;
-    let link_revoked = match (share, state.desktop_broker.as_deref()) {
-        (Some(id), Some(broker)) => matches!(
-            broker
-                .write_within(
-                    std::time::Duration::from_secs(8),
-                    "POST",
-                    &format!("/api/desktop-shares/{id}/revoke"),
-                    json!({"reason": "owner_ended_viewing"}),
-                    V1_BODY_CAP,
-                )
-                .await,
-            // Already gone at V1 counts as revoked.
-            Ok((200 | 201 | 404, _))
-        ),
-        _ => false,
-    };
-    Ok(Json(json!({"desk": slug, "ended": ended, "link_revoked": link_revoked})).into_response())
+    Ok(Json(json!({"desk": slug, "ended": ended})).into_response())
 }
 
-/// The owner opened a viewing link: until it expires only the chat holding
-/// the desk's task keeps working there (opened from a chat, `watching`, that
-/// chat unless another one holds the desk). The link has been minted already,
-/// so a failure here never withholds it: the answer's `viewer_recorded` is
-/// false and the page warns that chats were not kept off the desk.
+/// The owner opened the desk's view: until the window ends only the chat holding the desk's task
+/// keeps working there (opened from a chat, `watching`, that chat unless another one holds the
+/// desk). A failure here never withholds the view: the answer's `viewer_recorded` is false and
+/// the page warns that chats were not kept off the desk.
 pub(crate) async fn record_owner_viewer(
     state: &AppState,
     owner: &OwnerId,
     credential: &str,
     slug: &str,
-    link: &Value,
     watching: Option<&ConversationId>,
 ) -> Option<i64> {
-    let share = link.get("share");
-    let expires = share
-        .and_then(|share| share.get("expiresAt"))
-        .or_else(|| link.get("expiresAt"))
-        .and_then(Value::as_str)
-        .and_then(crate::live_map::timestamp_ms);
-    let share_id = share
-        .and_then(|share| share.get("id"))
-        .or_else(|| link.get("shareId"))
-        .and_then(Value::as_str);
     state
         .store
-        .record_owner_viewer(credential, owner, slug, (expires, share_id), watching)
+        .record_owner_viewer(credential, owner, slug, watching)
         .await
         .ok()
         .map(|window| window.until_ms)

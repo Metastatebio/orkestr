@@ -1,3 +1,4 @@
+use super::completion::{event_by_id, write_placeholder};
 use super::*;
 
 pub struct Observation<'a> {
@@ -7,6 +8,9 @@ pub struct Observation<'a> {
     pub from_me: bool,
     /// The provider reports a media-bearing event even when downloading failed.
     pub expects_media: bool,
+    /// An older Core does not route this kind of file. After a rollback it must
+    /// still be able to settle the reservation.
+    pub placeholder: bool,
     pub kind: EventKind,
     pub observed_at_ms: u64,
     pub replay_only: bool,
@@ -62,15 +66,13 @@ impl Store {
             return Err(StoreError::Invalid);
         }
         let observed_at = encode(observation.observed_at_ms)?;
-        let metadata = serde_json::to_string(&(
+        let hash = metadata_digest(
             observation.provider_message_id,
             observation.sender_id,
             observation.from_me,
-            observation.kind,
+            observation.kind.as_str(),
             observation.expects_media,
-        ))
-        .map_err(|_| StoreError::Invalid)?;
-        let hash = crate::digest(&metadata);
+        )?;
 
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         let epoch = verify_session(&mut tx, session).await?;
@@ -152,12 +154,29 @@ impl Store {
             .execute(&mut *tx)
             .await
             .map_err(db)?;
+        if observation.expects_media && observation.placeholder {
+            let event = event_by_id(&mut tx, scope.binding_id, observation.event_id).await?;
+            write_placeholder(&mut tx, scope.binding_id, event).await?;
+        }
         tx.commit().await.map_err(db)?;
         Ok(Some(Reservation {
             sequence: counter(&sequence)?,
             receipt_json: None,
         }))
     }
+}
+
+/// What the leaf observed, for comparing a repeated observation.
+pub(super) fn metadata_digest(
+    provider_message_id: &str,
+    sender_id: &str,
+    from_me: bool,
+    kind: &str,
+    media: bool,
+) -> Result<String> {
+    let metadata = serde_json::to_string(&(provider_message_id, sender_id, from_me, kind, media))
+        .map_err(|_| StoreError::Invalid)?;
+    Ok(crate::digest(&metadata))
 }
 
 #[derive(sqlx::FromRow)]

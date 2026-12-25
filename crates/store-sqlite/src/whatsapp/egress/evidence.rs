@@ -142,6 +142,9 @@ impl Store {
         match record(&mut tx, peer, &key, Some(attempt), &report).await {
             Ok(true) => {
                 outcome = apply(&mut tx, &row, next, provider, retryable).await;
+                if next == "not_attempted" && outcome.is_ok() {
+                    name_refused_file(&mut tx, send).await?;
+                }
                 if let Some(provider) = provider.filter(|_| outcome.is_ok()) {
                     outcome =
                         join_early_acks(&mut tx, peer, &route.chat_id, provider, attempt).await;
@@ -151,42 +154,6 @@ impl Store {
             Err(error) => outcome = Err(error),
         }
         finish_evidence(tx, Some(send), outcome).await
-    }
-
-    /// The file name of an exact, terminally unsent attempt. Uncertainty
-    /// and policy-withdrawn parts cannot produce a not-sent message.
-    pub async fn whatsapp_unsent_file_name(
-        &self,
-        peer: &SenderPeer,
-        route: &SendScope,
-        send: &str,
-        attempt: &str,
-    ) -> Result<Option<String>> {
-        let mut tx = self.pool.begin().await.map_err(db)?;
-        current_peer(&mut tx, peer, false).await?;
-        sqlx::query(
-            "SELECT s.action_json,f.* FROM whatsapp_sends s
-             JOIN whatsapp_send_files f USING(send_id)
-             JOIN whatsapp_send_attempts a USING(send_id)
-             JOIN whatsapp_egress_bindings b USING(binding_id)
-             WHERE (s.send_id,s.binding_id,s.account_id,s.chat_id,s.chat_kind)=(?1,?2,?3,?4,?5)
-               AND s.state='refused' AND b.enabled=1 AND b.generation=s.binding_generation
-               AND a.attempt_id=?6 AND a.sender_epoch=?7 AND a.state='not_attempted'
-               AND NOT EXISTS(SELECT 1 FROM whatsapp_send_attempts newer WHERE newer.send_id=s.send_id
-                              AND newer.attempt_number>a.attempt_number)",
-        )
-        .bind(send)
-        .bind(&route.binding_id)
-        .bind(&route.account_id)
-        .bind(&route.chat_id)
-        .bind(&route.chat_kind)
-        .bind(attempt)
-        .bind(peer.epoch)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?
-        .map(|row| super::queue::source_file_name(&row))
-        .transpose()
     }
 
     /// Keep early observations and match only an exact account/chat/provider id.
@@ -338,6 +305,36 @@ impl Store {
         tx.commit().await.map_err(db)?;
         self.record_whatsapp_provider_ack(peer, ack).await
     }
+}
+
+/// Name a file that will not be sent, in the transaction that refuses it, so
+/// a crash cannot lose the line. A send that is tried again is not named.
+async fn name_refused_file(
+    tx: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
+    send: &str,
+) -> Result<()> {
+    let row = sqlx::query(
+        "SELECT s.owner_id,s.conversation_id,s.action_json,f.* FROM whatsapp_sends s
+         JOIN whatsapp_send_files f USING(send_id) WHERE s.send_id=? AND s.state='refused'",
+    )
+    .bind(send)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db)?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    crate::conversation_posts::insert_core_alert_post(
+        tx,
+        row.get("owner_id"),
+        row.get("conversation_id"),
+        &format!("{}{send}", super::queue::FILE_NOT_SENT_POST),
+        &super::queue::file_not_sent_line(&super::queue::source_file_name(&row)?),
+        crate::conversation_resources::now_ms().max(1),
+    )
+    .await
+    .map_err(|_| RuntimeStoreError::Unavailable)?;
+    Ok(())
 }
 
 // Retain contradictory observations and make their hold durable.

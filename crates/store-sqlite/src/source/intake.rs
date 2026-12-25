@@ -173,8 +173,7 @@ impl IntakeStore for Store {
         owner: &OwnerId,
         input: &ProjectInput,
     ) -> Result<ProjectAdmission> {
-        orkestr_v2_domain::project(&input.client_request_id, &input.name)
-            .map_err(|_| StoreError::Invalid)?;
+        crate::source::validation::project(&input.client_request_id, &input.name)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         if let Some(r) = sqlx::query("SELECT p.id,p.name,p.payload_digest,c.id AS conversation_id FROM projects p JOIN conversations c ON c.project_id=p.id WHERE p.owner_id=? AND p.request_key=?")
             .bind(owner.to_string()).bind(&input.client_request_id).fetch_optional(&mut *tx).await.map_err(db)? {
@@ -294,8 +293,7 @@ pub(crate) async fn admit_in_transaction(
     if input.client_message_id.starts_with("mcp:") {
         return Err(StoreError::Invalid);
     }
-    orkestr_v2_domain::message(&input.client_message_id, &input.text)
-        .map_err(|_| StoreError::Invalid)?;
+    crate::source::validation::message(&input.client_message_id, &input.text)?;
     insert_input(tx, owner, conversation, input, false).await
 }
 
@@ -306,7 +304,7 @@ async fn admit_delegated_in_transaction(
     input: &MessageInput,
     defer_delivery: bool,
 ) -> Result<Admission> {
-    orkestr_v2_domain::request_key(&input.client_message_id).map_err(|_| StoreError::Invalid)?;
+    crate::source::validation::request_key(&input.client_message_id)?;
     if !input.client_message_id.starts_with("mcp:")
         || input.text.is_empty()
         || input.text.encode_utf16().count() > 16_000

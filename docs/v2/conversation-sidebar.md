@@ -157,9 +157,6 @@ Until lineage is recorded, the sidebar fills the parent from the live V1
 registry. That covers only threads V1 still knows about, so run the backfill
 once after deploying.
 
-Retiring and archiving sub-chats later is planned in
-[sub-thread-archive-plan.md](sub-thread-archive-plan.md).
-
 ## Sub-chat toggle placement
 
 A parent's sub-chat toggle (`N ▸`) sits at the right edge of its row. Earlier
@@ -203,7 +200,7 @@ their initials.
 - **Native conversations** (`POST /api/v2/conversations/{id}/message-attachments`):
   - **Storage.** The server stores the files in the conversation attachment
     store, idempotent per request key.
-  - **Local copy.** It writes each file as
+  - **Local copy.** It writes each file, readable by the group, as
     `<dir>/<conversation>/<sha256><ext>`. `<dir>` is
     `ORKESTR_V2_ATTACHMENT_EXPORT_DIR`, or `<home>/message-attachments` by
     default; the group is `ORKESTR_V2_ATTACHMENT_EXPORT_GROUP`. The provider

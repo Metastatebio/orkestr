@@ -18,7 +18,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const RULES: &str = include_str!("../../../../recipes/job-tracker/rules.json");
+const RULES: &str = include_str!("../../../../crates/mail-reader/rules/job-tracker.json");
 struct Batch {
     messages: Vec<ScannedMessage>,
     cursor: String,

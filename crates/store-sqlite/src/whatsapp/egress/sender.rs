@@ -1,8 +1,19 @@
 use super::*;
 
-/// An unclear send is never dispatched again, so the hold only gives its
-/// provider ACK time to arrive before later sends continue.
-const UNKNOWN_RELEASE_TIMEOUT_MS: i64 = 60 * 1000;
+/// When, in Unix milliseconds, the unconfirmed send `alias` stops holding the
+/// later sends of its chat. It is never dispatched again; the hold only gives
+/// its provider ACK time to arrive. A text holds for a minute after its last
+/// update. A file may still be uploading in WhatsApp Web, whatever happened to
+/// the leaf: it holds for three minutes from the moment it was handed over.
+fn hold_ends_ms(alias: &str) -> String {
+    format!(
+        "(CASE WHEN EXISTS(SELECT 1 FROM whatsapp_send_files f WHERE f.send_id={alias}.send_id)
+           THEN COALESCE((SELECT t.created_ms FROM whatsapp_send_attempts t
+                          WHERE t.send_id={alias}.send_id ORDER BY t.attempt_number DESC LIMIT 1),
+                         {alias}.updated_ms)+180000
+           ELSE {alias}.updated_ms+60000 END)"
+    )
+}
 
 /// Identity supplied by the Core connection owner after authenticating the leaf.
 /// The public identifiers here carry no credential or proof on their own.
@@ -334,12 +345,11 @@ pub(super) async fn dispatch_authority(
     send_id: &str,
 ) -> Result<SqliteRow> {
     current_peer(tx, peer, true).await?;
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         "SELECT s.*, coalesce(s.retry_at_ms<=unixepoch()*1000,0) AS due
          FROM whatsapp_sends s
          JOIN whatsapp_egress_bindings b ON b.binding_id=s.binding_id
          JOIN whatsapp_ingress_bindings i ON i.binding_id=s.binding_id
-         CROSS JOIN (SELECT unixepoch()*1000-? AS release_cutoff) clock
          WHERE s.send_id=? AND s.account_id=? AND b.enabled=1 AND b.generation=s.binding_generation
            AND i.state='enabled' AND i.grant_generation=s.binding_generation
            AND (s.owner_id,s.conversation_id,s.account_id,s.chat_id,s.chat_kind)
@@ -364,11 +374,11 @@ pub(super) async fn dispatch_authority(
            AND NOT EXISTS(SELECT 1 FROM whatsapp_sends predecessor
                WHERE predecessor.binding_id=s.binding_id AND predecessor.sequence<s.sequence
                  AND (predecessor.state IN ('queued','in_flight','retry_wait')
-                      OR (predecessor.state='terminal_unknown' AND predecessor.updated_ms>clock.release_cutoff
+                      OR (predecessor.state='terminal_unknown' AND {}>unixepoch()*1000
                           AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
                                           WHERE evidence_id='unknown-released:' || predecessor.send_id))))",
-    )
-    .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
+        hold_ends_ms("predecessor")
+    ))
     .bind(send_id)
     .bind(peer.account_id.as_str())
     .fetch_optional(&mut *tx)
@@ -391,20 +401,41 @@ pub(super) async fn dispatch_authority(
 }
 
 // A release preserves the unknown send and its attempt for later evidence.
-const DUE_UNKNOWNS: &str = "FROM whatsapp_sends s JOIN whatsapp_sender_accounts a USING(account_id)
-    WHERE a.owner_kind='core' AND s.state='terminal_unknown' AND s.updated_ms<=unixepoch()*1000-?
-      AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
-                     WHERE evidence_id='unknown-released:' || s.send_id)";
+fn due_unknowns() -> String {
+    format!(
+        "FROM whatsapp_sends s JOIN whatsapp_sender_accounts a USING(account_id)
+         WHERE a.owner_kind='core' AND s.state='terminal_unknown'
+           AND {}<=unixepoch()*1000
+           AND NOT EXISTS(SELECT 1 FROM whatsapp_send_evidence
+                          WHERE evidence_id='unknown-released:' || s.send_id)",
+        hold_ends_ms("s")
+    )
+}
+
+// The provider can take a send and never confirm it while the leaf stays
+// connected; such an attempt has no outcome to wait for.
+fn due_in_flight() -> String {
+    format!(
+        "FROM whatsapp_sends s JOIN whatsapp_sender_accounts a USING(account_id)
+         WHERE a.owner_kind='core' AND s.state='in_flight' AND {}<=unixepoch()*1000",
+        hold_ends_ms("s")
+    )
+}
 
 impl Store {
-    /// The binding a post about an unconfirmed file belongs to and whether
-    /// it is enabled; `None` for any other post of the conversation.
+    /// The binding a post about a refused or unconfirmed file belongs to and
+    /// whether it is enabled; `None` for any other post of the conversation.
     pub async fn whatsapp_file_post_binding(
         &self,
         conversation: &str,
         request_key: &str,
     ) -> Result<Option<(String, bool)>> {
-        let Some(send_id) = request_key.strip_prefix(super::queue::FILE_UNCONFIRMED_POST) else {
+        let Some(send_id) = [
+            super::queue::FILE_UNCONFIRMED_POST,
+            super::queue::FILE_NOT_SENT_POST,
+        ]
+        .iter()
+        .find_map(|prefix| request_key.strip_prefix(prefix)) else {
             return Ok(None);
         };
         sqlx::query_as(
@@ -419,20 +450,91 @@ impl Store {
         .map_err(db)
     }
 
+    /// Whether a post says that a send is unconfirmed although WhatsApp has
+    /// confirmed that send since.
+    pub async fn whatsapp_unconfirmed_post_settled(
+        &self,
+        conversation: &str,
+        request_key: &str,
+    ) -> Result<bool> {
+        let Some(send_id) = [TEXT_UNCONFIRMED_POST, super::queue::FILE_UNCONFIRMED_POST]
+            .iter()
+            .find_map(|prefix| request_key.strip_prefix(prefix))
+        else {
+            return Ok(false);
+        };
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_sends WHERE send_id=? AND conversation_id=?
+               AND state IN ('accepted','delivered','read'))",
+        )
+        .bind(send_id)
+        .bind(conversation)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)
+    }
+
+    /// Let later sends of a chat go on once the hold of one nobody confirmed
+    /// ends ([`hold_ends_ms`]). It stays `terminal_unknown`, is never sent
+    /// again, and a late ACK can still settle it.
     pub async fn release_due_whatsapp_unknowns(&self) -> Result<()> {
+        let in_flight = due_in_flight();
         // Most ticks need no writer. Repeat the test under the write lock.
-        let due: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 {DUE_UNKNOWNS})"))
-            .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db)?;
+        let due: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 {}) OR EXISTS(SELECT 1 {in_flight})",
+            due_unknowns()
+        ))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)?;
         if !due {
             return Ok(());
         }
         let mut tx = self.begin_writer().await?;
+        // `updated_ms` stays, so the time in flight counts into the hold.
+        for sql in [
+            format!(
+                "UPDATE whatsapp_send_attempts SET state='unknown',
+                    updated_ms=max(updated_ms,unixepoch()*1000)
+                 WHERE state='in_flight' AND send_id IN (SELECT s.send_id {in_flight})"
+            ),
+            format!(
+                "UPDATE whatsapp_sends SET state='terminal_unknown'
+                 WHERE send_id IN (SELECT s.send_id {in_flight})"
+            ),
+        ] {
+            sqlx::query(&sql).execute(&mut *tx).await.map_err(db)?;
+        }
         record_unknown_releases(&mut tx, None).await?;
         tx.commit().await.map_err(db)
     }
+}
+
+/// Key prefix of a release and of the post about an unconfirmed text.
+const TEXT_UNCONFIRMED_POST: &str = "unknown-released:";
+
+/// Whether the send itself brings such a post to the chat. An unconfirmed one
+/// makes no further post: without ACKs each would cause the next.
+async fn carries_unconfirmed_post(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    send_id: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_sends s JOIN conversation_posts p
+             ON p.owner_id=s.owner_id AND p.conversation_id=s.conversation_id
+           WHERE s.send_id=?1 AND s.source_effect_id GLOB 'whatsapp-egress:post_operator:*'
+             AND p.author='operator'
+             AND (p.request_key GLOB ?2 || '*' OR p.request_key GLOB ?3 || '*'
+                  OR p.request_key GLOB ?4 || '*')
+             AND instr(json_extract(s.action_json,'$.text'),p.text)>0)",
+    )
+    .bind(send_id)
+    .bind(TEXT_UNCONFIRMED_POST)
+    .bind(super::queue::FILE_UNCONFIRMED_POST)
+    .bind(super::queue::FILE_NOT_SENT_POST)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)
 }
 
 /// The original name of the file `send_id` carries, if it carries one.
@@ -460,9 +562,9 @@ async fn record_unknown_releases(
         "SELECT s.send_id,s.account_id,s.chat_id,s.owner_id,s.conversation_id,max(a.epoch,1) AS epoch,
            (SELECT attempt_id FROM whatsapp_send_attempts WHERE send_id=s.send_id
               ORDER BY attempt_number DESC LIMIT 1) AS attempt_id
-         {DUE_UNKNOWNS} AND (? IS NULL OR s.binding_id=?)"
+         {} AND (? IS NULL OR s.binding_id=?)",
+        due_unknowns()
     ))
-    .bind(UNKNOWN_RELEASE_TIMEOUT_MS)
     .bind(binding)
     .bind(binding)
     .fetch_all(&mut **tx)
@@ -471,7 +573,7 @@ async fn record_unknown_releases(
     let now = crate::conversation_resources::now_ms().max(1);
     for row in rows {
         let send_id: &str = row.get("send_id");
-        let key = format!("unknown-released:{send_id}");
+        let key = format!("{TEXT_UNCONFIRMED_POST}{send_id}");
         let (post_key, text) = match send_file_name(tx, send_id).await? {
             Some(name) => (
                 format!("{}{send_id}", super::queue::FILE_UNCONFIRMED_POST),
@@ -497,6 +599,9 @@ async fn record_unknown_releases(
         .execute(&mut **tx)
         .await
         .map_err(db)?;
+        if carries_unconfirmed_post(tx, send_id).await? {
+            continue;
+        }
         crate::conversation_posts::insert_core_alert_post(
             tx,
             row.get("owner_id"),

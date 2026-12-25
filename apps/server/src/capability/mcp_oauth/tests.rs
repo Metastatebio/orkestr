@@ -739,7 +739,10 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
     let (status, rotated) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
     assert_eq!(status, 200);
     let (status, _) = lab.token(&refresh_form, Some(&basic(&id, &secret))).await;
-    assert_eq!(status, 400, "a rotated refresh token is spent");
+    assert_eq!(status, 200, "the first answer may have been lost");
+    let unknown = "grant_type=refresh_token&refresh_token=unknown";
+    let (status, _) = lab.token(unknown, Some(&basic(&id, &secret))).await;
+    assert_eq!(status, 400);
     // The switch's rollback trigger: a refused refresh is visible as a count.
     assert!(token_count(Grant::RefreshToken, Outcome::Issued) > issued);
     assert!(token_count(Grant::RefreshToken, Outcome::InvalidGrant) > refused);
@@ -750,7 +753,7 @@ async fn registered_client_completes_code_exchange_refresh_and_revocation() {
         .mcp_principal(rotated_access, "http://localhost/mcp", super::now_ms())
         .await
         .unwrap()
-        .is_none());
+        .is_some());
 
     let code = param(&lab.authorize(&id, "approve", COOKIE).await, "code").unwrap();
     let form = format!(

@@ -7,7 +7,7 @@
 //! it. A chat sees other chats only by name; the owner's inventory also gets
 //! their conversation ids.
 use super::desktop_sharing::shared;
-use super::desktops::{binding, DesktopCaller};
+use super::desktops::{binding, reach, DesktopCaller};
 use super::{now_ms, unavailable, ResourceError, Result};
 use crate::Store;
 use orkestr_v2_contracts::*;
@@ -39,6 +39,7 @@ impl DeskReservations {
             reservation: self.claim,
             owner_viewer: self.viewer,
             free_desks: Vec::new(),
+            lease: None,
         }
     }
 }
@@ -257,7 +258,7 @@ pub(crate) async fn release_touch(
 ) -> Result<()> {
     sweep(tx, owner, now).await?;
     let found = desk_reservations(tx, owner, slug, conversation, now).await?;
-    match released_task(found.claim.as_ref(), now) {
+    match released_task(found.claim.as_ref(), found.viewer.as_ref(), now) {
         Some(until) => set_task_end(tx, owner, slug, conversation, until, now).await,
         None => Ok(()),
     }
@@ -276,9 +277,25 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, owner) = self.desktop_scope(caller, conversation, false).await?;
-        let found = desk_reservations(&mut tx, &owner, slug, conversation, now_ms()).await?;
+        let now = now_ms();
+        let found = desk_reservations(&mut tx, &owner, slug, conversation, now).await?;
+        let last: Option<(bool, i64)> = sqlx::query_as(
+            "SELECT state='active' AND expires_at_ms>?,max(heartbeat_at_ms,coalesce(ended_at_ms,0))
+             FROM desktop_leases WHERE owner_id=? AND desktop_slug=? ORDER BY row_sequence DESC LIMIT 1",
+        )
+        .bind(now)
+        .bind(owner.to_string())
+        .bind(slug)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
-        Ok(found.state(slug))
+        let mut state = found.state(slug);
+        state.lease = last.map(|(active, last_activity_ms)| DesktopLeaseActivity {
+            active,
+            last_activity_ms,
+        });
+        Ok(state)
     }
 
     /// A chat's `reserve`, `handoff`, `handback` or `unreserve` of a desk it
@@ -294,12 +311,7 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, owner) = self.desktop_scope(caller, conversation, true).await?;
-        let bound = binding(&mut tx, conversation)
-            .await?
-            .ok_or(ResourceError::Conflict("desktop_binding_required"))?;
-        if !shared(&mut tx, &owner).await? && !bound.desktop_slugs.iter().any(|s| s == slug) {
-            return Err(ResourceError::Conflict("desktop_not_granted"));
-        }
+        reach(&mut tx, &owner, conversation, slug).await?;
         let now = now_ms();
         sweep(&mut tx, &owner, now).await?;
         let found = desk_reservations(&mut tx, &owner, slug, conversation, now).await?;
@@ -342,15 +354,14 @@ impl Store {
     /// it leased in the last 14 days. Left out: the requested desk, a desk
     /// another chat holds, one handed to or viewed by the owner, one with an
     /// active lease (a step is running there), and (without sharing) one
-    /// outside the binding. V1's own leases are the server's to check. Also returns the
-    /// chat's V1 thread.
+    /// outside the binding.
     pub async fn desktop_free_candidates(
         &self,
         caller: DesktopCaller<'_>,
         conversation: &ConversationId,
         slug: &str,
         preferred: &[String],
-    ) -> Result<(String, Vec<String>)> {
+    ) -> Result<Vec<String>> {
         let (mut tx, owner) = self.desktop_scope(caller, conversation, false).await?;
         let bound = binding(&mut tx, conversation)
             .await?
@@ -404,7 +415,7 @@ impl Store {
             }
             out.push(desk.clone());
         }
-        Ok((bound.v1_thread_id, out))
+        Ok(out)
     }
 
     /// Every reservation of the owner that still holds, as `conversation`

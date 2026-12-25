@@ -89,6 +89,7 @@ async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_
         sender_id: "unknown",
         from_me: true,
         expects_media: false,
+        placeholder: false,
         kind: EventKind::Message,
         observed_at_ms: 9_100_000_000_000_000_000,
         replay_only: false,
@@ -349,11 +350,13 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
         provider_message_id: wire("provider-first"),
     });
     let second_payload = InboundChange::Message {
+        skipped: vec![],
         text: "Second input came back first.".into(),
         quote,
         attachments: vec![],
     };
     let first_payload = InboundChange::Message {
+        skipped: vec![],
         text: "First input.".into(),
         quote: None,
         attachments: vec![],
@@ -421,11 +424,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
     assert!(admitted[1].2.contains("Second participant"));
     let quote: orkestr_v2_contracts::ReplyTo =
         serde_json::from_str(admitted[1].3.as_ref().unwrap()).unwrap();
-    let IngressDisposition::Admitted {
-        message_id,
-        event_id,
-    } = &results[0].disposition
-    else {
+    let IngressDisposition::Admitted { message_id, .. } = &results[0].disposition else {
         panic!("first input held")
     };
     assert_eq!(
@@ -433,27 +432,6 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
         Some(message_id.to_string().as_str())
     );
     assert!(!quote.unavailable);
-
-    // Fixture-only consumed proof, with an enabled read grant and the global
-    // policy disabled, as in the live P2 configuration.
-    sqlx::query("UPDATE whatsapp_ingress_bindings SET read_receipts_enabled=1 WHERE binding_id=?")
-        .bind(scope.binding_id)
-        .execute(&store.pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE reasoning_inbox SET state='consumed' WHERE event_id=?")
-        .bind(event_id.to_string())
-        .execute(&store.pool)
-        .await
-        .unwrap();
-    assert!(store
-        .whatsapp_read_eligible(true, scope.binding_id, "provider-first")
-        .await
-        .unwrap());
-    assert!(!store
-        .whatsapp_read_eligible(false, scope.binding_id, "provider-first")
-        .await
-        .unwrap());
 
     let forbidden = fixture_input(
         "event-forbidden",
@@ -473,6 +451,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
                 &forbidden,
                 3,
                 InboundChange::Message {
+                    skipped: vec![],
                     text: "Invite someone to the group.".into(),
                     attachments: vec![],
                     quote: None,
@@ -496,6 +475,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
             edit,
             4,
             InboundChange::Edit {
+                skipped: vec![],
                 text: "Correction.".into(),
                 attachments: vec![],
             },
@@ -542,6 +522,7 @@ fn fixture_input<'a>(
         kind,
         from_me: false,
         expects_media: false,
+        placeholder: false,
         observed_at_ms: 20,
         replay_only: false,
     }
@@ -637,10 +618,23 @@ mod review_regressions {
 
     fn message(text: &str) -> InboundChange {
         InboundChange::Message {
+            skipped: vec![],
             text: text.into(),
             quote: None,
             attachments: vec![],
         }
+    }
+
+    /// The text of the admitted message.
+    async fn input(store: &Store, receipt: &IngressReceipt) -> String {
+        let IngressDisposition::Admitted { message_id, .. } = &receipt.disposition else {
+            panic!("not admitted: {receipt:?}");
+        };
+        sqlx::query_scalar("SELECT text FROM messages WHERE id=?")
+            .bind(message_id.to_string())
+            .fetch_one(&store.pool)
+            .await
+            .unwrap()
     }
 
     fn replayed(reservation: Reservation) -> IngressReceipt {
@@ -689,7 +683,7 @@ mod review_regressions {
     }
 
     #[tokio::test]
-    async fn invalid_media_settles_and_replays_across_restart() {
+    async fn invalid_media_settles_with_its_caption_and_replays_across_restart() {
         let dir = crate::capability_registry::tests::Scratch::new();
         let path = dir.db();
         let (store, _, _, session) = setup(&path).await;
@@ -711,7 +705,6 @@ mod review_regressions {
                 reason: HoldReason::EarlierInput,
             }
         );
-        let mut refused = None;
         for _ in 0..5 {
             let receipt = store
                 .record_whatsapp_ingress_failure(
@@ -724,22 +717,26 @@ mod review_regressions {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(receipt.disposition, REFUSED);
-            assert_eq!(*refused.get_or_insert_with(|| receipt.clone()), receipt);
+            // The leaf reports the caption after the failure.
+            assert_eq!(
+                receipt.disposition,
+                IngressDisposition::Held {
+                    reason: HoldReason::MediaPending,
+                }
+            );
         }
         store.close().await;
 
         let store = Store::open(&path).await.unwrap();
         let session = start_session(&store).await;
-        assert_eq!(
-            complete(
-                &store,
-                &session,
-                &completion(&media, first.sequence, message("caption")),
-            )
+        let caption = completion(&media, first.sequence, message("caption"));
+        let admitted = complete(&store, &session, &caption).await.unwrap();
+        assert!(input(&store, &admitted)
             .await
-            .unwrap(),
-            refused.unwrap()
+            .contains("caption\n\n[WhatsApp file not received: its content could not be fetched."));
+        assert_eq!(
+            complete(&store, &session, &caption).await.unwrap(),
+            admitted
         );
         assert!(matches!(
             replayed(reserve(&store, &session, &tail).await).disposition,
@@ -805,8 +802,8 @@ mod review_regressions {
         for (observed_at_ms, expected) in [
             (first_attempt, pending.clone()),
             (31, pending.clone()),
-            (30, pending),
-            (32, REFUSED),
+            (30, pending.clone()),
+            (32, pending),
         ] {
             let receipt = store
                 .record_whatsapp_ingress_failure(
@@ -821,13 +818,10 @@ mod review_regressions {
                 .unwrap();
             assert_eq!(receipt.disposition, expected);
         }
-        assert_eq!(
-            complete(&store, &session, &caption)
-                .await
-                .unwrap()
-                .disposition,
-            REFUSED
-        );
+        let admitted = complete(&store, &session, &caption).await.unwrap();
+        assert!(input(&store, &admitted)
+            .await
+            .contains("caption\n\n[WhatsApp file not received"));
         assert!(matches!(
             replayed(reserve(&store, &session, &tail).await).disposition,
             IngressDisposition::Admitted { .. }
@@ -915,6 +909,132 @@ mod review_regressions {
     }
 
     #[tokio::test]
+    async fn chats_list_accepted_messages_and_show_work_only_while_it_is_alive() {
+        use sqlx::Connection;
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let (store, owner, conversation, session) = setup(&dir.db()).await;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let input = |event, provider, observed_at_ms| Observation {
+            observed_at_ms,
+            ..fixture_input(event, provider, "owner", EventKind::Message)
+        };
+        assert_eq!(store.whatsapp_chat_signals("account-a").await.unwrap(), []);
+        // Reserved but not taken yet: neither read nor typing.
+        let first = input("event-a", "provider-a", now);
+        let reserved = reserve(&store, &session, &first).await;
+        assert_eq!(store.whatsapp_chat_signals("account-a").await.unwrap(), []);
+        let taken = completion(&first, reserved.sequence, message("one"));
+        let receipt = complete(&store, &session, &taken).await.unwrap();
+        let IngressDisposition::Admitted { message_id, .. } = receipt.disposition else {
+            panic!("{receipt:?}")
+        };
+        let signal = |working| {
+            vec![ChatSignal {
+                chat_id: "1000@g.us".into(),
+                chat_kind: "group".into(),
+                accepted: vec!["provider-a".into()],
+                working,
+            }]
+        };
+        assert_eq!(
+            store.whatsapp_chat_signals("account-a").await.unwrap(),
+            signal(true)
+        );
+        assert_eq!(store.whatsapp_chat_signals("other").await.unwrap(), []);
+
+        sqlx::query("UPDATE whatsapp_ingress_bindings SET pending_limit=64")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        // Newer messages Core has not taken do not hide the ones it took, and
+        // all of those are listed, also to a leaf that just started.
+        let mut all = vec!["provider-a".to_owned()];
+        for index in 0..40 {
+            // The closure above takes names of one lifetime only.
+            let event = format!("event-{index}").leak();
+            let provider = format!("provider-{index}").leak();
+            let next = input(event, provider, now);
+            let reserved = reserve(&store, &session, &next).await;
+            let taken = completion(&next, reserved.sequence, message("two"));
+            complete(&store, &session, &taken).await.unwrap();
+            all.insert(0, provider.to_owned());
+        }
+        let late = input("event-late", "provider-late", now);
+        reserve(&store, &session, &late).await;
+        let listed = store.whatsapp_chat_signals("account-a").await.unwrap();
+        assert_eq!(listed[0].accepted, all);
+        // Only what was accepted within the last hour counts, whenever it was
+        // written.
+        sqlx::query(
+            "UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours')
+             WHERE id IN (SELECT accepted_event_id FROM whatsapp_ingress_events
+                          WHERE provider_message_id!='provider-39')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let listed = store.whatsapp_chat_signals("account-a").await.unwrap();
+        assert_eq!(listed[0].accepted, ["provider-39"]);
+        let signal = |working| {
+            let mut chats = signal(working);
+            chats[0].accepted = vec!["provider-39".into()];
+            chats
+        };
+
+        // A raw connection without foreign keys stands in for the run's life.
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.db())
+            .foreign_keys(false);
+        let mut raw = sqlx::SqliteConnection::connect_with(&options)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO production_runs(id,context_id,incarnation_id,owner_id,conversation_id,
+                session_id,native_session_id,provider_kind,binding_generation,message_id,event_id,
+                scope_sequence,claim_generation,request_key,input_digest,lease_generation,
+                dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state)
+             SELECT 'run','context','incarnation',?1,?2,'binding','native','codex',1,message_id,
+                event_id,sequence,1,'key','digest',1,1,?3,1,'running','delivery_unknown'
+             FROM reasoning_inbox WHERE message_id=?4",
+        )
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .bind(now as i64 + 600_000)
+        .bind(message_id.to_string())
+        .execute(&mut raw)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE reasoning_inbox SET state='consumed',admitted_run_id='run'")
+            .execute(&mut raw)
+            .await
+            .unwrap();
+        for (change, working) in [
+            ("UPDATE production_runs SET state='running'", true),
+            ("UPDATE production_runs SET state='cancel_requested'", false),
+            ("UPDATE production_runs SET state='running'", true),
+            ("UPDATE production_runs SET lease_deadline_ms=1", false),
+            ("UPDATE production_runs SET lease_deadline_ms=9007199254740991", true),
+            // The run is alive, but nothing has happened for a long time.
+            (
+                "INSERT INTO events(id,owner_id,conversation_id,sequence,occurred_at,kind,schema_version)
+                 SELECT '00000000-0000-4000-8000-000000000001',owner_id,conversation_id,max(sequence)+1,
+                   '2020-01-01T00:00:00.000Z','provider_observed',5 FROM events",
+                false,
+            ),
+        ] {
+            sqlx::query(change).execute(&mut raw).await.unwrap();
+            assert_eq!(
+                store.whatsapp_chat_signals("account-a").await.unwrap(),
+                signal(working),
+                "{change}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn full_queue_holds_edit_body_and_drains_once_after_restart() {
         let dir = crate::capability_registry::tests::Scratch::new();
         let path = dir.db();
@@ -939,6 +1059,7 @@ mod review_regressions {
             &edit,
             reservation.sequence,
             InboundChange::Edit {
+                skipped: vec![],
                 text: edit_body.into(),
                 attachments: vec![],
             },

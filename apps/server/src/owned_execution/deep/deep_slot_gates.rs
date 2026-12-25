@@ -179,7 +179,7 @@ mod tests {
 
     fn quota(window: serde_json::Value) -> serde_json::Value {
         json!({"format":"orkestr-provider-quota-v1","provider":"codex",
-               "owner_id":"6a0a04ea-407d-4fc8-bdfd-dd3d2b123e85","account_ref":"c14f99e8-795a-4f2b-be45-6331bb74fd83",
+               "owner_id":"00000000-0000-4000-8000-000000000001","account_ref":"00000000-0000-4000-8000-000000000002",
                "windows": window})
     }
 
@@ -231,8 +231,8 @@ mod tests {
     #[test]
     fn a_reading_of_an_earlier_account_or_another_owner_does_not_count() {
         let id = |text: &str| text.parse::<uuid::Uuid>().unwrap();
-        let owner = id("6a0a04ea-407d-4fc8-bdfd-dd3d2b123e85");
-        let account = id("c14f99e8-795a-4f2b-be45-6331bb74fd83");
+        let owner = id("00000000-0000-4000-8000-000000000001");
+        let account = id("00000000-0000-4000-8000-000000000002");
         let value = quota(json!({}));
         assert!(names(&value, (owner, account)));
         assert!(!names(&value, (owner, uuid::Uuid::new_v4())));

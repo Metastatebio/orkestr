@@ -9,12 +9,10 @@ fn bind(revision: i64, thread: &str, slugs: &[&str]) -> DesktopBindingRequest {
         desktop_slugs: slugs.iter().map(|s| s.to_string()).collect(),
     }
 }
-fn grant(token: &str, version: i64) -> V1LeaseGrant {
-    V1LeaseGrant {
+fn grant(token: &str, version: i64) -> NewLease {
+    NewLease {
         lease_id: format!("sales-nav:owner:v1-thread:{version}"),
         fencing_token: token.into(),
-        fencing_version: version,
-        expires_at: Some("2026-10-20T13:00:00.000Z".into()),
     }
 }
 const TOKEN_A: &str = "fence-aaaa-aaaa-0001";
@@ -71,7 +69,7 @@ async fn binding_grant_and_fenced_lease_lifecycle() {
             c,
             &prepared,
             "sales-nav",
-            &grant(TOKEN_A, 7),
+            &grant(TOKEN_A, 1),
             600_000,
         )
         .await
@@ -79,7 +77,7 @@ async fn binding_grant_and_fenced_lease_lifecycle() {
     assert_eq!(granted.fencing_token, TOKEN_A);
     assert_eq!(
         (granted.lease.state, granted.lease.fencing_version),
-        (DesktopLeaseState::Active, 7)
+        (DesktopLeaseState::Active, 1)
     );
     // Raw token is never stored.
     assert_eq!(
@@ -110,21 +108,13 @@ async fn binding_grant_and_fenced_lease_lifecycle() {
         .desktop_fence(worker, c, "sales-nav", TOKEN_A)
         .await
         .unwrap();
-    assert_eq!(
-        (fence.v1_thread_id.as_str(), fence.fencing_version),
-        ("v1-thread", 7)
-    );
+    assert_eq!(fence.fencing_version, 1);
     let beat = case
         .store
-        .record_desktop_heartbeat(
-            worker,
-            c,
-            &fence,
-            Some((Some("2026-10-20T14:00:00.000Z".into()), 600_000)),
-        )
+        .desktop_heartbeat(worker, c, &fence, 0, Some(3_600_000))
         .await
         .unwrap();
-    assert_eq!(beat.expires_at.as_deref(), Some("2026-10-20T14:00:00.000Z"));
+    assert!(beat.expires_at > granted.lease.expires_at);
     // Binding cannot drop a leased slug or move threads while leased.
     assert_eq!(
         case.store
@@ -149,7 +139,7 @@ async fn binding_grant_and_fenced_lease_lifecycle() {
     // An ended lease cannot be heartbeat or released again with the old fence.
     assert_eq!(
         case.store
-            .record_desktop_heartbeat(worker, c, &fence, None)
+            .desktop_heartbeat(worker, c, &fence, 0, None)
             .await
             .unwrap_err(),
         ResourceError::Conflict("desktop_fence_rejected")
@@ -326,82 +316,5 @@ async fn an_acquire_on_any_desk_ends_expired_rows_on_every_desk() {
         .await,
         1
     );
-    case.finish().await;
-}
-
-/// The server ends a conversation's own row only when V1 no longer holds that
-/// exact lease; a newer lease of the same conversation is never ended.
-#[tokio::test]
-async fn an_unheld_row_ends_only_for_its_own_lease_and_version() {
-    let case = Case::new().await;
-    let (t, o, c) = (&case.token, &case.owner, &case.conversation);
-    let owner = DesktopCaller::Owner {
-        credential: t,
-        owner: o,
-    };
-    case.store
-        .bind_desktops(t, o, c, &bind(0, "v1-thread", &["sales-nav"]))
-        .await
-        .unwrap();
-    assert_eq!(
-        case.store
-            .held_desktop_lease(owner, c, "sales-nav")
-            .await
-            .unwrap(),
-        None
-    );
-    let a = case
-        .store
-        .prepare_desktop_acquire(owner, c, "sales-nav")
-        .await
-        .unwrap();
-    case.store
-        .record_desktop_acquired(owner, c, &a, "sales-nav", &grant(TOKEN_A, 3), 600_000)
-        .await
-        .unwrap();
-    assert_eq!(
-        case.store
-            .prepare_desktop_acquire(owner, c, "sales-nav")
-            .await
-            .unwrap_err(),
-        ResourceError::Conflict("desktop_lease_held")
-    );
-    let held = case
-        .store
-        .held_desktop_lease(owner, c, "sales-nav")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (held.fencing_version, held.state),
-        (3, DesktopLeaseState::Active)
-    );
-    // Another version or lease id: nothing ends.
-    for (lease, version) in [
-        (held.v1_lease_id.as_str(), 4),
-        ("sales-nav:owner:v1-thread:9", 3),
-    ] {
-        assert!(!case
-            .store
-            .end_unheld_desktop_lease(owner, c, "sales-nav", lease, version)
-            .await
-            .unwrap());
-    }
-    assert!(case
-        .store
-        .end_unheld_desktop_lease(owner, c, "sales-nav", &held.v1_lease_id, 3)
-        .await
-        .unwrap());
-    assert_eq!(
-        case.count(
-            "SELECT count(*) FROM desktop_leases WHERE state='lost' AND end_reason='v1_lease_gone'"
-        )
-        .await,
-        1
-    );
-    case.store
-        .prepare_desktop_acquire(owner, c, "sales-nav")
-        .await
-        .unwrap();
     case.finish().await;
 }

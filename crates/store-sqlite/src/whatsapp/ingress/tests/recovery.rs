@@ -43,6 +43,7 @@ async fn retry_links_and_incomplete_readmission_are_visible_after_reopen() {
                 &observation,
                 reserved.sequence,
                 InboundChange::Message {
+                    skipped: vec![],
                     text: "Synthetic original".into(),
                     quote: None,
                     attachments: vec![],

@@ -12,7 +12,6 @@ coordinator-test-fixtures = []
 
 [dependencies]
 orkestr-v2-contracts = { path = "../contracts" }
-orkestr-v2-domain = { path = "../orkestr-domain" }
 orkestr-v2-application = { path = "../application" }
 sqlx.workspace = true
 tokio.workspace = true

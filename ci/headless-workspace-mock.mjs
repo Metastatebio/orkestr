@@ -66,7 +66,7 @@ async function api(state, req, res, url) {
     if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf', message: 'CSRF required' });
     const [, slug, action] = ownerDesk;
     state.deskOwnerActions.push({ action, slug, ...JSON.parse(await body(req)) });
-    if (action === 'link') return json(res, 200, { url: `https://desktop.example.test/desktop-share/${slug}?key=fixture`, challenge_required: true, expires_at: '2026-01-01T01:00:00Z' });
+    if (action === 'link') return json(res, 200, { url: `https://desk.example.test/desk/${slug}`, viewer_recorded: true });
     if (action === 'stop') {
       if (state.deskStopConflict) {
         state.deskStopConflict = false;

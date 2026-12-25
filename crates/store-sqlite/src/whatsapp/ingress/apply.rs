@@ -15,6 +15,9 @@ use orkestr_v2_contracts::{
 };
 use sqlx::SqliteConnection;
 
+/// The longest input `source::validation::message` accepts.
+const MESSAGE_BYTES: usize = 32 * 1024;
+
 mod membership;
 mod python_word;
 
@@ -48,9 +51,16 @@ pub(super) async fn commit_input(
         text,
         quote,
         attachments,
+        ..
     } = change
     else {
         return apply_revision(tx, binding_id, &owner, &conversation, item, change, key).await;
+    };
+    let has_files = item.has_media()?;
+    let (text, lost) = if has_files && attachments.is_empty() {
+        media::split_lost(text)
+    } else {
+        (text.as_str(), "")
     };
     let author = if item.author_role == "owner" {
         InputAuthor::Owner
@@ -60,17 +70,11 @@ pub(super) async fn commit_input(
         }
         InputAuthor::Member
     };
-    if text.trim().is_empty() && attachments.is_empty() {
+    if text.trim().is_empty() && !has_files {
         return refuse(RefusalReason::UnsupportedInput);
     }
-    let command = super::command::at_ingress(
-        tx,
-        &conversation,
-        text,
-        quote.is_some(),
-        !attachments.is_empty(),
-    )
-    .await?;
+    let command =
+        super::command::at_ingress(tx, &conversation, text, quote.is_some(), has_files).await?;
     if command.is_some() && !super::command::core_owned(tx, binding_id).await? {
         return Ok(IngressDisposition::Held {
             reason: HoldReason::IntakeHeld,
@@ -87,14 +91,16 @@ pub(super) async fn commit_input(
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-    let rendered = render(
-        &item.author_label,
-        author,
-        labelled,
-        text,
-        reply.as_ref(),
+    let files = media::notes(
+        tx,
+        binding_id,
+        &item.event_id,
+        &conversation,
+        rules.attachment_export.get(),
+        &rules.copies,
         attachments,
-    );
+    )
+    .await?;
     // Compose once at admission. A committed replay returns the receipt and
     // both Fast and Deep see the same version even if the file is edited in between.
     let line = rules
@@ -105,11 +111,26 @@ pub(super) async fn commit_input(
             &conversation.to_string(),
         )
         .await?;
+    let notes = format!("{lost}{files}");
+    let compose = |text: &str| {
+        let label = &item.author_label;
+        let rendered = render(label, author, labelled, text, reply.as_ref(), &notes);
+        chat_rules::prefix(line.as_deref(), rendered)
+    };
+    let mut words = compose(text);
+    if words.len() > MESSAGE_BYTES && !notes.is_empty() {
+        // A caption gives way to the notes, which name the files.
+        let over = words.len() - MESSAGE_BYTES;
+        let keep = text
+            .len()
+            .saturating_sub(over + media::shorten("", 0).len());
+        words = compose(&media::shorten(text, keep));
+    }
     let input = MessageInput {
         client_message_id: key,
-        text: chat_rules::prefix(line.as_deref(), rendered),
+        text: words,
     };
-    if orkestr_v2_domain::message(&input.client_message_id, &input.text).is_err() {
+    if crate::source::validation::message(&input.client_message_id, &input.text).is_err() {
         return refuse(RefusalReason::UnsupportedInput);
     }
     let admission = admit_with_request_source_in(
@@ -307,7 +328,7 @@ fn render(
     labelled: bool,
     text: &str,
     reply: Option<&ReplyTo>,
-    attachments: &[orkestr_v2_contracts::whatsapp_transport::Attachment],
+    files: &str,
 ) -> String {
     let mut rendered = header(label);
     if labelled {
@@ -329,11 +350,7 @@ fn render(
         }
     }
     rendered.push_str(text);
-    for attachment in attachments {
-        let name =
-            media::filename(&attachment.filename, &attachment.media_type).replace(['[', ']'], "");
-        rendered.push_str(&format!("\n\n[Attachment: {name}]"));
-    }
+    rendered.push_str(files);
     if author == InputAuthor::Member {
         rendered.push_str(&member_note(label));
     }

@@ -160,7 +160,7 @@ test("owner UI changes trigger browser and Rust PR checks and integration builds
   for (const [name, triggers] of filters) {
     const workflow = load(name);
     for (const trigger of triggers) {
-      assert.ok(workflow.on[trigger].paths.includes("ui/owner/**"), `${name} / ${trigger}`);
+      assert.ok(workflow.on[trigger].paths.includes("apps/**"), `${name} / ${trigger}`);
     }
   }
 });

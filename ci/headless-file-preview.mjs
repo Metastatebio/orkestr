@@ -7,7 +7,7 @@ import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {CSP} from './headless-ui-release-fixture.mjs';
-import {pdf,png,zip} from './headless-file-preview-files.mjs';
+import {office,pdf,png,zip} from './headless-file-preview-files.mjs';
 
 // FOREIGN is replaced by the address of a second local server that counts requests.
 const HOSTILE='<img src=x onerror="window.top.hacked=1"><script>window.top.hacked=1;window.hacked=1</script><a href="FOREIGN/link">leave</a><img src="FOREIGN/pixel.png"><meta http-equiv="refresh" content="0;url=FOREIGN/refresh"><style>@import "FOREIGN/import.css";p{background:url(FOREIGN/background.png)}</style><svg><a xlink:href="FOREIGN/drawing"><set attributeName="href" to="FOREIGN/set"/><text y="20">drawn link</text></a></svg><p><template shadowrootmode="open"><a href="FOREIGN/shadow">hidden link</a></template></p>';
@@ -17,6 +17,7 @@ export function files(){
   const code=Array.from({length:3000},(_,i)=>`2026-12-25T08:${String(i%60).padStart(2,'0')}:00Z ${i%50===7?'ERROR request failed':'INFO  request served'} id=${i} path=/api/v2/conversations/00000000-0000-4000-8000-000000000001/attachments duration=${i%90}ms`).join('\n');
   const inner=zip([{name:'inner/readme.md',data:markdown},{name:'inner/data.csv',data:'a;b\n1,5;2\n'}]);
   const archive=zip([{name:'report/Quarterly report.pdf',data:document},{name:'report/photos/view.png',data:picture,store:true},{name:'report/customers.csv',data:['Id,Name,Total,Date,Note',...rows.slice(0,400)].join('\n')},{name:'nested.zip',data:inner},{name:'logs/server.log',data:code},{name:'bomb.txt',data:Buffer.alloc(30e6),declare:5000},...Array.from({length:14},(_,i)=>({name:`assets/icon-${i+1}.txt`,data:`icon ${i+1}`}))]);
+  const {docx,xlsx,pptx,entities,long}=office();
   return [
     {name:'Quarterly report.pdf',type:'application/pdf',data:document},
     {name:'Report package.zip',type:'application/zip',data:archive},
@@ -32,6 +33,12 @@ export function files(){
     {name:'firmware.bin',type:'application/octet-stream',data:Buffer.from(Array.from({length:4000},(_,i)=>(i*7)%256))},
     {name:'huge.bin',type:'application/octet-stream',data:'small stand-in',size:900e6},
     {name:'large picture.pdf',type:'application/pdf',data:pdf(1,{huge:true})},
+    {name:'report.docx',type:'application/octet-stream',data:docx},
+    {name:'sales.xlsx',type:'application/octet-stream',data:xlsx},
+    {name:'review.pptx',type:'application/octet-stream',data:pptx},
+    {name:'long table.docx',type:'application/octet-stream',data:long},
+    {name:'entities.docx',type:'application/octet-stream',data:entities},
+    {name:'old.doc',type:'application/msword',data:Buffer.from([0xd0,0xcf,0x11,0xe0,0,0])},
     {name:'empty.txt',type:'text/plain',data:''},
   ].map(file=>({...file,data:Buffer.from(file.data)}));
 }
@@ -131,6 +138,27 @@ export async function scenarios({page,label,screenshot,wait,phone}){
   await show('large picture.pdf');await shown('Very large pictures in this PDF are left out');await drawn(1);
   // Printing colours go through the packed colour profile; without it this red is 255.
   assert.ok(await $('.fp-pdf-page canvas',n=>n.getContext('2d').getImageData(n.width*.75,n.height*.26,1,1).data[0])<245);
+  await show('report.docx');await shown('Project report');await wait(()=>document.querySelector('.fp-word img')?.naturalWidth===400);await screenshot(`${label}-word`);
+  const word=await $('.fp-word',n=>n.textContent);
+  for(const part of ['A <b>plain</b> word, a bold one','1. First step','1.a) Detail','2. Second step','1. Anew','Cell A','The endnote','www.bank.example (other.example)'])assert.ok(word.includes(part),part);
+  assert.ok(!word.includes('deleted text'));assert.deepEqual(await $('.fp-word',n=>[n.querySelectorAll('a').length,n.querySelectorAll('img').length,n.querySelector('h1').textContent,n.querySelector('[dir=rtl]').textContent]),[1,1,'Project report','\u05e9\u05dc\u05d5\u05dd1']);
+  assert.deepEqual(await $('.fp-word a',n=>[n.href,n.title,n.target,n.rel]),['https://other.example/login','https://other.example/login','_blank','noopener noreferrer']);
+  await show('sales.xlsx');await shown('Tea & coffee');await screenshot(`${label}-sheet`);
+  assert.match(await $('.fp-table',n=>n.textContent),/1ProductPriceDate2Tea & coffee€ 1,234.502026-12-25/);assert.match(await $('.fp-tools .fp-count',n=>n.textContent),/^5,001 rows . 3 columns/);
+  await $('.fp-tools select',n=>{n.selectedIndex=1;n.dispatchEvent(new Event('change'));});await wait(()=>/42$/.test(document.querySelector('.fp-table')?.textContent??''));
+  const sheet=n=>$('.fp-tools select',(node,n)=>{node.selectedIndex=n;node.dispatchEvent(new Event('change'));},n);
+  await sheet(3);await shown('of 702 columns');await sheet(2);await shown('This sheet cannot be shown');await sheet(0);await shown('Tea & coffee');
+  assert.equal(await $('.fp-stage:not(.fp-under)',n=>/cannot be shown|702 columns/.test(n.textContent)),false,'nothing of another sheet is left');
+  await show('review.pptx');await shown('Results');await wait(()=>document.querySelector('.fp-slide img')?.naturalWidth===400);await screenshot(`${label}-slides`);
+  assert.match(await $('.fp-deck',n=>n.textContent),/^Slide 1 \(hidden\)Yearly reviewHeadxySlide 2ResultsRevenue upCosts down/);assert.equal(await $('.fp-deck td',n=>n.colSpan),2);
+  // The page keeps answering while a long table is built, and the table is complete.
+  await page.evaluate(()=>{window.longest=window.ticks=0;let last=performance.now();const tick=()=>{const now=performance.now();window.longest=Math.max(window.longest,now-last);last=now;window.ticks++;window.ticking=setTimeout(tick);};tick();});
+  await show('long table.docx');await wait(()=>document.querySelectorAll('.fp-word td').length===40000);
+  const [longest,ticks]=await page.evaluate(()=>{clearTimeout(window.ticking);return [window.longest,window.ticks];});
+  assert.ok(longest<1500&&ticks>10,`busy for ${Math.round(longest)} ms at most, ${ticks} pauses`);
+  await show('long table.docx');await press('Close');await wait(()=>!document.querySelector('dialog'));
+  await show('entities.docx');await shown('definitions that are not allowed');
+  await show('old.doc');await shown('Older Word document');
   await show('empty.txt');await shown('This file is empty');
   assert.equal(await page.evaluate(()=>window.hacked),undefined,'no script from a file ran');
   await press('Close');const closed=async()=>{await wait(()=>!document.querySelector('dialog'));await new Promise(r=>setTimeout(r,300));};await closed();
@@ -171,5 +199,23 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
       assert.deepEqual(errors.filter(text=>!/default-src 'none'|style-src 'unsafe-inline'|img-src data:|'allow-scripts' permission is not set|(import\.css|background\.png)'/.test(text)),[],'no browser or content policy error');
       await page.close();await close();console.log(`File viewer: ${label} passed`);
     }
+    // A part that cannot be loaded: a failed download offers a retry, an update a reload.
+    const {close,origin}=await serve(process.env.UI_BUNDLE_DIR,list),page=await browser.newPage(),builds=['a','b'].map(digit=>digit.repeat(64));
+    let missing=true,published=builds[0];
+    await page.setRequestInterception(true);page.on('request',request=>{
+      const {pathname}=new URL(request.url());
+      if(missing&&pathname.startsWith('/file_preview_view_'))request.respond({status:404});
+      else if(pathname==='/'&&request.resourceType()==='fetch')request.respond({status:200,contentType:'text/html',headers:{'x-orkestr-ui-build':published},body:''});
+      else request.continue();
+    });
+    const open=async name=>{await page.goto(origin);await page.waitForFunction(()=>window.ready);await page.evaluate(({name,build})=>{document.head.append(Object.assign(document.createElement('meta'),{name:'orkestr-ui-build',content:build}));window.show(name);},{name,build:builds[0]});};
+    const message=text=>page.waitForFunction(text=>document.querySelector('.fp-message')?.textContent.includes(text),{timeout:20000},text);
+    const press=label=>page.evaluate(label=>[...document.querySelectorAll('.fp-message button')].find(b=>b.textContent===label).click(),label);
+    await open('Quarterly report.pdf');await message('This file cannot be shown');missing=false;await press('Try again');
+    await page.waitForFunction(()=>document.querySelector('.fp-pdf-page canvas'),{timeout:20000});
+    missing=true;published=builds[1];
+    for(const name of ['Quarterly report.pdf','notes.md']){await open(name);await message('Orkestr was updated. Reload the page.');}
+    await Promise.all([page.waitForNavigation(),press('Reload')]);
+    await page.close();await close();console.log('File viewer: update passed');
   }finally{await browser.close();}
 }

@@ -21,7 +21,6 @@ CAPS = ROOT / "capabilities"
 MAP = json.loads((CAPS / "source-maps" / "w1-07.json").read_text())
 ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1", "HOME": tempfile.gettempdir()}
 PAYLOAD_SUITES = {
-    "desk.attest": ["node", "--test", "tests/desk-attest.test.mjs"],
     "desk.autostart": ["node", "--test", "tests/desk-ensure.test.mjs"],
     "desk.idle-stop": ["node", "--test", "tests/desk-idle-stop.test.mjs"],
     "desk.reserve": ["node", "--test", "tests/desk-reserve.test.mjs"],
@@ -54,7 +53,7 @@ class ManifestTests(unittest.TestCase):
                    if not binary else None)
 
     def test_every_capability_manifest_validates_and_is_default_deny(self):
-        self.assertGreaterEqual(len(capabilities()), 10)
+        self.assertGreaterEqual(len(capabilities()), 9)
         for cid, c in capabilities():
             manifest = DIRS[cid] / "orkestr.yaml"
             self.assertTrue(manifest.is_file(), cid)
@@ -67,7 +66,7 @@ class ManifestTests(unittest.TestCase):
     def test_a_widened_default_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "orkestr.yaml"
-            bad.write_text((DIRS["desk.attest"] / "orkestr.yaml").read_text().replace("default: deny", "default: allow"))
+            bad.write_text((DIRS["desk.reserve"] / "orkestr.yaml").read_text().replace("default: deny", "default: allow"))
             self.assertNotEqual(self.validator(bad).returncode, 0)
 
 
@@ -113,12 +112,6 @@ class DeniedAccessTests(unittest.TestCase):
         result = run(["node", str(DIRS["desk.idle-stop"] / "desk-idle-stop.mjs"), "run", "--dry-run"])
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("stopped", result.stdout.lower())
-
-    def test_desk_attest_reports_a_missing_attestation_file_without_renewing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result = run(["node", str(DIRS["desk.attest"] / "orkestr-desk-attest"), "status", "--env-file",
-                          str(Path(tmp) / "missing.env")])
-            self.assertNotEqual(result.returncode, 0)
 
 
 class PayloadSuiteTests(unittest.TestCase):
