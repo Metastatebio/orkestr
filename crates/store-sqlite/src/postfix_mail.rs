@@ -122,6 +122,29 @@ impl Delivery<'_> {
 }
 
 impl Store {
+    /// Read a Rust custody receipt without opening a write transaction.
+    pub async fn accepted_rust_postfix_mail(
+        &self,
+        key: &str,
+        route: &str,
+        mailbox_id: &str,
+        owner_id: &str,
+    ) -> Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM postfix_mail_acceptance
+                            WHERE delivery_key = ? AND dedupe_key = delivery_key
+                              AND route = ? AND mailbox_id = ? AND owner_id = ?
+                              AND consumer = 'rust' AND state = 'accepted')",
+        )
+        .bind(key)
+        .bind(route)
+        .bind(mailbox_id)
+        .bind(owner_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db)
+    }
+
     /// Pin the consumer before any external delivery. An existing accepted row
     /// acknowledges a retry regardless of the currently selected consumer.
     /// A different queue entry with a duplicate pending key waits for the
@@ -226,7 +249,8 @@ impl Store {
             _ => return Err(StoreError::Invalid),
         };
         let changed = sqlx::query(
-            "UPDATE postfix_mail_acceptance SET state = 'accepted', reader_message = ?
+            "UPDATE postfix_mail_acceptance
+             SET state = 'accepted', reader_message = json_set(?, '$.rawAcceptedAt', unixepoch())
                WHERE delivery_key = ? AND consumer = ? AND state = 'pending'",
         )
         .bind(reader_message)

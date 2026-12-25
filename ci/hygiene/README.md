@@ -16,8 +16,8 @@ paths identified by `git ls-tree -d --name-only HEAD` and
 | Language | Current paths retained during migration |
 | --- | --- |
 | Rust | `apps/` and `crates/` for the workspace that is moving into `core/` and `ui/` |
-| Python | `provider-broker/` for the broker, `compat/` for the adapter, `tools/` for CLI and capability tools, `packaging/` for distribution, `migration/` and `scripts/sre/` for release operations, and `acceptance/` and `tests/` for test harnesses |
-| TypeScript and JavaScript | Test harnesses under `apps/ui/tests/`, `ci/`, and `tests/`. The two product leaves are `transports/whatsapp-web/` and `capabilities/desk/browser-desk/`. Neither leaf had source in the adoption tree. |
+| Python | `provider-broker/` for the broker, `compat/` for the adapter, `tools/` for CLI and capability tools, `packaging/` for distribution, `migration/` and `scripts/sre/` for release operations, and `checks/` and `tests/` for test harnesses |
+| TypeScript and JavaScript | Test harnesses under `apps/ui/tests/`, `checks/`, `ci/`, and `tests/`. The two product leaves are `transports/whatsapp-web/` and `capabilities/desk/browser-desk/`. Neither leaf had source in the adoption tree. |
 
 The guard also checks the 50-line shell limit, dated path segments, backups,
 generated output and retired paths. It flags

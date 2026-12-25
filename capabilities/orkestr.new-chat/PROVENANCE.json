@@ -12,7 +12,7 @@
       "class": "templated",
       "git_mode": "100755",
       "path": "src/orkestr-finish-new-chat",
-      "payload_sha256": "d4ab46a2e9104ac9d45cd14e1837c0b44f3fb24bb3560d7fd70965495ba7e878",
+      "payload_sha256": "a900d7b9f836bde3fc5f8f038d62f58f4abfdf16924e64662fb097858fb59511",
       "placeholders": [
         "HOST_DESK_NAMES"
       ],

@@ -1,23 +1,39 @@
-//! Postfix custody ingress, reachable only through local filesystem sockets.
+//! Postfix custody ingress, reachable only through a local filesystem socket.
 
-mod legacy;
 mod reader;
 mod service;
 
 pub use service::PostfixService;
 
-use self::legacy::{Binding, Legacy, Receipt};
 use self::reader::RustInbox;
 use axum::body::Bytes;
-use orkestr_v2_mail_reader::profile::DiscoveryEnv;
+use orkestr_v2_mail_reader::{mime, MailFolder};
 use orkestr_v2_store_sqlite::postfix_mail::{Consumer, Delivery, Reservation};
 use orkestr_v2_store_sqlite::Store;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub(crate) fn tracker_folders(
+    owner: uuid::Uuid,
+    conversation: uuid::Uuid,
+) -> Vec<(PathBuf, MailFolder, MailFolder)> {
+    service::tracker_mailboxes()
+        .into_iter()
+        .filter(|box_| match box_.conversation_id {
+            Some(id) => id == conversation,
+            None => box_.owner_id == owner.to_string(),
+        })
+        .filter(|box_| box_.verify().is_ok())
+        .map(|box_| {
+            let sent = MailFolder::Mbox(box_.sent());
+            (box_.profile, MailFolder::Maildir(box_.inbox), sent)
+        })
+        .collect()
+}
+
+const MIN_FREE_BYTES: u64 = 8_000_000_000;
 const MAX_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
 const MAX_ENVELOPE_BYTES: usize = 8192;
 
@@ -26,9 +42,7 @@ enum DispatchError {
     Configuration,
     Input,
     Binding,
-    Legacy,
     Custody,
-    RoutePending,
 }
 
 impl From<std::io::Error> for DispatchError {
@@ -79,213 +93,111 @@ impl Envelope {
     }
 }
 
-#[derive(Copy, Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Target {
-    Legacy,
-    Rust,
-}
-
-impl From<Target> for Consumer {
-    fn from(target: Target) -> Self {
-        match target {
-            Target::Legacy => Self::Legacy,
-            Target::Rust => Self::Rust,
-        }
-    }
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-struct Selection {
-    binding: Binding,
-    consumer: Target,
-}
-
-#[derive(Deserialize)]
-struct Switch {
-    address: String,
-    consumer: Target,
-}
-
-type Routes = BTreeMap<String, Selection>;
-
 struct Dispatcher {
     store: Store,
-    legacy: Legacy,
-    route_file: PathBuf,
     queue_namespace: String,
-    rust_mailboxes: BTreeMap<String, RustInbox>,
+    space_check_dir: PathBuf,
+    mailboxes: BTreeMap<String, RustInbox>,
 }
 
 impl Dispatcher {
-    fn rust_inbox(&self, binding: &Binding) -> Result<&RustInbox, DispatchError> {
-        self.rust_mailboxes
-            .get(&binding.address)
-            .filter(|inbox| inbox.matches(binding))
-            .ok_or(DispatchError::Binding)
-    }
-
-    async fn deliver(
-        &self,
-        routes: &Routes,
-        envelope: Envelope,
-        raw: Bytes,
-    ) -> Result<(), DispatchError> {
+    async fn deliver(&self, envelope: Envelope, raw: Bytes) -> Result<(), DispatchError> {
         if !envelope.valid() || raw.is_empty() {
             return Err(DispatchError::Input);
         }
-        let binding = self.legacy.lookup(&envelope.recipient).await?;
-        let route = binding.route_key();
-        let selection = match routes.get(&binding.address) {
-            Some(selection) if selection.binding != binding => return Err(DispatchError::Binding),
-            Some(selection) => selection.consumer,
-            None => Target::Legacy,
-        };
-        let spool = self.legacy.stage(&raw).await?;
-        let inspection = self.legacy.inspect(&spool, &envelope, &binding).await?;
-        if inspection.binding != binding
-            || inspection.mime_sha256 != format!("{:x}", Sha256::digest(&raw))
+        let recipient = envelope.recipient.to_ascii_lowercase();
+        let mailbox = self
+            .mailboxes
+            .get(&recipient)
+            .or_else(|| {
+                let (local, domain) = recipient.split_once('@')?;
+                let (base, _) = local.split_once('+')?;
+                self.mailboxes.get(&format!("{base}@{domain}"))
+            })
+            .ok_or(DispatchError::Binding)?;
+        let key = envelope.custody_key(
+            &self.queue_namespace,
+            &format!("{:x}", Sha256::digest(&raw)),
+        );
+        if self
+            .store
+            .accepted_rust_postfix_mail(&key, &recipient, &mailbox.mailbox_id, &mailbox.owner_id)
+            .await?
         {
-            return Err(DispatchError::Binding);
+            return Ok(());
         }
-        let expected = Receipt {
-            custody_key: envelope.custody_key(&self.queue_namespace, &inspection.mime_sha256),
-            binding,
-            dedupe_key: inspection.dedupe_key,
-        };
+        check_space(&self.space_check_dir)?;
+        let inspect = raw.clone();
+        let attachment_count = tokio::task::spawn_blocking(move || {
+            let (headers, body) = mime::split(&inspect);
+            mime::content(&headers, body).attachment_count
+        })
+        .await
+        .map_err(|_| DispatchError::Configuration)?;
         let delivery = Delivery {
-            delivery_key: &expected.custody_key,
-            dedupe_key: &expected.dedupe_key,
+            delivery_key: &key,
+            dedupe_key: &key,
             queue_id: &envelope.queue_id,
             smtp_sender: &envelope.sender,
             recipient: &envelope.recipient,
             original_recipient: &envelope.original_recipient,
-            route: &route,
-            mailbox_id: &expected.binding.mailbox_id,
-            owner_id: &expected.binding.owner_id,
-            attachment_count: inspection.attachment_count,
+            route: &recipient,
+            mailbox_id: &mailbox.mailbox_id,
+            owner_id: &mailbox.owner_id,
+            attachment_count,
         };
-        let (consumer, attachment_policy) = match self
+        let attachment_policy = match self
             .store
-            .reserve_postfix_mail(&delivery, selection.into())
+            .reserve_postfix_mail(&delivery, Consumer::Rust)
             .await?
         {
-            Reservation::Accepted(_) => return Ok(()),
+            Reservation::Accepted(Consumer::Rust) => return Ok(()),
             Reservation::Pending {
-                consumer,
+                consumer: Consumer::Rust,
                 attachment_policy,
-            } => (consumer, attachment_policy),
+            } => attachment_policy,
+            _ => return Err(DispatchError::Custody),
         };
-        let reader_message = match consumer {
-            Consumer::Legacy => {
-                self.legacy
-                    .accept(&spool, &envelope, &expected, &inspection.mime_sha256)
-                    .await?;
-                None
-            }
-            Consumer::Rust => {
-                if expected.binding.route != "main"
-                    || self.legacy.lookup(&envelope.recipient).await? != expected.binding
-                {
-                    return Err(DispatchError::Binding);
-                }
-                let inbox = self.rust_inbox(&expected.binding)?.clone();
-                let key = expected.custody_key.clone();
-                let projection = tokio::task::spawn_blocking(move || {
-                    inbox.deliver(&DiscoveryEnv::from_process(), &key, &raw, attachment_policy)
-                })
-                .await
-                .map_err(|_| DispatchError::Configuration)??;
-                Some(projection)
-            }
-        };
+        let mailbox = mailbox.clone();
+        let publication_key = key.clone();
+        let projection = tokio::task::spawn_blocking(move || {
+            mailbox.archive(&publication_key, &raw)?;
+            mailbox.deliver(&publication_key, &raw, attachment_policy)
+        })
+        .await
+        .map_err(|_| DispatchError::Configuration)??;
         self.store
-            .accept_postfix_mail(&expected.custody_key, consumer, reader_message.as_deref())
+            .accept_postfix_mail(&key, Consumer::Rust, Some(&projection))
             .await?;
-        Ok(())
-    }
-
-    async fn change(
-        &self,
-        routes: &mut Option<Routes>,
-        request: Switch,
-    ) -> Result<(), DispatchError> {
-        let current = routes.as_ref().ok_or(DispatchError::Configuration)?;
-        let binding = self.legacy.lookup(&request.address).await?;
-        if current
-            .get(&binding.address)
-            .is_some_and(|entry| entry.binding != binding)
-            || (request.consumer == Target::Rust && binding.route != "main")
-        {
-            return Err(DispatchError::Binding);
-        }
-        if request.consumer == Target::Rust {
-            self.rust_inbox(&binding)?
-                .verify(&DiscoveryEnv::from_process())?;
-        }
-        let route = binding.route_key();
-        for (custody_key, dedupe_key) in self
-            .store
-            .pending_legacy_postfix_mail(&route, &binding.mailbox_id, &binding.owner_id)
-            .await?
-        {
-            let receipt = self.legacy.acceptance(&custody_key).await?;
-            if receipt
-                == Some(Receipt {
-                    custody_key: custody_key.clone(),
-                    dedupe_key,
-                    binding: binding.clone(),
-                })
-            {
-                self.store
-                    .accept_postfix_mail(&custody_key, Consumer::Legacy, None)
-                    .await?;
-            }
-        }
-        if self.store.postfix_mail_route_pending(&route).await? {
-            return Err(DispatchError::RoutePending);
-        }
-        if self.legacy.lookup(&request.address).await? != binding {
-            return Err(DispatchError::Binding);
-        }
-        let mut next = current.clone();
-        next.insert(
-            binding.address.clone(),
-            Selection {
-                binding,
-                consumer: request.consumer,
-            },
-        );
-        // Stop dispatching if the on-disk selector's commit becomes uncertain.
-        *routes = None;
-        save_routes(&self.route_file, &next)?;
-        *routes = Some(next);
         Ok(())
     }
 }
 
-fn save_routes(path: &Path, routes: &Routes) -> Result<(), DispatchError> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let parent = path.parent().ok_or(DispatchError::Configuration)?;
-    let temp = parent.join(format!(".postfix-routes-{}", uuid::Uuid::new_v4()));
-    let mut file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&temp)?;
-    let mut save = || -> Result<(), DispatchError> {
-        serde_json::to_writer(&mut file, routes).map_err(|_| DispatchError::Configuration)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        std::fs::rename(&temp, path)?;
-        std::fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    };
-    let result = save();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temp);
+fn check_space(directory: &Path) -> Result<(), DispatchError> {
+    let fs = rustix::fs::statvfs(directory).map_err(|_| DispatchError::Custody)?;
+    let marker = directory.join(".postfix-low-space");
+    if fs.f_bavail.saturating_mul(fs.f_frsize) < MIN_FREE_BYTES {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker)
+        {
+            Ok(file) => {
+                eprintln!("Postfix custody alert: less than 8 GB free; deliveries deferred");
+                file.sync_all()?;
+                std::fs::File::open(directory)?.sync_all()?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        return Err(DispatchError::Custody);
     }
-    result
+    match std::fs::remove_file(marker) {
+        Ok(()) => std::fs::File::open(directory)?.sync_all()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 
 #[cfg(test)]

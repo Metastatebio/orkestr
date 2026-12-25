@@ -1,5 +1,5 @@
 """In-memory stand-in for the owner API used by unit tests; the Rust server is
-exercised end to end by acceptance/thread_history_e2e.py."""
+exercised end to end by checks/acceptance/thread_history_e2e.py."""
 import uuid
 
 import archive_digest
