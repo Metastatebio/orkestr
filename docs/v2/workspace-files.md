@@ -13,9 +13,9 @@ on the host. Sections, top to bottom:
 3. **More**, collapsed:
    - *Server folder*: the folder's files and folders (folders first, then
      newest first, with size and modified time). A folder opens in place and
-     the breadcrumbs lead back. A file opens a preview (text, the first
-     512 KiB, or an image) with Download (at most 25 MiB). Nothing can be
-     written, renamed or deleted. The shared default workspace is not listed
+     the breadcrumbs lead back. A file opens in the [file viewer](file-viewer.md)
+     with Download (at most 25 MiB; a larger text shows its first 512 KiB).
+     Nothing can be written, renamed or deleted. The shared default workspace is not listed
      until the owner presses **Show files of all chats** (see below).
    - *Private copies*.
 

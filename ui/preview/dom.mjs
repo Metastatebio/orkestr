@@ -65,3 +65,16 @@ export function zoomable(scroller,content,apply,{max=8,min=1}={}){
     controls:()=>[button('\u2212',()=>set(zoom/1.4),{ariaLabel:'Zoom out'}),button('+',()=>set(zoom*1.4),{ariaLabel:'Zoom in'})],
   };
 }
+
+/** Web and mail links open in a new tab; anything else stays text. The real address is the
+ * tooltip, and its host follows the label where the label reads like another address. */
+export function webLink(address,...children){
+  const node=el('span',{},...children);let target=null;
+  try{if(/^(https?:\/\/|mailto:)/i.test(address??''))target=new URL(address);}catch{/* Not an address. */}
+  if(!target)return node;
+  const host=target.protocol==='mailto:'?target.pathname.split('@').pop().toLowerCase():target.hostname,same=name=>name.toLowerCase().replace(/^www\./,'')===host.replace(/^www\./,'');
+  const named=node.textContent.match(/(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,}/gu)??[];
+  return el('span',{},el('a',{href:target.href,title:target.href,target:'_blank',rel:'noopener noreferrer'},...node.childNodes),...(named.every(same)?[]:[` (${host})`]));
+}
+/** `await breathe()` in a long loop lets the page answer taps in between. */
+export function breather(pause){let since=performance.now();return async()=>{if(performance.now()-since>25){await pause();since=performance.now();}};}
