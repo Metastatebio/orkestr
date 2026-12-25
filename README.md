@@ -27,6 +27,7 @@ The [setup guide](docs/v2/local-docker-account-setup.md) has the details.
 | WhatsApp | [transports](transports) | Node service. Connects WhatsApp to Core. |
 | Capabilities | [capabilities](capabilities) | Tools and watchers that agents and operators use. |
 | Packaging | [packaging](packaging) | Docker image, native bundles and Debian packages. |
+| Checks | [checks](checks) | Checks that CI runs across several parts, and their sample data. |
 
 `compat` and `migration` serve installations that still move over from the first
 version. They go away when that is done. The other folders hold checks and tools.

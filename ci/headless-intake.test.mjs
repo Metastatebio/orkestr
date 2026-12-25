@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyIntake } from './headless-intake.mjs';
 import { readFileSync } from 'node:fs';
-const receipt = JSON.parse(readFileSync(new URL('../fixtures/message-receipt.json', import.meta.url)));
-const snapshot = JSON.parse(readFileSync(new URL('../fixtures/conversation-snapshot.json', import.meta.url)));
+const receipt = JSON.parse(readFileSync(new URL('../checks/fixtures/message-receipt.json', import.meta.url)));
+const snapshot = JSON.parse(readFileSync(new URL('../checks/fixtures/conversation-snapshot.json', import.meta.url)));
 const sample = () => ({ input: { client_message_id: 'synthetic-ci', text: snapshot.messages[0].text },
   text: snapshot.messages[0].text, conversation: snapshot.conversation_id, receipt: structuredClone(receipt),
   snapshot: { ...structuredClone(snapshot), scope: { kind: 'global' } } });

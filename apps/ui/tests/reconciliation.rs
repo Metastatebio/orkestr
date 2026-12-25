@@ -17,8 +17,10 @@ fn ready<F: Future>(future: F) -> F::Output {
     }
 }
 fn page(sequences: &[i64], watermark: i64, next: Option<i64>) -> ConversationSnapshot {
-    let mut page: ConversationSnapshot =
-        serde_json::from_str(include_str!("../../../fixtures/conversation-snapshot.json")).unwrap();
+    let mut page: ConversationSnapshot = serde_json::from_str(include_str!(
+        "../../../checks/fixtures/conversation-snapshot.json"
+    ))
+    .unwrap();
     let base = page.messages[0].clone();
     page.messages = sequences
         .iter()
@@ -60,7 +62,7 @@ fn second_page_failure_is_atomic_and_retry_interleaves_metadata_without_skipping
     let view = original();
     let before = fingerprint(&view);
     let mut wire: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/fixture-provider-observed.json"
+        "../../../checks/fixtures/fixture-provider-observed.json"
     ))
     .unwrap();
     wire["sequence"] = 9.into();
@@ -145,7 +147,7 @@ fn later_page_watermark_does_not_skip_unscanned_events_and_bad_scope_is_atomic()
 #[test]
 fn malformed_canonical_variant_uses_real_rust_decoder_resync() {
     let mut wire: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/fixture-provider-observed.json"
+        "../../../checks/fixtures/fixture-provider-observed.json"
     ))
     .unwrap();
     wire["schema_version"] = 99.into();
@@ -162,7 +164,7 @@ fn cancellation_metadata_failure_retry_with_schema1_2_interleaving_stays_unconfi
     let view = original();
     let before = fingerprint(&view);
     let mut wire: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/fixture-cancellation-requested.json"
+        "../../../checks/fixtures/fixture-cancellation-requested.json"
     ))
     .unwrap();
     wire["sequence"] = 9.into();
@@ -175,17 +177,17 @@ fn cancellation_metadata_failure_retry_with_schema1_2_interleaving_stays_unconfi
     for (name, source, sequence) in [
         (
             "message_accepted",
-            include_str!("../../../fixtures/event.json"),
+            include_str!("../../../checks/fixtures/event.json"),
             3,
         ),
         (
             "fixture_provider_observed",
-            include_str!("../../../fixtures/fixture-provider-observed.json"),
+            include_str!("../../../checks/fixtures/fixture-provider-observed.json"),
             4,
         ),
         (
             "fixture_cancellation_requested",
-            include_str!("../../../fixtures/fixture-cancellation-requested.json"),
+            include_str!("../../../checks/fixtures/fixture-cancellation-requested.json"),
             9,
         ),
     ] {
@@ -233,7 +235,7 @@ fn cancellation_metadata_failure_retry_with_schema1_2_interleaving_stays_unconfi
 fn cancellation_schema_identity_and_forbidden_fields_fail_closed() {
     let view = original();
     let wire: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/fixture-cancellation-requested.json"
+        "../../../checks/fixtures/fixture-cancellation-requested.json"
     ))
     .unwrap();
     for (key, value) in [
@@ -272,22 +274,22 @@ fn confirmed_fixture_stop_mixed_replay_is_atomic_and_retry_applies_once() {
     for (name, source, sequence) in [
         (
             "message_accepted",
-            include_str!("../../../fixtures/event.json"),
+            include_str!("../../../checks/fixtures/event.json"),
             3,
         ),
         (
             "fixture_provider_observed",
-            include_str!("../../../fixtures/fixture-provider-observed.json"),
+            include_str!("../../../checks/fixtures/fixture-provider-observed.json"),
             4,
         ),
         (
             "fixture_cancellation_requested",
-            include_str!("../../../fixtures/fixture-cancellation-requested.json"),
+            include_str!("../../../checks/fixtures/fixture-cancellation-requested.json"),
             8,
         ),
         (
             "fixture_provider_stopped",
-            include_str!("../../../fixtures/fixture-provider-stopped.json"),
+            include_str!("../../../checks/fixtures/fixture-provider-stopped.json"),
             9,
         ),
     ] {
@@ -342,7 +344,7 @@ fn stopped_metadata_rejects_bad_identity_schema_receipt_and_provider_sequence() 
     let view = original();
     let before = fingerprint(&view);
     let wire: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/fixture-provider-stopped.json"
+        "../../../checks/fixtures/fixture-provider-stopped.json"
     ))
     .unwrap();
     for (path, value) in [
@@ -408,7 +410,7 @@ fn production_observation_gap_failure_retry_preserves_cursor_and_owner_text() {
     let view = original();
     let before = fingerprint(&view);
     let mut wire: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/fixture-provider-observed.json"
+        "../../../checks/fixtures/fixture-provider-observed.json"
     ))
     .unwrap();
     wire["schema_version"] = 5.into();
@@ -451,19 +453,19 @@ fn production_observation_gap_failure_retry_preserves_cursor_and_owner_text() {
 fn production_metadata_journal_gaps_fail_atomically_and_retry_once() {
     for (raw, name) in [
         (
-            include_str!("../../../fixtures/execution-accepted.json"),
+            include_str!("../../../checks/fixtures/execution-accepted.json"),
             "execution_accepted",
         ),
         (
-            include_str!("../../../fixtures/provider-observed-progress.json"),
+            include_str!("../../../checks/fixtures/provider-observed-progress.json"),
             "provider_observed",
         ),
         (
-            include_str!("../../../fixtures/production-cancellation-requested.json"),
+            include_str!("../../../checks/fixtures/production-cancellation-requested.json"),
             "cancellation_requested",
         ),
         (
-            include_str!("../../../fixtures/production-provider-stopped.json"),
+            include_str!("../../../checks/fixtures/production-provider-stopped.json"),
             "provider_stopped",
         ),
     ] {

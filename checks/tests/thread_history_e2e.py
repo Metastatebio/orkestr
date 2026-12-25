@@ -5,7 +5,7 @@ Synthetic data only: a throwaway V1 home and a fresh ORKESTR_V2_HOME. Covers
 export (WAL included), dry-run, create+apply, idempotent re-import, delta
 import, archived reads, native isolation, rollback export and inert V1 append.
 
-    python3 -B acceptance/thread_history_e2e.py PATH/TO/orkestr-v2-server
+    python3 -B checks/tests/thread_history_e2e.py PATH/TO/orkestr-v2-server
 """
 import json
 import os
@@ -19,7 +19,7 @@ import tempfile
 import time
 from urllib import request
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / 'migration' / 'thread_history.py'
 sys.path.insert(0, str(ROOT / 'migration' / 'tests'))
 sys.path.insert(0, str(ROOT / 'migration'))

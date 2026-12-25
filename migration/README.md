@@ -11,7 +11,7 @@ Inert tools that validate and plan migration of a V1 snapshot into Core state; t
 
 ## Depends on / used by
 
-Depends on: Python standard library, fixtures in `fixtures/migration-audit/`. Used by: operators during migration.
+Depends on: Python standard library, fixtures in `checks/fixtures/migration-audit/`. Used by: operators during migration.
 
 ## Invariants
 
@@ -29,7 +29,7 @@ source mappings, executed evidence and exact Core dependencies.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
-PYTHONDONTWRITEBYTECODE=1 python3 migration/migrate.py validate fixtures/migration-audit/snapshot-v1
+PYTHONDONTWRITEBYTECODE=1 python3 migration/migrate.py validate checks/fixtures/migration-audit/snapshot-v1
 ```
 
 Commands require explicit paths:
@@ -75,7 +75,7 @@ operator commands. Tests use synthetic homes only:
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
-python3 -B acceptance/thread_history_e2e.py PATH/TO/orkestr-v2-server
+python3 -B checks/tests/thread_history_e2e.py PATH/TO/orkestr-v2-server
 ```
 
 ## Worker sub-threads

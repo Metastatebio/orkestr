@@ -331,7 +331,7 @@ fn native_strict_reader_and_dto_fixture() {
     )
     .unwrap();
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/migration-audit/google-registry/status-v1.json"
+        "../../../../../checks/fixtures/migration-audit/google-registry/status-v1.json"
     ))
     .unwrap();
     assert_eq!(

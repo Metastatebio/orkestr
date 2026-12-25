@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SCANNER = ROOT / 'tools/ci_hygiene.py'
 MODULE_SIZE = ROOT / 'tools/ci_rust_module_size.py'
 

@@ -11,7 +11,7 @@ Deployable Rust applications: Core (`server`) and the web app (`ui`). Shared lib
 
 ## Depends on / used by
 
-Depends on: `crates/*`. Used by: `packaging/`, `acceptance/`, `ci/`.
+Depends on: `crates/*`. Used by: `packaging/`, `checks/`, `ci/`.
 
 ## Invariants
 

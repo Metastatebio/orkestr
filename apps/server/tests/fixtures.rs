@@ -11,21 +11,25 @@ fn fixture<T: DeserializeOwned + Serialize>(body: &str) {
 }
 #[test]
 fn published_contracts_roundtrip() {
-    fixture::<MessageInput>(include_str!("../../../fixtures/message-input.json"));
-    fixture::<Receipt>(include_str!("../../../fixtures/message-receipt.json"));
-    fixture::<ProjectInput>(include_str!("../../../fixtures/project-input.json"));
-    fixture::<Project>(include_str!("../../../fixtures/project.json"));
-    fixture::<ConversationSnapshot>(include_str!("../../../fixtures/conversation-snapshot.json"));
-    fixture::<EventEnvelope>(include_str!("../../../fixtures/event.json"));
-    fixture::<ApiError>(include_str!("../../../fixtures/error-conflict.json"));
+    fixture::<MessageInput>(include_str!("../../../checks/fixtures/message-input.json"));
+    fixture::<Receipt>(include_str!(
+        "../../../checks/fixtures/message-receipt.json"
+    ));
+    fixture::<ProjectInput>(include_str!("../../../checks/fixtures/project-input.json"));
+    fixture::<Project>(include_str!("../../../checks/fixtures/project.json"));
+    fixture::<ConversationSnapshot>(include_str!(
+        "../../../checks/fixtures/conversation-snapshot.json"
+    ));
+    fixture::<EventEnvelope>(include_str!("../../../checks/fixtures/event.json"));
+    fixture::<ApiError>(include_str!("../../../checks/fixtures/error-conflict.json"));
     fixture::<runtime::ProviderObservation>(include_str!(
-        "../../../fixtures/provider-observation-started.json"
+        "../../../checks/fixtures/provider-observation-started.json"
     ));
     fixture::<runtime::ProviderObservation>(include_str!(
-        "../../../fixtures/provider-observation-completed-proposal.json"
+        "../../../checks/fixtures/provider-observation-completed-proposal.json"
     ));
     fixture::<runtime::ProviderObservation>(include_str!(
-        "../../../fixtures/provider-observation-progress-ref.json"
+        "../../../checks/fixtures/provider-observation-progress-ref.json"
     ));
 }
 #[test]
@@ -39,7 +43,7 @@ fn reject_actor_injection_and_invalid_identifiers() {
 
 #[test]
 fn observation_rejects_unfenced_and_embedded_progress_text() {
-    let body = include_str!("../../../fixtures/provider-observation-progress-ref.json");
+    let body = include_str!("../../../checks/fixtures/provider-observation-progress-ref.json");
     let original: serde_json::Value = serde_json::from_str(body).unwrap();
     let mut unfenced = original.clone();
     unfenced.as_object_mut().unwrap().remove("dispatch_fence");
@@ -51,7 +55,7 @@ fn observation_rejects_unfenced_and_embedded_progress_text() {
 
 #[test]
 fn canonical_replay_preserves_legacy_bytes_and_distinguishes_fixture_metadata() {
-    let legacy = include_str!("../../../fixtures/event.json");
+    let legacy = include_str!("../../../checks/fixtures/event.json");
     let envelope: EventEnvelope = serde_json::from_str(legacy).unwrap();
     let union: ConversationEvent = serde_json::from_str(legacy).unwrap();
     assert_eq!(
@@ -59,7 +63,7 @@ fn canonical_replay_preserves_legacy_bytes_and_distinguishes_fixture_metadata() 
         serde_json::to_vec(&union).unwrap()
     );
     assert_eq!(union.sse_name(), "message_accepted");
-    let body = include_str!("../../../fixtures/fixture-provider-observed.json");
+    let body = include_str!("../../../checks/fixtures/fixture-provider-observed.json");
     fixture::<ConversationEvent>(body);
     let union: ConversationEvent = serde_json::from_str(body).unwrap();
     assert_eq!(union.sse_name(), "fixture_provider_observed");
@@ -86,7 +90,7 @@ fn canonical_replay_preserves_legacy_bytes_and_distinguishes_fixture_metadata() 
 
 #[test]
 fn cancellation_replay_is_metadata_only_and_schema_distinct() {
-    let body = include_str!("../../../fixtures/fixture-cancellation-requested.json");
+    let body = include_str!("../../../checks/fixtures/fixture-cancellation-requested.json");
     fixture::<ConversationEvent>(body);
     let event: ConversationEvent = serde_json::from_str(body).unwrap();
     assert_eq!(event.sse_name(), "fixture_cancellation_requested");
@@ -118,7 +122,7 @@ fn cancellation_replay_is_metadata_only_and_schema_distinct() {
 
 #[test]
 fn stopped_metadata_requires_its_own_schema_and_cancelled_receipt() {
-    let body = include_str!("../../../fixtures/fixture-provider-stopped.json");
+    let body = include_str!("../../../checks/fixtures/fixture-provider-stopped.json");
     fixture::<ConversationEvent>(body);
     let event: ConversationEvent = serde_json::from_str(body).unwrap();
     assert_eq!(event.sse_name(), "fixture_provider_stopped");
@@ -143,7 +147,7 @@ fn stopped_metadata_requires_its_own_schema_and_cancelled_receipt() {
         assert!(serde_json::from_value::<ConversationEvent>(value).is_err());
     }
     let mut legacy: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/fixture-provider-observed.json"
+        "../../../checks/fixtures/fixture-provider-observed.json"
     ))
     .unwrap();
     legacy["payload_ref_or_safe_payload"]["observation"] = serde_json::json!({"kind":"stopped"});

@@ -89,8 +89,10 @@ fn thirty_second_busy_composer_preserves_new_draft_and_original_retry() {
 #[test]
 fn ten_thousand_history_rows_keep_render_window_bounded() {
     let start = std::time::Instant::now();
-    let template: ConversationSnapshot =
-        serde_json::from_str(include_str!("../../../fixtures/conversation-snapshot.json")).unwrap();
+    let template: ConversationSnapshot = serde_json::from_str(include_str!(
+        "../../../checks/fixtures/conversation-snapshot.json"
+    ))
+    .unwrap();
     let mut projection = Projection::default();
     for page in 0..100 {
         let mut snapshot = template.clone();
