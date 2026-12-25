@@ -334,6 +334,17 @@ async fn the_continuation_stands_before_everything_else_its_chat_waits_for() {
     let (run, _) = case.running_run(&c).await;
     case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
     let newer = case.message(&c, "newer", "Says more", None, true).await;
+    let event: String =
+        sqlx::query_scalar("SELECT event_id FROM reasoning_inbox WHERE message_id=?")
+            .bind(newer.to_string())
+            .fetch_one(&case.store().pool)
+            .await
+            .unwrap();
+    let mut tx = case.store().begin_writer().await.unwrap();
+    assert!(execution_window::requeue_unheld(&mut tx, &event)
+        .await
+        .unwrap());
+    tx.commit().await.unwrap();
     let CutTurn::Continued(message) = go(&case, run).await else {
         panic!("not continued");
     };

@@ -111,7 +111,6 @@ pub(super) async fn commit_turns(
             .execute(&mut *tx).await.map_err(db)?;
     }
     super::release_inputs(tx, &id, p.window_id, &plan.release, false).await?;
-    super::requeue::requeue_released(tx, &plan.release).await?;
     // Post-condition: the whole context is now canonically terminal.
     let unresolved: i64 = sqlx::query_scalar("SELECT count(*) FROM production_runs r WHERE r.context_id=? AND NOT EXISTS(SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=r.id)")
         .bind(&plan.context).fetch_one(&mut *tx).await.map_err(db)?;
@@ -178,5 +177,7 @@ pub(super) async fn commit_turns(
     if closed != 1 {
         return Err(RuntimeStoreError::Fenced);
     }
+    // Only now no window is left that could still use a claim of theirs.
+    super::requeue::requeue_released(tx, &plan.release).await?;
     Ok(released)
 }
