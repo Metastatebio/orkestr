@@ -347,7 +347,7 @@ async fn every_stranded_shape_becomes_terminal_within_the_grace_once_the_owner_a
     property(false).await;
 }
 
-/// The live fitness window (52f37d5b gen1) as a schema-54 release left it:
+/// A window as a schema-54 release left it:
 /// its Deep already settled `failed` by 0054, its Worker fenced `blocked`
 /// after a `progress` observation, its Fast proposal unreadable to the owner.
 /// After the upgrade the window becomes terminal within the grace and the
