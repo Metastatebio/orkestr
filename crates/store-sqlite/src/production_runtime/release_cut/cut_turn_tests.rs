@@ -2,6 +2,8 @@
 use super::super::ledger_fixture::{Cut, LedgerCase};
 use super::*;
 use crate::source_context::ReleasedContinuation;
+use orkestr_v2_application::IntakeStore;
+use orkestr_v2_contracts::RunId;
 
 fn release_key(run: Uuid) -> String {
     format!("release-0123456789ab-{run}")
@@ -38,58 +40,93 @@ async fn timer_turn(case: &LedgerCase) -> (ConversationId, Uuid, Uuid) {
     (c, timer, run)
 }
 
-async fn listed(case: &LedgerCase, c: &ConversationId) -> Vec<(String, String)> {
+async fn state(
+    case: &LedgerCase,
+    c: &ConversationId,
+    message: Uuid,
+) -> crate::whatsapp_egress::AnswerState {
+    let (owner, c) = (case.owner().to_string(), c.to_string());
     case.store()
-        .conversation_timer_inputs(case.token(), case.owner(), c, 0, 10)
+        .whatsapp_answer_state(&owner, &c, &message.to_string())
         .await
         .unwrap()
-        .into_iter()
-        .map(|row| (row.message_id, row.claim_id.to_string()))
-        .collect()
+}
+
+/// The input message each run event names, by run.
+async fn sources(case: &LedgerCase, c: &ConversationId, run: Uuid) -> Vec<Uuid> {
+    let events = case.store().events(case.owner(), c, 0, 100).await.unwrap();
+    let mut found: Vec<Uuid> = events
+        .iter()
+        .map(|event| serde_json::to_value(event).unwrap())
+        .filter(|event| event["payload_ref_or_safe_payload"]["run_id"] == run.to_string())
+        .filter_map(|event| event["source_message_id"].as_str()?.parse().ok())
+        .collect();
+    found.dedup();
+    found
 }
 
 #[tokio::test]
-async fn a_cut_timer_turn_continues_once_and_its_answer_belongs_to_the_timer() {
+async fn a_cut_timer_turn_continues_once_and_every_view_reports_it_as_the_timers() {
     let mut case = LedgerCase::new().await;
     let (c, timer, run) = timer_turn(&case).await;
     assert!(candidates(&case).await.is_empty(), "still running");
     case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
     assert_eq!(candidates(&case).await, [run.to_string()]);
+    assert!(state(&case, &c, timer).await.cut, "its answer is awaited");
     let CutTurn::Continued(message) = go(&case, run).await else {
         panic!("not continued");
     };
+    let waiting = state(&case, &c, timer).await;
+    assert!(waiting.waiting && !waiting.cut);
     // A second attempt, also after a restart, finds nothing to do.
     assert_eq!(go(&case, run).await, CutTurn::Over);
     case.restart().await;
     assert_eq!(go(&case, run).await, CutTurn::Over);
-    // The chat's answer is awaited as the occurrence's own.
-    let rows = listed(&case, &c).await;
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].0, timer.to_string());
-    assert_eq!(rows[1], (message.to_string(), rows[0].1.clone()));
-    // It runs next; cut again, its continuation is still the timer's.
+    // It runs next, under the timer's message; cut again, it still is.
     let text = case.start_turn_text(&c, "turn-2").await;
     assert!(text.contains("not from the owner"), "{text}");
     let (second, input) = case.running_run(&c).await;
     assert_eq!(input, message.0);
-    assert!(candidates(&case).await.is_empty(), "a later turn has it");
+    let live = state(&case, &c, timer).await;
+    assert!(live.live && live.runs.contains(&second.to_string()) && live.runs.len() == 2);
     case.stop_turn(&c, &release_key(second), Cut::Guarded).await;
-    assert_eq!(candidates(&case).await, [second.to_string()]);
+    assert_eq!(sources(&case, &c, second).await, [timer]);
+    assert!(state(&case, &c, timer).await.cut);
     assert!(matches!(go(&case, second).await, CutTurn::Continued(_)));
-    let rows = listed(&case, &c).await;
-    assert!(rows.len() == 3 && rows.iter().all(|row| row.1 == rows[0].1));
+    case.start_turn(&c, "turn-3").await;
+    assert_eq!(state(&case, &c, timer).await.runs.len(), 3);
+    // The occurrence itself is listed once, without its continuations.
+    let listed = case
+        .store()
+        .conversation_timer_inputs(case.token(), case.owner(), &c, 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
     case.finish().await;
 }
 
 #[tokio::test]
-async fn an_agents_note_continues_and_the_held_inputs_wait_for_it() {
+async fn an_agents_note_continues_even_behind_a_full_queue() {
     let case = LedgerCase::new().await;
     let c = case.conversation("Cut").await;
     case.running_turn(&c, "turn-1").await;
     let (run, _) = case.running_run(&c).await;
     case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+    let mut db = case.store().pool.acquire().await.unwrap();
+    sqlx::query("PRAGMA foreign_keys=OFF")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    sqlx::query("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<256)
+      INSERT INTO execution_window_queue(owner_id,conversation_id,request_key,semantic_digest,message_id,event_id,input_request_key,state,queued_at_ms)
+      SELECT ?1,'other','full-'||i,'','m'||i,'e'||i,'full','queued',1 FROM n")
+        .bind(case.owner().to_string()).execute(&mut *db).await.unwrap();
+    sqlx::query("PRAGMA foreign_keys=ON")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    drop(db);
     assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
-    assert!(listed(&case, &c).await.is_empty(), "no timer answer");
     case.finish().await;
 }
 
@@ -108,9 +145,10 @@ async fn nothing_the_owner_stopped_is_continued() {
     {
         let c = case.conversation(&format!("Cut{n}")).await;
         case.running_turn(&c, "turn-1").await;
-        let (run, _) = case.running_run(&c).await;
+        let (run, input) = case.running_run(&c).await;
         case.stop_turn(&c, &key, cut).await;
         assert_eq!(go(&case, run).await, CutTurn::Over, "{key}");
+        assert!(!state(&case, &c, input).await.cut, "{key}");
     }
     assert!(candidates(&case).await.is_empty());
     // A timer the owner switched off after the cut.
@@ -143,7 +181,7 @@ async fn a_newer_turn_or_another_provider_generation_ends_the_right_to_continue(
     let case = LedgerCase::new().await;
     let c = case.conversation("Cut").await;
     case.running_turn(&c, "turn-1").await;
-    let (run, _) = case.running_run(&c).await;
+    let (run, input) = case.running_run(&c).await;
     case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
     let other = ReleasedContinuation {
         provider_generation: 7,
@@ -155,6 +193,7 @@ async fn a_newer_turn_or_another_provider_generation_ends_the_right_to_continue(
     );
     case.message(&c, "newer", "Says newer", None, true).await;
     case.start_turn(&c, "turn-2").await;
+    assert!(!state(&case, &c, input).await.cut);
     assert_eq!(go(&case, run).await, CutTurn::Over);
     case.finish().await;
 }

@@ -416,6 +416,11 @@ async fn drive_one<V: CoreView>(
         return Ok(None);
     }
     if let Some(last) = deep.last() {
+        if deep.iter().any(|run| phase(run) == Some("cancelled"))
+            && accepted::goes_on(pass, &watch.message_id).await?
+        {
+            return Ok(None);
+        }
         if let Some(text) = policy_notice(last, &watch.runs) {
             let identity = policy_identity(last);
             return Ok(Some(vec![

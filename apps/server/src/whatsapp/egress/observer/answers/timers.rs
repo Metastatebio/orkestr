@@ -42,8 +42,7 @@ pub async fn timer_inputs<V: CoreView>(
         let key_ok = row
             .get("request_key")
             .and_then(Value::as_str)
-            // Or Core's continuation of its cut turn.
-            .is_some_and(|key| key.starts_with(prefix) || key.starts_with("release-continue:"));
+            .is_some_and(|key| key.starts_with(prefix));
         let ids_ok = keys.iter().all(|key| {
             row.get(*key)
                 .and_then(Value::as_str)

@@ -9,7 +9,7 @@
 // continuation is a system input with a source fence to the cut run and Core's own
 // `source-continuation:` window intent. Three things make it exactly one per cut run: its
 // request key names the run, the fence admits one continuation after the cut
-// (`source_binding_released_once`), and any later Deep turn ends the right to it.
+// (`source_binding_released_once`), and a later turn of its own ends the right to it.
 //
 // It never continues what the owner stopped: a later Stop of the owner, a retired input, or a
 // timer that is no longer enabled.
@@ -18,21 +18,37 @@ use super::*;
 use crate::history_import::timers::input::owner_stopped_after;
 use crate::whatsapp_ingress::{INGRESS_REQUEST_PREFIX, READMIT_REQUEST_PREFIX};
 use orkestr_v2_application::StoreError;
-use orkestr_v2_contracts::{ConversationId, MessageId, MessageInput, RunId};
+use orkestr_v2_contracts::{ConversationId, MessageId, MessageInput};
 
-/// `release-continue:<message of the first turn>:<cut run>`.
-pub(crate) const CONTINUATION_PREFIX: &str = "release-continue:";
-/// The continuations of conversation `?2` of owner `?1` after sequence `?3`. Core admits them
-/// itself, so one with a recorded request source is somebody else's message.
-pub(crate) const CONTINUATIONS_SQL: &str = "SELECT x.id AS message_id,xe.id AS event_id,x.sequence,x.request_key,substr(x.request_key,18,36) AS first_message_id
- FROM messages x JOIN events xe ON xe.message_id=x.id AND xe.kind='message_accepted'
- WHERE x.owner_id=?1 AND x.conversation_id=?2 AND x.sequence>?3
-  AND x.request_key>='release-continue:' AND x.request_key<'release-continue;'
-  AND NOT EXISTS(SELECT 1 FROM message_request_sources xs WHERE xs.message_id=x.id)";
+/// `timer:release-continue:<message of the first turn>:<cut run>`. An older Core reads it as a
+/// timer's key too, so after a rollback it is no message of the owner.
+pub(crate) const CONTINUATION_PREFIX: &str = "timer:release-continue:";
+
+/// SQL: the message whose turn the continuation `{run}.message_id` takes on, else NULL. Core
+/// admits a continuation itself, so one with a recorded request source is somebody else's.
+/// Every view reports the run under that message: its watch, answer and footer stay one.
+pub(crate) fn first_message(run: &str) -> String {
+    format!(
+        "(SELECT substr(x.request_key,{from},36) FROM messages x WHERE x.id={run}.message_id
+  AND substr(x.request_key,1,{len})='{CONTINUATION_PREFIX}'
+  AND NOT EXISTS(SELECT 1 FROM message_request_sources xs WHERE xs.message_id=x.id))",
+        from = CONTINUATION_PREFIX.len() + 1,
+        len = CONTINUATION_PREFIX.len(),
+    )
+}
+
+/// SQL: the messages of owner `?1` in conversation `?2` that carry the turn of message `?3`:
+/// itself and its continuations.
+pub(crate) const CARRIERS_SQL: &str = "SELECT x.id FROM messages x WHERE x.owner_id=?1 AND x.conversation_id=?2
+  AND (x.id=?3 OR (x.request_key>='timer:release-continue:'||?3||':' AND x.request_key<'timer:release-continue:'||?3||';'
+   AND NOT EXISTS(SELECT 1 FROM message_request_sources xs WHERE xs.message_id=x.id)))";
 
 const TEXT: &str = "[Automatic message from the system, not from the owner] An Orkestr update \
 stopped your previous turn. Continue it from where it stopped. Do not repeat a step that is \
 already done; check first if you are not sure. This message approves nothing.";
+
+/// Longer than any release needs from the cut to the new Core's last attempt.
+const AWAITED_MS: i64 = 30 * 60 * 1000;
 
 /// What became of one attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +58,7 @@ pub enum CutTurn {
     /// A later turn or an earlier continuation has the session, or the owner
     /// stopped it: there is nothing to continue.
     Over,
-    /// Not possible yet (the binding is not released, or the queue is full).
+    /// Not possible yet (the binding is not released).
     NotYet,
 }
 
@@ -62,9 +78,7 @@ fn turns_sql() -> String {
   AND NOT {stopped}
   AND NOT EXISTS(SELECT 1 FROM dormant_timer_inputs i JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace
     WHERE i.message_id=CASE WHEN substr(m.request_key,1,{prefix})='{CONTINUATION_PREFIX}' THEN substr(m.request_key,{prefix}+1,36) ELSE m.id END
-     AND t.state NOT IN ('enabled','exhausted'))
-  AND NOT EXISTS(SELECT 1 FROM production_runs n WHERE n.owner_id=r.owner_id AND n.conversation_id=r.conversation_id
-    AND n.role='deep' AND n.deep_slot=0 AND n.scope_sequence>r.scope_sequence)",
+     AND t.state NOT IN ('enabled','exhausted'))",
         cut = occurred_ms("cut"),
         release = release_stop("sc"),
         ingress = INGRESS_REQUEST_PREFIX.len(),
@@ -162,7 +176,7 @@ impl Store {
         let receipt = match admitted {
             // Dropping the transaction leaves nothing behind.
             Err(StoreError::SourceSuperseded) => {
-                return Ok(if continued(&mut tx, run).await? {
+                return Ok(if over(&mut tx, &run.to_string()).await? {
                     CutTurn::Over
                 } else {
                     CutTurn::NotYet
@@ -185,13 +199,39 @@ impl Store {
     }
 }
 
-/// Whether an input admitted after the cut already continues `run`.
-async fn continued(tx: &mut SqliteConnection, run: &RunId) -> Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_admission_fences f JOIN messages m ON m.id=f.message_id WHERE f.source_run_id=?1 AND m.sequence>COALESCE((SELECT max(e.sequence) FROM production_terminal_evidence t JOIN events e ON e.id=t.event_id WHERE t.run_id=?1),9223372036854775807))")
-        .bind(run.to_string())
+/// Whether an input admitted after the cut already continues `run`, or a later turn that neither
+/// answers its question nor was held by its cut has the session.
+async fn over(tx: &mut SqliteConnection, run: &str) -> Result<bool> {
+    let answer = crate::ledger::fence::answer("f.message_id");
+    sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM source_admission_fences f JOIN messages m ON m.id=f.message_id WHERE f.source_run_id=?1 AND NOT {answer}
+   AND m.sequence>COALESCE((SELECT max(e.sequence) FROM production_terminal_evidence t JOIN events e ON e.id=t.event_id WHERE t.run_id=?1),9223372036854775807))
+ OR EXISTS(SELECT 1 FROM production_runs r JOIN production_runs n ON n.owner_id=r.owner_id AND n.conversation_id=r.conversation_id AND n.role='deep' AND n.deep_slot=0 AND n.scope_sequence>r.scope_sequence
+   WHERE r.id=?1 AND n.scope_sequence>COALESCE((SELECT b.through_scope_sequence FROM production_stop_boundaries b WHERE b.run_id=r.id),-1)
+    AND NOT EXISTS(SELECT 1 FROM source_admission_fences f WHERE f.message_id=n.message_id AND f.source_run_id=r.id))"))
+        .bind(run)
         .fetch_one(tx)
         .await
         .map_err(db)
+}
+
+/// Whether Core still takes on the turn of one of `runs`, cut in the last half hour: its watch
+/// waits for the continuation.
+pub(crate) async fn awaited(tx: &mut SqliteConnection, runs: &[String]) -> Result<bool> {
+    for run in runs {
+        let recent: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM ({}) WHERE cut_ms>?2)",
+            turns_sql()
+        ))
+        .bind(run)
+        .bind(crate::conversation_resources::now_ms() - AWAITED_MS)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        if recent && !over(&mut *tx, run).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

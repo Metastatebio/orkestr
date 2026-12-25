@@ -418,6 +418,11 @@ mod reply_to_tests;
 /// else came through the owner messages API (helpers, relays, scripts).
 pub(crate) fn message_origin(request_key: &str) -> &'static str {
     const SYSTEM: [(&str, &str); 9] = [
+        // Core's continuation of a turn a release cut: before the timers.
+        (
+            crate::production_runtime::cut_turn::CONTINUATION_PREFIX,
+            "release",
+        ),
         (crate::message_revisions::NOTICE_KEY_PREFIX, "revision"),
         ("timer:", "timer"),
         ("timer-window:", "timer"),
@@ -426,11 +431,6 @@ pub(crate) fn message_origin(request_key: &str) -> &'static str {
         ("thread-ask-reply:", "thread_ask"),
         // A task ledger system continuation (ORK-896): never the owner's.
         (crate::ledger::system_admit::SYSTEM_INPUT_KEY, "ledger"),
-        // Core's continuation of a turn a release cut.
-        (
-            crate::production_runtime::cut_turn::CONTINUATION_PREFIX,
-            "release",
-        ),
         (
             crate::capability_registry::ALERT_INPUT_PREFIX,
             "capability_alert",
@@ -474,7 +474,10 @@ mod message_origin_tests {
         assert_eq!(message_origin("thread-ask-reply:id"), "thread_ask");
         assert_eq!(message_origin("message-revision:id"), "revision");
         assert_eq!(message_origin("ledger-system:id"), "ledger");
-        assert_eq!(message_origin("release-continue:message:run"), "release");
+        assert_eq!(
+            message_origin("timer:release-continue:message:run"),
+            "release"
+        );
         // A web answer's input stays the owner's own (M1).
         assert_eq!(message_origin("ledger:id"), "api");
     }

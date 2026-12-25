@@ -2,6 +2,7 @@
 //! runs and their acceptances. The observer asks this instead of counting
 //! hours, and the sender asks it before a queued status line goes out.
 use super::*;
+use crate::production_runtime::cut_turn::{awaited, CARRIERS_SQL};
 
 /// The Deep work of one message.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -14,6 +15,8 @@ pub struct AnswerState {
     pub live: bool,
     /// An answer of one of them was accepted.
     pub accepted: bool,
+    /// A release cut it and Core takes it on again.
+    pub cut: bool,
 }
 
 /// The queued lines that say what the chat does right now. The sender checks
@@ -45,36 +48,39 @@ impl Store {
         message: &str,
     ) -> Result<AnswerState> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        let waiting = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id
-             WHERE i.message_id=?3 AND m.owner_id=?1 AND m.conversation_id=?2
-               AND i.state IN ('queued','claimed'))",
-        )
+        let waiting = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM reasoning_inbox i
+             WHERE i.message_id IN ({CARRIERS_SQL}) AND i.state IN ('queued','claimed'))"
+        ))
         .bind(owner)
         .bind(conversation)
         .bind(message)
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-        let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+        let rows: Vec<(String, bool, bool)> = sqlx::query_as(&format!(
             "SELECT r.id, r.state IN ('starting','running','cancel_requested','awaiting_acceptance'),
                     a.run_id IS NOT NULL
              FROM production_runs r
              LEFT JOIN production_acceptances a ON a.run_id=r.id
-             WHERE r.message_id=?3 AND r.owner_id=?1 AND r.conversation_id=?2 AND r.role='deep'
-             ORDER BY r.id",
-        )
+             WHERE r.message_id IN ({CARRIERS_SQL}) AND r.owner_id=?1 AND r.conversation_id=?2 AND r.role='deep'
+             ORDER BY r.id"
+        ))
         .bind(owner)
         .bind(conversation)
         .bind(message)
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
+        let live = rows.iter().any(|(_, live, _)| *live);
+        let accepted = rows.iter().any(|(_, _, accepted)| *accepted);
+        let runs: Vec<String> = rows.into_iter().map(|(run, _, _)| run).collect();
         Ok(AnswerState {
             waiting,
-            live: rows.iter().any(|(_, live, _)| *live),
-            accepted: rows.iter().any(|(_, _, accepted)| *accepted),
-            runs: rows.into_iter().map(|(run, _, _)| run).collect(),
+            live,
+            accepted,
+            cut: !waiting && !live && !accepted && awaited(&mut tx, &runs).await?,
+            runs,
         })
     }
 

@@ -2,6 +2,7 @@
 //! Rows never grant execution: Core admission repeats every source predicate
 //! and marks a row dispatched in the same transaction that admits its input.
 use super::*;
+use crate::production_runtime::cut_turn::CONTINUATION_PREFIX;
 use orkestr_v2_contracts::{
     ExecutionWindowQueued, QueuedWindowState, QueuedWindowWithdrawal, MAX_QUEUED_WINDOW_REQUESTS,
 };
@@ -476,7 +477,10 @@ pub(crate) async fn enqueue_trusted_intent(
         };
     }
     admission::source_in(tx, owner, conversation, &input).await?;
-    ensure_queue_capacity(tx, owner).await?;
+    // A cut turn goes on even behind a full queue: at most one per chat.
+    if !input.input_request_key.starts_with(CONTINUATION_PREFIX) {
+        ensure_queue_capacity(tx, owner).await?;
+    }
     let clock = now(tx).await?;
     sqlx::query("INSERT INTO execution_window_queue(owner_id,conversation_id,request_key,semantic_digest,message_id,event_id,input_request_key,state,queued_at_ms) VALUES(?,?,?,?,?,?,?,'queued',?)")
         .bind(owner.to_string()).bind(conversation.to_string()).bind(&input.request_key).bind(digest)

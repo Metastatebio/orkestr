@@ -156,13 +156,19 @@ pub async fn drive_one<V: CoreView>(
         &mut watch.runs,
         &mut watch.cursor,
     )?;
-    // `own_statuses`: the first run in ID order Core reports as Deep.
+    // `own_statuses`: the first run in ID order Core reports as Deep, a
+    // cancelled one only when there is no other.
     let mut deep = None;
     for run in &watch.runs {
         if let Some(status) = view.execution(run, false).await? {
             if run_id(&status) == run {
-                deep = Some(status);
-                break;
+                let cancelled = phase(&status) == Some("cancelled");
+                if !cancelled || deep.is_none() {
+                    deep = Some(status);
+                }
+                if !cancelled {
+                    break;
+                }
             }
         }
     }
@@ -192,6 +198,9 @@ pub async fn drive_one<V: CoreView>(
                 completion_event_id: completion.to_owned(),
                 expected_revision: revision,
             })]));
+        }
+        Some("cancelled") if accepted::goes_on(pass, &watch.message_id).await? => {
+            return Ok(Progress::Wait);
         }
         Some(phase) if DEEP_TERMINAL_PHASES.contains(&phase) => {
             // Refused or continued by the notice slice.

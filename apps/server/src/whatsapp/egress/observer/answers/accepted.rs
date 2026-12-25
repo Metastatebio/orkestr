@@ -94,6 +94,16 @@ pub async fn still_awaited<V: CoreView>(
     Ok((state.waiting || state.live || state.accepted).then_some(state.runs))
 }
 
+/// Whether the cancelled turn of `message` goes on: Core takes a turn a release
+/// cut on again, and reports its new run under the same message.
+pub async fn goes_on<V: CoreView>(
+    pass: &Pass<'_, V>,
+    message: &str,
+) -> Result<bool, ObserverError> {
+    let state = pass.view.answer_state(message).await?;
+    Ok(state.is_some_and(|s| s.waiting || s.live || s.accepted || s.cut))
+}
+
 /// The Deep status of each run Core knows (`GET /execution?run_id=`).
 pub async fn deep_statuses<V: CoreView>(
     view: &V,
