@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import whatsapp from 'whatsapp-web.js';
 import type { LaunchOptions } from 'puppeteer';
 import type { Chat, GroupChat, Message, MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
-import { browserActiveGroups, browserMarkRead, browserTyping } from './chat-page.mjs';
+import { browserMarkRead, browserTyping } from './chat-page.mjs';
 import type { ChatSignalProvider } from './chat-signals.mjs';
 import { browserGroupCreate, browserPhoneNumberIds } from './group-page.mjs';
 
@@ -62,8 +62,6 @@ export interface Provider extends GroupProvider, ChatSignalProvider {
   /** Returns up to `limit` of the chat's newest messages, oldest first. */
   fetchRecent(chat: string, limit: number): Promise<ProviderMessage[]>;
   fetchById?(messageId: string): Promise<ProviderMessage | undefined>;
-  /** The groups with a message at `sinceMs` or later. */
-  activeGroups?(sinceMs: number): Promise<string[]>;
   /** The provider's current ACK for a message ID, or undefined when the browser cannot find it. */
   currentAck(messageId: string): Promise<number | undefined>;
 }
@@ -162,10 +160,6 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
     sendMessage: (chat, content, options) => client.sendMessage(chat, content, options),
     fetchRecent: async (chat, limit) => (await client.getChatById(chat)).fetchMessages({ limit }),
     fetchById: async messageId => (await client.getMessageById(messageId)) ?? undefined,
-    activeGroups: async sinceMs => {
-      if (!client.pupPage) throw new Error('whatsapp_page_unavailable');
-      return client.pupPage.evaluate(browserActiveGroups, sinceMs);
-    },
     currentAck: async messageId => (await client.getMessageById(messageId))?.ack,
     markRead: async (chatId, messageIds) => {
       if (!client.pupPage) throw new Error('whatsapp_page_unavailable');

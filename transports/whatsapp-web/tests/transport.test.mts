@@ -833,12 +833,20 @@ test('live changes that waited behind the history bring back no old text and no 
   const file = { ...message({ id: { ...first.id, id: 'file', _serialized: 'file' }, timestamp: first.timestamp + 7, hasMedia: true,
     type: whatsapp.MessageTypes.IMAGE }), body: 'new caption', latestEditMsgKey: { ...first.id, _serialized: 'edit-file' } };
   const fileEvent = stableId(scope.account_id, scope.chat_id, 'file', 'message', '');
-  core.reserve(fileEvent);
-  core.heldForMedia.add(fileEvent);
+  // For a video Core holds only a placeholder, for an image maybe the old caption.
+  const video = { ...file, id: { ...first.id, id: 'video', _serialized: 'video' }, timestamp: first.timestamp + 9,
+    type: whatsapp.MessageTypes.VIDEO, hasMedia: false, rawData: { caption: 'new video caption', size: 2_000 } };
+  for (const event of [fileEvent, stableId(scope.account_id, scope.chat_id, 'video', 'message', '')]) {
+    core.reserve(event);
+    core.heldForMedia.add(event);
+  }
+  core.mediaLimits = { max_bytes: 1_000, mime_types: ['*/*'] };
+  const lost: string[] = [];
   let read!: (history: ProviderMessage[]) => void;
   provider.fetchRecent = () => new Promise(resolve => { read = resolve; });
   const transport = new WhatsAppTransport(connection.port, provider, { accountId: scope.account_id, epoch, ownId },
-    1000, () => {}, await AckCorrelations.open(await temporaryDirectory(t)), await GroupJournal.open(await temporaryDirectory(t)), recovery);
+    1000, () => {}, await AckCorrelations.open(await temporaryDirectory(t)), await GroupJournal.open(await temporaryDirectory(t)),
+    Object.assign(recovery, { editedFileLost: (at: string) => { lost.push(at); } }));
   t.after(() => transport.close());
   await ready({ provider, transport });
   provider.emit('message_edit', version(1), 'edit 1');
@@ -846,13 +854,14 @@ test('live changes that waited behind the history bring back no old text and no 
   await setImmediate();
   provider.emit('message_revoke_everyone', deleted, deleted);
   await setImmediate();
-  read([version(2), deleted, file]);
+  read([version(2), deleted, file, video]);
   await recovery.lastPass;
   for (let turn = 0; turn < 5; turn += 1) await setImmediate();
   assert.deepEqual(connection.reports.filter(r => r.kind === 'inbound_event')
-    .map(r => record(r.change) ? [r.change.type, r.change.text] : []), [['message', 'edit 2'], ['delete', undefined]]);
+    .map(r => record(r.change) ? [r.change.type, r.change.text] : []), [['message', 'edit 2'], ['message', 'new video caption'], ['delete', undefined]]);
   // Core learns of the deletion, so that an earlier reservation does not block the chat.
   assert(connection.requests.some(({ value }) => value.provider_message_id === 'deleted' && value.provider_class === 'revoked'));
+  assert.deepEqual(lost, [epoch]);
   assert.deepEqual(connection.reports.filter(r => r.kind === 'failure').map(r => record(r.failed) && [r.failed.event_id, r.code]),
     [[fileEvent, 'unsupported_message_class']]);
 });

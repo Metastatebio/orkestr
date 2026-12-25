@@ -61,6 +61,7 @@ export class FakeCore extends EventEmitter {
   readonly connections: CoreConnection[] = [];
   readonly completed = new Set<string>();
   readonly heldForMedia = new Set<string>();
+  mediaLimits: unknown = null;
   readonly #sequences = new Map<string, string>();
   #epoch = 0;
 
@@ -163,7 +164,7 @@ export class FakeCore extends EventEmitter {
     const receipt = this.completed.has(eventId)
       ? { event_id: eventId, sequence, disposition: { state: 'admitted', event_id: eventId, message_id: `message-${sequence}` } }
       : this.heldForMedia.has(eventId) ? { event_id: eventId, sequence, disposition: { state: 'held', reason: 'media_pending' } } : null;
-    return { scope, sequence, media_limits: null, receipt };
+    return { scope, sequence, media_limits: this.mediaLimits, receipt };
   }
 
   /** A reservation that an earlier session left without a completion. */

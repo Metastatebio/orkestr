@@ -143,8 +143,6 @@ export class InboundRecovery implements SessionObserver {
   #queued: Promise<void> | undefined;
   // A file of its own: an older leaf refuses unknown keys in its state.
   #misses = new Map<string, number>();
-  // The newest settled message at the start of the first session whose new groups are not all read yet.
-  #newSince: number | undefined;
   /** The latest replay pass, for diagnostics and tests. */
   lastPass: Promise<RecoveryPass> | undefined;
 
@@ -226,7 +224,6 @@ export class InboundRecovery implements SessionObserver {
   }
 
   ready(session: ReplaySession) {
-    if (this.#chats.size) this.#newSince ??= Math.max(...[...this.#chats.values()].map(cursor => cursor.after));
     // Live callbacks for tracked chats wait until each chat's history is queued.
     const chats = [...this.#chats.keys()];
     session.hold(chats);
@@ -358,7 +355,6 @@ export class InboundRecovery implements SessionObserver {
       }
       return 'read';
     };
-    const added = this.#replayNew(session, new Set(chats), tracked);
     // A few fetches run at once to bound browser work. Each chat is released
     // as soon as its history is queued.
     const round = async (queue: string[], retry?: string[]) => {
@@ -366,8 +362,10 @@ export class InboundRecovery implements SessionObserver {
         for (let chat = queue.shift(); chat !== undefined; chat = queue.shift()) {
           let result: 'read' | 'retry' | 'unread' = 'unread';
           try {
-            if (waiting.size >= MAX_WAITING_REPLAYS) {
-              await timed(() => Promise.race(waiting), session.signal, CHAT_DEADLINE_MS).catch(() => {});
+            // One answer is not always enough room, so look again after each.
+            for (const until = Date.now() + CHAT_DEADLINE_MS; waiting.size >= MAX_WAITING_REPLAYS;) {
+              await timed(() => Promise.race(waiting), session.signal, Math.max(1, until - Date.now())).catch(() => {});
+              if (session.signal.aborted || Date.now() >= until) break;
             }
             if (!session.signal.aborted && waiting.size < MAX_WAITING_REPLAYS) result = await replayChat(chat);
           } finally {
@@ -404,52 +402,8 @@ export class InboundRecovery implements SessionObserver {
     const { written, counts } = await reporting;
     resolveReport(written);
     for (const final of await Promise.all(outcomes)) if (final) pass.settled += 1;
-    await added;
     await this.#persist();
     return { ...pass, changes: counts };
-  }
-
-  // A group bound since the last session has no cursor yet, and only Core knows the
-  // binding. Its messages since then are offered like live ones: Core returns no route
-  // for a group it does not have, and `bound` adds the cursor for one it has.
-  async #replayNew(session: ReplaySession, known: Set<string>, tracked: Map<string, Tracked[]>) {
-    const since = this.#newSince;
-    if (since === undefined || !session.activeGroups) return;
-    const deadline = Date.now() + CHAT_DEADLINE_MS;
-    const limit = this.options.maxMessagesPerChat;
-    const finals: Promise<unknown>[] = [];
-    let groups: string[] = [];
-    let unread = 0;
-    try {
-      groups = (await session.activeGroups(since)).filter(chat => !known.has(chat));
-      session.hold(groups);
-    } catch {
-      unread = 1;
-    }
-    for (const chat of groups) {
-      try {
-        const messages = await timed(() => session.fetchRecent(chat, limit), session.signal, Math.max(1, deadline - Date.now()));
-        const gap = messages.filter(message => (providerTime(message) ?? 0) >= since && chatOf(message) === chat && !message.fromMe);
-        const sent = gap.map(message => {
-          const final = session.replay(message);
-          this.#track(tracked, chat, message, final);
-          return final;
-        });
-        finals.push(Promise.all(sent).then(() => {
-          if (messages.length === limit && messages.every(message => (providerTime(message) ?? since) >= since) && this.#chats.has(chat)) {
-            this.options.log('ALERT whatsapp_leaf recovery_window_exceeded chats=1');
-          }
-        }));
-      } catch {
-        unread += 1;
-      } finally {
-        session.release(chat);
-      }
-    }
-    await Promise.all(finals);
-    if (session.signal.aborted) return;
-    if (unread) this.options.log(`ALERT whatsapp_leaf recovery_new_groups_unread groups=${unread}`);
-    else this.#newSince = undefined;
   }
 
   async #report(epoch: string, observed: Map<string, ObservedChange[]>) {

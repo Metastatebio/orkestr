@@ -212,56 +212,6 @@ test('flush waits for the cursor of a newly bound chat to reach disk', async t =
   assert.deepEqual(state.chats, { [group]: { after_ms: T * 1000 - 1, boundary_ids: [] } });
 });
 
-test('messages of a group bound while the leaf was away are offered, older ones and other chats are not', async t => {
-  const lines: string[] = [];
-  const recovery = await InboundRecovery.open({
-    accountId: 'fixture', stateDirectory: await temporaryDirectory(t), cutCursor: null, maxMessagesPerChat: 5, log: line => lines.push(line),
-  });
-  const known = message('known', T);
-  await recovery.bound(group, known);
-  recovery.inbound(group, known, Promise.resolve(true));
-  await recovery.flush();
-  const unbound = '500-600@g.us';
-  const rows = [message('before', T - 1, busy), message('own', T + 1, busy, true), message('n1', T + 2, busy), message('n2', T + 3, busy)];
-  const fake = session(new Map([[group, [known]], [busy, rows], [unbound, [message('other', T + 1, unbound)]]]), new Set(['n1', 'other']));
-  const { replay } = fake.replay;
-  // Core names a binding for the one group only.
-  fake.replay.replay = async item => {
-    if (item.from === busy) void recovery.bound(busy, item);
-    return replay(item);
-  };
-  const gates: string[] = [];
-  fake.replay.hold = chats => gates.push(`hold ${[...chats]}`);
-  fake.replay.release = chat => gates.push(`release ${chat}`);
-  const asked: number[] = [];
-  let failing = true;
-  fake.replay.activeGroups = async since => {
-    asked.push(since);
-    if (failing) throw new Error('synthetic');
-    return [group, busy, unbound];
-  };
-  recovery.ready(fake.replay);
-  await recovery.flush();
-  assert.deepEqual(fake.replayed, []);
-  assert(lines.includes('ALERT whatsapp_leaf recovery_new_groups_unread groups=1'));
-
-  // A later message elsewhere does not hide the gap from the next session.
-  failing = false;
-  gates.length = lines.length = 0;
-  const later = message('later', T + 10);
-  recovery.inbound(group, later, Promise.resolve(true));
-  await recovery.flush();
-  recovery.ready(fake.replay);
-  await recovery.flush();
-  assert.deepEqual(asked, [T * 1000, T * 1000]);
-  assert.deepEqual(fake.replayed, ['n1', 'n2', 'other']);
-  assert.deepEqual(gates.filter(line => !line.includes(group)), [`hold ${busy},${unbound}`, `release ${busy}`, `release ${unbound}`]);
-  // The unfinished n2 is read again as part of a tracked chat.
-  assert.deepEqual(recovery.cursors().get(busy), { after_ms: (T + 2) * 1000, boundary_ids: ['n1'] });
-  assert.equal(recovery.cursors().has(unbound), false);
-  assert(lines.every(line => !line.startsWith('ALERT')));
-});
-
 test('a late unconfirmed live input behind the cursor is fetched by ID on reconnect', async t => {
   const stateDirectory = await temporaryDirectory(t);
   await chmod(stateDirectory, 0o700);
@@ -380,6 +330,30 @@ test('few chats are read while many replays wait for Core', async t => {
   }
   assert.equal((await recovery.lastPass)?.settled, 4_000);
   assert(most <= 500 + 4 * 200, `${most} replays waited at once`);
+});
+
+test('one answer from Core does not skip the chats that wait for room', async t => {
+  const lines: string[] = [];
+  const recovery = await InboundRecovery.open({
+    accountId: 'fixture', stateDirectory: await temporaryDirectory(t), cutCursor: null, maxMessagesPerChat: 300, log: line => lines.push(line),
+  });
+  const chats = Array.from({ length: 8 }, (_, n) => `${n}-7@g.us`);
+  for (const chat of chats) await recovery.bound(chat, message(`first-${chat}`, T, chat));
+  const history = new Map(chats.map(chat => [chat, Array.from({ length: 150 }, (_, n) => message(`${chat}-${n}`, T + n, chat))]));
+  const fake = session(history, new Set());
+  const answers: (() => void)[] = [];
+  let sent = 0;
+  fake.replay.replay = () => { sent += 1; return new Promise(resolve => { answers.push(() => resolve(true)); }); };
+  recovery.ready(fake.replay);
+  while (sent < 600) await setImmediate();
+  let done = false;
+  void recovery.lastPass?.then(() => { done = true; });
+  while (!done) {
+    answers.shift()?.();
+    await setImmediate();
+  }
+  assert.deepEqual([(await recovery.lastPass)?.settled, (await recovery.lastPass)?.failed], [1_200, 0]);
+  assert(lines.every(line => !line.startsWith('ALERT')));
 });
 
 test('retries wait until every other chat is done and hold only their own live messages', async t => {

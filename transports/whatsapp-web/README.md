@@ -102,16 +102,8 @@ The cursor advances across consecutive replayed and live messages with a final
 Core result: no route or a final receipt. After each initial message's
 completion, the leaf looks up its receipt with `replay_only: true`, so long
 uptime keeps the cursor current. A reservation without a final receipt,
-including an event held for media, is fed again after the next ready.
-
-A group without a cursor can have been bound while the leaf was away. After
-each ready the leaf takes the groups in the page's chat list that have a
-message at or after the newest cursor of all chats, and offers Core their messages since
-then, at most `max_messages_per_chat` each. Core returns no route for a group it does not
-have, so nothing starts there. Older history of a new group is not replayed.
-Reading all of them takes at most 30 seconds. A failure logs
-`ALERT whatsapp_leaf recovery_new_groups_unread groups=<n>`, and the next ready of the
-same process tries again. A direct chat without a cursor is not covered.
+including an event held for media, is fed again after the next ready. Recovery
+does not create history for chats without a cursor.
 
 The gap report lists changes made while the leaf was away:
 
@@ -128,6 +120,9 @@ The gap report lists changes made while the leaf was away:
   unchanged event ID keeps the replay from starting anything. A live
   callback for the same or an earlier edit is dropped when the replay already
   carried the newer text, and a message deleted while it waited is not sent.
+  If Core still waits for the file of an edited image or document, it may
+  hold the old caption. The leaf then gives the message up and logs
+  `ALERT whatsapp_leaf recovery_edited_file_lost`.
 
 Each pass logs `whatsapp_leaf recovery_changes chats=<n> edited=<n> deleted=<n> edited_before_replay=<n>`.
 The counts carry no identifiers. When a pass finds a change, the leaf writes
@@ -154,7 +149,12 @@ for a chat wait for its history to be queued or its last attempt to finish.
 Chats still unread after that trigger
 `ALERT whatsapp_leaf recovery_history_unread chats=<n>`, and the next ready
 session reads them again. Session abort ends the waits without a history alert.
-While 500 replayed messages wait for Core, no further chat is read.
+While 500 replayed messages wait for Core, no further chat is read. A chat that
+finds no room within 30 seconds counts as unread.
+
+After a re-link WhatsApp can load older history later, and its page reports no
+end of that. Messages that arrive in a chat behind the cursor this way are not
+replayed. Groups without a cursor are not looked at either.
 
 In the pass line, `failed` counts unread chats and failed pending-ID lookups.
 A pending ID that WhatsApp does not find stays stored and counts in

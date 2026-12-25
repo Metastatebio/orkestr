@@ -38,7 +38,6 @@ export interface ReplaySession {
   replay(message: ProviderMessage): Promise<boolean>;
   fetchById?(messageId: string): Promise<ProviderMessage | undefined>;
   fetchRecent(chatId: string, limit: number): Promise<ProviderMessage[]>;
-  activeGroups?(sinceMs: number): Promise<string[]>;
   /** Queues live callbacks for these chats until `release`, so replayed history keeps its place before them. */
   hold(chatIds: Iterable<string>): void;
   release(chatId: string): void;
@@ -59,6 +58,8 @@ export interface SessionObserver {
   providerFailed?(code: FailureCode, error: unknown, epoch: string): void;
   /** A provider send call ended without a usable message. `reason` carries no message content. */
   sendUnclear?(reason: string, epoch: string): void;
+  /** An image or document edited during a gap was given up: Core may hold its old caption. */
+  editedFileLost?(epoch: string): void;
   /** Read receipts, "typing…" or Core's list for them started to fail. */
   signalFailed?(operation: string, epoch: string): void;
 }
@@ -126,7 +127,6 @@ type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRout
 
 export class WhatsAppTransport implements ReplaySession {
   readonly fetchById?: (messageId: string) => Promise<ProviderMessage | undefined>;
-  readonly activeGroups?: (sinceMs: number) => Promise<string[]>;
   readonly #session = new AbortController();
   // Messages first seen after an edit: the edit's key, and whether Core got that text as the message.
   readonly #seenEdited = new Map<string, { key: string; at: number; delivered: Promise<boolean> }>();
@@ -158,8 +158,6 @@ export class WhatsAppTransport implements ReplaySession {
     private readonly observer: SessionObserver = {},
   ) {
     const fetchById = provider.fetchById?.bind(provider);
-    const activeGroups = provider.activeGroups?.bind(provider);
-    if (activeGroups) this.activeGroups = sinceMs => timed(() => activeGroups(sinceMs), this.signal, timeoutMs);
     if (fetchById) this.fetchById = messageId => timed(() => fetchById(messageId), this.signal, timeoutMs);
     this.#groups = new GroupCommands({
       provider, journal: groupJournal, accountId: physical.accountId, ownId: physical.ownId, timeoutMs,
@@ -640,9 +638,11 @@ export class WhatsAppTransport implements ReplaySession {
     if (route.settled) return true;
     const { scope } = route;
     const fail = (code: FailureCode) => { this.#failure({ operation: 'inbound', scope, event_id: eventId }, code); };
-    if (type === 'message' && route.held && wireId(editKey)) {
+    if (type === 'message' && route.held && wireId(editKey) && (mediaKind === 'image' || mediaKind === 'document')) {
       // Core still waits for the file and may have the old caption. Another caption
-      // for the same event would close the connection, on every reconnect.
+      // for the same event would close the connection, on every reconnect. For the
+      // other kinds of file Core only holds a placeholder and takes the new caption.
+      this.observer.editedFileLost?.(this.physical.epoch);
       fail('unsupported_message_class');
       return this.#confirmed(observation);
     }
