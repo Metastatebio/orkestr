@@ -230,9 +230,9 @@ async fn a_restart_after_a_full_group_does_not_hold_back_the_next_answer() {
     std::fs::remove_dir_all(h.pki.path("exports")).unwrap();
     let route = h.start().await;
     wait_authority(&route).await;
-    let (mut leaf, _) = h.connect().await;
     receive(&h, "files-event-3", "And now?").await;
     deep.answer("The next answer.").await;
+    let (mut leaf, _) = h.connect().await;
     let send = next_send(&mut leaf).await;
     let text = send["action"]["text"].as_str().unwrap();
     assert!(text.contains("The next answer."), "{text}");
