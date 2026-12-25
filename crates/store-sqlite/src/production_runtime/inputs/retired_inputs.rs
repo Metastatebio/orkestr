@@ -1,4 +1,5 @@
 //! Owner-only terminal retirement. No run, reply, window or delivery is created.
+use super::execution_window::NEXT_ATTEMPT;
 use super::*;
 use orkestr_v2_contracts::{
     ConversationId, InputDisposition, MessageId, OwnerInputRetirementReceipt,
@@ -226,7 +227,7 @@ async fn retire_row(
     }
     // The writer transaction serializes this decision against claim/admission.
     let event: String = input.get("event_id");
-    let effects: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM production_runs WHERE event_id=?1 OR message_id=?2)+(SELECT count(*) FROM fixture_runs WHERE event_id=?1 OR message_id=?2)+(SELECT count(*) FROM execution_window_inputs i JOIN execution_windows w ON w.id=i.window_id WHERE i.event_id=?1 AND w.state!='closed')+(SELECT count(*) FROM execution_window_queue WHERE event_id=?1 AND state NOT IN ('dispatched','withdrawn'))")
+    let effects: i64 = sqlx::query_scalar(&format!("SELECT (SELECT count(*) FROM production_runs WHERE event_id=?1 OR message_id=?2)+(SELECT count(*) FROM fixture_runs WHERE event_id=?1 OR message_id=?2)+(SELECT count(*) FROM execution_window_inputs i JOIN execution_windows w ON w.id=i.window_id WHERE i.event_id=?1 AND w.state!='closed')+(SELECT count(*) FROM execution_window_queue q WHERE q.event_id=?1 AND q.state NOT IN ('dispatched','withdrawn') AND NOT ({NEXT_ATTEMPT}))"))
         .bind(&event).bind(message.to_string()).fetch_one(&mut *tx).await.map_err(db)?;
     let eligible = effects == 0
         || (allow_terminal_fast
@@ -283,6 +284,9 @@ pub(super) async fn retire_inbox_row(
     if changed != 1 {
         return Err(RuntimeStoreError::Conflict);
     }
+    // Its next attempt goes with it.
+    sqlx::query("UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable' WHERE event_id=? AND state='queued'")
+        .bind(&event).execute(&mut *tx).await.map_err(db)?;
     Ok(receipt)
 }
 

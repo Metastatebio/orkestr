@@ -39,7 +39,7 @@ const FAILED_OPENS: &str = "
  FROM execution_window_open_failure_inputs a
  JOIN execution_window_open_failures f ON f.id=a.failure_id
  JOIN execution_windows w ON w.id=a.window_id
- WHERE a.event_id=?4 OR a.message_id=?3 ORDER BY w.generation";
+ WHERE a.event_id=?4 OR a.message_id=?3 ORDER BY w.generation LIMIT 3";
 
 async fn archived_dispatch(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<bool> {
     let owner = row.try_get::<&str, _>("owner_id").map_err(db)?;
@@ -56,15 +56,11 @@ async fn archived_dispatch(tx: &mut SqliteConnection, row: &SqliteRow) -> Result
         .await
         .map_err(db)?;
     let first = format!("timer-window:{event}");
-    // Every failed open archived its own attempt, in order and without a gap.
-    let attempts_match = !opens.is_empty()
-        && opens.iter().enumerate().all(|(done, (key, _, exact))| {
-            *exact
-                && match done {
-                    0 => *key == first,
-                    done => *key == format!("{first}:retry{done}"),
-                }
-        });
+    let attempts_match = match opens.as_slice() {
+        [(key, _, true)] => *key == first,
+        [(key, _, true), (retry, _, true)] => *key == first && *retry == format!("{first}:retry1"),
+        _ => false,
+    };
     let request_key = row.try_get::<&str, _>("request_key").map_err(db)?;
     let window_id = row.try_get::<&str, _>("window_id").map_err(db)?;
     let latest_matches = opens

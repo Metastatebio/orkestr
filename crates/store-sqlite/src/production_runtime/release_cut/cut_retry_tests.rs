@@ -63,6 +63,11 @@ impl Incident {
         timer.predecessor_window_id = Some(first.window_id);
         let second = dispatch(&case, &conversation, &timer).await.unwrap();
         fail_open(&case, &conversation, &second, &timer.input_event_id).await;
+        // As a Core before 2026-12-25 left it: a failed open queued no retry.
+        let digest = crate::digest(&serde_json::to_string(&timer).unwrap());
+        sqlx::query("UPDATE execution_window_queue SET state='dispatched',window_id=?,request_key=?,semantic_digest=? WHERE event_id=? AND state='queued'")
+            .bind(second.window_id.to_string()).bind(&timer.request_key).bind(digest).bind(event.to_string())
+            .execute(&case.store().pool).await.unwrap();
         assert_eq!(intent(&case, message).await.1, "dispatched");
         let later = match later_key {
             Some(key) => Some(owner_input(&case, &conversation, key).await),

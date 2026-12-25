@@ -89,6 +89,16 @@ async fn failed_fast_input_retirement_is_durable_idempotent_and_never_replays() 
         .await,
         "retired"
     );
+    // Core had queued its next attempt; the retirement takes that back too.
+    assert_eq!(
+        scalar(
+            &fresh,
+            "SELECT state FROM execution_window_queue WHERE event_id=?",
+            &w.source.input_event_id.to_string()
+        )
+        .await,
+        "withdrawn"
+    );
     // The unrelated unadmitted input remains available, with its history intact.
     assert_eq!(
         scalar(

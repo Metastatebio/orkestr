@@ -32,6 +32,9 @@ const KEPT_KEYS: [&str; 4] = [
 ];
 /// The key of any other input's retry: `window-retry:<event>:retry<n>`.
 const RETRY_KEY: &str = "window-retry:";
+/// `q`: Core's own next attempt for an input. Nothing of it has started, so it
+/// stands in the way of no owner decision about the input or its chat.
+pub(crate) const NEXT_ATTEMPT: &str = "q.state='queued' AND q.request_key GLOB '*:retry[1-9]*'";
 
 /// `i`, `m` and `q` (optional): an unstarted owner input without a window.
 const WAITING: &str = "i.state='queued' AND m.actor_kind='owner'

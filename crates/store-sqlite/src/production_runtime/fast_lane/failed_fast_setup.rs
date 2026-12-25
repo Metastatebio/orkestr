@@ -1,6 +1,7 @@
 //! A reserved Fast admission can lapse before the provider receives it.
 //! This is failed setup, not a completed turn or an unknown provider outcome.
 //! Keep the run and its existing terminal/lapse evidence; never re-execute it.
+use super::execution_window::NEXT_ATTEMPT;
 use super::*;
 
 /// A former Fast turn can finish while its owner input remains queued for Deep.
@@ -10,7 +11,7 @@ pub(super) async fn terminal_fast_input(
     message: &orkestr_v2_contracts::MessageId,
     event: &str,
 ) -> Result<bool> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(&format!(
         "SELECT EXISTS(SELECT 1 FROM production_runs WHERE event_id=?1 OR message_id=?2)
          AND NOT EXISTS(
              SELECT 1 FROM production_runs r
@@ -29,9 +30,10 @@ pub(super) async fn terminal_fast_input(
          AND NOT EXISTS(SELECT 1 FROM execution_window_inputs i
              JOIN execution_windows w ON w.id=i.window_id
              WHERE (i.event_id=?1 OR i.message_id=?2) AND w.state!='closed')
-         AND NOT EXISTS(SELECT 1 FROM execution_window_queue
-             WHERE (event_id=?1 OR message_id=?2) AND state NOT IN ('dispatched','withdrawn'))",
-    )
+         AND NOT EXISTS(SELECT 1 FROM execution_window_queue q
+             WHERE (q.event_id=?1 OR q.message_id=?2) AND q.state NOT IN ('dispatched','withdrawn')
+               AND NOT ({NEXT_ATTEMPT}))",
+    ))
     .bind(event)
     .bind(message.to_string())
     .fetch_one(&mut *tx)
@@ -71,7 +73,7 @@ pub(super) async fn retirable_input(
     message: &orkestr_v2_contracts::MessageId,
     event: &str,
 ) -> Result<bool> {
-    let proof = sqlx::query("SELECT w.id,w.context_id,w.incarnation_id FROM execution_windows w JOIN execution_window_open_failures f ON f.window_id=w.id AND f.owner_id=w.owner_id AND f.conversation_id=w.conversation_id AND f.generation=w.generation AND f.context_id=w.context_id AND f.failed_incarnation_id=w.incarnation_id JOIN execution_window_open_failure_inputs i ON i.failure_id=f.id AND i.window_id=w.id AND i.owner_id=w.owner_id AND i.conversation_id=w.conversation_id JOIN production_runs r ON r.context_id=w.context_id AND r.incarnation_id=w.incarnation_id AND r.owner_id=w.owner_id AND r.conversation_id=w.conversation_id AND r.event_id=i.event_id AND r.message_id=i.message_id WHERE w.owner_id=? AND w.conversation_id=? AND i.message_id=? AND i.event_id=? AND w.state='closed' AND w.terminal_run_id IS NULL AND f.cause='setup_incomplete' AND NOT EXISTS(SELECT 1 FROM execution_windows live WHERE live.owner_id=w.owner_id AND live.conversation_id=w.conversation_id AND live.state!='closed') AND NOT EXISTS(SELECT 1 FROM execution_window_queue q WHERE q.owner_id=w.owner_id AND q.conversation_id=w.conversation_id AND q.state NOT IN ('dispatched','withdrawn'))")
+    let proof = sqlx::query(&format!("SELECT w.id,w.context_id,w.incarnation_id FROM execution_windows w JOIN execution_window_open_failures f ON f.window_id=w.id AND f.owner_id=w.owner_id AND f.conversation_id=w.conversation_id AND f.generation=w.generation AND f.context_id=w.context_id AND f.failed_incarnation_id=w.incarnation_id JOIN execution_window_open_failure_inputs i ON i.failure_id=f.id AND i.window_id=w.id AND i.owner_id=w.owner_id AND i.conversation_id=w.conversation_id JOIN production_runs r ON r.context_id=w.context_id AND r.incarnation_id=w.incarnation_id AND r.owner_id=w.owner_id AND r.conversation_id=w.conversation_id AND r.event_id=i.event_id AND r.message_id=i.message_id WHERE w.owner_id=? AND w.conversation_id=? AND i.message_id=? AND i.event_id=? AND w.state='closed' AND w.terminal_run_id IS NULL AND f.cause='setup_incomplete' AND NOT EXISTS(SELECT 1 FROM execution_windows live WHERE live.owner_id=w.owner_id AND live.conversation_id=w.conversation_id AND live.state!='closed') AND NOT EXISTS(SELECT 1 FROM execution_window_queue q WHERE q.owner_id=w.owner_id AND q.conversation_id=w.conversation_id AND q.state NOT IN ('dispatched','withdrawn') AND NOT ({NEXT_ATTEMPT}))"))
         .bind(owner.to_string()).bind(conversation.to_string()).bind(message.to_string()).bind(event)
         .fetch_all(&mut *tx).await.map_err(db)?;
     if proof.len() != 1 {
