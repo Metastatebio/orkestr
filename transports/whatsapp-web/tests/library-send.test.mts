@@ -153,3 +153,48 @@ test('in Chrome, a model field that cannot be copied loses no sent message, from
     await browser.close();
   }
 });
+
+test('in Chrome, a start waits until the page has run the socket module itself', async () => {
+  const chrome = [await puppeteer.executablePath(), '/usr/bin/google-chrome'].find(path => existsSync(path));
+  assert(chrome, 'this test needs Chrome');
+  const browser = await puppeteer.launch({
+    executablePath: chrome, headless: true, pipe: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    for (const map of ['present', 'missing']) {
+      const tab = await browser.newPage();
+      // A page that is still loading. Any request for a module before the socket module ran is too early.
+      await tab.evaluate(`
+        const socket = { factoryFinished: false };
+        window.asked = [];
+        window.Debug = { VERSION: 'fixture' };
+        window.require = name => {
+          if (name === '__debug') {
+            if (${JSON.stringify(map)} === 'missing') throw new Error('unknown module');
+            return { modulesMap: { WAWebSocketModel: socket } };
+          }
+          window.asked.push(socket.factoryFinished);
+          return { Socket: { state: 'UNPAIRED' } };
+        };
+        setTimeout(() => { socket.factoryFinished = true; }, 500);
+      `);
+      let needed = false;
+      const client = new whatsapp.Client({ deviceName: undefined } as never) as unknown as {
+        pupPage: Page; inject(): Promise<void>; destroy(): Promise<void>; authStrategy: { onAuthenticationNeeded(): Promise<unknown> };
+      };
+      client.pupPage = tab;
+      client.destroy = async () => {};
+      client.authStrategy.onAuthenticationNeeded = async () => { needed = true; return { failed: true, restart: false }; };
+      await client.inject();
+      assert(needed);
+      const asked = await tab.evaluate('asked') as boolean[];
+      assert(asked.length > 0);
+      // Without WhatsApp's module list the start goes on as before.
+      assert.equal(asked.includes(false), map === 'missing');
+      await tab.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});

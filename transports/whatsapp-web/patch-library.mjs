@@ -1,6 +1,7 @@
-// Part of `npm run build`: fixes two places in the pinned whatsapp-web.js where a sent message
-// can get lost, so that a delivered send looks failed. Exact files only; any other content stops
-// the build. Remove a patch once the library returns the sent message itself (wwebjs #201933).
+// Part of `npm run build`: fixes the pinned whatsapp-web.js in three places. In two a sent message
+// can get lost, so that a delivered send looks failed. In one a start can hang. Exact files only;
+// any other content stops the build. Remove the send patches once the library returns the sent
+// message itself (wwebjs #201933).
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -37,8 +38,30 @@ const PATCHES = [
     // the same chat differently (phone number or @lid).
     file: 'Client.js',
     before: '38555755f0ca880acb7d0bcbeb85917e75c557d965513481259ddc2a8caeeed1',
-    after: 'f8e9939059b08f4bb299e4921d42f312e77ad71bf260ee1c9fdee3a849c6dcce',
+    after: 'fa17e3f61efcf0f4512472e054cdb1730cdf610671f2dcaccb55383d5c0777e4',
     changes: [
+      // The library asks for WhatsApp's socket module as soon as the page has a version. Some
+      // milliseconds too early, that breaks the module for good and the start hangs. Wait until
+      // the page has run the module by itself. Without that sign, go on as before.
+      [`                .waitForFunction('window.Debug?.VERSION != undefined', {
+                    timeout: authTimeout,
+                    signal: abort.signal,
+                })
+`, `                .waitForFunction(
+                    () => {
+                        if (window.Debug?.VERSION == undefined) return false;
+                        try {
+                            return (
+                                window.require('__debug').modulesMap
+                                    .WAWebSocketModel.factoryFinished ?? true
+                            );
+                        } catch {
+                            return true;
+                        }
+                    },
+                    { timeout: authTimeout, signal: abort.signal },
+                )
+`],
       [`                    options,
                 );
                 return msg ? window.WWebJS.getMessageModel(msg) : undefined;
