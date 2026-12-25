@@ -1,5 +1,6 @@
 //! Minimal client for the older runtime on IPv4 loopback, for the thread, message and worker
-//! routes that still read it. Desks never use it.
+//! routes that still read it. Desks never use it. Once that runtime is off, its saved thread
+//! registry answers instead: names, icons and old links stay, and nothing is connected.
 
 // The operator credential comes from a private file and is never logged.
 use serde_json::Value;
@@ -24,26 +25,74 @@ struct FileConfig {
     bearer_token: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedFile {
+    saved_registry: Value,
+}
+
+const REGISTRY_PATH: &str = "/api/threads/summary";
+/// Next to the configured file, so that no release setting changes and an older Core still
+/// finds its own configuration.
+const SAVED_FILE: &str = "v1-registry.json";
+
 pub(crate) struct Broker {
-    address: SocketAddrV4,
-    host: String,
-    token: String,
+    source: Source,
+}
+
+enum Source {
+    Live {
+        address: SocketAddrV4,
+        host: String,
+        token: String,
+    },
+    /// The last thread registry of the retired runtime. Any other request is unavailable.
+    Saved(Value),
+}
+
+fn private_file(path: &Path) -> Result<Vec<u8>, &'static str> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).map_err(|_| "private file unreadable")?;
+    if !meta.file_type().is_file() || meta.mode() & 0o077 != 0 || meta.uid() != current_uid() {
+        return Err("must be a private regular file");
+    }
+    std::fs::read(path).map_err(|_| "private file unreadable")
 }
 
 impl Broker {
     /// `{"v1_url":"http://127.0.0.1:PORT","bearer_token":"..."}` in a private
-    /// (0600, service-user-owned) regular file.
+    /// (0600, service-user-owned) regular file. [`SAVED_FILE`] in the same folder,
+    /// `{"saved_registry":{"threads":[...]}}`, replaces it: once it exists, nothing asks the
+    /// older runtime, not even when it is unusable. It never keeps Core from starting.
     pub(crate) fn load(path: &Path) -> Result<Self, &'static str> {
-        use std::os::unix::fs::MetadataExt;
-        let meta =
-            std::fs::symlink_metadata(path).map_err(|_| "desktop broker config unreadable")?;
-        if !meta.file_type().is_file() || meta.mode() & 0o077 != 0 || meta.uid() != current_uid() {
-            return Err("desktop broker config must be a private regular file");
+        let saved = path.with_file_name(SAVED_FILE);
+        match saved.symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("ALERT orkestr-v2-server v1_registry_missing");
+            }
+            _ => {
+                return Ok(Self::load_saved(&saved).unwrap_or_else(|reason| {
+                    eprintln!("ALERT orkestr-v2-server v1_registry_unusable reason={reason:?}");
+                    Self {
+                        source: Source::Saved(serde_json::json!({"threads": []})),
+                    }
+                }));
+            }
         }
-        let raw = std::fs::read(path).map_err(|_| "desktop broker config unreadable")?;
-        let config: FileConfig =
-            serde_json::from_slice(&raw).map_err(|_| "desktop broker config invalid")?;
+        let config: FileConfig = serde_json::from_slice(&private_file(path)?)
+            .map_err(|_| "desktop broker config invalid")?;
         Self::new(&config.v1_url, config.bearer_token)
+    }
+
+    fn load_saved(path: &Path) -> Result<Self, &'static str> {
+        let SavedFile { saved_registry } = serde_json::from_slice(&private_file(path)?)
+            .map_err(|_| "saved V1 thread list invalid")?;
+        if !saved_registry.get("threads").is_some_and(Value::is_array) {
+            return Err("saved V1 thread list invalid");
+        }
+        Ok(Self {
+            source: Source::Saved(saved_registry),
+        })
     }
 
     pub(crate) fn new(url: &str, token: String) -> Result<Self, &'static str> {
@@ -61,9 +110,11 @@ impl Broker {
             return Err("desktop broker token invalid");
         }
         Ok(Self {
-            host: address.to_string(),
-            address,
-            token,
+            source: Source::Live {
+                host: address.to_string(),
+                address,
+                token,
+            },
         })
     }
 
@@ -149,10 +200,24 @@ impl Broker {
         body: Option<(&str, Vec<u8>)>,
         cap: usize,
     ) -> Result<(u16, Value), BrokerError> {
+        let (address, host, token) = match &self.source {
+            Source::Live {
+                address,
+                host,
+                token,
+            } => (address, host, token),
+            Source::Saved(registry) => {
+                return if method == "GET" && path.split('?').next() == Some(REGISTRY_PATH) {
+                    Ok((200, registry.clone()))
+                } else {
+                    Err(BrokerError::Unavailable)
+                };
+            }
+        };
         let (content_type, payload) = body.unwrap_or_default();
         let mut request = format!(
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nAccept: application/json\r\nConnection: close\r\nContent-Length: {}\r\n",
-            self.host, self.token, payload.len()
+            host, token, payload.len()
         );
         // Correlates V1's logs with this request; ids are plain [A-Za-z0-9._-].
         if let Some(id) = crate::observability::request_id() {
@@ -162,7 +227,7 @@ impl Broker {
             request.push_str(&format!("Content-Type: {content_type}\r\n"));
         }
         request.push_str("\r\n");
-        let mut socket = tokio::net::TcpStream::connect(self.address)
+        let mut socket = tokio::net::TcpStream::connect(address)
             .await
             .map_err(|_| BrokerError::Unavailable)?;
         socket
