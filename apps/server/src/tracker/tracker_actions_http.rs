@@ -140,10 +140,13 @@ async fn discover(
         .reserve(&owner, &conversation)
         .map_err(|_| unavailable())?;
     let env = state.tracker_mail.discovery_env.clone();
+    let (source_owner, source_chat) = (owner.0, conversation.0);
     let ticket = state
         .tracker_mail
         .metadata_pool
-        .enqueue(slot, move || crate::tracker_mail_sources::discover(env))
+        .enqueue(slot, move || {
+            crate::tracker_mail_sources::discover(env, source_owner, source_chat)
+        })
         .map_err(|_| unavailable())?;
     let completed = ticket
         .wait(tokio::time::Instant::now() + Duration::from_secs(5))
@@ -209,7 +212,8 @@ async fn select(
         .tracker_mail
         .metadata_pool
         .enqueue(slot, move || {
-            crate::tracker_mail_sources::resolve(&backing, &selected).map(|_| ())
+            crate::tracker_mail_sources::resolve(&backing, &selected, owner.0, conversation.0)
+                .map(|_| ())
         })
         .map_err(|_| unavailable())?;
     let completed = ticket

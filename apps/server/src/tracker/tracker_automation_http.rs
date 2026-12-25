@@ -70,7 +70,13 @@ async fn enable(
                 .tracker_mail
                 .metadata_pool
                 .enqueue(slot, move || {
-                    crate::tracker_mail_sources::resolve(&backing, &selected).map(|_| ())
+                    crate::tracker_mail_sources::resolve(
+                        &backing,
+                        &selected,
+                        owner.0,
+                        conversation.0,
+                    )
+                    .map(|_| ())
                 })
                 .map_err(|_| unavailable())?;
             let completed = ticket

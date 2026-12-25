@@ -185,7 +185,8 @@ impl TrackerMailRuntime {
             .reject_classified_event
             .load(std::sync::atomic::Ordering::Relaxed);
         let ticket = match self.pool.enqueue(slot, move || {
-            let resolved = tracker_mail_sources::resolve(&backing, &selected)?;
+            let resolved =
+                tracker_mail_sources::resolve(&backing, &selected, owner.0, conversation.0)?;
             // Corrupt stored cursors refuse; they never silently restart history.
             let cursor: Cursor = cursor
                 .as_deref()

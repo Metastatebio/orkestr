@@ -173,7 +173,9 @@ async fn concurrent_consumers_share_one_reservation_and_binding_changes_conflict
         Reservation::Accepted(Consumer::Rust)
     );
     let saved: (String, String) = sqlx::query_as(
-        "SELECT reader_message, attachment_policy FROM postfix_mail_acceptance WHERE delivery_key = ?",
+        "SELECT json_remove(reader_message, '$.rawAcceptedAt'), attachment_policy
+           FROM postfix_mail_acceptance WHERE delivery_key = ?
+             AND json_type(reader_message, '$.rawAcceptedAt') = 'integer'",
     )
     .bind(rust_mail.delivery_key)
     .fetch_one(&store.pool)
