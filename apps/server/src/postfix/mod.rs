@@ -119,6 +119,13 @@ impl Dispatcher {
             &self.queue_namespace,
             &format!("{:x}", Sha256::digest(&raw)),
         );
+        if self
+            .store
+            .accepted_rust_postfix_mail(&key, &recipient, &mailbox.mailbox_id, &mailbox.owner_id)
+            .await?
+        {
+            return Ok(());
+        }
         check_space(&self.space_check_dir)?;
         let inspect = raw.clone();
         let attachment_count = tokio::task::spawn_blocking(move || {
