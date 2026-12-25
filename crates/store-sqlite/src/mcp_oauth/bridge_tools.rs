@@ -1,10 +1,11 @@
 //! Native projections and input admission for the delegated thread bridge.
 use super::{
-    bridge_conversations_on, journal, principal_on, Access, BridgeConversation, ChangeKind,
-    Principal, THREADS,
+    bridge_conversations_on, journal, principal_on,
+    timeline::{Entry, Timeline},
+    Access, BridgeConversation, ChangeKind, Principal, THREADS,
 };
 use crate::{
-    archived_history::{selected_mcp_source, MCP_VISIBLE_ARCHIVE},
+    archived_history::selected_mcp_source,
     sidebar_visibility::UNLISTED_CONVERSATIONS,
     source::intake::{admit_with_request_source_in, queue_admitted_input, IntakeRoute},
     Store,
@@ -20,8 +21,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
-type ToolResult<T> = Result<T, &'static str>;
-const FAILED: &str = "bridge_error";
+pub(super) type ToolResult<T> = Result<T, &'static str>;
+pub(super) const FAILED: &str = "bridge_error";
 const THREAD_MISSING: &str = "bridge_thread_not_found";
 const MESSAGE_MISSING: &str = "bridge_message_not_found";
 const SEND_KEY: &str = "mcp:";
@@ -50,9 +51,16 @@ pub struct HistoryMessage {
     pub id: String,
     pub role: &'static str,
     pub text: String,
+    /// How many characters a shortened text lost at its end.
+    #[serde(skip_serializing_if = "uncut")]
+    pub cut_characters: i64,
     pub created_at: String,
     pub actor: Value,
     pub context_only: bool,
+}
+
+fn uncut(characters: &i64) -> bool {
+    *characters == 0
 }
 
 #[derive(Debug, Serialize)]
@@ -177,62 +185,6 @@ fn duplicate(row: &sqlx::sqlite::SqliteRow, thread: &str) -> Sent {
     }
 }
 
-/// The visible timeline of one conversation, numbered in reading order.
-///
-/// Without `automation` it leaves out what the system put into the chat, above
-/// all the results of host tools. A note from another chat stays.
-fn ordered_history(automation: bool) -> String {
-    let system = if automation {
-        ""
-    } else {
-        "AND NOT (coalesce(a.author,'')='v1_agent' AND m.request_key NOT GLOB 'mcp:*'
-                    AND m.text NOT GLOB '[[]Note from thread *'
-                    AND m.text NOT GLOB '[[]Chat rules v*'||char(10)||'[[]Note from thread *')"
-    };
-    format!(
-            "WITH timeline AS (
-               SELECT a.source_message_id AS id, a.text, coalesce(a.created_at,'') AS stamp,
-                      a.role, a.source_kind AS source, NULL AS request_key, NULL AS agent,
-                      0 AS lane, a.source_position AS position
-                 FROM archived_history_messages a
-                WHERE a.source_row=?5 AND {MCP_VISIBLE_ARCHIVE}
-               UNION ALL
-               SELECT m.id, coalesce(v.text,m.text), e.occurred_at, 'user', coalesce(a.author,'api'), m.request_key,
-                      NULL, 1, e.sequence
-                 FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
-                 LEFT JOIN message_authors a ON a.message_id=m.id
-                 LEFT JOIN message_revisions v ON v.id=(SELECT edit.id FROM message_revisions edit
-                       WHERE edit.target_message_id=m.id AND edit.part=0 ORDER BY edit.revision DESC LIMIT 1)
-                WHERE m.owner_id=?1 AND m.conversation_id=?2 AND coalesce(v.kind,'')<>'delete'
-                  AND (m.request_key NOT GLOB 'mcp:*f' OR EXISTS(
-                        SELECT 1 FROM reasoning_inbox i WHERE i.message_id=m.id))
-                  AND NOT EXISTS(SELECT 1 FROM message_retries retry WHERE retry.retry_of=m.id)
-                  {system}
-               UNION ALL
-               SELECT a.completion_event_id, p.text, e.occurred_at, 'assistant', NULL, NULL, NULL, 1, e.sequence
-                 FROM production_acceptances a
-                 JOIN events e ON e.id=a.event_id
-                 {evidence}
-                 JOIN production_payloads p ON p.id=(
-                    SELECT payload.id FROM production_payloads payload
-                    JOIN production_observations progress ON progress.event_id=payload.event_id
-                    WHERE payload.run_id=r.id AND payload.owner_id=?1 AND payload.conversation_id=?2
-                      AND progress.run_id=r.id AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
-                    ORDER BY progress.run_sequence DESC LIMIT 1)
-                WHERE a.owner_id=?1 AND a.conversation_id=?2 AND p.text IS NOT NULL
-               UNION ALL
-               SELECT c.message_id,c.text,strftime('%Y-%m-%dT%H:%M:%fZ',c.created_at_ms/1000.0,'unixepoch'),
-                      'assistant',NULL,NULL,c.agent_id,1,c.rowid
-                 FROM mcp_bridge_comments c WHERE c.owner_id=?1 AND c.conversation_id=?2
-             ), ordered AS (
-               SELECT *,row_number() OVER (ORDER BY lane,CASE WHEN lane=0 THEN position END,
-                      CASE WHEN lane=1 THEN stamp END,position,id) AS slot
-                 FROM timeline WHERE lane=0 OR role<>'assistant' OR trim(text,char(32,9,10,13))<>'NO_REPLY'
-             )",
-            evidence=crate::production_runtime::ACCEPTED_RESULT_EVIDENCE
-    )
-}
-
 /// What the thread list tells about each conversation, in the order given.
 pub(super) async fn summaries_on(
     conn: &mut SqliteConnection,
@@ -244,8 +196,9 @@ pub(super) async fn summaries_on(
         let row = sqlx::query(&format!(
         "SELECT l.source_parent_thread_id,
             max(coalesce((SELECT e.occurred_at FROM events e WHERE e.owner_id=l.owner_id AND e.conversation_id=l.conversation_id ORDER BY e.sequence DESC LIMIT 1),''),
-                coalesce((SELECT max(coalesce(m.updated_at,m.created_at)) FROM archived_history_sources s
-                 JOIN archived_history_messages m ON m.source_row=s.row_sequence
+                coalesce((SELECT max((SELECT coalesce(m.updated_at,m.created_at) FROM archived_history_messages m
+                      WHERE m.source_row=s.row_sequence ORDER BY m.source_position DESC LIMIT 1))
+                 FROM archived_history_sources s
                  WHERE s.owner_id=l.owner_id AND s.conversation_id=l.conversation_id AND s.source_thread_id=l.thread_id),''),
                 coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ',max(c.created_at_ms)/1000.0,'unixepoch') FROM mcp_bridge_comments c
                  WHERE c.owner_id=l.owner_id AND c.conversation_id=l.conversation_id),'')
@@ -274,73 +227,28 @@ pub(super) async fn history_on(
     target: &BridgeConversation,
     after: &str,
     limit: u32,
-    automation: bool,
+    for_chat: bool,
 ) -> ToolResult<History> {
     let (conversation, thread) = (&target.conversation_id, target.thread_id.as_str());
-    let archive = selected_mcp_source(conn, owner, conversation, thread)
-        .await
-        .map_err(|_| FAILED)?;
-    let ordered = ordered_history(automation);
-    let query = format!(
-        "{ordered}
-         SELECT * FROM ordered WHERE ?3='' OR slot>(SELECT min(slot) FROM ordered WHERE id=?3)
-         ORDER BY CASE WHEN ?3='' THEN -slot ELSE slot END LIMIT ?4"
-    );
-    let mut rows = sqlx::query(&query)
-        .bind(owner)
-        .bind(conversation)
-        .bind(after)
-        .bind(limit + 1)
-        .bind(archive)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(|_| FAILED)?;
-    if rows.is_empty() && !after.is_empty() {
-        let exists: bool = sqlx::query_scalar(&format!(
-            "{ordered} SELECT EXISTS(SELECT 1 FROM ordered WHERE id=?3)"
-        ))
-        .bind(owner)
-        .bind(conversation)
-        .bind(after)
-        .bind(limit + 1)
-        .bind(archive)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(|_| FAILED)?;
-        if !exists {
-            return Err("bridge_history_reset_required");
-        }
-    }
-    let has_more = !after.is_empty() && rows.len() > limit as usize;
-    rows.truncate(limit as usize);
-    if after.is_empty() {
-        rows.reverse();
-    }
-    let messages: Vec<HistoryMessage> = rows.into_iter().map(|row| {
-        let role = if row.get::<&str,_>("role") == "assistant" { "assistant" } else { "user" };
-        let raw_source = row.get::<Option<&str>,_>("source").unwrap_or_default();
-        let archived = row.get::<i64, _>("lane") == 0;
-        let (source, agent) = if archived {
-            let (_, source, agent) = parse_v1_source_kind(raw_source).unwrap_or_default();
-            (source, agent)
-        } else {
-            (raw_source, row.get::<Option<&str>, _>("agent"))
-        };
-        let source = if archived {
-            std::borrow::Cow::Owned(js_trim(source).to_lowercase())
-        } else {
-            std::borrow::Cow::Borrowed(source)
-        };
-        let request_key = row.get::<Option<&str>,_>("request_key").unwrap_or_default();
-        let actor = if let Some(agent) = send_agent(request_key).or(agent) {
-            json!({"kind":"delegated-agent","agentId":agent})
-        } else if role == "assistant" { json!({"kind":"assistant"}) }
-        else if matches!(source.as_ref(),"whatsapp_inbound"|"whatsapp"|"ui"|"webui"|"web"|"manual"|"mobile"|"telegram_inbound")
-            || (!archived && matches!(source.as_ref(), "owner" | "v1_owner")) {
-            json!({"kind":"human"})
-        } else { json!({"kind":"automation","source":if source.is_empty() { "unknown" } else {source.as_ref()}}) };
-        HistoryMessage { id:row.get("id"),role,text:row.get("text"),created_at:row.get("stamp"),actor,context_only:true }
-    }).collect();
+    let timeline = Timeline {
+        owner,
+        conversation,
+        archive: selected_mcp_source(conn, owner, conversation, thread)
+            .await
+            .map_err(|_| FAILED)?,
+        for_chat,
+    };
+    let limit = i64::from(limit);
+    let (mut entries, has_more) = if after.is_empty() {
+        (timeline.newest(conn, limit).await?, false)
+    } else {
+        let entries = timeline.after(conn, after, limit + 1).await?;
+        let entries = entries.ok_or("bridge_history_reset_required")?;
+        let more = entries.len() as i64 > limit;
+        (entries, more)
+    };
+    entries.truncate(limit as usize);
+    let messages: Vec<_> = entries.into_iter().map(history_message).collect();
     Ok(History {
         thread_id: thread.into(),
         after: messages
@@ -351,6 +259,53 @@ pub(super) async fn history_on(
         messages,
         has_more,
     })
+}
+
+fn history_message(entry: Entry) -> HistoryMessage {
+    let raw_source = entry.source.as_deref().unwrap_or_default();
+    let (source, agent) = if entry.archived {
+        let (_, source, agent) = parse_v1_source_kind(raw_source).unwrap_or_default();
+        (
+            std::borrow::Cow::Owned(js_trim(source).to_lowercase()),
+            agent,
+        )
+    } else {
+        (
+            std::borrow::Cow::Borrowed(raw_source),
+            entry.agent.as_deref(),
+        )
+    };
+    let source = source.as_ref();
+    let request_key = entry.request_key.as_deref().unwrap_or_default();
+    let actor = if let Some(agent) = send_agent(request_key).or(agent) {
+        json!({"kind":"delegated-agent","agentId":agent})
+    } else if entry.assistant {
+        json!({"kind":"assistant"})
+    } else if matches!(
+        source,
+        "whatsapp_inbound"
+            | "whatsapp"
+            | "ui"
+            | "webui"
+            | "web"
+            | "manual"
+            | "mobile"
+            | "telegram_inbound"
+    ) || (!entry.archived && matches!(source, "owner" | "v1_owner"))
+    {
+        json!({"kind":"human"})
+    } else {
+        json!({"kind":"automation","source":if source.is_empty() { "unknown" } else { source }})
+    };
+    HistoryMessage {
+        role: if entry.assistant { "assistant" } else { "user" },
+        actor,
+        id: entry.id,
+        text: entry.text,
+        cut_characters: entry.cut_characters,
+        created_at: entry.stamp,
+        context_only: true,
+    }
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -440,7 +395,7 @@ impl Store {
             &target,
             after,
             limit,
-            true,
+            false,
         )
         .await
     }
@@ -871,37 +826,5 @@ impl Store {
             row.get("provider_kind"),
             row.get("model"),
         ))
-    }
-}
-
-#[cfg(test)]
-mod plan_tests {
-    use super::*;
-
-    /// `events.message_id` is indexed only for accepted messages. Without that
-    /// condition SQLite reads every event of the store once per message.
-    #[tokio::test]
-    async fn history_finds_each_message_event_by_index() {
-        let case = crate::conversation_resources::tests_settings::Case::new().await;
-        let plan: Vec<String> = sqlx::query(&format!(
-            "EXPLAIN QUERY PLAN {} SELECT * FROM ordered",
-            ordered_history(true)
-        ))
-        .fetch_all(&case.store.pool)
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| row.get("detail"))
-        .collect();
-        assert!(
-            plan.iter()
-                .any(|step| step.contains("e USING INDEX message_accepted_event (message_id=?)")),
-            "expected the accepted message index: {plan:?}"
-        );
-        assert!(
-            !plan.iter().any(|step| step.starts_with("SCAN e")),
-            "unexpected events scan: {plan:?}"
-        );
-        case.finish().await;
     }
 }

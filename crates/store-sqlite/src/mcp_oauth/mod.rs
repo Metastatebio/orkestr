@@ -13,6 +13,7 @@ mod import;
 pub(crate) mod journal;
 #[cfg(test)]
 pub(crate) mod tests;
+mod timeline;
 
 use crate::{db, sidebar_visibility::UNLISTED_CONVERSATIONS, Store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -678,9 +679,12 @@ impl Store {
         &self,
         refresh_token: &str,
         client_id: &str,
-        now_ms: i64,
+        clock: impl FnOnce() -> i64,
     ) -> Result<Option<TokenPair>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        // Read under the write lock: of two refreshes at once, the second must
+        // not carry an earlier time than the end the first one wrote.
+        let now_ms = clock();
         let hash = secret_hash(refresh_token);
         let row = sqlx::query(
             "SELECT grant_id, resource, scopes, family_id, status, expires_at_ms
