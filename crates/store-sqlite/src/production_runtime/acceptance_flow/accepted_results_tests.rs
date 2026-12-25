@@ -36,7 +36,7 @@ async fn accepted_history_is_scoped_removable_and_survives_reopen() {
         .unwrap();
     use crate::mcp_oauth::{
         agent_id_for_client, grant_id_for_agent, CommentError, CommentRequest, FilePermission,
-        Grant, Permission, GRANT_TTL_MS,
+        Grant, Permission,
     };
     let owner = f.owner.to_string();
     let conversation = f.conversation.to_string();
@@ -66,7 +66,6 @@ async fn accepted_history_is_scoped_removable_and_survives_reopen() {
         files: FilePermission::None,
         whatsapp_read: vec![],
         created_at_ms: now,
-        expires_at_ms: now + GRANT_TTL_MS,
     };
     f.store.mcp_upsert_grant(&grant).await.unwrap();
     let tokens = f
