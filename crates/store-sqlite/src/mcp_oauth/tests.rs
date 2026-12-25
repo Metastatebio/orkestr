@@ -1095,6 +1095,68 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
 }
 
 #[tokio::test]
+async fn bridge_uses_sidebar_links_without_explicit_lineage() {
+    let (store, owner) = store().await;
+    let archived = conversation(&store, &owner, None).await;
+    let provisioned = conversation(&store, &owner, None).await;
+    let unlinked = conversation(&store, &owner, None).await;
+    sqlx::query("INSERT INTO archived_history_sources(owner_id,conversation_id,source_instance,source_thread_id,last_snapshot_id) VALUES(?,?,'fixture-instance','fixture-archived','fixture-snapshot')")
+        .bind(&owner)
+        .bind(&archived)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,remote_thread_id,stage,archived,created_at_ms,updated_at_ms) VALUES(?,?,?,'Fixture','fixture-provisioned',?,6,0,1,1)")
+        .bind(&owner)
+        .bind(Uuid::new_v4().to_string())
+        .bind(&provisioned)
+        .bind(Uuid::new_v4().to_string())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let mut grant = grant(&owner, "mcp_fixture", NOW + GRANT_TTL_MS);
+    let list = store
+        .mcp_bridge_conversations(&grant, Access::Observe)
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].conversation_id, archived);
+    assert_eq!(list[0].v1_thread_id, "fixture-archived");
+    assert_eq!(list[1].conversation_id, provisioned);
+    assert_eq!(list[1].v1_thread_id, "fixture-provisioned");
+    assert!(!list.iter().any(|c| c.conversation_id == unlinked));
+    grant.message = Permission::Threads(vec!["fixture-provisioned".into()]);
+    let allowed = store
+        .mcp_bridge_conversations(&grant, Access::Message)
+        .await
+        .unwrap();
+    assert_eq!(allowed.len(), 1);
+    assert_eq!(allowed[0].conversation_id, provisioned);
+    sqlx::query("INSERT INTO sidebar_hidden_entries(owner_id,entry_key,hidden_at_ms) VALUES(?,'v1:fixture-archived',1)")
+        .bind(&owner)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .mcp_bridge_conversations(&grant, Access::Observe)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let other = Grant {
+        owner_id: "fixture-other-owner".into(),
+        ..grant
+    };
+    assert!(store
+        .mcp_bridge_conversations(&other, Access::Observe)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn v1_journal_handoff_keeps_tombstones_origin_and_bounded_cursors() {
     let (store, owner) = store().await;
     let epoch = secret_hash("synthetic-v1-owner-epoch");

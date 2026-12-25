@@ -975,11 +975,11 @@ async fn bridge_conversations_on(
 ) -> Result<Vec<BridgeConversation>> {
     let rows = sqlx::query(&format!(
         "{UNLISTED_CONVERSATIONS}
-             SELECT d.conversation_id, l.source_thread_id, d.name
+             SELECT d.conversation_id, l.source AS source_thread_id, d.name
                FROM conversation_directory d
-               JOIN conversation_lineage l
-                 ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
+               JOIN linked l ON l.id = d.conversation_id
               WHERE d.owner_id = ?1
+                AND l.source IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
               ORDER BY d.row_sequence",
     ))
