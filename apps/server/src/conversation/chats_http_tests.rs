@@ -2,7 +2,7 @@ use crate::conversation_resources_http::tests::{case, send};
 use serde_json::{json, Value};
 
 #[tokio::test]
-async fn an_owner_reads_his_chats_without_host_results() {
+async fn an_owner_reads_his_chats() {
     let case = case().await;
     let auth = case.auth();
     let chat = case.conversation.to_string();
@@ -11,10 +11,7 @@ async fn an_owner_reads_his_chats_without_host_results() {
     let with_rules = format!("[Chat rules v1: read them]\n\n{note}");
     for (index, (author, text)) in [
         ("owner", "Question"),
-        (
-            "v1_agent",
-            "Host tool result for operation 1: [Note from thread x]",
-        ),
+        ("v1_agent", "Message of a local agent"),
         ("v1_agent", note),
         ("v1_agent", &with_rules),
     ]
@@ -48,10 +45,13 @@ async fn an_owner_reads_his_chats_without_host_results() {
     };
     let (status, page) = get(&path).await;
     assert_eq!(status, 200, "{page}");
-    assert_eq!(texts(&page), ["Question", note, &with_rules]);
+    assert_eq!(
+        texts(&page),
+        ["Question", "Message of a local agent", note, &with_rules]
+    );
     let first = page["messages"][0]["id"].as_str().unwrap();
     let (_, page) = get(&format!("{path}?after={first}&limit=1")).await;
-    assert_eq!(texts(&page), [note]);
+    assert_eq!(texts(&page), ["Message of a local agent"]);
     assert_eq!(page["hasMore"], true);
 
     for (path, status) in [

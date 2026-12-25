@@ -66,7 +66,7 @@ impl Store {
             .into_iter()
             .find(|c| c.conversation_id == chat || c.thread_id == chat)
             .ok_or(ResourceError::NotFound)?;
-        history_on(&mut tx, &owner, &target, after, limit, false)
+        history_on(&mut tx, &owner, &target, after, limit, true)
             .await
             .map_err(|error| match error {
                 "bridge_history_reset_required" => ResourceError::Conflict("chat_message_unknown"),

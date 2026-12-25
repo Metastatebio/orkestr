@@ -160,13 +160,13 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
     // Another client cannot use the refresh token, and it stays usable.
     assert_eq!(
         store
-            .mcp_refresh(&pair.refresh_token, "mcp_other", NOW)
+            .mcp_refresh(&pair.refresh_token, "mcp_other", || NOW)
             .await
             .unwrap(),
         None
     );
     let rotated = store
-        .mcp_refresh(&pair.refresh_token, "mcp_fixture", NOW + 10)
+        .mcp_refresh(&pair.refresh_token, "mcp_fixture", || NOW + 10)
         .await
         .unwrap()
         .unwrap();
@@ -182,7 +182,7 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
         .unwrap();
     assert_eq!(
         store
-            .mcp_refresh(&pair.refresh_token, "mcp_fixture", NOW + 10 + RETRY_MS)
+            .mcp_refresh(&pair.refresh_token, "mcp_fixture", || NOW + 10 + RETRY_MS)
             .await
             .unwrap(),
         None
@@ -198,7 +198,7 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
     }
     assert_eq!(
         store
-            .mcp_refresh(&rotated.refresh_token, "mcp_fixture", NOW + 13)
+            .mcp_refresh(&rotated.refresh_token, "mcp_fixture", || NOW + 13)
             .await
             .unwrap(),
         None
@@ -253,7 +253,7 @@ async fn an_ended_grant_ends_its_tokens_and_revocation_tombstones_them() {
     );
     assert_eq!(
         store
-            .mcp_refresh(&pair.refresh_token, &grant.client_id, end)
+            .mcp_refresh(&pair.refresh_token, &grant.client_id, || end)
             .await
             .unwrap(),
         None
@@ -287,7 +287,7 @@ async fn an_ended_grant_ends_its_tokens_and_revocation_tombstones_them() {
     );
     assert_eq!(
         store
-            .mcp_refresh(&pair.refresh_token, &grant.client_id, NOW)
+            .mcp_refresh(&pair.refresh_token, &grant.client_id, || NOW)
             .await
             .unwrap(),
         None
@@ -354,7 +354,7 @@ async fn a_connection_has_no_end_date_however_rarely_it_is_used() {
     let mut token = pair.refresh_token;
     for years in [1, 10, 50] {
         let at = NOW + years * 365 * DAY;
-        let pair = store.mcp_refresh(&token, "client_rare", at).await;
+        let pair = store.mcp_refresh(&token, "client_rare", || at).await;
         let pair = pair.unwrap().expect("still connected");
         assert_eq!(pair.expires_in_s, ACCESS_TTL_MS / 1000);
         let principal = store.mcp_principal(&pair.access_token, RESOURCE, at).await;
@@ -376,10 +376,10 @@ async fn a_refresh_whose_answer_was_lost_can_be_repeated_for_a_minute() {
     let (grant, first) = connected(&store, &owner, "client_a").await;
     let refresh = |token: &str, at: i64| {
         let (store, token) = (store.clone(), token.to_owned());
-        async move { store.mcp_refresh(&token, "client_a", at).await.unwrap() }
+        async move { store.mcp_refresh(&token, "client_a", || at).await.unwrap() }
     };
     let lost = refresh(&first.refresh_token, NOW).await.unwrap();
-    let other = store.mcp_refresh(&first.refresh_token, "client_b", NOW + 1);
+    let other = store.mcp_refresh(&first.refresh_token, "client_b", || NOW + 1);
     assert_eq!(other.await.unwrap(), None, "another client");
     // Each repeat works, and none makes the time longer.
     let mut repeated = lost.clone();
@@ -405,6 +405,35 @@ async fn a_refresh_whose_answer_was_lost_can_be_repeated_for_a_minute() {
     assert_eq!(refresh(&pair.refresh_token, NOW + 1).await, None);
 }
 
+/// Two refreshes with the same token overlap: the one that waited for the
+/// write lock reads its time only then, so it is a repeat and no theft.
+#[tokio::test]
+async fn an_overlapping_refresh_takes_its_time_under_the_write_lock() {
+    let (store, owner) = store().await;
+    let (_, pair) = connected(&store, &owner, "client_a").await;
+    let clock = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(NOW));
+    let writer = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let waiting = {
+        let (store, clock, token) = (store.clone(), clock.clone(), pair.refresh_token.clone());
+        tokio::spawn(async move {
+            let now = || clock.load(std::sync::atomic::Ordering::SeqCst);
+            store.mcp_refresh(&token, "client_a", now).await.unwrap()
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!waiting.is_finished(), "it waits for the lock");
+    clock.store(NOW + 5, std::sync::atomic::Ordering::SeqCst);
+    writer.rollback().await.unwrap();
+    assert!(waiting.await.unwrap().is_some());
+    let end: i64 = sqlx::query_scalar(
+        "SELECT expires_at_ms FROM mcp_oauth_tokens WHERE status='spent' AND kind='refresh'",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(end, NOW + 5 + RETRY_MS);
+}
+
 #[tokio::test]
 async fn a_start_removes_end_dates_of_live_connections_and_revives_nothing() {
     let (store, owner) = store().await;
@@ -425,8 +454,12 @@ async fn a_start_removes_end_dates_of_live_connections_and_revives_nothing() {
         }
         if name == "reused" {
             let spent = pair.refresh_token.clone();
-            pair = store.mcp_refresh(&spent, name, NOW).await.unwrap().unwrap();
-            let reuse = store.mcp_refresh(&spent, name, NOW + RETRY_MS).await;
+            pair = store
+                .mcp_refresh(&spent, name, || NOW)
+                .await
+                .unwrap()
+                .unwrap();
+            let reuse = store.mcp_refresh(&spent, name, || NOW + RETRY_MS).await;
             assert_eq!(reuse.unwrap(), None);
         }
         end_at(&store, &grant, start + grant_end, start + refresh_end).await;
@@ -440,7 +473,7 @@ async fn a_start_removes_end_dates_of_live_connections_and_revives_nothing() {
     for (name, agent, pair) in &pairs {
         let live = ["live", "last_moment"].contains(name);
         assert_eq!(listed.iter().any(|c| c.agent_id == *agent), live, "{name}");
-        let refreshed = store.mcp_refresh(&pair.refresh_token, name, later).await;
+        let refreshed = store.mcp_refresh(&pair.refresh_token, name, || later).await;
         assert_eq!(refreshed.unwrap().is_some(), live, "{name}");
     }
 }
@@ -715,18 +748,18 @@ async fn v1_import_keeps_hashes_scopes_grants_and_expiry_without_widening() {
 
     // An imported refresh token rotates for its client with its exact scopes.
     let rotated = store
-        .mcp_refresh("mrt_long", DOC, NOW + 5)
+        .mcp_refresh("mrt_long", DOC, || NOW + 5)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(rotated.scopes, scopes(&["threads:read"]));
     assert!(store
-        .mcp_refresh("mrt_disabled", DISABLED, NOW)
+        .mcp_refresh("mrt_disabled", DISABLED, || NOW)
         .await
         .unwrap()
         .is_none());
     assert!(store
-        .mcp_refresh("mrt_expired", DOC, NOW)
+        .mcp_refresh("mrt_expired", DOC, || NOW)
         .await
         .unwrap()
         .is_none());
@@ -764,7 +797,7 @@ async fn v1_reimport_preserves_spent_and_revoked_token_tombstones() {
         .await
         .unwrap();
     let pair = store
-        .mcp_refresh("old-refresh", "mcp_a", NOW + 1)
+        .mcp_refresh("old-refresh", "mcp_a", || NOW + 1)
         .await
         .unwrap()
         .unwrap();
@@ -775,7 +808,7 @@ async fn v1_reimport_preserves_spent_and_revoked_token_tombstones() {
     assert_eq!(repeated.tokens, 0);
     assert_eq!(
         store
-            .mcp_refresh("old-refresh", "mcp_a", NOW + 1 + RETRY_MS)
+            .mcp_refresh("old-refresh", "mcp_a", || NOW + 1 + RETRY_MS)
             .await
             .unwrap(),
         None
@@ -793,7 +826,7 @@ async fn v1_reimport_preserves_spent_and_revoked_token_tombstones() {
     }
     assert_eq!(
         store
-            .mcp_refresh(&pair.refresh_token, "mcp_a", NOW + 5)
+            .mcp_refresh(&pair.refresh_token, "mcp_a", || NOW + 5)
             .await
             .unwrap(),
         None
@@ -827,7 +860,7 @@ async fn a_late_duplicate_of_a_token_v1_rotated_keeps_the_reimported_connection(
             .await
             .unwrap();
     }
-    let refresh = |token| store.mcp_refresh(token, "mcp_a", NOW + 1);
+    let refresh = |token| store.mcp_refresh(token, "mcp_a", || NOW + 1);
     assert_eq!(refresh("old-refresh").await.unwrap(), None);
     let principal = |token| store.mcp_principal(token, RESOURCE, NOW + 1);
     assert_eq!(principal("old-access").await.unwrap(), None);
