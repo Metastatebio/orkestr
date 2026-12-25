@@ -103,7 +103,7 @@ where
             link: None,
             refusals,
             egress,
-            copies: AgentCopies::default(),
+            copies: CopyWait::default(),
         },
     )
     .await
@@ -121,41 +121,36 @@ struct Peer {
     link: Option<Arc<LeafLink>>,
     refusals: Option<RefusalReports>,
     egress: Option<EgressHandle>,
-    copies: AgentCopies,
+    copies: CopyWait,
 }
 
-/// Copies of stored files for the agents. They are written after the answer to
-/// the leaf, outside the frame's deadline.
+/// The first tries of copies for the agents, awaited after the answer to the
+/// leaf and outside the frame's deadline.
 #[derive(Default)]
-struct AgentCopies {
-    next: Option<intake::AgentCopy>,
-    running: Option<tokio::task::JoinHandle<bool>>,
+struct CopyWait {
+    next: Option<intake::CopyTried>,
+    late: Option<intake::CopyTried>,
 }
 
-impl AgentCopies {
-    /// Wait at most `limit` for the copy, so that the message completed next
-    /// can name it. While an earlier copy hangs on the disk, later files go
-    /// without one and nothing waits.
-    async fn write<F>(&mut self, copy: F, limit: std::time::Duration)
-    where
-        F: FnOnce() -> bool + Send + 'static,
-    {
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|task| !task.is_finished())
-        {
-            eprintln!("ALERT whatsapp_attachment_copy_skipped");
+impl CopyWait {
+    /// Wait at most `limit`, so that the message completed next finds its copy
+    /// written. While copies are behind, nothing waits for them.
+    async fn first_try(&mut self, limit: std::time::Duration) {
+        let Some(mut next) = self.next.take() else {
             return;
-        }
-        let mut task = tokio::task::spawn_blocking(copy);
-        match tokio::time::timeout(limit, &mut task).await {
-            Ok(Ok(true)) => {}
-            Ok(_) => eprintln!("ALERT whatsapp_attachment_copy_failed"),
-            Err(_) => {
-                eprintln!("ALERT whatsapp_attachment_copy_timeout");
-                self.running = Some(task);
-            }
+        };
+        let behind = self.late.as_mut().is_some_and(|late| {
+            matches!(
+                late.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            )
+        });
+        self.late = None;
+        if behind {
+            self.late = Some(next);
+        } else if tokio::time::timeout(limit, &mut next).await.is_err() {
+            eprintln!("ALERT whatsapp_attachment_copy_slow");
+            self.late = Some(next);
         }
     }
 }
@@ -739,9 +734,7 @@ async fn read_frames<R: AsyncRead + Unpin>(
         tokio::time::timeout(FRAME_TIMEOUT, process)
             .await
             .map_err(|_| io::Error::from(ErrorKind::TimedOut))??;
-        if let Some(copy) = peer.copies.next.take() {
-            peer.copies.write(|| copy.write(), COPY_TIMEOUT).await;
-        }
+        peer.copies.first_try(COPY_TIMEOUT).await;
     }
 }
 

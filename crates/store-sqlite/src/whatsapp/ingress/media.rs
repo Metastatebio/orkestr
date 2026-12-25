@@ -1,6 +1,9 @@
 use super::completion::{binding, event_by_id, Event};
+use super::copies::{AgentCopies, CopyTried};
 use super::*;
-use crate::attachment_files::{clean_filename, export, exported, note, ExportDir, WHATSAPP_FILES};
+use crate::attachment_files::{
+    self, clean_filename, export, exported, note, ExportDir, WHATSAPP_FILES,
+};
 use crate::attachment_store::{import_in, validate_import, AttachmentError};
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     InboundAttachment, MediaLimits, MAX_MEDIA_BYTES,
@@ -19,7 +22,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 pub(super) const PER_INPUT: usize = 8;
-const STAGED_BYTES: i64 = 64 * 1024 * 1024;
+pub(super) const STAGED_BYTES: i64 = 64 * 1024 * 1024;
 /// `*/*` takes every type. A leaf without the wildcard still takes the rest.
 const ACCEPTED: &[&str] = &[
     "image/jpeg",
@@ -67,28 +70,13 @@ fn media_kind(kind: MediaKind) -> &'static str {
     }
 }
 
-/// The copy of one stored file that agents open. Writing it can block on the
-/// disk, so the caller does that after answering the leaf.
-pub struct AgentCopy {
-    target: ExportDir,
-    conversation: ConversationId,
-    file: AttachmentReference,
-    bytes: Vec<u8>,
-}
-
-impl AgentCopy {
-    /// False when the copy failed. Admission looks for the copy itself and
-    /// tells the agent when it is missing.
-    pub fn write(self) -> bool {
-        export(
-            &self.target,
-            &self.conversation,
-            &self.file.sha256,
-            &self.file.media_type,
-            &self.file.filename,
-            &self.bytes,
-        )
-        .is_some()
+/// The name as an older Core stores and compares it. It is made safe where it
+/// is shown or becomes part of a path.
+fn stored_name(name: &str, media_type: &str) -> String {
+    if name.is_empty() {
+        clean_filename("", media_type)
+    } else {
+        name.into()
     }
 }
 
@@ -105,10 +93,9 @@ struct Staged {
 }
 
 impl Store {
-    /// Store one file of a reserved message and return its reference with the
-    /// copy for the agents. The stored object is sealed for the owner's
-    /// browsers, so only these bytes can make that copy. A repeated stage
-    /// returns it again.
+    /// Store one file of a reserved message and queue its copy for the agents.
+    /// Returns its reference and the first try of that copy, which can block on
+    /// the disk. A repeated stage queues the copy again.
     pub async fn stage_whatsapp_attachment(
         &self,
         session: &Session<'_>,
@@ -116,7 +103,7 @@ impl Store {
         event_id: &str,
         attachment: &InboundAttachment,
         bytes: Vec<u8>,
-    ) -> Result<(String, Option<AgentCopy>)> {
+    ) -> Result<(String, Option<CopyTried>)> {
         let size = counter(attachment.size_bytes.as_str())?;
         if bytes.is_empty()
             || bytes.len() > MAX_MEDIA_BYTES
@@ -129,12 +116,15 @@ impl Store {
         let mut reference = AttachmentReference {
             reference_id: Uuid::new_v4(),
             message_id: None,
-            filename: clean_filename(&attachment.filename, &media_type),
+            filename: stored_name(&attachment.filename, &media_type),
             media_type,
             byte_length: size,
             sha256: attachment.sha256.as_str().to_owned(),
             state: AttachmentState::Available,
         };
+        if !reference.is_valid() {
+            reference.filename = clean_filename(&attachment.filename, &reference.media_type);
+        }
         if !reference.is_valid() {
             return Err(StoreError::Invalid);
         }
@@ -185,8 +175,7 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             tx.commit().await.map_err(db)?;
-            // An earlier version stored the sender's name as it came.
-            reference.filename = clean_filename(&previous.filename, &reference.media_type);
+            reference.filename = previous.filename;
             let bytes = request.source.contents.remove(0).bytes;
             return Ok((
                 previous.content_ref,
@@ -227,14 +216,28 @@ impl Store {
         conversation: ConversationId,
         file: AttachmentReference,
         bytes: Vec<u8>,
-    ) -> Option<AgentCopy> {
+    ) -> Option<CopyTried> {
         let target = self.whatsapp_chat_rules.attachment_export.get()?.clone();
-        Some(AgentCopy {
-            target,
-            conversation,
-            file,
-            bytes,
-        })
+        let name = clean_filename(&file.filename, &file.media_type);
+        let path = attachment_files::path(
+            &target,
+            &conversation,
+            &file.sha256,
+            &file.media_type,
+            &name,
+        );
+        let copies = &self.whatsapp_chat_rules.copies;
+        Some(copies.push(path, bytes.len(), move || {
+            export(
+                &target,
+                &conversation,
+                &file.sha256,
+                &file.media_type,
+                &name,
+                &bytes,
+            )
+            .is_some()
+        }))
     }
 }
 
@@ -328,16 +331,50 @@ pub(super) fn attachments(change: &InboundChange) -> &[Attachment] {
     }
 }
 
-/// Name and type as they are stored, which an older Core compares exactly.
-pub(super) fn normalize(change: &mut InboundChange) {
-    if let InboundChange::Message { attachments, .. } | InboundChange::Edit { attachments, .. } =
+/// Take the stored files of a message the leaf completes without them, and
+/// each file's name and type as stored, which an older Core compares exactly.
+pub(super) async fn use_stored(
+    tx: &mut SqliteConnection,
+    binding_id: &str,
+    event_id: &str,
+    change: &mut InboundChange,
+) -> Result<()> {
+    let (InboundChange::Message { attachments, .. } | InboundChange::Edit { attachments, .. }) =
         change
-    {
-        for file in attachments {
-            file.media_type = media_type(&file.media_type);
-            file.filename = clean_filename(&file.filename, &file.media_type);
+    else {
+        return Ok(());
+    };
+    let stored: Vec<Staged> = sqlx::query_as(
+        "SELECT attachment_id,content_ref,filename,media_type,media_kind,size_bytes,sha256,state
+         FROM whatsapp_ingress_media WHERE binding_id=? AND event_id=? AND state IN ('linked','staged')
+         ORDER BY rowid",
+    )
+    .bind(binding_id)
+    .bind(event_id)
+    .fetch_all(tx)
+    .await
+    .map_err(db)?;
+    if attachments.is_empty() {
+        for file in &stored {
+            let file = serde_json::json!({
+                "attachment_id": file.attachment_id, "content_ref": file.content_ref,
+                "filename": file.filename, "media_type": file.media_type,
+                "media_kind": file.media_kind, "size_bytes": file.size_bytes.to_string(),
+                "sha256": file.sha256,
+            });
+            attachments.push(serde_json::from_value(file).map_err(|_| StoreError::Unavailable)?);
         }
     }
+    for file in attachments {
+        file.media_type = media_type(&file.media_type);
+        if let Some(known) = stored
+            .iter()
+            .find(|known| known.attachment_id == file.attachment_id.as_str())
+        {
+            file.filename.clone_from(&known.filename);
+        }
+    }
+    Ok(())
 }
 
 /// Remove the files the leaf could not hand over. A stored completion names
@@ -353,11 +390,30 @@ pub(super) fn take_skipped(change: &mut InboundChange) -> Vec<SkippedAttachment>
 
 /// First words of the note for a file that did not arrive.
 const LOST: &str = "\n\n[WhatsApp file not received";
-pub(super) const LOST_SHORT: &str = "\n\n[WhatsApp file not received.]";
+/// The end of a caption that leaves no room for its file notes.
+const SHORTENED: &str = " [... caption shortened]";
 
-/// The note after a caption whose file did not arrive, then shorter forms.
+/// At most `keep` bytes of the caption, marked as shortened.
+pub(super) fn shorten(caption: &str, mut keep: usize) -> String {
+    keep = keep.min(caption.len());
+    while !caption.is_char_boundary(keep) {
+        keep -= 1;
+    }
+    format!("{}{SHORTENED}", &caption[..keep])
+}
+
+/// `saved` is the stored text of a message with this caption.
+pub(super) fn is_caption(saved: &str, caption: &str) -> bool {
+    let (saved, _) = split_lost(saved);
+    saved == caption
+        || saved
+            .strip_suffix(SHORTENED)
+            .is_some_and(|start| caption.starts_with(start))
+}
+
+/// The note after a caption whose file did not arrive.
 /// `lost` is empty when the leaf did not name the file.
-pub(super) fn lost_notes(lost: &[SkippedAttachment]) -> Vec<String> {
+pub(super) fn lost_note(lost: &[SkippedAttachment]) -> String {
     let files: Vec<String> = lost
         .iter()
         .map(|file| {
@@ -378,14 +434,10 @@ pub(super) fn lost_notes(lost: &[SkippedAttachment]) -> Vec<String> {
         [] => ": its content could not be fetched".to_owned(),
         files => format!(": {}", files.join("; ")),
     };
-    vec![
-        format!("{LOST}{named}. You cannot open it; tell the sender.]"),
-        LOST_SHORT.into(),
-        String::new(),
-    ]
+    format!("{LOST}{named}. You cannot open it; tell the sender.]")
 }
 
-/// A stored text split into the caption and the note of [`lost_notes`]. The
+/// A stored text split into the caption and the note of [`lost_note`]. The
 /// last note counts: a caption can contain the same words.
 pub(super) fn split_lost(text: &str) -> (&str, &str) {
     if let Some(at) = text.rfind(LOST) {
@@ -397,17 +449,17 @@ pub(super) fn split_lost(text: &str) -> (&str, &str) {
     (text, "")
 }
 
-/// The files of a message as the agent reads them, each after a blank line:
-/// the note with every detail, and a short form for a very long caption.
+/// The files of a message as the agent reads them, each after a blank line.
 pub(super) async fn notes(
     tx: &mut SqliteConnection,
     binding_id: &str,
     event_id: &str,
     conversation: &ConversationId,
     target: Option<&ExportDir>,
+    copies: &AgentCopies,
     attachments: &[Attachment],
-) -> Result<(String, String)> {
-    let (mut notes, mut short) = (String::new(), String::new());
+) -> Result<String> {
+    let mut notes = String::new();
     for attachment in attachments {
         let file = sqlx::query(
             "SELECT o.manifest_id,a.reference_id,a.filename,a.media_type,a.size_bytes,a.sha256
@@ -429,16 +481,25 @@ pub(super) async fn notes(
             byte_length: file.get::<i64, _>("size_bytes") as u64,
         };
         let sha256: String = file.get("sha256");
-        let copy = target.and_then(|dir| exported(dir, conversation, &sha256, &summary));
+        // Look at the queue first: a copy leaves it only once it is written.
+        let queued = target
+            .map(|dir| {
+                let (kind, name) = (&summary.media_type, &summary.filename);
+                attachment_files::path(dir, conversation, &sha256, kind, name)
+            })
+            .filter(|path| copies.pending(path));
+        let written = target.and_then(|dir| exported(dir, conversation, &sha256, &summary));
+        let late = written.is_none() && queued.is_some();
         let manifest = crate::parse(file.get("manifest_id"))?;
-        let place = copy.as_ref().map_or("not provided".into(), |path| {
-            format!("local file {}", path.display())
-        });
-        short.push_str(&format!("\n\n[WhatsApp file: {place}]"));
+        let mut text = note(WHATSAPP_FILES, &manifest, &[(summary, written.or(queued))]);
+        if late {
+            text.pop();
+            text.push_str("\nThe file is still being written. If it is missing, wait a moment and try again.]");
+        }
         notes.push_str("\n\n");
-        notes.push_str(&note(WHATSAPP_FILES, &manifest, &[(summary, copy)]));
+        notes.push_str(&text);
     }
-    Ok((notes, short))
+    Ok(notes)
 }
 
 pub(super) async fn verify_refs(
@@ -504,7 +565,6 @@ pub(super) async fn link(
     attachments: &[Attachment],
 ) -> Result<()> {
     if attachments.is_empty() {
-        // The leaf gave up on a file it may have staged on an earlier try.
         return discard(tx, binding_id, event_id).await;
     }
     for attachment in attachments {

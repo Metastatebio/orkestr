@@ -172,16 +172,24 @@ impl Store {
         }
         let caption = words(&input.change).to_owned();
         let lost = media::take_skipped(&mut input.change);
-        media::normalize(&mut input.change);
+        if has_media {
+            media::use_stored(
+                &mut tx,
+                scope.binding_id,
+                input.event_id.as_str(),
+                &mut input.change,
+            )
+            .await?;
+        }
         let no_file = has_media
             && media::attachments(&input.change).is_empty()
             && (!lost.is_empty() || event.gave_up());
-        let notes = match input.change {
+        let note = match input.change {
             // An edit changes the caption. The original names its own file.
-            InboundChange::Message { .. } if no_file => media::lost_notes(&lost),
-            _ => vec![String::new()],
+            InboundChange::Message { .. } if no_file => media::lost_note(&lost),
+            _ => String::new(),
         };
-        let mut payload = match with_note(&mut input.change, &caption, &notes) {
+        let mut payload = match with_note(&mut input.change, &caption, &note) {
             Ok(payload) => payload,
             Err(StoreError::Invalid) if event.state == "refused" => {
                 return event.receipt()?.ok_or(StoreError::Unavailable);
@@ -221,7 +229,7 @@ impl Store {
                 // first complete one stays.
                 kept = event.has_complete_payload(Some(&previous)) && !(before && after);
                 let same = if kept && !before {
-                    words(&previous).starts_with(&caption)
+                    media::is_caption(words(&previous), &caption)
                 } else {
                     words(&previous) == caption
                 };
@@ -256,12 +264,14 @@ impl Store {
         }
         let ready = media::verify_refs(&mut tx, scope.binding_id, &event, &input.change).await?;
         let earlier = next(&binding.settled_through)? != event.sequence;
-        let reason = if binding.intake_held || binding.state == "paused" {
+        // The leaf takes every other reason as final and would never bring the
+        // file again.
+        let reason = if !ready {
+            HoldReason::MediaPending
+        } else if binding.intake_held || binding.state == "paused" {
             HoldReason::IntakeHeld
         } else if earlier {
             HoldReason::EarlierInput
-        } else if !ready {
-            HoldReason::MediaPending
         } else {
             HoldReason::QueueBusy
         };
@@ -498,19 +508,30 @@ fn bounded_payload(change: &InboundChange) -> Result<String> {
     Ok(payload)
 }
 
-/// The payload with the first of `notes` that fits after the caption.
-fn with_note(change: &mut InboundChange, caption: &str, notes: &[String]) -> Result<String> {
-    let mut payload = Err(StoreError::Invalid);
-    for note in notes {
-        if let InboundChange::Message { text, .. } | InboundChange::Edit { text, .. } = change {
-            *text = format!("{caption}{note}");
-        }
-        payload = bounded_payload(change);
-        if payload.is_ok() {
-            break;
-        }
+/// The payload with `note` after the caption. A caption that fits alone is
+/// shortened as far as the note needs.
+fn with_note(change: &mut InboundChange, caption: &str, note: &str) -> Result<String> {
+    let mut payload = bounded_payload(change)?;
+    if note.is_empty() {
+        return Ok(payload);
     }
-    payload
+    let mut keep = caption.len();
+    let mut start = caption.to_owned();
+    loop {
+        if let InboundChange::Message { text, .. } | InboundChange::Edit { text, .. } = change {
+            *text = format!("{start}{note}");
+        }
+        match bounded_payload(change) {
+            Ok(fitting) => payload = fitting,
+            Err(_) if keep > 0 => {
+                keep = keep.saturating_sub(256);
+                start = media::shorten(caption, keep);
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        return Ok(payload);
+    }
 }
 
 /// Hold `event` with a text an older Core can admit as it is. This Core waits
@@ -528,7 +549,7 @@ pub(super) async fn write_placeholder(
             skipped: vec![],
         },
         _ => InboundChange::Message {
-            text: media::LOST_SHORT.trim_start().into(),
+            text: media::lost_note(&[]).trim_start().into(),
             attachments: vec![],
             quote: None,
             skipped: vec![],

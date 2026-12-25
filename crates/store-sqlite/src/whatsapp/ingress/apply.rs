@@ -15,6 +15,9 @@ use orkestr_v2_contracts::{
 };
 use sqlx::SqliteConnection;
 
+/// The longest input `orkestr_v2_domain::message` accepts.
+const MESSAGE_BYTES: usize = 32 * 1024;
+
 mod membership;
 mod python_word;
 
@@ -88,12 +91,13 @@ pub(super) async fn commit_input(
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-    let (files, short) = media::notes(
+    let files = media::notes(
         tx,
         binding_id,
         &item.event_id,
         &conversation,
         rules.attachment_export.get(),
+        &rules.copies,
         attachments,
     )
     .await?;
@@ -107,24 +111,20 @@ pub(super) async fn commit_input(
             &conversation.to_string(),
         )
         .await?;
-    // The notes give way to a caption that fits without them.
-    let lost_short = if lost.is_empty() {
-        ""
-    } else {
-        media::LOST_SHORT
-    };
-    let mut words = String::new();
-    for notes in [
-        format!("{lost}{files}"),
-        format!("{lost_short}{short}"),
-        String::new(),
-    ] {
+    let notes = format!("{lost}{files}");
+    let compose = |text: &str| {
         let label = &item.author_label;
         let rendered = render(label, author, labelled, text, reply.as_ref(), &notes);
-        words = chat_rules::prefix(line.as_deref(), rendered);
-        if orkestr_v2_domain::message(&key, &words).is_ok() {
-            break;
-        }
+        chat_rules::prefix(line.as_deref(), rendered)
+    };
+    let mut words = compose(text);
+    if words.len() > MESSAGE_BYTES && !notes.is_empty() {
+        // A caption gives way to the notes, which name the files.
+        let over = words.len() - MESSAGE_BYTES;
+        let keep = text
+            .len()
+            .saturating_sub(over + media::shorten("", 0).len());
+        words = compose(&media::shorten(text, keep));
     }
     let input = MessageInput {
         client_message_id: key,

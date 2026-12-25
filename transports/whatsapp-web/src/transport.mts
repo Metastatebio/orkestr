@@ -22,7 +22,7 @@ const MEDIA_TRIES = 3;
 const MEDIA_RETRY_MS = 1_000;
 /** Files fetched and stored at the same time, over all chats. */
 const MEDIA_SLOTS = 3;
-/** Later messages of a chat wait at most this many provider timeouts for one file. */
+/** From the start of its download, one file takes at most this many provider timeouts. */
 const MEDIA_TIMEOUTS = 2;
 const MAX_EARLY_ACK_IDS = 256;
 // Core holds the chat this long after an unclear send (UNKNOWN_RELEASE_TIMEOUT_MS).
@@ -742,7 +742,9 @@ export class WhatsAppTransport implements ReplaySession {
     if (any && edit) return lost('unavailable', 'transport_unavailable');
     if (size !== undefined && size > max) return lost('too_large', 'invalid_attachment');
     if (!any && typeof raw.mimetype === 'string' && !types.includes(raw.mimetype)) return lost('unavailable', 'invalid_attachment');
+    if (!await this.#mediaSlot()) return;
     const signal = AbortSignal.any([this.#session.signal, AbortSignal.timeout(MEDIA_TIMEOUTS * this.timeoutMs)]);
+    let download: Promise<unknown> = Promise.resolve();
     const tries = any ? MEDIA_TRIES : 1;
     let code: FailureCode = 'transport_unavailable';
     const attempt = async <T,>(operation: () => Promise<T | undefined>): Promise<T | undefined> => {
@@ -760,9 +762,12 @@ export class WhatsAppTransport implements ReplaySession {
       }
       return;
     };
-    if (!await this.#mediaSlot(signal)) return lost('unavailable', 'transport_timeout');
     try {
-      media = await attempt(() => message.downloadMedia());
+      media = await attempt(() => {
+        const call = message.downloadMedia();
+        download = call.catch(() => {});
+        return call;
+      });
       if (media === undefined) return lost('unavailable', code);
       if (!media || !(any || types.includes(media.mimetype)) || !media.data) return lost('unavailable', 'invalid_attachment');
       if (media.data.length > Math.ceil(max / 3) * 4) return lost('too_large', 'invalid_attachment');
@@ -783,15 +788,18 @@ export class WhatsAppTransport implements ReplaySession {
       });
       return reference === undefined ? lost('unavailable', code) : { ...content, content_ref: reference };
     } finally {
-      // The next file in line takes the slot over.
-      const next = this.#mediaQueue.shift();
-      if (next) next();
-      else this.#mediaActive -= 1;
+      // A timed-out provider call goes on, so it keeps the slot until it returns.
+      void download.then(() => {
+        const next = this.#mediaQueue.shift();
+        if (next) next();
+        else this.#mediaActive -= 1;
+      });
     }
   }
 
-  /** Resolves true with one of the media slots, or false once `signal` aborts. */
-  #mediaSlot(signal: AbortSignal) {
+  /** Resolves true with one of the media slots, or false once the session ends. */
+  #mediaSlot() {
+    const signal = this.#session.signal;
     if (signal.aborted) return Promise.resolve(false);
     if (this.#mediaActive < MEDIA_SLOTS) {
       this.#mediaActive += 1;

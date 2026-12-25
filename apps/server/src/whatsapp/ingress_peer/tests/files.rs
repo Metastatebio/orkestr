@@ -19,7 +19,7 @@ impl Chat {
             link: None,
             refusals: None,
             egress: None,
-            copies: AgentCopies::default(),
+            copies: CopyWait::default(),
         };
         let serving = tokio::spawn(serve_frames(server, peer));
         let grant = rpc("grant_session", json!({"account_id":"fixture-account"}));
@@ -363,7 +363,24 @@ async fn an_older_leaf_keeps_the_caption_and_an_older_stored_file_is_taken() {
             "{text}"
         );
     }
-    // An older Core stored the sender's name as it came.
+    // A download can fail while an earlier message is still open. The leaf must
+    // not take the caption's hold as final, or it never brings the file again.
+    let first = leaf.observe("event-4", "2000@c.us", "image", "image").await;
+    let route = leaf
+        .observe("event-5", "2000@c.us", "document", "document")
+        .await;
+    leaf.fail(&route, "event-5", "transport_timeout").await;
+    let change = json!({"type":"message","text":"later","attachments":[]});
+    let held = leaf.completion(&route, "event-5", "2000@c.us", change);
+    let answer = send(&mut leaf.client, rpc("complete_inbound", held), &[]).await;
+    assert_eq!(answer["value"]["disposition"]["reason"], "media_pending");
+    for (route, event) in [(first, "event-4"), (route, "event-5")] {
+        leaf.fail(&route, event, "invalid_attachment").await;
+        let text = if event == "event-5" { "later" } else { "" };
+        let change = json!({"type":"message","text":text,"attachments":[]});
+        leaf.complete(&route, event, "2000@c.us", change).await;
+    }
+    // The stored name is the sender's, as an older Core stores and compares it.
     let route = leaf
         .observe("event-3", "2000@c.us", "document", "document")
         .await;
@@ -372,10 +389,11 @@ async fn an_older_leaf_keeps_the_caption_and_an_older_stored_file_is_taken() {
     let stored = leaf
         .stage(&route, "event-3", file.clone(), b"synthetic pdf")
         .await;
-    sqlx::query("UPDATE whatsapp_ingress_media SET filename='Report [final].pdf'")
-        .execute(&mut database(&scratch).await)
+    let name: String = sqlx::query_scalar("SELECT filename FROM whatsapp_ingress_media")
+        .fetch_one(&mut database(&scratch).await)
         .await
         .unwrap();
+    assert_eq!(name, "Report [final].pdf");
     assert_eq!(
         leaf.stage(&route, "event-3", file, b"synthetic pdf").await,
         stored
@@ -390,14 +408,16 @@ async fn an_older_leaf_keeps_the_caption_and_an_older_stored_file_is_taken() {
 }
 
 #[tokio::test]
-async fn file_notes_give_way_to_a_very_long_caption() {
+async fn a_very_long_caption_gives_way_to_the_name_of_its_file() {
     let scratch = Scratch::new();
     let store = open(&scratch).await;
     setup_peer(&store).await;
     let mut leaf = Chat::connect(&store).await;
-    // The caption fits alone, with a short note, and with neither.
-    for (index, (length, path)) in [(32_500, true), (32_740, false)].into_iter().enumerate() {
-        let caption = "x".repeat(length);
+    // One plain caption, and one whose JSON is close to the payload limit.
+    for (index, caption) in ["\u{fc}".repeat(16_350), "\"".repeat(32_600)]
+        .into_iter()
+        .enumerate()
+    {
         let event = format!("file-{index}");
         let route = leaf
             .observe(&event, "2000@c.us", "document", "document")
@@ -405,41 +425,80 @@ async fn file_notes_give_way_to_a_very_long_caption() {
         let file = json!({"attachment_id":"file-1","media_kind":"document",
             "filename":"a.pdf","media_type":"application/pdf"});
         let file = leaf.stage(&route, &event, file, b"synthetic pdf").await;
-        let change = json!({"type":"message","text":caption,"attachments":[file]});
+        // The stored JSON of the second one needs room for the file's fields.
+        let text = if index == 0 {
+            &caption
+        } else {
+            &caption[..32_400]
+        };
+        let change = json!({"type":"message","text":text,"attachments":[file]});
         let message = leaf.complete(&route, &event, "2000@c.us", change).await;
         let text = input(&scratch, &message).await;
-        assert!(text.contains(&caption));
-        assert_eq!(text.contains("[WhatsApp file: local file "), path);
+        assert!(text.len() <= 32 * 1024);
+        assert!(text.contains(&caption[..32_000]));
+        assert!(text.contains(" [... caption shortened]\n\n[WhatsApp attachments imported"));
+        assert!(text.contains("- a.pdf (application/pdf, 13 bytes, reference "));
+        assert!(text.contains(", local file "));
 
         let event = format!("lost-{index}");
         let route = leaf.observe(&event, "2000@c.us", "video", "video").await;
         let change = json!({"type":"message","text":caption,"attachments":[],"skipped":[
-            {"filename":"y".repeat(200),"media_type":"video/mp4","reason":"unavailable"}]});
+            {"filename":"b.mp4","media_type":"video/mp4","reason":"unavailable"}]});
         let message = leaf.complete(&route, &event, "2000@c.us", change).await;
         let text = input(&scratch, &message).await;
-        assert!(text.contains(&caption));
-        assert_eq!(text.contains("[WhatsApp file not received"), path);
+        assert!(text.contains(&caption[..32_000]));
+        assert!(text.contains("[WhatsApp file not received: b.mp4 (video/mp4)"));
     }
     leaf.close().await;
     store.close().await;
 }
 
 #[tokio::test]
-async fn a_hanging_copy_holds_the_connection_once_and_only_for_its_limit() {
-    let limit = std::time::Duration::from_millis(50);
-    let mut copies = AgentCopies::default();
-    let (release, hang) = std::sync::mpsc::channel::<()>();
-    copies.write(move || hang.recv().is_ok(), limit).await;
-    // While it hangs, the next file is not started and nothing waits.
-    let long = std::time::Duration::from_secs(60);
-    copies
-        .write(|| panic!("started beside a hanging copy"), long)
+async fn a_failed_second_download_keeps_the_file_core_already_has() {
+    let scratch = Scratch::new();
+    let store = open(&scratch).await;
+    setup_peer(&store).await;
+    let mut leaf = Chat::connect(&store).await;
+    let route = leaf.observe("event-1", "2000@c.us", "video", "video").await;
+    let video = json!({"attachment_id":"file-1","media_kind":"video",
+        "filename":"holiday.mp4","media_type":"video/mp4"});
+    leaf.stage(&route, "event-1", video, b"synthetic video")
         .await;
-    release.send(()).unwrap();
-    while !copies.running.as_ref().unwrap().is_finished() {
-        tokio::task::yield_now().await;
-    }
-    let (done, finished) = std::sync::mpsc::channel();
-    copies.write(move || done.send(()).is_ok(), long).await;
-    finished.try_recv().unwrap();
+    leaf.close().await;
+    let mut leaf = Chat::connect(&store).await;
+    let route = leaf.observe("event-1", "2000@c.us", "video", "video").await;
+    let change = json!({"type":"message","text":"my video","attachments":[],"skipped":[
+        {"filename":"holiday.mp4","media_type":"video/mp4","reason":"unavailable"}]});
+    let message = leaf.complete(&route, "event-1", "2000@c.us", change).await;
+    let text = input(&scratch, &message).await;
+    assert!(
+        text.contains("- holiday.mp4 (video/mp4, 15 bytes, "),
+        "{text}"
+    );
+    assert!(text.contains(", local file "), "{text}");
+    assert!(!text.contains("not received"), "{text}");
+    leaf.close().await;
+    store.close().await;
+}
+
+#[tokio::test]
+async fn a_late_copy_holds_the_connection_once_and_only_for_its_limit() {
+    let limit = std::time::Duration::from_millis(50);
+    let long = std::time::Duration::from_secs(600);
+    let mut copies = CopyWait::default();
+    let (hanging, next) = tokio::sync::oneshot::channel();
+    copies.next = Some(next);
+    copies.first_try(limit).await;
+    // The next copy queues behind it, and nothing waits for either.
+    let (queued, next) = tokio::sync::oneshot::channel();
+    copies.next = Some(next);
+    copies.first_try(long).await;
+    assert!(copies.late.is_some());
+    hanging.send(()).unwrap();
+    queued.send(()).unwrap();
+    let (tried, next) = tokio::sync::oneshot::channel();
+    copies.next = Some(next);
+    tried.send(()).unwrap();
+    copies.first_try(long).await;
+    assert!(copies.late.is_none());
 }

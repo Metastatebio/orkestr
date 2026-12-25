@@ -91,7 +91,7 @@ pub fn clean_filename(name: &str, media_type: &str) -> String {
 }
 
 /// Where the copy of a file belongs.
-fn path(
+pub(crate) fn path(
     target: &ExportDir,
     conversation: &ConversationId,
     sha256: &str,

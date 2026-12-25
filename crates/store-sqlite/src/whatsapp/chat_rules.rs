@@ -14,6 +14,8 @@ pub(crate) struct ChatRules {
     /// Where files that arrive with a message are copied for the agents.
     #[cfg(unix)]
     pub(super) attachment_export: OnceLock<crate::attachment_files::ExportDir>,
+    #[cfg(unix)]
+    pub(super) copies: super::ingress::copies::AgentCopies,
 }
 
 struct ReviewedBinding {

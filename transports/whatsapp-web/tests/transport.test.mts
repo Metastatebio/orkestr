@@ -407,7 +407,7 @@ test('Core that takes every type also gets the name of a file the leaf cannot ha
   await transport.close();
 });
 
-test('a burst downloads few files at a time and a stuck one holds its chat for a fixed time', async () => {
+test('a burst downloads few files at a time, skips none, and a stuck download keeps its slot', async () => {
   const fixture = await setup(new MockCore(), epoch, undefined, 200);
   await ready(fixture);
   const { core, provider, transport } = fixture;
@@ -427,27 +427,30 @@ test('a burst downloads few files at a time and a stuck one holds its chat for a
       await new Promise(resolve => setTimeout(resolve, 5));
     }
   };
-  for (let index = 0; index < 9; index += 1) {
-    receive(`burst-${index}`, async () => {
-      active += 1;
-      most = Math.max(most, active);
-      await new Promise(resolve => setTimeout(resolve, 20));
-      active -= 1;
-      return zip;
-    });
-  }
-  const burst = await changes(9);
+  // Together they take longer than one file may: only its own download counts.
+  const healthy = async () => {
+    active += 1;
+    most = Math.max(most, active);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    active -= 1;
+    return zip;
+  };
+  for (let index = 0; index < 30; index += 1) receive(`burst-${index}`, healthy);
+  const burst = await changes(30);
   assert.equal(most, 3);
   assert(burst.every(change => change.attachments.length === 1));
-  const started = Date.now();
-  for (let index = 0; index < 9; index += 1) {
-    receive(`stuck-${index}`, () => { calls += 1; return new Promise(() => {}); });
+  const returns: (() => void)[] = [];
+  for (let index = 0; index < 3; index += 1) {
+    receive(`stuck-${index}`, () => { calls += 1; return new Promise((_, reject) => { returns.push(() => reject(new Error('late'))); }); });
   }
-  const stuck = (await changes(18)).slice(9);
+  receive('behind', healthy);
+  const stuck = (await changes(33)).slice(30);
   assert(stuck.every(change => change.skipped?.[0]?.reason === 'unavailable'));
-  // Two provider timeouts of 200 ms, including the wait for a slot. No file is tried twice.
-  assert(Date.now() - started < 1000);
-  assert(calls <= 9);
+  assert.equal(calls, 3);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(active, 0);
+  returns[0]!();
+  assert.equal((await changes(34))[33]?.attachments.length, 1);
   await transport.close();
 });
 

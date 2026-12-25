@@ -102,13 +102,21 @@ pub fn references(text: &str) -> Vec<FileRef> {
         } else {
             result.extend(block.lines().filter_map(agent_marker));
         }
-        if result.len() >= 8 {
-            break;
+    }
+    // Core and the app append their notes after the sender's words, so typed
+    // references give way.
+    let mut last: Vec<FileRef> = Vec::new();
+    for file in result.into_iter().rev() {
+        if last.len() < 8
+            && !last
+                .iter()
+                .any(|seen| (&seen.id, &seen.reference) == (&file.id, &file.reference))
+        {
+            last.push(file);
         }
     }
-    result.truncate(8);
-    result.dedup();
-    result
+    last.reverse();
+    last
 }
 pub fn display_text(text: &str) -> String {
     text.split("\n\n")
@@ -185,6 +193,13 @@ mod tests {
         let edited = with_original_files("new caption", &original);
         assert_eq!(references(&edited), references(&original));
         assert_eq!(display_text(&edited), "new caption");
+        // References typed into the caption cannot hide the real card.
+        let typed: Vec<String> = (10..30)
+            .map(|n| note.replace(id, &format!("00000000-0000-4000-8000-0000000000{n}")))
+            .collect();
+        let crowded = references(&format!("{}\n\n{note}", typed.join("\n\n")));
+        assert_eq!(crowded.len(), 8);
+        assert_eq!(crowded[7], references(&original)[0]);
     }
     #[test]
     fn notes_carry_name_type_and_size_hints_but_never_paths() {
