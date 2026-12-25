@@ -12,12 +12,14 @@ export const ASK_BYTES=100*1024*1024;
 const INERT=/^(image\/(?!svg)|audio\/|video\/|application\/(pdf|zip|json)$|text\/(plain|csv|markdown)$)/;
 const FORMATTED_JSON=10*1024*1024,FORMATTED_PAGE=2*1024*1024;
 
-const text=()=>import('./view_text.mjs');
+// The parts have a name per build: an open page cannot load them after an update.
+const part=loading=>loading.catch(()=>{throw Object.assign(Error('Orkestr was updated. Reload the page.'),{reload:true});});
+const text=()=>part(import('./view_text.mjs'));
 /** Views with a readable form and their source; the text view shows the source. */
 const FORMATTED={
-  markdown:{limit:FORMATTED_PAGE,show:async(view,content)=>(await import('./view_markdown.mjs')).markdownView(view,content)},
-  html:{limit:FORMATTED_JSON,show:async(view,content)=>(await import('./view_page.mjs')).pageView(view,content)},
-  table:{limit:Infinity,show:async(view,content,file)=>(await import('./view_table.mjs')).tableView(view,await(await import('./csv.mjs')).openCsv(content,extension(file.name),view.pause))},
+  markdown:{limit:FORMATTED_PAGE,show:async(view,content)=>(await part(import('./view_markdown.mjs'))).markdownView(view,content)},
+  html:{limit:FORMATTED_JSON,show:async(view,content)=>(await part(import('./view_page.mjs'))).pageView(view,content)},
+  table:{limit:Infinity,show:async(view,content,file)=>(await part(import('./view_table.mjs'))).tableView(view,await(await part(import('./csv.mjs'))).openCsv(content,extension(file.name),view.pause))},
   json:{limit:FORMATTED_JSON,show:async(view,content)=>(await text()).textView(view,await compute('json',content,view.signal))},
 };
 // Lets the page answer a tap, such as Close, between two pieces of work.
@@ -30,18 +32,18 @@ async function textual(view,file){
   else{
     view.tools.append(button('Source',()=>view.reload({source:true})));
     try{return await formatted.show(view,content,file);}
-    catch(error){if(view.signal.aborted)return undefined;console.info('File view fell back to text:',error.message);view.tools.replaceChildren();}
+    catch(error){if(view.signal.aborted)return undefined;if(error.reload)throw error;console.info('File view fell back to text:',error.message);view.tools.replaceChildren();}
   }
   return textView(view,content);
 }
-const picture=async(view,file)=>(await import('./view_media.mjs')).imageView(view,file);
-const media=async(view,file)=>(await import('./view_media.mjs')).mediaView(view,file);
+const picture=async(view,file)=>(await part(import('./view_media.mjs'))).imageView(view,file);
+const media=async(view,file)=>(await part(import('./view_media.mjs'))).mediaView(view,file);
 const VIEWS={
-  pdf:async(view,file)=>(await import('./view_pdf.mjs')).pdfView(view,file),
-  zip:async(view,file)=>(await import('./view_zip.mjs')).zipView(view,file),
+  pdf:async(view,file)=>(await part(import('./view_pdf.mjs'))).pdfView(view,file),
+  zip:async(view,file)=>(await part(import('./view_zip.mjs'))).zipView(view,file),
   image:picture,video:media,audio:media,
   svg:async(view,file)=>view.source?textual(view,{...file,kind:'text'}):(view.tools.append(button('Source',()=>view.reload({source:true}))),picture(view,{...file,type:'image/svg+xml'})),
-  office:async(view,file)=>file.format?(await import('./view_office.mjs')).officeView(view,file):view.explain(`${file.label}: there is no viewer for this format. Use Download.`),
+  office:async(view,file)=>file.format?(await part(import('./view_office.mjs'))).officeView(view,file):view.explain(`${file.label}: there is no viewer for this format. Use Download.`),
   binary:async(view,file)=>{
     const head=new Uint8Array(await file.blob.slice(0,2048).arrayBuffer()),lines=[];
     for(let at=0;at<head.length;at+=8){const part=[...head.subarray(at,at+8)];lines.push(`${at.toString(16).padStart(4,'0')}  ${part.map(b=>b.toString(16).padStart(2,'0')).join(' ').padEnd(23)}  ${part.map(b=>b>31&&b<127?String.fromCharCode(b):'.').join('')}`);}
@@ -116,7 +118,8 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
       if(signal.aborted)cleanup?.();else level.cleanup=cleanup;
     }catch(error){
       if(signal.aborted)return;
-      say(`This file cannot be shown: ${error.message}`,button('Try again',()=>show(level,options)));
+      if(error.reload)say(error.message,button('Reload',()=>location.reload()));
+      else say(`This file cannot be shown: ${error.message}`,button('Try again',()=>show(level,options)));
     }
   }
   function push(files,at){
