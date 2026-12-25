@@ -17,7 +17,7 @@ impl Store {
         conversation: &ConversationId,
         query: &SourceReceiptQuery,
     ) -> Result<SourceReceiptProjection> {
-        if orkestr_v2_domain::request_key(&query.client_message_id).is_err()
+        if crate::source::validation::request_key(&query.client_message_id).is_err()
             || query.client_message_id.is_empty()
             || query.client_message_id.len() > 128
             || query.text_sha256.len() != 64
