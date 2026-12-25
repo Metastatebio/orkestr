@@ -265,6 +265,113 @@ async fn answers_match_the_pinned_adapter() {
     c.cleanup().await;
 }
 
+/// More messages than one pass reads: the next pass goes on at once, so an
+/// answer behind them does not wait for the next change in the chat.
+#[tokio::test]
+async fn a_long_history_is_read_without_waiting_for_a_change() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let binding = binding(&c, scope, BindingPolicy::new(relay(), 10), None);
+    let mut script = json!({});
+    for page in 0..5_i64 {
+        let after = 10 + 50 * page;
+        let messages: Vec<Value> = (after + 1..=after + 50)
+            .map(|n| json!({"message_id": n.to_string(), "sequence": n, "origin": "timer", "text": "x"}))
+            .collect();
+        script[format!("GET ?after={after}&limit=50")] = json!({"body": {"last_sequence": 260,
+            "next_cursor": (page < 4).then_some(after + 50), "messages": messages}});
+    }
+    let view = ReplayView::from_script(&script);
+    let ledger = EgressLedger::from_records(Vec::new());
+    let mut state = answers::State::default();
+    for (cursor, behind) in [(210, true), (260, false)] {
+        let pass = Pass {
+            binding: &binding,
+            view: &view,
+            ledger: &ledger,
+            now_ms: 1_800_000_000_000,
+            monotonic_ms: 0,
+        };
+        answers::web::discover(&pass, &mut state).await.unwrap();
+        assert_eq!(state.web_cursor, Some(cursor));
+        assert_eq!(std::mem::take(&mut state.behind), behind);
+    }
+    c.cleanup().await;
+}
+
+/// 150 messages that joined other turns cost a pass no read each once they are
+/// known, and only a pass that got further is followed by the next at once.
+#[tokio::test]
+async fn many_awaited_messages_stay_cheap_and_never_spin() {
+    let c = Case::new(true).await;
+    let scope = send_scope(&c.provision_whatsapp().await);
+    let mut policy = BindingPolicy::new(relay(), 10);
+    policy.owner_only_verified = true;
+    let binding = binding(&c, scope, policy, None);
+    let id = |n: i64| format!("7a0e0c1a-0000-4000-8000-{n:012}");
+    let journal: Vec<Value> = (11..=3010)
+        .map(|n| {
+            json!({"sequence": n, "event_id": id(n), "schema_version": 8,
+                "payload_ref_or_safe_payload": {"kind": "message_accepted", "message_id": id(n)}})
+        })
+        .collect();
+    let messages: Vec<Value> = (11..=160)
+        .map(|n| {
+            json!({"message_id": id(n), "sequence": n, "actor_kind": "owner", "origin": "api",
+                "text": "Joined another turn."})
+        })
+        .collect();
+    let mut script = json!({
+        "GET /whatsapp-inputs?after_sequence=10&limit=500": {"body": {"inputs": []}},
+        "GET /window": {"body": {"state": "active"}},
+        // The first read of the oldest message fails, twice.
+        "GET /events?after=10&limit=1": [{"status": 503}, {"status": 503}, {"body": [journal[0]]}],
+        "__journal__": journal,
+    });
+    for (n, page) in messages.chunks(50).enumerate() {
+        let after = 10 + 50 * n as i64;
+        let next = (n < 2).then_some(after + 50);
+        script[format!("GET ?after={after}&limit=50")] =
+            json!({"body": {"last_sequence": 3010, "next_cursor": next, "messages": page}});
+    }
+    script["GET ?after=160&limit=50"] =
+        json!({"body": {"last_sequence": 3010, "next_cursor": null, "messages": []}});
+    let view = ReplayView::from_script(&script);
+    let ledger = EgressLedger::from_records(Vec::new());
+    let mut state = answers::State::default();
+    let mut reads = Vec::new();
+    for pass_no in 0..6_i64 {
+        let now_ms = 1_800_000_000_000 + pass_no * 130_000;
+        let pass = Pass {
+            binding: &binding,
+            view: &view,
+            ledger: &ledger,
+            now_ms,
+            monotonic_ms: now_ms,
+        };
+        answers::web::discover(&pass, &mut state).await.unwrap();
+        let before = view.log().len();
+        state.errors.clear();
+        answers::web::drive(&pass, &mut state).await.unwrap();
+        reads.push((
+            view.log().len() - before,
+            std::mem::take(&mut state.behind),
+            state.errors.len(),
+        ));
+    }
+    println!("reads, at once again, failed: {reads:?}");
+    assert_eq!(state.watches.len(), 150);
+    // Every message is looked up once; a page of the journal is one read.
+    assert_eq!(reads[0], (150 + 20, false, 1), "{reads:?}");
+    assert_eq!(reads[1], (1 + 20, false, 1), "{reads:?}");
+    // The oldest message is read at last: on to the end of the journal.
+    assert_eq!(reads[2], (1 + 20, true, 0), "{reads:?}");
+    // Then one look at the journal and one at the window for all of them.
+    assert!(reads[3].0 <= 12 && !reads[3].1, "{reads:?}");
+    assert_eq!(reads[4..], [(2, false, 0); 2], "{reads:?}");
+    c.cleanup().await;
+}
+
 /// 2026-12-23, otcanClaw-hosting: a task continued after an update wrote 32
 /// updates and the chat got three; its answer was awaited for five hours.
 #[tokio::test]

@@ -614,7 +614,7 @@ impl Producer {
         done.open &= !refused;
         done.unsettled = tracked.state.ledger.has_unsettled();
         done.waiting = tracked.state.inrun.open() || tracked.state.answers.pending();
-        done.behind = tracked.state.answers.behind;
+        done.behind = std::mem::take(&mut tracked.state.answers.behind);
         done.failed = failed.len();
         if failed.is_empty() {
             self.cleared(binding_id);

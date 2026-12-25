@@ -336,9 +336,21 @@ impl<'a> Deep<'a> {
         run.run_id
     }
 
-    /// Wait for a post created now: a producer pass after everything
-    /// admitted so far. Returns every send's text.
+    /// Wait for two posts, one after the other: a producer pass after
+    /// everything admitted so far. The pass that sends the first may have read
+    /// the messages before the last one was admitted; it reads the posts only
+    /// once, so the second needs a pass of its own. Returns every send's text.
     async fn settled(&self, marker: &str) -> Vec<String> {
+        self.post(&Uuid::new_v4().to_string()).await;
+        self.post(marker).await;
+        sqlx::query_scalar("SELECT json_extract(action_json,'$.text') FROM whatsapp_sends")
+            .fetch_all(&mut self.h.db().await)
+            .await
+            .unwrap()
+    }
+
+    /// Wait for the send of a post created now.
+    async fn post(&self, marker: &str) {
         self.h
             .store
             .create_conversation_post(
@@ -359,10 +371,6 @@ impl<'a> Deep<'a> {
             .await
             .unwrap();
         wait_send_text(self.h, marker).await;
-        sqlx::query_scalar("SELECT json_extract(action_json,'$.text') FROM whatsapp_sends")
-            .fetch_all(&mut self.h.db().await)
-            .await
-            .unwrap()
     }
 }
 

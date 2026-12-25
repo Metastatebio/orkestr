@@ -231,9 +231,10 @@ pub async fn discover<V: CoreView>(
         }
         state.web_cursor = Some(cursor);
         if value.get("next_cursor").is_none_or(Value::is_null) {
-            break;
+            return Ok(out);
         }
     }
+    state.behind = true;
     Ok(out)
 }
 
@@ -302,7 +303,6 @@ pub async fn drive<V: CoreView>(
     state: &mut State,
 ) -> Result<Vec<Emit>, ObserverError> {
     let mut out = Vec::new();
-    state.behind = false;
     let mut active = Vec::new();
     let mut index = 0;
     while index < state.watches.len() {
@@ -340,10 +340,11 @@ pub async fn drive<V: CoreView>(
         caught_up,
         out,
         answers: 0,
-        behind: !caught_up,
+        behind: false,
         window_closed: None,
     };
     let mut finished = BTreeSet::new();
+    let mut failed = None;
     for &i in &active {
         let watch = &mut state.watches[i];
         match drive_one(pass, watch, &mut shared).await {
@@ -356,17 +357,26 @@ pub async fn drive<V: CoreView>(
                 shared.out.push(dropped(watch, &reason));
                 finished.insert(i);
             }
-            // Transient: retried at the next pass.
-            Err(_) => {}
+            Err(error) => failed = Some(format!("{error:?}")),
         }
     }
+    // A failed read is retried like any failed slice, never at once.
+    state
+        .errors
+        .extend(failed.map(|error| ("drive_web", error)));
+    let earliest = active
+        .iter()
+        .filter(|i| !finished.contains(i))
+        .map(|&i| state.watches[i].cursor)
+        .min();
+    let moved = earliest.is_some_and(|earliest| earliest > cursor);
     let mut index = 0;
     state.watches.retain(|_| {
         let keep = !finished.contains(&index);
         index += 1;
         keep
     });
-    state.behind = shared.behind;
+    state.behind |= shared.behind || (!caught_up && moved);
     Ok(shared.out)
 }
 
@@ -378,7 +388,7 @@ struct Shared {
     out: Vec<Emit>,
     /// The accepted answers read so far.
     answers: usize,
-    /// Something is left that the next pass can do at once.
+    /// The limit was reached: these answers left, and more may be ready.
     behind: bool,
     /// Whether the conversation's window is closed, once read.
     window_closed: Option<bool>,
@@ -432,12 +442,12 @@ async fn drive_one<V: CoreView>(
     let replaced = recall_progress(&mut progress.seen, &mut progress.progress_at, sent, |id| {
         pass.ledger.web_progress_output(&labels, id)
     });
+    if !watch.runs.is_empty() && shared.answers == WEB_ANSWERS_PER_PASS {
+        shared.behind = true;
+        return Ok(None);
+    }
     let deep = accepted::deep_statuses(view, &watch.runs).await?;
     if let Some(done) = deep.iter().rev().find(|d| phase(d) == Some("completed")) {
-        if shared.answers == WEB_ANSWERS_PER_PASS {
-            shared.behind = true;
-            return Ok(None);
-        }
         let answer = web_answer(pass, watch, run_id(done)).await?;
         shared.answers += 1;
         return Ok(Some(answer));
@@ -490,12 +500,8 @@ async fn drive_one<V: CoreView>(
     if !closed {
         return Ok(None);
     }
-    if view
-        .answer_state(&watch.message_id)
-        .await?
-        .is_some_and(|state| state.waiting || state.live)
-    {
-        // Its turn comes with the next window.
+    if accepted::goes_on(pass, &watch.message_id).await? {
+        // Its turn comes with the next window, or came during this pass.
         return Ok(None);
     }
     Ok(Some(vec![dropped(watch, "no_run")]))
