@@ -94,6 +94,8 @@ pub(crate) struct Produced {
     /// An input still waits for its answer: if nothing works on it, no commit
     /// would wake the binding to say so.
     pub waiting: bool,
+    /// The pass read as much as one pass may; the rest follows at once.
+    pub behind: bool,
 }
 
 impl Produced {
@@ -367,7 +369,7 @@ impl Producer {
                         continue;
                     };
                     tracked.fingerprint = Some(row.fingerprint.clone());
-                    tracked.due = if done.progressed() {
+                    tracked.due = if done.progressed() || done.behind {
                         Some(now)
                     } else if done.failed > 0 || row.live {
                         Some(now + LIVE_PASS)
@@ -612,6 +614,7 @@ impl Producer {
         done.open &= !refused;
         done.unsettled = tracked.state.ledger.has_unsettled();
         done.waiting = tracked.state.inrun.open() || tracked.state.answers.pending();
+        done.behind = tracked.state.answers.behind;
         done.failed = failed.len();
         if failed.is_empty() {
             self.cleared(binding_id);

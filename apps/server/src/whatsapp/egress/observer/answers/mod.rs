@@ -127,6 +127,8 @@ pub struct State {
     pub local_cursor: Option<i64>,
     /// Awaited web, thread-ask and task-update answers in adoption order.
     pub watches: Vec<Watch>,
+    /// The last pass left some of them that the next can finish at once.
+    pub behind: bool,
     pub timers: Vec<inputs::InputWatch>,
     pub inputs: Vec<inputs::InputWatch>,
     pub local: Vec<inputs::InputWatch>,

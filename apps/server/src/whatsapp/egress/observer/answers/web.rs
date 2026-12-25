@@ -31,10 +31,13 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-/// `worker.WEB_PAGE`, `WEB_PAGES`, `WEB_WATCHES_PER_PASS`.
+/// `worker.WEB_PAGE`, `WEB_PAGES`.
 pub const WEB_PAGE: u16 = 50;
 pub const WEB_PAGES: usize = 4;
-pub const WEB_WATCHES_PER_PASS: usize = 8;
+/// Accepted answers one pass reads; the next pass follows at once. Messages
+/// without an accepted answer never count: one that joined another turn gets
+/// no run of its own, and many of them would hold back the answers behind.
+pub const WEB_ANSWERS_PER_PASS: usize = 8;
 /// `worker.WEB_NO_RUN_GRACE_S`.
 pub const WEB_NO_RUN_GRACE_MS: i64 = 120 * 1000;
 /// `ledger.OPERATOR_NOTE_PATTERN`.
@@ -299,11 +302,10 @@ pub async fn drive<V: CoreView>(
     state: &mut State,
 ) -> Result<Vec<Emit>, ObserverError> {
     let mut out = Vec::new();
-    // The first watches in adoption order; those nothing answers any more
-    // leave. A message that waits this long for its turn takes no place.
+    state.behind = false;
     let mut active = Vec::new();
     let mut index = 0;
-    while index < state.watches.len() && active.len() < WEB_WATCHES_PER_PASS {
+    while index < state.watches.len() {
         let watch = &mut state.watches[index];
         if watch.runs.is_empty() && pass.now_ms - watch.since_ms > ANSWER_MAX_MS {
             match accepted::still_awaited(pass, &watch.message_id, watch.since_ms).await {
@@ -332,18 +334,26 @@ pub async fn drive<V: CoreView>(
         .map(|&i| state.watches[i].cursor)
         .min()
         .unwrap_or_default();
-    let shared = accepted::page(pass.view, cursor).await?;
+    let (events, caught_up) = accepted::page(pass.view, cursor).await?;
+    let mut shared = Shared {
+        events,
+        caught_up,
+        out,
+        answers: 0,
+        behind: !caught_up,
+        window_closed: None,
+    };
     let mut finished = BTreeSet::new();
     for &i in &active {
         let watch = &mut state.watches[i];
-        match drive_one(pass, watch, &shared, &mut out).await {
+        match drive_one(pass, watch, &mut shared).await {
             Ok(Some(emits)) => {
-                out.extend(emits);
+                shared.out.extend(emits);
                 finished.insert(i);
             }
             Ok(None) => {}
             Err(ObserverError::Refused(reason)) => {
-                out.push(dropped(watch, &reason));
+                shared.out.push(dropped(watch, &reason));
                 finished.insert(i);
             }
             // Transient: retried at the next pass.
@@ -356,15 +366,29 @@ pub async fn drive<V: CoreView>(
         index += 1;
         keep
     });
-    Ok(out)
+    state.behind = shared.behind;
+    Ok(shared.out)
+}
+
+/// What the watches of one pass share.
+struct Shared {
+    /// The journal from the earliest cursor on, and whether it ends there.
+    events: Vec<Value>,
+    caught_up: bool,
+    out: Vec<Emit>,
+    /// The accepted answers read so far.
+    answers: usize,
+    /// Something is left that the next pass can do at once.
+    behind: bool,
+    /// Whether the conversation's window is closed, once read.
+    window_closed: Option<bool>,
 }
 
 /// `Worker.drive_web_one`: `Some` when the watch is finished.
 async fn drive_one<V: CoreView>(
     pass: &Pass<'_, V>,
     watch: &mut Watch,
-    (scanned, caught_up): &(Vec<Value>, bool),
-    out: &mut Vec<Emit>,
+    shared: &mut Shared,
 ) -> Result<Option<Vec<Emit>>, ObserverError> {
     let view = pass.view;
     if watch.event_id.is_none() {
@@ -385,14 +409,11 @@ async fn drive_one<V: CoreView>(
         watch.event_id = Some(event_id.to_owned());
         watch.cursor = watch.sequence;
     }
-    let events: Vec<Value> = scanned
-        .iter()
-        .filter(|event| accepted::sequence(event) > watch.cursor)
-        .cloned()
-        .collect();
+    let known = |event: &Value| accepted::sequence(event) <= watch.cursor;
+    let events = &shared.events[shared.events.partition_point(known)..];
     let event_id = watch.event_id.clone().unwrap_or_default();
     accepted::note_runs(
-        &events,
+        events,
         (&watch.message_id, &event_id),
         &mut watch.runs,
         &mut watch.cursor,
@@ -413,8 +434,13 @@ async fn drive_one<V: CoreView>(
     });
     let deep = accepted::deep_statuses(view, &watch.runs).await?;
     if let Some(done) = deep.iter().rev().find(|d| phase(d) == Some("completed")) {
-        let run = run_id(done).to_owned();
-        return web_answer(pass, watch, &run).await.map(Some);
+        if shared.answers == WEB_ANSWERS_PER_PASS {
+            shared.behind = true;
+            return Ok(None);
+        }
+        let answer = web_answer(pass, watch, run_id(done)).await?;
+        shared.answers += 1;
+        return Ok(Some(answer));
     }
     let mut live = false;
     for status in deep
@@ -422,11 +448,11 @@ async fn drive_one<V: CoreView>(
         .filter(|d| !phase(d).is_some_and(|p| DEEP_TERMINAL_PHASES.contains(&p)))
     {
         live = true;
-        if !watch.host_result && *caught_up {
+        if !watch.host_result && shared.caught_up {
             if let Some(note) = web_progress(pass, watch, status).await? {
-                out.push(note);
+                shared.out.push(note);
                 if !replaced.is_empty() {
-                    out.push(Emit::Replace(replaced.clone()));
+                    shared.out.push(Emit::Replace(replaced.clone()));
                 }
             }
         }
@@ -449,14 +475,19 @@ async fn drive_one<V: CoreView>(
         let phase = phase(last).map_or("None".to_owned(), str::to_owned);
         return Ok(Some(vec![dropped(watch, &format!("deep_{phase}"))]));
     }
-    if !caught_up || pass.now_ms - watch.since_ms < WEB_NO_RUN_GRACE_MS {
+    if !shared.caught_up || pass.now_ms - watch.since_ms < WEB_NO_RUN_GRACE_MS {
         return Ok(None);
     }
-    let current = view.window().await?;
-    if current
-        .as_ref()
-        .is_some_and(|w| w.get("state").and_then(Value::as_str) != Some("closed"))
-    {
+    let closed = match shared.window_closed {
+        Some(closed) => closed,
+        None => {
+            let window = view.window().await?;
+            let state = window.as_ref().map(|w| w.get("state"));
+            let closed = state.is_none_or(|s| s.and_then(Value::as_str) == Some("closed"));
+            *shared.window_closed.insert(closed)
+        }
+    };
+    if !closed {
         return Ok(None);
     }
     if view
