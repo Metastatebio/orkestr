@@ -3,6 +3,8 @@
 import styles from './viewer.css';
 import {detect,extension} from './detect.mjs';
 import {button,el,size} from './dom.mjs';
+import {entered,left,trackBack} from './back.mjs';
+import {compute} from './compute.mjs';
 
 // Above this a file is only fetched after a tap, to protect a phone's memory.
 export const ASK_BYTES=100*1024*1024;
@@ -14,9 +16,11 @@ const text=()=>import('./view_text.mjs');
 const FORMATTED={
   markdown:{limit:FORMATTED_PAGE,show:async(view,content)=>(await import('./view_markdown.mjs')).markdownView(view,content)},
   html:{limit:FORMATTED_JSON,show:async(view,content)=>(await import('./view_page.mjs')).pageView(view,content)},
-  table:{limit:Infinity,show:async(view,content,file)=>(await import('./view_table.mjs')).tableView(view,(await import('./csv.mjs')).openCsv(content,extension(file.name)))},
-  json:{limit:FORMATTED_JSON,show:async(view,content)=>(await text()).textView(view,(await import('./json.mjs')).formatJson(content))},
+  table:{limit:Infinity,show:async(view,content,file)=>(await import('./view_table.mjs')).tableView(view,await(await import('./csv.mjs')).openCsv(content,extension(file.name),pause(view.signal)))},
+  json:{limit:FORMATTED_JSON,show:async(view,content)=>(await text()).textView(view,await compute('json',content,view.signal))},
 };
+// Lets the page answer a tap, such as Close, between two pieces of work.
+const pause=signal=>async()=>{await new Promise(resolve=>setTimeout(resolve));signal.throwIfAborted();};
 async function textual(view,file){
   const {loadText,textView}=await text(),content=await loadText(file,view),formatted=FORMATTED[file.kind];
   if(view.signal.aborted)return undefined;
@@ -25,7 +29,7 @@ async function textual(view,file){
   else{
     view.tools.append(button('Source',()=>view.reload({source:true})));
     try{return await formatted.show(view,content,file);}
-    catch(error){console.warn('File view fell back to text',error);view.tools.replaceChildren();}
+    catch(error){if(view.signal.aborted)return undefined;console.info('File view fell back to text:',error.message);view.tools.replaceChildren();}
   }
   return textView(view,content);
 }
@@ -57,7 +61,7 @@ function save(file){
  */
 export function openViewer(sources,index=0,{onclose=()=>{}}={}){
   const levels=[],title=el('strong'),detail=el('small'),stages=el('div',{className:'fp-stages'}),foot=el('footer');
-  const back=button('\u2039',()=>pop(),{ariaLabel:'Back to the ZIP file',className:'fp-icon'});
+  const back=button('\u2039',()=>leave(levels.length-1),{ariaLabel:'Back to the ZIP file',className:'fp-icon'});
   const share=button('Share',()=>{const file=levels.at(-1).file;navigator.share({files:[shared(file)]}).catch(()=>{});},{hidden:true});
   const download=button('Download',()=>{const {file}=levels.at(-1);if(file)save(file);},{disabled:true});
   const dialog=el('dialog',{className:'fp-viewer',ariaLabel:'File preview'},el('style',{},styles),
@@ -76,12 +80,14 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
     for(const other of levels){other.stage.classList.toggle('fp-under',other!==level);other.stage.inert=other!==level;}
     foot.replaceChildren(...(many>1?[button('\u2039',()=>move(-1),{ariaLabel:'Previous file',className:'fp-icon',disabled:level.index===0})]:[]),level.tools,...(many>1?[button('\u203a',()=>move(1),{ariaLabel:'Next file',className:'fp-icon',disabled:level.index===many-1})]:[]));
   }
-  function clear(level){level.abort?.abort();level.cleanup?.();level.cleanup=null;level.tools.replaceChildren();level.stage.replaceChildren();}
+  function clear(level){level.abort?.abort();level.cleanup?.();level.cleanup=null;level.stage.replaceChildren();}
   function explain(level,message,...more){
     level.stage.replaceChildren(el('div',{className:'fp-scroll'},el('div',{className:'fp-message',role:'status'},el('p',{},message),...more)));
   }
   async function show(level,options={}){
-    clear(level);const {signal}=level.abort=new AbortController(),source=level.sources[level.index];
+    clear(level);
+    // Each showing has its own controls and stage: one that finishes late cannot touch the next.
+    level.tools=el('div',{className:'fp-tools'});const {signal}=level.abort=new AbortController(),source=level.sources[level.index];
     const say=(message,...more)=>{if(!signal.aborted)explain(level,message,...more);};
     header(level);
     try{
@@ -102,8 +108,8 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
       if(!level.file.size){say('This file is empty.');return;}
       const notes=el('div',{className:'fp-notes'}),stage=el('div',{className:'fp-view'});
       level.stage.replaceChildren(notes,stage);
-      const cleanup=await(VIEWS[level.file.kind]??textual)({stage,tools:level.tools,signal,explain:say,open:push,...options,
-        notice:(message,...more)=>notes.append(el('p',{role:'status'},message,...more)),reload:change=>show(level,{...options,...change})},level.file);
+      const cleanup=await(VIEWS[level.file.kind]??textual)({stage,tools:level.tools,signal,explain:say,open:(files,at)=>{if(!signal.aborted)push(files,at);},...options,
+        notice:(message,...more)=>notes.append(el('p',{role:'status'},message,...more)),reload:change=>{if(!signal.aborted)void show(level,{...options,...change});}},level.file);
       if(signal.aborted)cleanup?.();else level.cleanup=cleanup;
     }catch(error){
       if(signal.aborted)return;
@@ -111,23 +117,25 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
     }
   }
   function push(files,at){
-    const level={sources:files,index:at,stage:el('div',{className:'fp-stage'}),tools:el('div',{className:'fp-tools'}),file:null};
-    levels.push(level);stages.append(level.stage);void show(level);
+    const level={sources:files,index:at,stage:el('div',{className:'fp-stage'}),tools:null,file:null};
+    levels.push(level);entered(levels.length);stages.append(level.stage);void show(level);
   }
-  function pop(){const level=levels.pop();clear(level);level.stage.remove();if(levels.length)header(levels.at(-1));else close();}
+  /** Closes every level above depth; the last one closes the viewer. */
+  function leave(depth,tidy){
+    if(!open)return;
+    while(levels.length>depth){const level=levels.pop();clear(level);level.stage.remove();}
+    if(levels.length)header(levels.at(-1));else{open=false;dialog.close();dialog.remove();onclose();}
+    left(levels.length,tidy);
+  }
   function move(step){const level=levels.at(-1),next=level.index+step;if(next<0||next>=level.sources.length)return;level.index=next;level.file=null;void show(level);}
   let open=true;
-  function close(){
-    if(!open)return;open=false;
-    for(const level of levels.splice(0))clear(level);
-    dialog.close();dialog.remove();onclose();
-  }
-  dialog.addEventListener('cancel',event=>{event.preventDefault();if(levels.length>1)pop();else close();});
+  const close=()=>leave(0);
+  dialog.addEventListener('cancel',event=>{event.preventDefault();leave(levels.length-1);});
   dialog.addEventListener('keydown',event=>{
     if(event.target.matches?.('input')||event.altKey||event.ctrlKey||event.metaKey)return;
     if(event.key==='ArrowLeft')move(-1);else if(event.key==='ArrowRight')move(1);else return;
     event.preventDefault();
   });
-  document.body.append(dialog);dialog.showModal();push(sources,index);
-  return {close};
+  document.body.append(dialog);dialog.showModal();trackBack(leave);push(sources,index);
+  return {close:()=>leave(0,false)};
 }

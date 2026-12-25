@@ -10,7 +10,7 @@ import {CSP} from './headless-ui-release-fixture.mjs';
 import {pdf,png,zip} from './headless-file-preview-files.mjs';
 
 // FOREIGN is replaced by the address of a second local server that counts requests.
-const HOSTILE='<img src=x onerror="window.top.hacked=1"><script>window.top.hacked=1;window.hacked=1</script><a href="FOREIGN/link">leave</a><img src="FOREIGN/pixel.png"><meta http-equiv="refresh" content="0;url=FOREIGN/refresh"><style>@import "FOREIGN/import.css";p{background:url(FOREIGN/background.png)}</style>';
+const HOSTILE='<img src=x onerror="window.top.hacked=1"><script>window.top.hacked=1;window.hacked=1</script><a href="FOREIGN/link">leave</a><img src="FOREIGN/pixel.png"><meta http-equiv="refresh" content="0;url=FOREIGN/refresh"><style>@import "FOREIGN/import.css";p{background:url(FOREIGN/background.png)}</style><svg><a xlink:href="FOREIGN/drawing"><set attributeName="href" to="FOREIGN/set"/><text y="20">drawn link</text></a></svg><p><template shadowrootmode="open"><a href="FOREIGN/shadow">hidden link</a></template></p>';
 const rows=Array.from({length:120000},(_,i)=>`${i+1},"Customer ${i+1}, Ltd",${(i*37.5%9000).toFixed(2)},2026-${String(1+i%12).padStart(2,'0')}-15,"Note ${i}: a longer remark that does not fit into the width of a phone"`);
 export function files(){
   const document=pdf(120),picture=png(1600,1000),markdown=`# Release notes\n\nA **bold** word, \`code\`, a [link](FOREIGN/link) and a [bad one](javascript:hacked=1).\n\n- first\n- second\n  - nested\n- [x] done\n- [ ] open\n\n| Name | Amount |\n|---|---:|\n| Alpha | 12 |\n| Beta &amp; Co | 340 |\n\n\`\`\`js\nconst answer = 42;\n\`\`\`\n\n> A quote.\n\n![remote](FOREIGN/a.png)\n\n${HOSTILE}\n`;
@@ -31,6 +31,7 @@ export function files(){
     {name:'tone.wav',type:'audio/x-wav',data:wav()},
     {name:'firmware.bin',type:'application/octet-stream',data:Buffer.from(Array.from({length:4000},(_,i)=>(i*7)%256))},
     {name:'huge.bin',type:'application/octet-stream',data:'small stand-in',size:900e6},
+    {name:'large picture.pdf',type:'application/pdf',data:pdf(1,{huge:true})},
     {name:'empty.txt',type:'text/plain',data:''},
   ].map(file=>({...file,data:Buffer.from(file.data)}));
 }
@@ -46,6 +47,7 @@ export async function serve(bundle,list,policy=CSP){
   const style=await readFile(new URL('../apps/ui/src/style.css',import.meta.url),'utf8'),requests=[];
   const page=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Viewer</title><link rel="icon" href="data:,"><style>${style}</style><body><p>Chat behind the viewer</p><script type="module">
     import {openViewer} from '/file_preview.js';
+    window.workers=0;const Native=Worker;window.Worker=class extends Native{constructor(...args){super(...args);window.workers++;}terminate(){if(!this.ended)window.workers--;this.ended=true;super.terminate();}};
     const names=${JSON.stringify(list.map(({name,type,data,size})=>({name,type,size:size??data.length})))};
     const sources=names.map((file,i)=>({...file,describe:async()=>file,load:async()=>({...file,blob:await(await fetch('/file/'+i)).blob().then(blob=>new Blob([blob]))})}));
     window.show=name=>{window.viewer?.close();window.viewer=openViewer(sources,names.findIndex(file=>file.name===name));};window.ready=true;</script>`;
@@ -119,16 +121,35 @@ export async function scenarios({page,label,screenshot,wait,phone}){
   await show('config.json');await shown('"values": [');
   await show('page.html');await wait(()=>document.querySelector('.fp-frame'));
   assert.equal(await $('.fp-frame',n=>n.getAttribute('sandbox')),'');
-  assert.equal(await $('.fp-frame',n=>/<script|http-equiv="refresh"|href=/i.test(n.srcdoc)),false);await new Promise(r=>setTimeout(r,400));await screenshot(`${label}-html`);
+  assert.equal(await $('.fp-frame',n=>/<script|http-equiv="refresh"|href|<template/i.test(n.srcdoc)),false);await new Promise(r=>setTimeout(r,400));await screenshot(`${label}-html`);
   await show('drawing.svg');await wait(()=>document.querySelector('.fp-image')?.naturalWidth>0);assert.match(await $('.fp-image',n=>n.src),/^data:/);await screenshot(`${label}-svg`);
   await show('photo.heic');await wait(()=>/HEIC|damaged/.test(document.querySelector('.fp-message')?.textContent??''));
   await show('tone.wav');await wait(()=>document.querySelector('audio')?.duration>2.9);
   await $('audio',n=>{n.currentTime=2;});await wait(()=>document.querySelector('audio').currentTime===2);await screenshot(`${label}-audio`);
   await show('firmware.bin');await shown('binary file');await screenshot(`${label}-binary`);
   await show('huge.bin');await shown('900.0 MB');await press('Show anyway');await shown('small stand-in');
+  await show('large picture.pdf');await shown('Very large pictures in this PDF are left out');await drawn(1);
+  // Printing colours go through the packed colour profile; without it this red is 255.
+  assert.ok(await $('.fp-pdf-page canvas',n=>n.getContext('2d').getImageData(n.width*.75,n.height*.26,1,1).data[0])<245);
   await show('empty.txt');await shown('This file is empty');
   assert.equal(await page.evaluate(()=>window.hacked),undefined,'no script from a file ran');
-  await press('Close');assert.equal(await page.evaluate(()=>document.querySelector('dialog')),null);
+  await press('Close');const closed=async()=>{await wait(()=>!document.querySelector('dialog'));await new Promise(r=>setTimeout(r,300));};await closed();
+
+  // Files passed quickly leave no controls behind, and nothing runs after Close.
+  await show('Quarterly report.pdf');for(let i=0;i<3;i++)await press('Next file');
+  await shown('Release notes');await new Promise(r=>setTimeout(r,1500));
+  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.fp-tools button')].map(b=>b.textContent)),['Source']);
+  for(const delay of [0,30,150]){await show('Quarterly report.pdf');await new Promise(r=>setTimeout(r,delay));await press('Close');}
+  await wait(()=>window.workers===0);await closed();
+
+  // Back leaves the ZIP entry, then the viewer, and only then the page's own history.
+  await page.evaluate(()=>{window.routed=0;addEventListener('popstate',()=>window.routed++);history.pushState(null,'','#chat');});
+  await show('Report package.zip');await shown('nested.zip');await entry('nested.zip');await shown('readme.md');
+  await page.evaluate(()=>history.back());await shown('nested.zip');
+  await page.evaluate(()=>history.back());await closed();
+  assert.deepEqual(await page.evaluate(()=>[location.hash,window.routed]),['#chat',0]);
+  await show('Report package.zip');await shown('nested.zip');await entry('nested.zip');await shown('readme.md');await press('Close');await closed();
+  await page.evaluate(()=>history.back());await wait(()=>window.routed===1&&location.hash==='');
   if(phone)assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 }
 

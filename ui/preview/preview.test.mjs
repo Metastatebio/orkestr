@@ -4,6 +4,7 @@ import {detect,pixels} from './detect.mjs';
 import {MAX_ENTRIES,readEntry,readZip,refusal} from './zip.mjs';
 import {cells,delimiter,openCsv} from './csv.mjs';
 import {formatJson} from './json.mjs';
+import {numeric} from './view_table.mjs';
 import {blocksOf,decode,findAll} from './view_text.mjs';
 import {zip} from '../../ci/headless-file-preview-files.mjs';
 
@@ -54,11 +55,11 @@ test('ZIP: too many entries, passwords, unknown methods and damage are named',as
   const cut=zip([{name:'a',data:'hello '.repeat(99)}]);cut.fill(0xff,35,45);
   const blob=new Blob([cut]);await assert.rejects(readEntry(blob,(await readZip(blob)).entries[0]),/damaged|incomplete|more than/);
 });
-test('CSV: separators, quotes, line breaks in cells and a stray quote',()=>{
+test('CSV: separators, quotes, line breaks in cells and a stray quote',async()=>{
   assert.equal(delimiter('a;b;c\n1,5;2;3\n','csv'),';');assert.equal(delimiter('a\tb','tsv'),'\t');
-  const table=openCsv('name,note\r\n"Doe, J.","line 1\nline ""2"""\r\nx,\r\n','csv');
+  const table=await openCsv('name,note\r\n"Doe, J.","line 1\nline ""2"""\r\nx,\r\n','csv');
   assert.equal(table.count,3);assert.deepEqual([0,1,2].map(table.row),[['name','note'],['Doe, J.','line 1\nline "2"'],['x','']]);
-  const stray=openCsv('size,n\n"5 inch,1\n6,2\n','csv');assert.equal(stray.count,3);
+  const stray=await openCsv('size,n\n"5 inch,1\n6,2\n','csv');assert.equal(stray.count,3);
   assert.deepEqual(cells('a,"b"c,',','),['a','bc','']);
 });
 test('JSON is re-indented without changing numbers or strings',()=>{
@@ -73,4 +74,11 @@ test('text blocks cover the whole text once, also for one endless line; search k
   }
   assert.deepEqual(findAll('İstanbul a.b istanbul A.B','a.b'),[[9,3],[22,3]]);
   assert.equal(decode(new Uint8Array([0x4d,0xfc,0x6c,0x6c])),'Müll');
+});
+test('hostile cells, deep JSON and one very long line cost no noticeable time',()=>{
+  const start=performance.now();
+  assert.deepEqual(['1,234.50 %','-7','',`${' '.repeat(50000)}N/A`.trimStart(),`1${' '.repeat(40)}N/A${' '.repeat(50000)}`].map(numeric),[true,true,true,false,false]);
+  assert.throws(()=>formatJson('['.repeat(5000)+'1,'.repeat(5000)+'1'+']'.repeat(5000)),/too large when indented/);
+  assert.equal(blocksOf('x'.repeat(32e6)).length,2000);
+  assert.ok(performance.now()-start<3000);
 });

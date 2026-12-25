@@ -1,6 +1,6 @@
 // Markdown drawn as DOM nodes from the parser's tokens. HTML inside the file stays
 // text, only web and mail links open, and pictures from the network are not loaded.
-import {lexer} from 'marked';
+import {compute} from './compute.mjs';
 import {el} from './dom.mjs';
 
 const entity=text=>text.includes('&')?new DOMParser().parseFromString(text.replaceAll('<','&lt;'),'text/html').documentElement.textContent:text;
@@ -41,6 +41,7 @@ function draw(token){
     default:return entity(token.raw??'');
   }
 }
-export function markdownView({stage},text){
-  stage.replaceChildren(el('div',{className:'fp-scroll',tabIndex:0},el('article',{className:'fp-page fp-markdown'},...lexer(text,{gfm:true}).map(draw))));
+export async function markdownView({stage,signal},text){
+  const tokens=await compute('markdown',text,signal);
+  stage.replaceChildren(el('div',{className:'fp-scroll',tabIndex:0},el('article',{className:'fp-page fp-markdown'},...tokens.map(draw))));
 }

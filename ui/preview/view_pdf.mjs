@@ -3,25 +3,22 @@
 import * as pdf from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {button,debounce,el,keepPlace,watchBlocks,zoomable} from './dom.mjs';
 
-const CANVAS_PIXELS=10e6,PIECE=512*1024;
-const data={cMapUrl:()=>import('pdf-data:cmaps'),standardFontDataUrl:()=>import('pdf-data:standard_fonts'),wasmUrl:()=>import('pdf-data:wasm')};
-class PackagedData{
-  async fetch({kind,filename}){
-    const files=(await data[kind]()).default;
-    if(!Object.hasOwn(files,filename))throw Error(`No packaged ${filename}`);
-    return Uint8Array.from(atob(files[filename]),c=>c.charCodeAt(0));
-  }
-}
+// A picture over DECODED_PIXELS is left out; one over KEPT_PIXELS is drawn from a smaller copy.
+const CANVAS_PIXELS=10e6,DECODED_PIXELS=50e6,KEPT_PIXELS=10e6,PIECE=512*1024;
 class BlobRange extends pdf.PDFDataRangeTransport{
   constructor(blob,failed){super(blob.size,null);this.blob=blob;this.failed=failed;}
   requestDataRange(begin,end){this.blob.slice(begin,end).arrayBuffer().then(chunk=>this.onDataRange(begin,new Uint8Array(chunk)),this.failed);}
 }
-export async function pdfView({stage,tools,explain,signal},file){
-  pdf.GlobalWorkerOptions.workerSrc=new URL('./file_preview_pdf_worker.js',import.meta.url).href;
+export async function pdfView({stage,tools,explain,notice,reload,whole,signal},file){
+  if(signal.aborted)return undefined;
+  const port=new Worker(new URL('./file_preview_pdf_worker.js',import.meta.url).href,{type:'module'});
   const closing=[],damaged=()=>explain('This PDF is damaged and cannot be shown. Download may still open in another app.');
-  const task=pdf.getDocument({range:new BlobRange(file.blob,damaged),rangeChunkSize:PIECE,disableAutoFetch:true,disableStream:true,BinaryDataFactory:PackagedData,useWorkerFetch:false,enableXfa:false,verbosity:0});
+  let told=false;
+  port.addEventListener('message',({data})=>{if(!data?.pictureLeftOut||told)return;told=true;notice('Very large pictures in this PDF are left out to protect the memory of this device.',button('Show anyway',()=>reload({whole:true})));});
+  port.addEventListener('error',()=>explain('The PDF viewer could not be loaded. Reload the page and try again.'));
+  const task=pdf.getDocument({worker:pdf.PDFWorker.create({port}),range:new BlobRange(file.blob,damaged),rangeChunkSize:PIECE,disableAutoFetch:true,disableStream:true,useWorkerFetch:true,cMapUrl:'/cmaps/',standardFontDataUrl:'/fonts/',wasmUrl:'/decoders/',iccUrl:'/colors/',maxImageSize:whole?-1:DECODED_PIXELS,canvasMaxAreaInBytes:4*KEPT_PIXELS,enableXfa:false,verbosity:pdf.VerbosityLevel.WARNINGS});
   let closed=false;
-  const close=()=>{if(closed)return;closed=true;closing.forEach(run=>run());void task.destroy();};
+  const close=()=>{if(closed)return;closed=true;closing.forEach(run=>run());task.destroy().catch(()=>{});port.terminate();};
   signal.addEventListener('abort',close,{once:true});
   task.onPassword=(answer,reason)=>{
     const input=el('input',{type:'password',ariaLabel:'Password',autocomplete:'off'});

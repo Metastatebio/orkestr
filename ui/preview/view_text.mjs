@@ -18,8 +18,10 @@ export async function loadText(file,{notice,reload,whole}){
 }
 export function blocksOf(text){
   const starts=[0];
-  for(let at=0,lines=0,from=0;at<text.length;){
-    const end=text.indexOf('\n',at),next=end<0?text.length:end+1;lines++;
+  for(let at=0,lines=0,from=0,next=0;at<text.length;){
+    // The end of a long line is looked up once, not again for each of its pieces.
+    if(next<=at){const end=text.indexOf('\n',at);next=end<0?text.length:end+1;}
+    lines++;
     if(next-from>BLOCK_CHARS&&next-at>BLOCK_CHARS){
       // One very long line, such as minified code: cut it, but never inside a character pair.
       let cut=from+BLOCK_CHARS;if((text.charCodeAt(cut)&0xfc00)===0xdc00)cut--;
@@ -49,7 +51,8 @@ export function textView({stage,tools},text){
     const columns=Math.max(10,Math.floor((scroller.clientWidth-24)/width));
     blocks.forEach((block,i)=>{
       let rows=0;
-      for(let at=starts[i];at<end(i);){const stop=text.indexOf('\n',at),next=stop<0||stop>=end(i)?end(i):stop+1;rows+=wrap?Math.max(1,Math.ceil((next-at-(stop<0?0:1))/columns)):1;at=next;}
+      const part=text.slice(starts[i],end(i));
+      for(let at=0;at<part.length;){const stop=part.indexOf('\n',at),next=stop<0?part.length:stop+1;rows+=wrap?Math.max(1,Math.ceil((next-at-(stop<0?0:1))/columns)):1;at=next;}
       if(!watch?.near.has(i))block.style.height=`${rows*LINE}px`;
     });
   };

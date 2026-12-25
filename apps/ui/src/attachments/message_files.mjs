@@ -76,15 +76,17 @@ export function mountMessageFiles({conversation,files,root},{client=encryptedUpl
       status.textContent=hint?`${humanSize(hint.plaintext_size)} \u00b7 ${hint.media_type}`:'';
       viewer?.close();viewer=openViewer(sources,position);
     }));
-    // Invoke the picker directly during the click gesture, before fetching.
-    const save=suggested=>{
+    // The picker opens during the click, before anything is fetched. Its name is only a
+    // suggestion; which file is saved is decided by the ID. A card without a name asks for
+    // the verified one first, and saves through memory if the browser then wants a new click.
+    const save=known=>{
       if(working||!live)return;
-      const handle=picker?picker({suggestedName:suggested}):null;
+      let handle=picker&&known?picker({suggestedName:known}):null;
       handle?.catch?.(()=>{});
       void task(async signal=>{
         status.textContent='Verifying file…';
         const metadata=verified??await verify(signal);
-        if(named&&metadata.file.filename!==suggested)throw Error('The file name changed since this card was shown. Download again.');
+        if(picker&&!known)handle=await Promise.resolve().then(()=>picker({suggestedName:metadata.file.filename})).catch(error=>{if(error.name==='AbortError')throw error;return null;});
         if(handle){let sink,written=0;try{const selected=await handle;active();sink=await selected.createWritable();active();await download(metadata,{write:async bytes=>{active();await sink.write(bytes);active();written+=bytes.length;status.textContent=`Verified ${written.toLocaleString()} of ${metadata.file.plaintext_size.toLocaleString()} bytes…`;},close:async()=>{active();await sink.close();},abort:async error=>sink.abort(error)},{signal});}catch(error){await sink?.abort?.(error).catch(()=>{});throw error;}}
         else{
           if(metadata.file.plaintext_size>MEMORY_DOWNLOAD_LIMIT)throw Error('Large downloads require a browser supporting Save File Picker. No file was buffered.');
@@ -94,7 +96,7 @@ export function mountMessageFiles({conversation,files,root},{client=encryptedUpl
         active();status.textContent='File verified. Download offered.';
       });
     };
-    button('Download',()=>save(verified?.file.filename??named??'attachment'));
+    button('Download',()=>save(verified?.file.filename??named));
   }
   return {close(){live=false;viewer?.close();legacy.close();for(const controller of controllers)controller.abort();controllers.clear();for(const value of urls)url.revokeObjectURL(value);urls.clear();root.replaceChildren();}};
 }

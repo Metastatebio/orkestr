@@ -57,7 +57,7 @@ test('a viewer that cannot be loaded says so and leaves Download',async()=>{
 });
 test('closing while save picker is pending never opens a writable destination',async()=>{
   let resolve,opened=0;
-  const f=fixture('text/plain',()=>new Promise(r=>resolve=r));f.root.find('Download').click();f.view.close();
+  const f=fixture('text/plain',()=>new Promise(r=>resolve=r));f.root.find('Download').click();while(!resolve)await new Promise(r=>setImmediate(r));f.view.close();
   resolve({createWritable(){opened++;throw Error('must not open');}});await new Promise(r=>setImmediate(r));assert.equal(opened,0);
 });
 // ORK-786: a note's name, type and size show at once; actions still verify.
@@ -83,16 +83,16 @@ test('a hinted card shows name, size and type without a request, with Preview an
   assert.equal(f.root.children[0].attrs['data-verified'],'true');assert.equal(await blob.text(),'hi!');
   f.view.close();
 });
-test('Download refuses a name that changed',async()=>{
-  let suggested=null,opened=0;
-  const picker=options=>{suggested=options.suggestedName;return Promise.resolve({createWritable(){opened++;return {write(){},close(){},abort(){}};}});};
-  const f=hinted('text/plain',{name:'shown.txt',verifiedName:'other.txt',picker});
-  f.root.find('Download').click();
-  for(let i=0;i<20&&f.root.children[0].children[1].textContent.startsWith('Verifying');i++)await new Promise(r=>setImmediate(r));
-  assert.equal(suggested,'shown.txt');
-  assert.equal(opened,0,'no destination is opened for a file whose name changed');
-  assert.match(f.root.children[0].children[1].textContent,/name changed/);
-  f.view.close();
+test('Download goes by the ID: a name that reads differently on the card is no obstacle',async()=>{
+  let suggested=null,denied=false;const written=[];
+  const picker=async options=>{suggested=options.suggestedName;if(denied)throw Object.assign(Error('gesture'),{name:'SecurityError'});return {createWritable:async()=>({write:async b=>written.push(...b),close:async()=>{},abort:async()=>{}})};};
+  const finish=async f=>{f.root.find('Download').click();for(let i=0;i<50&&!/Download offered/.test(f.root.children[0].children[1].textContent);i++)await new Promise(r=>setImmediate(r));assert.match(f.root.children[0].children[1].textContent,/Download offered/);f.view.close();};
+  await finish(hinted('text/plain',{name:'Report _draft_.pdf',verifiedName:'Report [draft].pdf',picker}));
+  assert.equal(suggested,'Report _draft_.pdf');assert.deepEqual(written,[104,105,33]);
+  await finish(hinted('text/plain',{name:null,verifiedName:'plan.txt',picker}));
+  assert.equal(suggested,'plan.txt','a card without a name suggests the verified name');assert.equal(written.length,6);
+  denied=true;await finish(hinted('text/plain',{name:null,verifiedName:'plan.txt',picker}));
+  assert.equal(written.length,6,'without the picker the file is saved through memory');
 });
 test('a hinted Download with a matching name verifies and writes',async()=>{
   const written=[];

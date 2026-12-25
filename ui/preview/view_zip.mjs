@@ -6,7 +6,7 @@ const ROW=58,PER=50;
 export async function zipView({stage,tools,notice,open},file){
   const {entries,total}=await readZip(file.blob);
   // Files of one folder stay together; the top folder comes first.
-  const order=new Intl.Collator(undefined,{numeric:true}),folder=entry=>entry.name.slice(0,entry.name.lastIndexOf('/')+1);
+  const order=entries.length>10000?{compare:(a,b)=>a<b?-1:a>b?1:0}:new Intl.Collator(undefined,{numeric:true}),folder=entry=>entry.name.slice(0,entry.name.lastIndexOf('/')+1);
   entries.sort((a,b)=>order.compare(folder(a),folder(b))||order.compare(a.name,b.name));
   if(total>MAX_ENTRIES)notice(`Shows the first ${entries.length.toLocaleString()} of ${total.toLocaleString()} entries.`);
   const list=el('div',{className:'fp-list'}),scroller=el('div',{className:'fp-scroll',tabIndex:0},list);

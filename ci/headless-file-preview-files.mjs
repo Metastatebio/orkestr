@@ -23,17 +23,18 @@ export function png(width,height){
   const pixels=gradient(width,height),rows=Array.from({length:height},(_,y)=>Buffer.concat([Buffer.from([0]),pixels.subarray(y*width*3,(y+1)*width*3)]));
   return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n','latin1'),chunk('IHDR',header),chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))]);
 }
-/** Text in a font that is not embedded, plus one picture per page; every tenth page is landscape. */
-export function pdf(pages){
+/** Text in a font that is not embedded, plus one picture per page; every tenth page is landscape. `huge` adds a picture of 81 megapixels. */
+export function pdf(pages,{huge=false}={}){
   const objects=[null,'<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (app.alert\\(1\\)) >> >>',null,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
   const stream=(dictionary,data)=>Buffer.concat([Buffer.from(`<< ${dictionary} /Length ${data.length} >>\nstream\n`),data,Buffer.from('\nendstream')]);
   const picture=objects.push(stream('/Type /XObject /Subtype /Image /Width 200 /Height 100 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode',deflateSync(gradient(200,100))))-1;
+  const large=huge?objects.push(stream('/Type /XObject /Subtype /Image /Width 9000 /Height 9000 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode',deflateSync(Buffer.alloc(81e6))))-1:picture;
   const kids=[];
   for(let n=1;n<=pages;n++){
-    const wide=n%10===0,[width,height]=wide?[842,595]:[595,842],lines=[`BT /F 28 Tf 50 ${height-80} Td (Synthetic report, page ${n}) Tj ET`,`q 300 0 0 150 50 ${height-270} cm /P Do Q`];
+    const wide=n%10===0,[width,height]=wide?[842,595]:[595,842],lines=[`BT /F 28 Tf 50 ${height-80} Td (Synthetic report, page ${n}) Tj ET`,`q 300 0 0 150 50 ${height-270} cm /P Do Q`,`0 1 1 0 k 400 ${height-270} 100 100 re f`];
     for(let i=0;i<Math.floor((height-340)/16);i++)lines.push(`BT /F 11 Tf 50 ${height-300-i*16} Td (Line ${i+1}: the quick brown fox jumps over the lazy dog, twice on ${n}.) Tj ET`);
     const content=objects.push(stream('/Filter /FlateDecode',deflateSync(Buffer.from(lines.join('\n')))))-1;
-    kids.push(objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents ${content} 0 R /Resources << /Font << /F 3 0 R >> /XObject << /P ${picture} 0 R >> >> >>`)-1);
+    kids.push(objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents ${content} 0 R /Resources << /Font << /F 3 0 R >> /XObject << /P ${n===1?large:picture} 0 R >> >> >>`)-1);
   }
   objects[2]=`<< /Type /Pages /Count ${pages} /Kids [${kids.map(id=>`${id} 0 R`).join(' ')}] >>`;
   const parts=[Buffer.from('%PDF-1.7\n')],offsets=[];let at=parts[0].length;

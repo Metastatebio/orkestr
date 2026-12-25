@@ -1,3 +1,6 @@
+// Indentation grows with the square of the nesting, so the result needs its own limit.
+const MAX_OUTPUT=32*1024*1024;
+
 /** Re-indents valid JSON without changing a value: long numbers and key order stay as written. */
 export function formatJson(text){
   JSON.parse(text);
@@ -10,6 +13,7 @@ export function formatJson(text){
     else if(previous==='{'||previous==='['||previous===',')out+=line();
     out+=value===':'?': ':value;
     if(value==='{'||value==='[')depth++;
+    if(out.length>MAX_OUTPUT)throw Error('too large when indented');
     previous=value;
   }
   return out;

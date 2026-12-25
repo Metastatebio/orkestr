@@ -6,6 +6,10 @@ the same answer. The bytes are fetched, decrypted and verified in the browser by
 attachment clients; the viewer only sees the verified result. Seeking in a video
 therefore reads the local copy and needs no range requests to Core.
 
+The browser's Back, or the back gesture of a phone, leaves an opened ZIP entry and then
+the viewer. PDF, JSON and Markdown are parsed in workers that end when the file is closed,
+so a slow file cannot block Close.
+
 The first bytes of a file decide how it is shown, then its name, then its declared type.
 
 | File | View |
@@ -33,6 +37,9 @@ They protect the memory of a phone. Where showing more is safe, a button does so
 | Table | 500,000 rows, 200 columns | The first ones, with a note |
 | ZIP list | 100,000 files, 64 MiB table of contents | The first ones, or Download |
 | Drawn PDF page | 10 megapixels | Drawn less sharp |
+| Picture inside a PDF | 50 megapixels; over 10 a smaller copy is drawn | Left out with a note, Show anyway |
+| JSON when indented | 32 million characters, 10 seconds | Shown as it is written |
+| Markdown | 2 million characters, 10 seconds | Shown as text |
 | Download in a browser that cannot write to a chosen file | 512 MiB | A browser with a save dialog |
 
 A ZIP entry is unpacked when it is opened, in memory, and stops as soon as it exceeds
@@ -52,7 +59,7 @@ A content policy in front of the app needs `script-src 'self' 'wasm-unsafe-eval'
 
 ## Packages
 
-`pdfjs-dist` 6.5.438 (Apache-2.0, with fonts, character maps and decoders under their own
+`pdfjs-dist` 6.5.438 (Apache-2.0, with fonts, character maps, a colour profile and decoders under their own
 licences) and `marked` 18.4.4 (MIT), pinned in `ci/browser-dependencies`. They are part of
 the bundle, loaded when a file needs them, and never fetched from elsewhere. The licence
 texts are in the bundle as `file_preview_licenses.html`.

@@ -4,6 +4,9 @@ import {button,el,watchBlocks} from './dom.mjs';
 
 const ROW=34,MAX_ROWS=500000,MAX_COLUMNS=200;
 
+/** A number, an amount or a percentage by its characters; one pass, whatever the cell holds. */
+export const numeric=cell=>/^[-+\d.,\s%]*$/.test(cell.slice(0,64));
+
 /** `source` is {count, row(i) -> string[]}; the first row is the header. */
 export function tableView({stage,tools,notice},source){
   const sample=Array.from({length:Math.min(source.count,200)},(_,i)=>source.row(i));
@@ -11,14 +14,14 @@ export function tableView({stage,tools,notice},source){
   if(wanted>columns)notice(`Shows the first ${columns} of ${wanted.toLocaleString()} columns.`);
   if(source.count>rows)notice(`Shows the first ${rows.toLocaleString()} of ${source.count.toLocaleString()} rows.`);
   const widths=Array.from({length:columns},(_,c)=>Math.min(320,Math.max(56,24+8*Math.max(...sample.map(row=>Math.min(40,(row[c]??'').length))))));
-  const numeric=widths.map((_,c)=>sample.slice(1).every(row=>/^\s*[-+]?[\d.,\s]*%?\s*$/.test(row[c]??''))&&sample.length>1);
+  const right=widths.map((_,c)=>sample.length>1&&sample.slice(1).every(row=>numeric(row[c]??'')));
   const number=Math.max(40,18+9*String(rows).length),per=Math.min(200,Math.max(20,Math.floor(2000/columns)));
   const width=number+widths.reduce((a,b)=>a+b,0);
   const line=i=>{
     const values=source.row(i),node=el('div',{className:'fp-row',role:'row'},el('span',{className:'fp-number'},i?String(i+1):''));
     node.firstChild.style.width=`${number}px`;
     for(let c=0;c<columns;c++){
-      const cell=el('span',{className:i&&numeric[c]?'fp-cell fp-right':'fp-cell',role:i?'cell':'columnheader'},(values[c]??'').slice(0,300));
+      const cell=el('span',{className:i&&right[c]?'fp-cell fp-right':'fp-cell',role:i?'cell':'columnheader'},(values[c]??'').slice(0,300));
       cell.style.width=`${widths[c]}px`;cell.dataset.at=`${i},${c}`;node.append(cell);
     }
     return node;

@@ -2,12 +2,19 @@
 import {el} from './dom.mjs';
 
 const POLICY="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
+const LEADS=new Set(['href','ping','action','formaction','target']),LOADS=new Set(['src','srcset','poster','background']);
 export function inertPage(text){
   const page=new DOMParser().parseFromString(text,'text/html');
-  for(const node of page.querySelectorAll('script,base,link,meta,iframe,frame,frameset,object,embed,portal'))node.remove();
-  // A tapped link would load a page into the frame.
-  for(const node of page.querySelectorAll('[href],[ping],[action],[formaction]'))for(const name of ['href','xlink:href','ping','action','formaction','target'])if(!(node.getAttribute(name)??'').startsWith('#'))node.removeAttribute(name);
-  for(const node of page.querySelectorAll('[src],[srcset],[poster],[background]'))for(const name of ['src','srcset','poster','background'])if(!/^data:/i.test(node.getAttribute(name)??''))node.removeAttribute(name);
+  for(const node of page.querySelectorAll('script,base,link,meta,iframe,frame,frameset,object,embed,portal,template'))node.remove();
+  // A tapped link would load a page into the frame. Drawings write it as xlink:href or
+  // set it by an animation, so every element is checked by the plain attribute name.
+  for(const node of page.querySelectorAll('*')){
+    if(/href$/i.test(node.getAttribute('attributeName')??'')){node.remove();continue;}
+    for(const {name,value}of [...node.attributes]){
+      const plain=name.toLowerCase().replace(/^.*:/,'');
+      if(LEADS.has(plain)?!value.startsWith('#'):LOADS.has(plain)&&!/^data:/i.test(value))node.removeAttribute(name);
+    }
+  }
   const policy=page.createElement('meta');policy.httpEquiv='Content-Security-Policy';policy.content=POLICY;
   const view=page.createElement('meta');view.name='viewport';view.content='width=device-width';
   page.head.prepend(policy,view);
