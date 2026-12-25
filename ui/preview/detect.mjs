@@ -20,7 +20,7 @@ function brand(head){
 }
 function magic(head){
   const start=ascii(head,0,16),hex=[...head.subarray(0,4)].map(b=>b.toString(16).padStart(2,'0')).join('');
-  if(ascii(head,0,1024).includes('%PDF-'))return ['pdf','application/pdf'];
+  if(start.startsWith('%PDF-'))return ['pdf','application/pdf'];
   if(hex==='504b0304'||hex==='504b0506')return ['zip','application/zip'];
   if(hex==='89504e47')return ['image',RASTER.png];
   if(hex.startsWith('ffd8ff'))return ['image',RASTER.jpg];
@@ -33,7 +33,8 @@ function magic(head){
   if(start.startsWith('OggS'))return ['audio',MEDIA.ogg];
   if(start.startsWith('fLaC'))return ['audio',MEDIA.flac];
   if(start.startsWith('ID3'))return ['audio',MEDIA.mp3];
-  return null;
+  // Some PDFs start with other bytes. Last, because a ZIP may begin with an unpacked PDF.
+  return ascii(head,0,1024).includes('%PDF-')?['pdf','application/pdf']:null;
 }
 /** Bytes that read as text: a UTF-16 mark, or no NUL and few control characters. */
 export function looksTextual(head){

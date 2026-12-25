@@ -19,6 +19,8 @@ const head=text=>new TextEncoder().encode(text);
 test('content decides the viewer before name and declared type',()=>{
   assert.equal(detect(head('%PDF-1.7'),'x.txt','text/plain').kind,'pdf');
   assert.equal(detect(head('PK\x03\x04'),'a.zip','application/octet-stream').kind,'zip');
+  assert.equal(detect(head('PK\x03\x04 report.pdf %PDF-1.7'),'a.zip','').kind,'zip','a ZIP may start with an unpacked PDF');
+  assert.equal(detect(head('\n\n%PDF-1.7'),'a.pdf','').kind,'pdf','a PDF may start with other bytes');
   assert.deepEqual(detect(head('PK\x03\x04'),'a.docx','').label,'Word document');
   assert.equal(detect(head('<html><script>'),'photo.png','image/png').kind,'text','HTML named as a picture stays text');
   assert.equal(detect(head('<!doctype html>'),'a.html','').kind,'html');
