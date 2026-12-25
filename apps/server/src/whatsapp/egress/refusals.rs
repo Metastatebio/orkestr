@@ -4,7 +4,7 @@
 //! 408, 425 and 429) or keeps failing it transiently past the input age limit
 //! (30 minutes by default), the relay answers once in the chat with [`text`]
 //! as a route-path final: reply prefix, no footer, no quote. [`forward`] is
-//! that decision byte for byte; `gen_relay_refusals.mjs` pins it.
+//! that decision.
 //!
 //! Core ingress refuses at its own points. [`CoreRefusal`] names each one and
 //! maps it to the error code and status the adapter's intake answers for the

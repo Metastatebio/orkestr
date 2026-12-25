@@ -2,13 +2,13 @@
   "rust": [
     "apps",
     "core",
-    "crates",
-    "ui"
+    "crates"
   ],
   "python": [
     "acceptance",
     "broker",
     "capabilities",
+    "checks",
     "cli",
     "compat",
     "core/crates/mail-reader/tests/fixtures",
@@ -18,7 +18,6 @@
     "crates/orkestr-runtime/src/containment/tests",
     "crates/orkestr-runtime/src/execution/claude_pump/control/tests",
     "distribution",
-    "local-install",
     "migration",
     "packaging",
     "provider-broker",
@@ -28,13 +27,12 @@
     "tools"
   ],
   "web": [
-    "acceptance/browser",
     "apps/ui/assets",
     "apps/ui/tests",
     "capabilities/desk/browser-desk",
+    "checks",
     "ci",
     "tests",
-    "transports/whatsapp-web",
-    "ui"
+    "transports/whatsapp-web"
   ]
 }

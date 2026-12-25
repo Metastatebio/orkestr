@@ -13,7 +13,7 @@ ladder, or explicit), the silent mode and the digest.
 ```sh
 M=migration/thread_timers.py
 # 1. Private bundle of the thread's V1 timers (read-only), as for handoff.
-python3 -I -B $M v1-export --thread 157ea1bfc66836fd --source-instance orkestr-v1-production \
+python3 -I -B $M v1-export --thread THREAD --source-instance orkestr-v1-production \
   --default-timezone Europe/Berlin --out "$OUT/timers.json"
 # 2. Read-only plan: the rule in words, what is replaced, the plan digest.
 python3 -I -B $M calendar-plan --bundle "$OUT/timers.json" --recipe migration/recipes/jobs-triage.json \
@@ -51,17 +51,16 @@ either way; re-enable them in V1 only when going back to V1.
 
 ## The two prepared recipes
 
-- **jobs** (`recipes/jobs-triage.json`, V1 thread `157ea1bfc66836fd`): twelve
+- **jobs** (`recipes/jobs-triage.json`): twelve
   hourly triage timers become "Hourly at :00, Mon-Fri, 09:00-20:00
   Europe/Berlin, silent unless new", and the weekday-enable/weekend-disable
   controllers are retired. As of 2026-10-21 the twelve timers are already handed
-  off and enabled in V2 (conversation `be924b61-...`, daily 09:00 to 20:00
+  off and enabled in V2 (daily 09:00 to 20:00
   Berlin, every day, relying on the prompt's weekday guard, which stays). The
   window is the one the existing timers have; the owner brief said 08:00-19:00,
   so the plan must be reviewed: set `schedule.start` / `schedule.end` in the
   recipe to change it (the plan digest changes with it).
-- **swingdanceizmir** (`recipes/swing-inbox.json`, V1 thread
-  `89d8601a-679a-48a6-8c5f-df4426eab0c3`) is a V1 Claude thread and stays one.
+- **swingdanceizmir** (`recipes/swing-inbox.json`) is a V1 Claude thread and stays one.
   Its hourly inbox timer ("Hourly at :37, every day, 09:00-23:00
   Europe/Istanbul", silent, digest at 09:00) can be converted only after the
   thread has moved to V2 as a Claude conversation. Until then `calendar-plan`

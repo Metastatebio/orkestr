@@ -176,7 +176,7 @@ fn EntryRow(
     }
 }
 
-/// Opens `file` in the file viewer (`ui/preview`), with the folder's other files as
+/// Opens `file` in the file viewer (`apps/ui/assets/preview`), with the folder's other files as
 /// previous and next. The viewer closes when this component leaves.
 #[component]
 fn FileViewer(

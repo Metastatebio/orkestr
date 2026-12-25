@@ -1,4 +1,4 @@
-//! Idempotent import of older-runtime vault items (`docs/vault.md`, section 6).
+//! Idempotent import of older-runtime vault items.
 //! Retires: W4-09 (vault import from the older runtime)
 
 // `source_checksum` is computed by the importer over the source record as stored (metadata and

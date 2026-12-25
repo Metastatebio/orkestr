@@ -11,11 +11,11 @@ use axum::response::Html;
 
 const PAGE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../ui/owner/desk/page.html"
+    "/../ui/assets/owner/desk/page.html"
 ));
 const SCRIPT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../ui/owner/desk/page.js"
+    "/../ui/assets/owner/desk/page.js"
 ));
 pub(crate) const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
