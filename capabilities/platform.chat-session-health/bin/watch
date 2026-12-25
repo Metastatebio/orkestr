@@ -1,0 +1,135 @@
+#!/usr/bin/python3 -ISB
+"""Observe and reconcile live native session health episodes."""
+import argparse
+from collections import defaultdict
+import fcntl
+import json
+from os import fstat
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_read import ReadRefused, pages, emit
+from session_notice import submit
+from session_policy import MB, check, load_state
+
+SESSION_METADATA = Path("/areas/chat-session-metadata/sessions.json")
+PROVIDERS = ("codex", "claude")
+
+
+def session_sizes(metadata, wanted):
+    """Read the published session identities, byte counts and evidence paths."""
+    with metadata.open("rb") as stream:
+        if time.time() - fstat(stream.fileno()).st_mtime > 180:
+            raise ReadRefused("session_metadata_stale")
+        raw = stream.read(4_194_305)
+    if len(raw) > 4_194_304:
+        raise ReadRefused("session_metadata_bound")
+    envelope = json.loads(raw)
+    if type(envelope) is not dict or set(envelope) != {"version", "sessions"} or envelope["version"] != 1:
+        raise ReadRefused("session_metadata_format")
+    if type(envelope["sessions"]) is not list:
+        raise ReadRefused("session_metadata_format")
+    sizes = {}
+    for entry in envelope["sessions"]:
+        if type(entry) is not dict or set(entry) != {"provider", "native_session_id", "bytes", "path"}:
+            raise ReadRefused("session_metadata_entry")
+        identity = (entry["provider"], entry["native_session_id"])
+        path, size = entry["path"], entry["bytes"]
+        if (identity[0] not in PROVIDERS or not isinstance(identity[1], str)
+                or type(size) is not int or size < 0 or not isinstance(path, str)
+                or not path.startswith("/") or len(path) > 1024 or any(ch in path for ch in "\r\n\0")):
+            raise ReadRefused("session_metadata_entry")
+        if identity in wanted:
+            sizes[identity] = max((size, path), sizes.get(identity, (-1, "")))
+    return sizes
+
+
+def snapshot(metadata):
+    names = {row["conversation_id"]: row["name"] for row in pages("conversations")}
+    retained = defaultdict(set)
+    for row in pages("bindings"):
+        if row["state"] == "retired" or row["conversation_id"] not in names:
+            continue
+        identities = retained[row["conversation_id"]]
+        if row.get("provider_kind") in PROVIDERS and row.get("native_session_id"):
+            identities.add((row["provider_kind"], row["native_session_id"]))
+    wanted = {identity for identities in retained.values() for identity in identities}
+    try:
+        sizes = session_sizes(metadata, wanted)
+        complete = wanted <= sizes.keys()
+    except FileNotFoundError:
+        sizes, complete = {}, False
+    health = {row["conversation_id"]: row for row in pages("session-health-streaks")}
+    chats = {}
+    for conversation, identities in retained.items():
+        chats[conversation] = {
+            "name": " ".join((names[conversation] or "").split()) or conversation[:8],
+            "largest": max((sizes[identity] for identity in identities if identity in sizes), default=None),
+            **health[conversation],
+        }
+    paths = {f"{provider}:{native}": entry[1] for (provider, native), entry in sizes.items()}
+    return chats, paths, complete
+
+
+def observe(metadata=SESSION_METADATA):
+    chats, _, complete = snapshot(metadata)
+    rows = []
+    failure_evidence = []
+    truncated = 0
+    for conversation, row in sorted(chats.items()):
+        truncated += row["streak_truncated"]
+        rows.append({
+            "name": row["name"],
+            "largest_session_bytes": row["largest"][0] if row["largest"] else None,
+            "failed_run_streak": row["failure_streak"],
+        })
+        if row["latest_failure"] is not None:
+            failure_evidence.append({
+                "conversation_id": conversation,
+                "last_success_run_id": row["last_success_run_id"],
+                "latest_failure": row["latest_failure"],
+                "streak_truncated": row["streak_truncated"],
+            })
+    rows.sort(key=lambda row: (-(row["largest_session_bytes"] or 0), row["name"].casefold()))
+    return {"rows": rows, "session_sizes_available": complete,
+            "truncated_streaks": truncated,
+            "failure_evidence": failure_evidence}
+
+
+def reconcile(state_path, metadata=SESSION_METADATA, notify=submit):
+    with state_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = load_state(state_path)
+        observations, paths, complete = snapshot(metadata)
+        if not complete or any(row["streak_truncated"] for row in observations.values()):
+            raise ReadRefused("session_health_incomplete")
+        chats = {}
+        for conversation, row in observations.items():
+            failure = row["latest_failure"]
+            chats[conversation] = {
+                "name": row["name"], "largest": row["largest"], "streak": row["failure_streak"],
+                "last_success": row["last_success_run_id"],
+                "latest_failure": (failure["event_id"], failure["occurred_at"]) if failure else None,
+            }
+        state["paths"] = paths
+        return check(chats, state, state_path, 500 * MB, notify, output=None)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--observe", action="store_true", help="produce a read-only diagnostic")
+    if parser.parse_args().observe:
+        return emit(observe)
+    try:
+        pending = reconcile(Path("/state/state.json"))
+    except (KeyError, OSError, ReadRefused, TypeError, ValueError):
+        print('{"status":"session_health_refused"}')
+        return 1
+    print(json.dumps({"status": "pending_retry" if pending else "checked"}))
+    return pending
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,29 +1,27 @@
-"""In-memory index of the Root-private managed request journal.
+"""In-memory index of the Root-private managed request journal."""
 
-Every claim stays one file, `<request_id>.json`, in the 0700 Root directory;
-this manager is that directory's only writer, and only `Ingress._record`
-creates a claim. The index therefore never has to read a claim to find one:
-
-* `windows` maps a window to its claim ids, so the window's claim backstop
-  is a count and never a scan (2026-11-10: 857 claims took 110-160 ms per
-  scan, and eight Deep windows' `managed_pending` calls missed their 5 s
-  deadline).
-* `runs` maps a consumed run to its claim ids: run close and the Worker
-  waiter count read only that run's claims, not every claim the window kept
-  (a held window keeps up to `window_requests_max` of them).
-* `unsettled` holds every claim that may still change state. A claim only
-  moves forward (pending, consumed, worker_waiting, then completed, unknown or
-  cancelled) and never back, so a superset that drops a claim once it reads
-  as terminal stays exact.
-
-Retention: a terminal claim of a window this manager no longer holds is
-removed RETENTION_S after its last change. Idempotence never needs it then:
-the claim key includes the window and its original broker identity, so no
-later caller can replay it. Claims of held windows, unsettled claims and
-claims of live callers are always kept: an operator's negative-stop proof
-may read every claim of the current manager life. The window claim
-backstop (`managed_budget`) therefore counts kept claims, not live ones.
-"""
+# Every claim stays one file, `<request_id>.json`, in the 0700 Root directory;
+# this manager is that directory's only writer, and only `Ingress._record`
+# creates a claim. The index therefore never has to read a claim to find one:
+#
+# * `windows` maps a window to its claim ids, so the window's claim backstop
+#   is a count and never a scan (a scan of hundreds of claims is too slow for the
+#   `managed_pending` deadline).
+# * `runs` maps a consumed run to its claim ids: run close and the Worker
+#   waiter count read only that run's claims, not every claim the window kept
+#   (a held window keeps up to `window_requests_max` of them).
+# * `unsettled` holds every claim that may still change state. A claim only
+#   moves forward (pending, consumed, worker_waiting, then completed, unknown or
+#   cancelled) and never back, so a superset that drops a claim once it reads
+#   as terminal stays exact.
+#
+# Retention: a terminal claim of a window this manager no longer holds is
+# removed RETENTION_S after its last change. Idempotence never needs it then:
+# the claim key includes the window and its original broker identity, so no
+# later caller can replay it. Claims of held windows, unsettled claims and
+# claims of live callers are always kept: an operator's negative-stop proof
+# may read every claim of the current manager life. The window claim
+# backstop (`managed_budget`) therefore counts kept claims, not live ones.
 import os
 import time
 

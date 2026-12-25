@@ -1,0 +1,15 @@
+{
+  "kind": "response",
+  "id": "test-request",
+  "ok": true,
+  "value": {
+    "state": "backpressure",
+    "scope": {
+      "account_id": "fixture-account",
+      "chat_id": "2000@c.us",
+      "chat_kind": "direct",
+      "binding_id": "direct-binding"
+    },
+    "retry_after_ms": 1000
+  }
+}

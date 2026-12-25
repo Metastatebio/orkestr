@@ -1,6 +1,6 @@
-// Synthetic /api/v2/app-links for the CI browser tests: the owner's tools and
-// apps as the host lists them (docs/v2/app-links.md), with example hosts only.
-// Nothing is served at those hosts and the tests never open them.
+// Synthetic app-links answer for the CI browser tests: the owner's tools and apps as the host
+// lists them, with example hosts only. Nothing is served at those hosts and the tests never
+// open them.
 
 export function appLinksState() {
   return {

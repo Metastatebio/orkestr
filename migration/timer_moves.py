@@ -1,20 +1,20 @@
-"""Per-thread V1 -> V2 timer moves with single-owner handoff and handback.
-
-A V1 timer is imported into one V2 conversation as a paused (dormant) timer
-that records its original V1 enablement. Ownership then moves one timer at a
-time, fence first:
-
-  handoff   V1 `ownedBy: v2` fence (V1 can no longer fire, run, edit or delete
-            it), then an explicit V2 owner enable into the mapped conversation.
-            A definite V2 refusal hands the timer straight back to V1.
-  handback  V2 disable (outstanding occurrences become held), then the V1 fence
-            is lifted and the original enablement is restored with a fresh
-            next run (no catch-up).
-
-Each step is idempotent by deterministic key, so an interrupted move is
-completed by running the same command again. In between, a timer has at most
-one owner; it never has two.
+"""Per-thread timer moves between the older runtime and this server, with single-owner handoff.
+Retires: W4-09 (older-runtime timer migration)
 """
+
+# An older-runtime timer is imported into one conversation as a paused (dormant) timer
+# that records its original enablement. Ownership then moves one timer at a time,
+# fence first:
+#
+#   handoff   the older runtime's `ownedBy` fence (it can no longer fire, run, edit or
+#             delete the timer), then an explicit owner enable into the mapped
+#             conversation. A definite refusal hands the timer straight back.
+#   handback  disable here (outstanding occurrences become held), then the fence is
+#             lifted and the original enablement is restored with a fresh next run
+#             (no catch-up).
+#
+# Each step is idempotent by deterministic key, so an interrupted move is completed by
+# running the same command again. A timer has at most one owner, never two.
 from datetime import datetime, timezone
 import json
 import os

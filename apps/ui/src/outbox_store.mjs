@@ -1,7 +1,6 @@
-// Outbox persistence in localStorage: one entry per unsent item under
-// `orkestr.v2.outbox.<owner global conversation>.<idempotency key>`, so tabs
-// never overwrite each other's items. Every access is guarded; a browser
-// without storage degrades to page memory.
+// Outbox persistence in localStorage: one entry per unsent item, keyed by owner conversation
+// and idempotency key, so tabs never overwrite each other's items. Every access is guarded;
+// a browser without storage degrades to page memory.
 const PREFIX = /^orkestr\.v2\.outbox\.[0-9a-f-]{36}\.$/;
 
 export function loadOutbox(prefix, storage = globalThis.localStorage) {

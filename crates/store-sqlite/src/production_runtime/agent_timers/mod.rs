@@ -1,30 +1,27 @@
-//! Agent-facing timers (TASK-52): a running Deep turn lists, creates,
-//! cancels, pauses, resumes and skips timers of its OWN conversation.
-//!
-//! Authority follows the thread-ask grant (#341): the owner issues a
-//! per-conversation agent-timer grant (shown once, stored as a hash). The
-//! grant is separate from the thread-ask grant, so neither implies the other.
-//! It only works while its conversation has a dispatched Deep run, and every
-//! step is pinned to that run in the audit. The conversation always comes
-//! from the grant: a request names no conversation, a created timer is
-//! mapped to the grant's conversation immutably, and a namespace of any other
-//! conversation reads as not found. Fast never gets this tool: it runs in the
-//! read-only sandbox, it is never given the grant, and a Fast run alone does
-//! not satisfy the running-Deep check.
-//!
-//! Caps: at most `AGENT_TIMER_ACTIVE_MAX` live agent-created timers and
-//! `AGENT_TIMER_HOURLY_CREATES_MAX` creates and upserts per hour per
-//! conversation, and a rolling 24-hour create cap per conversation that the
-//! owner sets (`agent_timer_limits`: the server default, 24, for chats with
-//! other people; `owner_only`, 200 by default; a fixed number; or off). An
-//! upsert moves the conversation's timer with the same label instead of
-//! creating one and never counts against the daily cap; a turn started by
-//! a timer may control timers and create one-shot timers, never a recurring
-//! one (no self-perpetuating chains); a
-//! one-shot run at least 2 minutes ahead; a recurring rule never more often
-//! than every 10 minutes; pauses of at most 60 days. Stop and rollback stay
-//! owner-only, and an agent cancel is an ordinary disable the owner can undo.
-//! Every authenticated attempt is audited (refusals throttled).
+//! Agent-facing timers: a running Deep turn lists, creates, cancels, pauses, resumes and skips
+//! timers of its OWN conversation.
+
+// Authority follows the thread-ask grant: the owner issues a per-conversation agent-timer
+// grant (shown once, stored as a hash), separate from the thread-ask grant. It only works
+// while its conversation has a dispatched Deep run, and every step is pinned to that run in
+// the audit. The conversation always comes from the grant: a request names no conversation,
+// a created timer is mapped to the grant's conversation immutably, and a namespace of any
+// other conversation reads as not found. Fast never gets this tool: it runs in the read-only
+// sandbox, is never given the grant, and a Fast run alone does not satisfy the running-Deep
+// check.
+//
+// Caps: at most `AGENT_TIMER_ACTIVE_MAX` live agent-created timers and
+// `AGENT_TIMER_HOURLY_CREATES_MAX` creates and upserts per hour per conversation, and a
+// rolling 24-hour create cap per conversation that the owner sets (`agent_timer_limits`: the
+// server default, 24, for chats with other people; `owner_only`, 200 by default; a fixed
+// number; or off). An upsert moves the conversation's timer with the same label instead of
+// creating one and never counts against the daily cap; a turn started by a timer may control
+// timers and create one-shot timers, never a recurring one (no self-perpetuating chains); a
+// one-shot runs at least 2 minutes ahead; a recurring rule never more often than every 10
+// minutes; pauses last at most 60 days. Stop and rollback stay owner-only, and an agent
+// cancel is an ordinary disable the owner can undo. Every authenticated attempt is audited
+// (refusals throttled).
+
 use super::thread_asks::{name, running_deep, unavailable_conversation};
 use super::*;
 use crate::conversation_resources::{now_ms, owned};

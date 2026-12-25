@@ -25,7 +25,7 @@ Use the ordinary owner browser authentication, Origin and CSRF guard. First
 reconcile the exact window with the existing `/window/reconcile` endpoint.
 Reset requires the latest window to be closed, every run terminal, the manager
 window retired with all owned children reaped, no live local task and no queued
-window intent. The conversation must already select Claude; reset cannot
+window intent other than an input's next attempt after a failed opening. The conversation must already select Claude; reset cannot
 change provider, account, model or effort. Missing acknowledgement, stale
 window/generation, unknown fields and unsafe state refuse the operation.
 

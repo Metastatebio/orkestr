@@ -1,0 +1,21 @@
+#!/usr/bin/python3 -ISB
+"""Submit one prerendered batch for admission as a single Core post."""
+import json
+import sys
+
+
+def main():
+    try:
+        batch = json.load(sys.stdin)
+        raw = json.dumps({"operator_alerts": [batch]}, ensure_ascii=False,
+                         separators=(",", ":")).encode("utf-8")
+        if len(raw) > 6000:
+            return 1
+        sys.stdout.buffer.write(raw)
+    except (UnicodeError, ValueError):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

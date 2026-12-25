@@ -1,10 +1,11 @@
-"""Rollback direction: archive V2-era conversation messages and append them to a V1 thread.
-
-The appended V1 rows are inert history (`state=archived`, dedicated source).
-They are never queued, never written to the bridge journal or outbox, and so
-are neither replayed to a provider nor delivered to a connector. Imported
-archived history is not part of the native conversation and is not exported.
+"""Rollback direction: archive conversation messages and append them to an older-runtime thread.
+Retires: W4-09 (rollback to the older runtime)
 """
+
+# The appended rows are inert history (`state=archived`, dedicated source).
+# They are never queued, never written to the bridge journal or outbox, and so
+# are neither replayed to a provider nor delivered to a connector. Imported
+# archived history is not part of the native conversation and is not exported.
 from datetime import datetime, timezone
 import hashlib
 import json

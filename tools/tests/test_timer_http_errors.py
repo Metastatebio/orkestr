@@ -26,7 +26,7 @@ class TimerHttpErrors(unittest.TestCase):
                     # Cleanup also keeps the regression's failing pre-fix
                     # run from leaking the deliberately constructed response.
                     self.addCleanup(refusal.close)
-                    with mock.patch.object(TIMER.request, 'urlopen', side_effect=refusal):
+                    with mock.patch.object(TIMER.request.OpenerDirector, 'open', side_effect=refusal):
                         with self.assertRaises(error_type) as caught:
                             client.call('GET', '/synthetic-refusal')
                     self.assertEqual((caught.exception.status, caught.exception.code), (422, expected))
@@ -40,7 +40,7 @@ class TimerHttpErrors(unittest.TestCase):
                             422, 'synthetic ' + GRANT, {}, response)
         self.addCleanup(refusal.close)
         with mock.patch.dict(os.environ, {'ORKESTR_V2_AGENT_TIMER_GRANT': GRANT}), \
-                mock.patch.object(TIMER.request, 'urlopen', side_effect=refusal), \
+                mock.patch.object(TIMER.request.OpenerDirector, 'open', side_effect=refusal), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = TIMER.main(['--v2-url', 'http://127.0.0.1:1',
                                '--conversation', CONVERSATION, 'list'])

@@ -1,8 +1,6 @@
-//! `GET /api/v2/conversations/{id}/v1-workers`: the V1 worker sub-threads of
-//! the V1 thread a conversation is linked to (imported from, or delegated to
-//! it), for the conversation's Work tab. Observation only: listing a worker
-//! never admits input, starts execution or grants authority. V1 stays the
-//! authority for these threads.
+//! Worker sub-threads of the linked older-runtime thread, listed for the conversation's Work tab.
+//! Observation only: listing a worker never admits input, starts execution or grants authority.
+//! Retires: W4-07
 use crate::{valid_v1_thread_id, ConversationId, SidebarPreview, SidebarV1Status};
 use serde::{Deserialize, Serialize};
 

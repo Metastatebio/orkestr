@@ -1,0 +1,54 @@
+{
+  "capability": "connector.thread-bridge",
+  "task": "ORK-921 W4-06",
+  "legacy_repository": "Metastatebio/orkestr-v1-legacy",
+  "legacy_tag": "v1-live-server-20261217",
+  "legacy_commit": "72c390410cb35586a467bf7618a9abebec970ba9",
+  "source_files": [
+    {
+      "path": "server/packages/core/src/thread-bridge-mcp.js",
+      "sha256": "23b5b11ab9c5cb59e84a7f84f358f81988819da85418f2963272aad1e5ff9ee5"
+    },
+    {
+      "path": "server/packages/core/src/thread-bridge.js",
+      "sha256": "e8f9a5ba3d170455a15007c26f4d2c9efad83aa8c65429a81eac6e47b7d1d5bc"
+    },
+    {
+      "path": "server/packages/core/src/thread-bridge-messaging.js",
+      "sha256": "17118de55d04cffbb92258b548caf02da68e52c3663b1ff3850f57982c1b732a"
+    },
+    {
+      "path": "server/packages/core/src/mcp-oauth.js",
+      "sha256": "173a49f545dacf673d81199def92a44767adb2da5988be66278d497453cafc6f"
+    },
+    {
+      "path": "server/apps/server/src/modules/threads/thread-bridge-mcp.controller.ts",
+      "sha256": "760c8bcc6d80ef321ff31d887a231f68453f9a84ca4489ea534aba070a7ff76a"
+    },
+    {
+      "path": "server/apps/server/src/modules/threads/mcp-http.ts",
+      "sha256": "a90d6c61d1dc47b2ddb6798fb9c7480b91a734776e7dbc4ee291f3d0e535d8b9"
+    }
+  ],
+  "extraction": "threadBridgeToolDefinitions() of the tagged tree, run in an empty scratch home with the connector files CLI present, so all 12 tools are listed. fixtures/v1-tool-schemas.json is its output; schemas/ holds the same schemas one file per operation.",
+  "oauth_scope_per_operation": {
+    "threads:read": [
+      "list_threads",
+      "read_thread",
+      "read_changes",
+      "get_thread_status",
+      "wait_for_reply",
+      "get_provider_quotas",
+      "list_incoming_whatsapp_messages",
+      "list_thread_files",
+      "get_thread_file"
+    ],
+    "threads:comment": [
+      "comment_on_thread"
+    ],
+    "threads:message": [
+      "send_message",
+      "send_file_to_thread"
+    ]
+  }
+}

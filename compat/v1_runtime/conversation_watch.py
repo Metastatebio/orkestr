@@ -1,23 +1,20 @@
-"""One shared look at every conversation's event sequence (ORK-782).
-
-Each enabled binding asked Core about once a second whether its conversation
-had a new web-UI message, returned thread-ask answer or timer occurrence.
-Every Core request opens a new connection and proves Core's identity from the
-kernel's socket table (service_peer.py), so 68 mostly idle bindings cost about
-2.2 cores and kept the outbound gate full, delaying real deliveries.
-
-Those three kinds of rows are inputs of the conversation: Core writes each in
-the same transaction that advances the conversation's `last_sequence`
-(`intake::admit_in_transaction`). This watch reads `last_sequence` of every
-conversation of the owner with one paged directory listing
-(`GET /api/v2/conversations`) every WATCH_S and wakes the binding of each
-conversation that changed. `idle_polls.Polls` uses it to leave out a poll that
-cannot find anything new.
-
-A value is only served while the last complete listing is younger than
-STALE_S. Without one (an older server, Core down, the gate refusing the
-request) every binding polls at its ordinary cadence again, as before.
+"""One shared look at every conversation's event sequence.
+Reads `last_sequence` of every owner conversation with one paged listing every WATCH_S and wakes
+the binding of each changed one. A value is served only while the listing is younger than STALE_S.
+Retires: W3-09/W3-10 (V1 runtime adapter)
 """
+
+# Web-UI messages, returned thread-ask answers and timer occurrences are inputs Core writes in the
+# same transaction that advances the conversation's `last_sequence` (`intake::admit_in_transaction`).
+# This watch reads `last_sequence` of every conversation of the owner with one paged directory
+# listing every WATCH_S and wakes the binding of each conversation
+# that changed, so bindings need not each poll Core. `idle_polls.Polls` uses it to leave out a poll
+# that cannot find anything new.
+#
+# A value is only served while the last complete listing is younger than STALE_S. Without one (an
+# older server, Core down, the gate refusing the request) every binding polls at its ordinary
+# cadence.
+
 import sys
 import threading
 import time

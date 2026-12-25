@@ -1,31 +1,12 @@
-//! Core's source fence for a task-ledger web answer whose source turn a
-//! system Stop cut (ORK-886 follow-up). All rules are read-only SQL on
-//! durable rows.
-//!
-//! - [`run_survives_system_stop`]: the run a web answer is fenced to is a
-//!   canonical Deep run that a Stop cancelled. ORK-878 does not count that
-//!   Stop as the owner's (`PLATFORM_CUT_SQL` or `NOT_OWNER_STOP_SQL`, as
-//!   `stop_revoked` uses them). Its session binding is still live (`ready` or
-//!   `busy`) on the run's provider and native session, and that provider is
-//!   still the conversation's. Admission accepts a ledger answer fenced to
-//!   such a run, including an answer given or resumed after the cut and
-//!   before any later turn (`intake::attributed`).
-//! - [`answer_survives_system_stop`]: dispatch accepts the ledger's own
-//!   owner-authored answer of a `queued` continuation fenced to such a run.
-//!   The next Deep turn on that session takes it once, because one inbox row
-//!   is consumed by one run.
-//! - [`released_once_past_answers`]: these answers are transparent to the
-//!   release train's one continuation of a cut run (ORK-792,
-//!   `source_context::source_binding_released_once`). An answer fenced to the
-//!   cut run is never "the" continuation after the cut. A later run that only
-//!   took such an answer, or an ordinary input queued before the cut (ORK-902:
-//!   a released Stop boundary hold), does not end that continuation. So the train's
-//!   resume of the cut turn and the owner's answer both run, once each, in
-//!   queue order.
-//!
-//! The owner's own Stop, an unknown guarded Stop key and a provider or
-//! session handoff (a new provider generation, or a retired, reset or
-//! replaced binding) keep refusing, as before.
+//! Core's source fence for a task-ledger web answer whose source turn a system Stop
+//! cut. All rules are read-only SQL on durable rows.
+
+// - [`run_survives_system_stop`]: the fenced run is a canonical Deep run a platform
+//   Stop cancelled (not the owner's), its session binding is still live on the run's
+//   provider and native session, and that provider is still the conversation's.
+// - [`answer_survives_system_stop`]: dispatch accepts the ledger's own owner-authored
+//   answer of a `queued` continuation fenced to such a run.
+
 use super::*;
 use crate::production_runtime::stop_origin::PLATFORM_CUT_SQL;
 use crate::source_context::NOT_OWNER_STOP_SQL;
@@ -49,7 +30,7 @@ fn survives(r: &str) -> String {
 /// continuation of the same owner and conversation. It stays one after the
 /// ledger retires or replaces it (pause, cancel, completion, a retry), when
 /// the continuation no longer points at it.
-fn answer(id: &str) -> String {
+pub(crate) fn answer(id: &str) -> String {
     format!("EXISTS(SELECT 1 FROM messages lm JOIN message_authors la ON la.message_id=lm.id AND la.author='owner' JOIN ledger_continuations lk ON lk.id=substr(lm.request_key,8,36) AND lk.owner_id=lm.owner_id AND lk.conversation_id=lm.conversation_id WHERE lm.id={id} AND substr(lm.request_key,1,7)='ledger:')")
 }
 

@@ -71,6 +71,43 @@ runs), so the probe retries only that case, up to three times, each in a
 fresh child with the same bounds; the broker keeps stdin open for the whole
 session.
 
+Codex 0.180.0 (2026-12-25, pinned upgrade): initialize returns the same four
+field names. No app-server method, notification, server request or schema file
+of 0.173.0 was removed. One additive change is not compatible with an exact
+field check: `item/tool/call` now always carries
+`supportedResultFormat: "structuredContent"`. The broker accepts that value,
+drops it and keeps answering with text items; it still refuses any other field.
+
+Both natives then ran offline (network namespace with loopback only, synthetic
+login, a local stand-in for the Responses API) behind the broker's own
+`Channel`, with the exact Fast and host Deep options:
+
+- Fast, host Deep and the offline, desk and workspace tools completed a turn.
+- Fast's read-only sandbox refused a file write and a network socket.
+- Fast and Deep are offered the same tools as before, except `list_agent_models`
+  (new, read-only) and `request_user_input` (gone).
+- A session written by either version was resumed by the other, alternating four
+  times, with its history intact. The native databases stayed usable.
+- `auth.json` keeps its fields. Each version renewed a login last renewed by the
+  other, and a running native of either version picked up the other's renewal.
+  This holds while no second account is added to the login file (0.180 can store
+  one; 0.173 would drop it on its next save).
+
+`-c` is deprecated since 0.175 and limited to a fixed key list, which includes
+every key the broker passes. Changed defaults to know: a thread without any
+configured model starts on `gpt-6.3-astra`, and the skill list in the prompt
+would have names and paths only. The host Fast, Deep and Worker launches keep
+the descriptions with `--disable omit_skill_descriptions`, which 0.173.0 accepts
+too. 0.180.0 also calls `/backend-api/wham/statsig/bootstrap` at every start.
+Host and isolated launches switch that off with
+`-c features.statsig_gates=false`: no call was seen in any host role, and 0.173.0
+starts with a configuration warning about the unknown setting (it refuses
+`--disable statsig_gates`). Lost initialize replies
+on early stdin EOF are as common as before (12 of 30 runs on a busy host, 9 of
+30 with 0.173.0), so the probe now makes up to eight attempts. Not covered: a
+turn against the real service, and the aarch64, macOS and Windows natives, whose
+pinned digests alone were checked.
+
 Claude Code 2.1.295: version/help only, with `CLAUDE_CONFIG_DIR` unset. Help
 advertises stream-json input/output, resume, session ID and fork support.
 No structured process, inference, account or auth check was attempted.

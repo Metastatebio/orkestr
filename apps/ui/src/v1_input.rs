@@ -1,6 +1,7 @@
-//! Owner input into a linked V1 chat. The draft's pending submission keeps
-//! its key until V1 answers definitely, so every retry after an unknown
-//! outcome reuses the key and V1 admits the message once.
+//! Owner input into a linked older-runtime chat. The draft's pending submission keeps its
+//! key until the older runtime answers definitely, so every retry after an unknown outcome
+//! reuses the key and the message is admitted once.
+//! Retires: W4-07 (linked V1 chat input)
 use crate::Draft;
 use orkestr_v2_contracts::{V1ThreadInput, V1_INPUT_TEXT_MAX};
 

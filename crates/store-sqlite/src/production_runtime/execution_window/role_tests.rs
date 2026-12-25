@@ -374,19 +374,19 @@ async fn fast_cleanup_uses_remaining_margin_but_never_extends_hard_deadline() {
     assert!(!called);
 }
 
-#[path = "role_resume_tests.rs"]
+#[path = "role_tests/role_resume_tests.rs"]
 mod resume;
 
-#[path = "stranded_tests.rs"]
+#[path = "role_tests/stranded_tests.rs"]
 mod stranded;
 
-#[path = "launch_tests.rs"]
+#[path = "role_tests/launch_tests.rs"]
 mod launch;
 
-#[path = "role_fast_acceptance_tests.rs"]
+#[path = "role_tests/role_fast_acceptance_tests.rs"]
 mod fast_acceptance;
 
-#[path = "bounded_fast_tests.rs"]
+#[path = "role_tests/bounded_fast_tests.rs"]
 mod bounded_fast;
 
 /// Fast input text for the window's admitted source message, after the given
@@ -457,9 +457,9 @@ async fn fast_chat_rules_inline_only_when_the_whole_turn_fits() {
     assert!(kept.ends_with(&long));
     std::fs::remove_dir_all(&dir).unwrap();
 }
-#[path = "fast_slot_tests.rs"]
+#[path = "role_tests/fast_slot_tests.rs"]
 mod fast_slots;
-#[path = "parallel_deep_tests.rs"]
+#[path = "role_tests/parallel_deep_tests.rs"]
 mod parallel_deep;
-#[path = "web_rules_tests.rs"]
+#[path = "role_tests/web_rules_tests.rs"]
 mod web_rules;

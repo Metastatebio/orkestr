@@ -1,6 +1,6 @@
 # Timer owner HTTP leaf contract
 
-Source: `apps/server/src/timer_http/dto.rs` and `mod.rs`; bounded controller
+Source: `apps/server/src/timer/timer_http/dto.rs` and `mod.rs`; bounded controller
 in `controller.rs`. The ordinary server registers these routes behind its shared
 auth/CSRF guard and owns one controller task through startup and joined shutdown.
 Store baseline is Core e62129f92c282862ace1b04e322f5e1d44bb6ee1, schema 0029.

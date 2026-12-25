@@ -20,7 +20,7 @@ serde_json.workspace = true
 uuid.workspace = true
 dioxus = { version = "=0.7.3", default-features = false, features = ["macro", "html", "signals", "hooks", "launch", "document"] }
 
-web-sys = { version = "=0.3.106", optional = true, features = ["Location"] }
+web-sys = { version = "=0.3.106", optional = true, features = ["Location", "Storage"] }
 
 [[bin]]
 name = "orkestr-v2-ui"

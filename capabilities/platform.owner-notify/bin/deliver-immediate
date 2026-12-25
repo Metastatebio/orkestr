@@ -1,0 +1,17 @@
+#!/usr/bin/python3 -ISB
+"""Request a single immediate operator post on the capability's reviewed route."""
+import json
+import sys
+
+
+def main():
+    try:
+        notice = json.load(sys.stdin)
+        print(json.dumps({"operator_alerts": [notice]}, ensure_ascii=False))
+    except (UnicodeError, ValueError):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

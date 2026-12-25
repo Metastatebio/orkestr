@@ -1,9 +1,10 @@
-// ORK-834: published sites in the real WASM bundle against the synthetic API
-// (headless-sites-mock.mjs). A chat with a live site links its newest one in
-// its header (new tab, no opener) and counts the rest; another chat shows no
-// link. The Sites page, opened from Orkestr settings or that count, lists one
-// row per site with its chat by name (never an id), kind, last publish and an
-// Open link; a disabled site has none. Phones get one card per site.
+// Published sites in the real WASM bundle against the synthetic API (headless-sites-mock.mjs). A chat
+// with a live site links its newest one in its header and counts the rest; another chat shows no link.
+// The Sites page lists one row per site with its chat by name, kind, last publish and an Open link.
+
+// The header link opens in a new tab with no opener. The Sites page opens from Orkestr settings
+// or that count and never shows an id; a disabled site has no Open link. Phones get one card per site.
+
 import assert from 'node:assert/strict';
 import { sitesState } from './headless-sites-mock.mjs';
 

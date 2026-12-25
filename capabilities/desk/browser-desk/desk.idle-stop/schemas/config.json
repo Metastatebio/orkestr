@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "description": "Host configuration, read from environment variables set by the host (for example in an env file).",
+  "properties": {
+    "ORKESTR_DESK_IDLE_STOP_EXCLUDE": {
+      "type": "string",
+      "description": "Comma separated desk slugs that are never stopped. Default: empty."
+    },
+    "ORKESTR_DESK_IDLE_STOP_EXCLUDE_FILE": {
+      "type": "string",
+      "description": "Path of a file with one desk slug per line, added to the deny-list. Default: unset."
+    }
+  },
+  "additionalProperties": false
+}

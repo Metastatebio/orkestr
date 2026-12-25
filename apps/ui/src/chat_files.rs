@@ -1,8 +1,11 @@
-//! "In this chat" of a conversation's Files panel (ORK-809): every file the
-//! owner attached and every file the assistant sent, newest first, each once.
-//! Built from the messages the chat has loaded (the same notes and markers
-//! that give each message its file cards), so it lists exactly what the
-//! transcript shows and needs no request of its own.
+//! "In this chat" of a conversation's Files panel: every file attached or sent, newest first,
+//! built from the messages the chat has already loaded.
+
+// "In this chat" of a conversation's Files panel: every file the owner attached and
+// every file the assistant sent, newest first, each once. Built from the messages the
+// chat has loaded (the same notes and markers that give each message its file cards),
+// so it lists exactly what the transcript shows and needs no request of its own.
+
 use crate::message_file_refs::{references, FileRef};
 use serde::Serialize;
 

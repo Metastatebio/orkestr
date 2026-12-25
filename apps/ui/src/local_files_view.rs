@@ -1,11 +1,14 @@
-//! A conversation's local folder (ORK-750, ORK-786, ORK-809). The control
-//! lives in JavaScript (`local_files/panel.mjs`, bundled in
-//! `encrypted_upload.js`): folder handles, file bytes and write content never
-//! cross the Dioxus bridge. Its full controls and state in words render here,
-//! in the Files panel's "Your folder"; its activity log goes to `log_root`;
-//! the composer's one folder chip goes to `chip_root` and links to the Files
-//! panel (`files_href`) while a folder is connected. Leaving the
-//! conversation, or the session changing, stops serving the folder in this tab.
+//! A conversation's local folder: the control lives in JavaScript (`local_files/panel.mjs`),
+//! rendered here in the Files panel's "Your folder".
+
+// A conversation's local folder. The control lives in JavaScript
+// (`local_files/panel.mjs`, bundled in `encrypted_upload.js`): folder handles, file
+// bytes and write content never cross the Dioxus bridge. Its full controls and state
+// in words render here, in the Files panel's "Your folder"; its activity log goes to
+// `log_root`; the composer's one folder chip goes to `chip_root` and links to the
+// Files panel (`files_href`) while a folder is connected. Leaving the conversation,
+// or the session changing, stops serving the folder in this tab.
+
 use dioxus::prelude::*;
 use orkestr_v2_ui::session_scope::SessionScope;
 use serde_json::json;

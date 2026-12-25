@@ -1,12 +1,6 @@
-//! Owner-wide signal of local folder writes waiting for the owner (ORK-804).
-//! A write the agent queued is performed only after the owner presses Allow
-//! in the one browser tab serving the folder. Every other tab and device of
-//! the owner reads this list to say that a write waits and where to act.
-//!
-//! The replies are read by UI releases that may be older or newer than the
-//! server, so these types accept unknown fields: a newer server may add one
-//! without breaking an older UI. Since ORK-810 writes apply on their own; only
-//! UI releases before it read this list.
+//! Owner-wide signal of local folder writes waiting for the owner.
+//! The replies are read by UI releases that may be older or newer than the server, so these
+//! types accept unknown fields.
 use crate::{ConversationId, LOCAL_FILE_NAME_MAX, LOCAL_FILE_OPEN_MAX};
 use serde::{Deserialize, Serialize};
 

@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "id": "platform.coordinator-mirror-replies",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/coordinator",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [
+    "Claude Code settings.json Stop-hook path stays in Host until the hook is registered through Core"
+  ],
+  "files": [
+    {
+      "path": "bin/orkestr-coordinator-mirror-replies",
+      "kind": "code",
+      "source_path": "ops/coordinator/orkestr-coordinator-mirror-replies",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "b5d66b93b25138d91197d86da7d9d140edc075381c1226857620a9ea7bbc8939",
+      "payload_sha256": "b5d66b93b25138d91197d86da7d9d140edc075381c1226857620a9ea7bbc8939",
+      "patched": false,
+      "installed_path": "/usr/local/bin/orkestr-coordinator-mirror-replies",
+      "installed_sha256": "b5d66b93b25138d91197d86da7d9d140edc075381c1226857620a9ea7bbc8939",
+      "installed_matches_source": true
+    },
+    {
+      "path": "bin/orkestr-coordinator-mirror-questions",
+      "kind": "code",
+      "source_path": "ops/coordinator/orkestr-coordinator-mirror-questions",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "dc1ba4c548c8cf3392e8ce79b1605bdf5ed4f18e7817f8db8d90912d56f35905",
+      "payload_sha256": "dc1ba4c548c8cf3392e8ce79b1605bdf5ed4f18e7817f8db8d90912d56f35905",
+      "patched": false,
+      "installed_path": "/usr/local/bin/orkestr-coordinator-mirror-questions",
+      "installed_sha256": "dc1ba4c548c8cf3392e8ce79b1605bdf5ed4f18e7817f8db8d90912d56f35905",
+      "installed_matches_source": true
+    },
+    {
+      "path": "README.host.md",
+      "kind": "doc",
+      "source_path": "ops/coordinator/README.md",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "c5de771bf3ed35bf12caa349591d21480d48ef1e278f44eab6648403c60d6d30",
+      "payload_sha256": "c5de771bf3ed35bf12caa349591d21480d48ef1e278f44eab6648403c60d6d30",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": null,
+    "source_timer": null,
+    "daemon_without_unit": false
+  }
+}

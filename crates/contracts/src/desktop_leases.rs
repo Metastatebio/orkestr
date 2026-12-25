@@ -1,9 +1,9 @@
-//! Brokered V1 desktop leases for a V2 conversation during the parallel run.
-//! V1's lease broker stays the authority: V2 binds a conversation to exactly
-//! one V1 thread identity and a set of granted desktop slugs, forwards
-//! acquire/heartbeat/release to V1 and fences every follow-up by the V1
-//! lease's fencing token (stored by V2 only as a hash). V2 never launches a
-//! browser, never reads profiles and never returns noVNC/CDP endpoints.
+//! Desktop leases of a conversation, issued by Core. A conversation is bound to one thread
+//! identity and granted desktop slugs; every follow-up is fenced by the lease's fencing token
+//! (stored only as a hash).
+
+// No browser is launched and no endpoint is returned.
+
 use crate::ConversationId;
 use serde::{Deserialize, Serialize};
 
@@ -98,8 +98,7 @@ impl DesktopAcquireRequest {
     }
 }
 
-/// Heartbeat; `extend_ttl_ms` renews V1 expiry through a same-thread acquire
-/// that must return the same fencing token, or the lease is reported lost.
+/// Heartbeat; `extend_ttl_ms` moves the lease's expiry to that long from now.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesktopHeartbeatRequest {
@@ -139,7 +138,7 @@ pub fn fencing_token_valid(token: &str) -> bool {
 pub enum DesktopLeaseState {
     Active,
     Released,
-    /// V1 no longer recognises the fencing token (expired, forced, superseded).
+    /// Expired or idle before its holder released it.
     Lost,
 }
 impl DesktopLeaseState {
@@ -174,6 +173,14 @@ pub struct DesktopLeaseView {
     pub heartbeat_at_ms: i64,
     pub ended_at_ms: Option<i64>,
     pub end_reason: Option<String>,
+}
+
+/// A desk's live lease as the owner's desk list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopLeaseHolder {
+    pub desktop_slug: String,
+    pub chat: String,
+    pub expires_at: Option<String>,
 }
 
 /// Acquire receipt. The fencing token is shown to the acquirer only.

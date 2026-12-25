@@ -1,5 +1,4 @@
 //! Serialized private admission-to-task handoff; receipts alone never launch.
-#[path = "conversation_drain.rs"]
 mod drain;
 mod provider_routing;
 use super::{

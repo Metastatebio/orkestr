@@ -1,0 +1,7 @@
+#!/bin/sh
+# Health probe: every shipped entry point is present (no host access, no effects).
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+[ -f "$here/src/usr/local/sbin/orkestr-site" ] || { echo "missing usr/local/sbin/orkestr-site" >&2; exit 1; }
+[ -f "$here/src/keycloak_sites_client.py" ] || { echo "missing keycloak_sites_client.py" >&2; exit 1; }
+echo ok

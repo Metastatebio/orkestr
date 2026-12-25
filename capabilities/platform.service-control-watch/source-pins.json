@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "id": "platform.service-control-watch",
+  "version": "1.0.0",
+  "task": "W1-08",
+  "epic": "ORK-921",
+  "host_row": "ops/owner-alerts-20261110",
+  "source_repo": "Metastatebio/orkestr-personal",
+  "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+  "disposition": "moved",
+  "host_config_required": [],
+  "files": [
+    {
+      "path": "bin/orkestr-service-control-watch",
+      "kind": "code",
+      "source_path": "ops/owner-alerts-20261110/usr/local/sbin/orkestr-service-control-watch",
+      "source_commit": "fa843c7cf0c7e51a4453e67e18868305857391d5",
+      "source_sha256": "b46a8a0d2198ca91984dc4e972c31a5fdfa23c644530492e227983db30756152",
+      "payload_sha256": "2787e65dbfb946e5cb9ac65ea104ae26b64368f547a4e90ac2a31705928f5383",
+      "patched": true,
+      "installed_path": "/usr/local/sbin/orkestr-service-control-watch",
+      "installed_sha256": "b46a8a0d2198ca91984dc4e972c31a5fdfa23c644530492e227983db30756152",
+      "installed_matches_source": true
+    },
+    {
+      "path": "tests/test_service_control_watch.py",
+      "kind": "test",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "2db24d1675520d9a31467488000aac39250c60f15b75204149d96101b09798db",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "ported from Host PR #483 tests/test_alert_router.py with synthetic fixtures"
+    },
+    {
+      "path": "units/orkestr-service-control-watch.timer",
+      "kind": "unit",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "5e784e2643dc667ffadd2936da861fb52f6259507fd6f51562f003580ec77530",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-service-control-watch.timer",
+      "installed_sha256": "5e784e2643dc667ffadd2936da861fb52f6259507fd6f51562f003580ec77530",
+      "installed_matches_source": null,
+      "note": "no Host repo source; copied from the installed unit as a read-only parity fixture"
+    },
+    {
+      "path": "units/orkestr-service-control-watch.service",
+      "kind": "unit",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "8e34bd47308905d87782c52fb0a56a8ec022d8bc47aedafa29a938a90a4ce6a2",
+      "patched": false,
+      "installed_path": "/etc/systemd/system/orkestr-service-control-watch.service",
+      "installed_sha256": "8e34bd47308905d87782c52fb0a56a8ec022d8bc47aedafa29a938a90a4ce6a2",
+      "installed_matches_source": null,
+      "note": "no Host repo source; copied from the installed unit as a read-only parity fixture"
+    },
+    {
+      "path": "bin/health",
+      "kind": "code",
+      "source_path": null,
+      "source_commit": null,
+      "source_sha256": null,
+      "payload_sha256": "25805717feef6ce04ea9d6fb684aae462f7727bb0dbf9353753a17ea7447b965",
+      "patched": false,
+      "installed_path": null,
+      "installed_sha256": null,
+      "installed_matches_source": null,
+      "note": "new in the product: effect-free integrity and compile probe"
+    }
+  ],
+  "timer_parity": {
+    "manifest_schedule": "*:0/1",
+    "source_timer": "orkestr-service-control-watch.timer",
+    "daemon_without_unit": false
+  }
+}

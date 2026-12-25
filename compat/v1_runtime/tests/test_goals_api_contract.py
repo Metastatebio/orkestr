@@ -1,9 +1,12 @@
-"""Replay the #852 HTTP contract through the adapter client on loopback."""
+"""Replay Core's goals HTTP contract through the adapter client on loopback."""
 from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
 import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from uuid import UUID
 
 from v2.compat.v1_runtime import goals_command
 from v2.compat.v1_runtime.goals_tasks_client import GOALS, GoalsTasksClient, command_id
@@ -26,14 +29,10 @@ PAGE = {"goals": [PROJECTION], "footer": FOOTER, "summary": FOOTER, "goals_enabl
 ADAPTER_REQUIRED = {"code": "adapter_required", "message": "Adapter session required"}
 NOT_ENROLLED = {"code": "ledger_not_enrolled", "message": "The task ledger refused this change in its current state"}
 NOT_OWNER = {"code": "ledger_source_not_owner", "message": NOT_ENROLLED["message"]}
-COMMANDS = (
-    ("/goal add Sample | done when Public sample", "add", None, {"title": "Sample", "done_when": "Public sample"},
-     1, "Added as goal 1."),
-    ("/goal 1 edit Updated sample", "edit", 1, {"title": "Updated sample"}, 1, "Goal 1 updated."),
-    ("/goal 2 pause", "pause", 2, {}, 2, "Goal 2 paused."),
-    ("/goal 2 done", "done", 2, {}, 2, "Goal 2 done."),
-    ("/goal 3 first", "make_main", 3, {}, 1, "Goal 3 is now Goal 1."),
-)
+# Core's goals HTTP tests apply this same sequence to its routes.
+CONTRACT = json.loads((Path(__file__).resolve().parents[3] / "tests/contracts/whatsapp/v1/adapter-core-routes.json")
+                      .read_text(encoding="utf-8"))
+COMMANDS = CONTRACT["goal_commands"]
 
 
 class GoalsContractTests(unittest.TestCase):
@@ -76,25 +75,28 @@ class GoalsContractTests(unittest.TestCase):
         self.assertEqual(self.requests(), [("GET", GOALS, None)] * 2)
 
     def test_flat_commands_and_receipts(self):
-        for text, kind, n, fields, result, confirmation in COMMANDS:
-            with self.subTest(kind=kind):
+        for step in COMMANDS:
+            text, result = step["text"], step["n"]
+            with self.subTest(text=text):
                 self.server.observed.clear()
                 command = goals_command.parse(text)
                 key = command_id(fixture.CONVERSATION, LOCAL_INPUT, command)
-                registration = {"command_id": key, "kind": kind, "goal_n": n, "fields": fields}
+                registration = dict(step["source"], command_id=key)
                 sent = dict(registration, source_message_id=CORE_SOURCE)
                 receipt = {"command_id": key, "kind": "goal.set", "applied": True, "duplicate": False, "n": result,
-                           "goal": {"n": result, "id": GOAL_ID, "title": fields.get("title", "Sample"), "revision": 1},
-                           "order": None}
-                # Registration is the proposed no-turn endpoint. #852's tests
-                # supply the same Core proof through admitted /messages.
+                           "goal": {"n": result, "id": GOAL_ID, "title": "Sample", "revision": 1}, "order": None}
+                # Core registers the source as a retired owner message and
+                # returns its ID; the command then cites that ID.
                 self.responses = [(201, {"message_id": CORE_SOURCE}, {}), (201, receipt, {}),
                                   (200, {"message_id": CORE_SOURCE}, {}), (200, dict(receipt, duplicate=True), {})]
                 reply = self.call(text)
-                self.assertTrue(reply.startswith(confirmation), reply)
+                self.assertTrue(reply.startswith(step["reply"]), reply)
                 self.assertEqual(reply, self.call(text))
-                self.assertEqual(self.requests(), [("POST", GOALS + "/sources", registration),
-                                                   ("POST", GOALS + "/commands", sent)] * 2)
+                requests = self.requests()
+                self.assertEqual(requests, [("POST", GOALS + "/sources", registration),
+                                            ("POST", GOALS + "/commands", sent)] * 2)
+                for _, path, body in requests:
+                    self.assertNotEqual(UUID(body["command_id"]).int, 0, path)
 
     def test_core_rejections_and_missing_routes(self):
         cases = (

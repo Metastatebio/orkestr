@@ -1,7 +1,6 @@
-//! Reads the texts of accepted answers for the chat (ORK-797): one request for
-//! many answers, kept for the rest of the page, and quiet retries with
-//! backoff and jitter when the server is busy. Nothing here polls: a text that
-//! has been read is never read again.
+//! Reads the texts of accepted answers for the chat: one request for many answers,
+//! kept for the rest of the page, and quiet retries with backoff and jitter when the
+//! server is busy. Nothing here polls: a text that has been read is never read again.
 use crate::accepted_results_bridge::{start, start_batch};
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{AcceptedResult, ProviderPayload, ProviderPayloads, RunId};

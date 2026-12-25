@@ -1,4 +1,29 @@
-# Trusted owned-session provider broker
+# provider-broker
+
+## Purpose
+
+Trusted Python standard-library broker, separate from untrusted workers. It opens owned Codex and Claude sessions, enforces the capability gateway and sandboxing, and relays to Core.
+
+## Entry points
+
+- `server.py` (`open-owned-session`)
+- `claude_server.py` (Claude entry)
+- `codex_bootstrap.py`, `claude_bootstrap.py`
+
+## Depends on / used by
+
+Depends on: Python standard library, installed Codex/Claude CLIs. Used by: `crates/orkestr-runtime` and `packaging/`.
+
+## Invariants
+
+- Workers are untrusted; the broker accepts only its fixed protocol arguments.
+- It never resumes a V1 thread or attaches to a shared app-server.
+
+## How to test
+
+`python3 -I -S -B -m unittest discover -s provider-broker -p 'test_*.py'` (CI runs selected files; some need root, see `.github/workflows/v2-rust.yml`)
+
+## Details
 
 This standalone Python standard-library server is a trusted connector, separate
 from untrusted workers. It opens a dedicated Codex app-server over stdio with
@@ -191,6 +216,79 @@ extended window, such as host-tool results, timers or owner messages, are checke
 `work_deadline == expires - DRAIN`. A refused request gets the requesting conversation's own window
 status, never the newest window of another chat. Until ORK-840, every join after the first extension
 was refused with `window_deadlines`, and its host result was retired unseen.
+
+### Grant-gated capability gateway (ORK-921 W1-04)
+
+`codex_service/capability_gateway.py` adds the ADR 0004 family
+`orkestr_capability.{list,describe,call}` to the managed MCP surface, which Codex
+and Claude Deep sessions already load. The MCP tool names are
+`orkestr_capability_list`, `orkestr_capability_describe` and
+`orkestr_capability_call` because both providers allow only `[A-Za-z0-9_-]`.
+The tools appear only when the sealed runtime selects `capability_gateway`.
+That selection requires `managed_operations`, `managed_host`, the split
+identity and `agent_timer_grants`.
+
+- **Identity.** The conversation is the Root-attested caller scope that Root
+  bound to Core's launch request. No argument names a chat, owner, grant or
+  role, and the closed request shape refuses one. Root reads only that
+  conversation's Core-issued grant file. Root verifies Core's process UID on
+  the private Unix socket before sending the grant. Core checks that its peer
+  is Root and matches the grant to the conversation and running turn.
+- **Freshness.** Every list, describe and call reads
+  `GET /api/v2/conversations/{id}/capabilities` and the installed inventory
+  again. Nothing is cached, so a revoke or disable applies to the next request.
+  Ungranted, revoked, inactive, unhealthy and unknown capabilities all return
+  `capability_not_found`.
+- **Order of a call.** The gateway checks the grant, then the requested,
+  registered and installed versions, the reviewed operation, and the
+  accepted package. It validates arguments in a subprocess with a deadline,
+  maps permissions, and copies verified payload bytes into a private
+  invocation root before Core authorizes the call. The runner starts only after Core
+  records a running receipt and after a durable `dispatching` audit record.
+  A refusal at any earlier step runs nothing. A transport retry derives the
+  same request UUID and receives Core's receipt instead of a second run.
+- **Runner.** Each invocation runs as a transient
+  `orkestr-cap-<invocation>.service` started with `systemd-run`. It runs with a
+  dynamic user or a configured dedicated identity inside the verified root
+  with private temporary filesystems, pinned area mounts and Unix sockets
+  denied. Egress requires a dedicated identity and an exact destination IP
+  and TCP port for each mapped `net:egress` permission. Root applies the
+  default-deny nftables rules before launch. Arguments go on stdin.
+  Timeout and cancellation close admission, stop the unit and verify that
+  its cgroup is empty before settlement. An unconfirmed stop leaves the
+  receipt for reconciliation.
+- **Audit.** `capability-gateway-audit/` under the ledger directory is a
+  root-private (0700/0600) append-only JSON-lines log. Each record holds the
+  provider, conversation, capability ID and version, operation, argument
+  SHA-256, invocation, outcome, reason and duration. Capability selectors
+  appear only after resolution against trusted metadata. Records never
+  include arguments, results, grants or credentials. Core keeps its own invocation
+  receipt.
+- **Open binding.** Core does not yet expose `authorize_capability_call` or
+  `finish_capability_call` to this gateway, and
+  `capability_registry.lock_operations=false` also refuses them. Until then
+  `orkestr_capability_call` refuses with `capability_dispatch_unavailable`
+  before a runner exists. Discovery uses the protected socket and the train's
+  verified inventory.
+- **Route gate for watchers.** The optional `capability_gateway.route`
+  (`{"file": <absolute path>, "rows": {<watcher id>: <row>}}`) names a host
+  file that it shares with the legacy units the listed watchers replace. The
+  file looks like `{"format":"orkestr-monitor-route-v1","mode":"legacy"|"core"}`.
+  It may also carry `changed_at_ms` and `changed_by`. The watcher loop reads
+  it once per pass. It claims a listed watcher only while the file is a
+  regular root-owned file that group and others cannot write, sits in a
+  directory with the same two properties, is valid, and says `core`. In every other case, including a missing file, the loop skips
+  the claim, and Core keeps the run due. The first pass after the file says
+  `core` claims that run once, because `overlap: skip` folds any missed slots
+  into one. Watchers that are not listed run as before. Each listed ID must
+  also appear in `watchers`.
+
+The train publishes the root-owned `orkestr-installed-capabilities-v2`
+inventory and records the payload digest alongside the artifact digest in
+the current accepted release. Each installed entry binds the package root
+to its reviewed manifest, permission policy and complete file inventory.
+See the [runtime ADR](../docs/architecture/0004-capability-runtime.md#mcp-gateway-discovery-and-runner-custody)
+and the [runner ABI](../capabilities/README.md#host-tool-runner-abi).
 
 ## Diagnostics on an installed service
 

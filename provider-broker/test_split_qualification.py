@@ -1,21 +1,106 @@
 """Disposable Root-only gate tests; synthetic ELF is not provider qualification."""
 from contextlib import redirect_stderr
+import hashlib
 import io
 import json
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from codex_service.contract import Refused
 from codex_service.manager import Manager
 from codex_service.package import Package
+from codex_service import qualification as q
 from codex_service.qualification import (Gate, CODE_WORKFLOWS, BOUNDARY, INSTANCE,
     CONSUMERS, code_subject, instance_subject, encoded, start)
 from codex_bounded.trust import exists
 import test_codex_service_identity as identity_tests
+
+
+class QualificationLayoutTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(directory)
+        self.path = self.root / 'record.json'
+        for kind in ('evidence', 'receipts', 'artifacts'):
+            (self.root / kind).mkdir()
+        self.enterContext(patch.object(q, 'protected', side_effect=Path))
+        self.enterContext(patch.object(q, 'digest', return_value=hashlib.sha256(b'{}').hexdigest()))
+        self.gate = Gate.__new__(Gate)
+        self.gate.path = self.path
+        self.gate.package = SimpleNamespace(root=self.root,
+            manifest={'source_commit': 'a' * 40, 'files': {'server': 'b' * 64}},
+            authority_uid=1001, authority_gid=1001, executor_uid=1002, executor_gid=1002)
+
+    def store(self, path, value):
+        blob = encoded(value)
+        digest = hashlib.sha256(blob).hexdigest()
+        if path.is_dir():
+            path = path / (digest + '.json')
+        if path.exists():
+            path.chmod(0o600)
+        path.write_bytes(blob)
+        path.chmod(0o400)
+        return digest
+
+    def record(self, layout, consumers, phase='qualified_runtime'):
+        package = self.gate.package
+        subject = instance_subject(package)
+        if layout is not None:
+            subject['whatsapp_layout'] = layout
+        specs = [('code', code_subject(package), CODE_WORKFLOWS), ('boundary', subject, BOUNDARY)]
+        if phase == 'qualified_runtime':
+            specs += [('instance', subject, INSTANCE), ('consumers', subject, consumers)]
+        evidence = {}
+        for kind, bound, slots in specs:
+            receipts = {}
+            for slot in slots:
+                artifact = self.store(self.root / 'artifacts', {'kind': kind, 'slot': slot})
+                receipts[slot] = self.store(self.root / 'receipts', dict(
+                    format='orkestr-root-qualified-proof-v1', kind=kind, slot=slot,
+                    subject=bound, artifact_sha256=artifact))
+            evidence[kind] = self.store(self.root / 'evidence', dict(
+                format='orkestr-split-evidence-v1', kind=kind, subject=bound, receipts=receipts))
+        return dict(format='orkestr-split-qualification-v1', phase=phase, subject=subject, evidence=evidence)
+
+    def test_exact_consumer_inventory_for_each_layout(self):
+        seven = CONSUMERS - {'wa-adapter'}
+        for layout, names, error in (
+            (None, CONSUMERS, None), ('legacy', CONSUMERS, None), ('switched', seven, None),
+            ('switched', CONSUMERS, 'qualification_evidence_binding'),
+            (None, seven, 'qualification_evidence_binding'),
+            ('legacy', seven, 'qualification_evidence_binding'),
+            ('mixed', CONSUMERS, 'qualification_whatsapp_layout'),
+        ):
+            with self.subTest(layout=layout, names=sorted(names)):
+                record = self.record(layout, names)
+                digest = self.store(self.path, record)
+                if error:
+                    with self.assertRaisesRegex(Refused, error):
+                        self.gate.load()
+                else:
+                    self.assertEqual(self.gate.load(), (record, digest))
+                    self.assertEqual(self.path.read_bytes(), encoded(record))
+
+    def test_bootstrap_layout_cannot_be_removed_or_downgraded(self):
+        record = self.record('switched', (), 'core_held_bootstrap')
+        digest = self.store(self.path, record)
+        self.assertEqual(self.gate.load(), (record, digest))
+        del record['subject']['whatsapp_layout']
+        self.store(self.path, record)
+        with self.assertRaisesRegex(Refused, 'qualification_evidence_binding'):
+            self.gate.load()
+        for value, error in (('legacy', 'qualification_evidence_binding'),
+                             (None, 'qualification_whatsapp_layout')):
+            record['subject']['whatsapp_layout'] = value
+            self.store(self.path, record)
+            with self.assertRaisesRegex(Refused, error):
+                self.gate.load()
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'Root-owned disposable package required')
@@ -95,7 +180,6 @@ int main(void) {
         manifest.write_bytes(encoded(value))
 
     def artifact(self, category, value):
-        import hashlib
         blob = encoded(value)
         sha = hashlib.sha256(blob).hexdigest()
         path = self.folder / category / (sha + '.json')
@@ -210,6 +294,7 @@ int main(void) {
         old = self.record.read_bytes()
         result = publish(package, 'core_held_bootstrap', self.document['evidence'])
         self.assertEqual(result, self.digest(self.record))
+        self.assertEqual(self.record.read_bytes(), old)
         self.assertEqual(self.record.stat().st_mode & 0o777, 0o400)
         for evidence in ({}, {**self.document['evidence'], 'instance': True}):
             with self.assertRaises(Refused):publish(package, 'qualified_runtime', evidence)

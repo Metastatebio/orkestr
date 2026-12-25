@@ -1,8 +1,11 @@
-//! The page's live channel (`live_channel.js`, `docs/v2/live-channel.md`).
-//! A poller reads its path, then waits here instead of sleeping: the wait
-//! ends when the server reports that the path's answer changed, after one
-//! slow fallback interval while the channel is down, or after the poller's
-//! previous interval against a server without the channel.
+//! The page's live channel (`live_channel.js`): a poller waits here for a change in its path
+//! instead of sleeping, with slow and per-poller interval fallbacks.
+
+// The page's live channel (`live_channel.js`). A poller reads its path, then waits
+// here instead of sleeping: the wait ends when the server reports that the path's
+// answer changed, after one slow fallback interval while the channel is down, or
+// after the poller's own interval against a server without the channel.
+
 use dioxus::prelude::*;
 use serde::Deserialize;
 

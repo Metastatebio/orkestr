@@ -89,6 +89,46 @@ fn maildir_scans_are_incremental_ordered_bounded_and_read_only() {
 }
 
 #[test]
+fn maildir_spends_budget_on_unsettled_mail_and_returns_after_it_settles() {
+    let dir = crate::testdir::tempdir().unwrap();
+    let root = dir.path().join("INBOX");
+    fs::create_dir_all(root.join("new")).unwrap();
+    let now = SystemTime::now();
+    for (name, modified) in [("a", now), ("b", now - Duration::from_secs(30))] {
+        let path = root.join("new").join(name);
+        fs::write(
+            &path,
+            message(name, "Tue, 20 Oct 2026 10:00:00 +0000", name),
+        )
+        .unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+    let folders = [MailFolder::Maildir(root)];
+    let limits = ScanLimits {
+        max_messages: 1,
+        settle_ms: 10_000,
+        ..Default::default()
+    };
+
+    let first = scan(dir.path(), &folders, &Cursor::default(), &limits, now).unwrap();
+    assert!(first.envelopes.is_empty());
+    assert_eq!(first.stats.skipped_unsettled, 1);
+    assert!(first.stats.truncated);
+    let second = scan(dir.path(), &folders, &first.cursor, &limits, now).unwrap();
+    assert_eq!(second.envelopes.len(), 1);
+    assert_eq!(second.envelopes[0].subject, "b");
+    let later = now + Duration::from_secs(20);
+    let third = scan(dir.path(), &folders, &second.cursor, &limits, later).unwrap();
+    assert_eq!(third.envelopes.len(), 1);
+    assert_eq!(third.envelopes[0].subject, "a");
+    let fourth = scan(dir.path(), &folders, &third.cursor, &limits, later).unwrap();
+    assert!(fourth.envelopes.is_empty());
+}
+
+#[test]
 fn unsettled_old_and_large_messages_are_handled() {
     let dir = crate::testdir::tempdir().unwrap();
     let md = dir.path().join("INBOX");

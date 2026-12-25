@@ -134,7 +134,16 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_TIMER_CLOCK_MS: i64;
+}
+
 pub(crate) async fn store_clock(tx: &mut Transaction<'_, Sqlite>) -> Result<i64> {
+    #[cfg(test)]
+    if let Ok(now) = TEST_TIMER_CLOCK_MS.try_with(|now| *now) {
+        return Ok(now);
+    }
     sqlx::query_scalar("SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
         .fetch_one(&mut **tx)
         .await

@@ -1,8 +1,7 @@
-//! Owner management of a linked V1 chat from the Rust UI, through V1's own
-//! API: model and effort, timers, WhatsApp binding options and desktop
-//! grants/leases (read). V1 stays the authority; these are bounded views and
-//! requests. Chats whose runtime is delegated to V2 are managed through their
-//! V2 conversation instead.
+//! Owner management of a linked older-runtime chat from the Rust UI, through that runtime's
+//! own API: model and effort, timers, WhatsApp binding options and desktop grants/leases (read).
+//! The older runtime stays the authority; these are bounded views and requests.
+//! Retires: W4-07
 use serde::{Deserialize, Serialize};
 
 pub const V1_TIMER_PROMPT_MAX: usize = 16 * 1024;

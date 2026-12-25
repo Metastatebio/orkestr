@@ -117,3 +117,21 @@ fn hostile_input_never_panics() {
         let _ = decode_words(h.get("Subject").unwrap_or_default());
     }
 }
+
+#[test]
+fn named_inline_and_multipart_attachments_are_excluded_from_reader_text() {
+    let raw = b"Content-Type: multipart/mixed; boundary=outer\r\n\r\n\
+--outer\r\nContent-Type: text/plain\r\n\
+Content-Disposition: inline; filename*=utf-8''sample.txt\r\n\r\n\
+named attachment\r\n\
+--outer\r\nContent-Type: multipart/mixed; boundary=inner\r\n\
+Content-Disposition: attachment\r\n\r\n\
+--inner\r\nContent-Type: text/plain\r\n\r\n\
+nested attachment\r\n\
+--inner--\r\n\
+--outer\r\nContent-Type: text/plain\r\n\r\n\
+readable body\r\n\
+--outer--\r\n";
+    let envelope = crate::envelope::parse(raw);
+    assert_eq!(envelope.text, "readable body");
+}

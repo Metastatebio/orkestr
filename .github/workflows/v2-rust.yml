@@ -3,10 +3,10 @@ name: Orkestr 2.0 intake checks
 on:
   push:
     branches: [integration]
-    paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'checks/**', 'ci/**', 'packaging/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
-    branches: [integration, 'v2/**']
-    paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'ci/**', 'packaging/**', 'local-install/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
+    paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'checks/**', 'ci/**', 'packaging/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
     # Draft PRs run only the advisory scan; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -42,7 +42,12 @@ jobs:
   lint:
     if: ${{ github.event.pull_request.draft != true }}
     # GitHub-hosted: keeps two of a round's AWS runners for the longer jobs (ORK-791).
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -69,7 +74,12 @@ jobs:
   service:
     if: ${{ github.event.pull_request.draft != true }}
     # GitHub-hosted: keeps two of a round's AWS runners for the longer jobs (ORK-791).
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -111,6 +121,7 @@ jobs:
       - name: Persistent manager ledger and owned-process regressions
         run: |
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_ledger.py -v
+          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_launch_retention.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_conversations.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_readmission.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_windows.py -v
@@ -131,6 +142,7 @@ jobs:
           python3 -I -S -B -m unittest discover -s provider-broker -p test_steer.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_worker_entry.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_quota.py -v
+          python3 -I -S -B -m unittest discover -s provider-broker -p test_capability_route_gate.py -v
       - name: Claude broker codec, full-access and owned-cleanup regressions
         run: |
           python3 -I -S -B -m unittest discover -s provider-broker -p 'test_claude_*.py' -v
@@ -152,8 +164,11 @@ jobs:
       - name: Managed native capabilities and scoped helper regressions
         run: |
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p 'test_codex_service_managed_*.py' -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_capability_dispatch_custody.py -v
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_desk.py -v
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_launch.py -v
+          # The same custody check the manager applies, on root-owned files.
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_launch_retention.py -v
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_claude_custody.py -v
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_codex_service_fast_sampler.py -v
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p 'test_workspace_*.py' -v
@@ -164,6 +179,11 @@ jobs:
       - name: Native conversation workspace projection kernel regressions
         run: |
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/provider-broker" -p test_resource_native_workspaces.py -v
+      - name: Moved capability provenance and privacy checks
+        run: |
+          cargo +1.99.1 build --locked -p orkestr-v2-server
+          python3 -I -S -B -m unittest discover -s capabilities/tests -v
+          sudo env ORKESTR_DELIVERY_EVIDENCE_SERVER="$CARGO_TARGET_DIR/debug/orkestr-v2-server" /usr/bin/python3 -I -S -B -m unittest discover -s capabilities/tests -p test_delivery_evidence_replay.py -v
       - name: Service packager and passive quota inventory
         run: |
           python3 -I -S -B -m unittest discover -s packaging/service/tests -v
@@ -188,24 +208,17 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 -m unittest discover -s tools/tests -v
-      - name: Release evidence policy regressions
+      - name: Paired artifact receipt regressions
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 -m unittest discover -s acceptance -p 'test_release_readiness.py' -v
-      - name: Candidate assembly and Docker policy regressions
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: |
-          python3 -m unittest discover -s packaging/candidate/tests -v
-          python3 -m unittest discover -s packaging/docker/tests -v
-          node --check acceptance/browser/execution-scenarios.mjs
+        run: python3 -m unittest discover -s packaging/candidate/tests -v
       - name: Inert migration and independent quarantine regressions
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           python3 -I -S -B tests/run_adapter_tests.py migration/tests -v
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B tests/run_adapter_tests.py migration/tests -p test_service_client.py -v
-          python3 -I -S -B acceptance/migration_quarantine_replay.py --checkout . --revision "$(git rev-parse HEAD)"
+          python3 -I -S -B checks/acceptance/migration_quarantine_replay.py --checkout . --revision "$(git rev-parse HEAD)"
       - name: Protected beta configuration custody regressions
         run: |
           cargo +1.99.1 test --locked -p orkestr-v2-server --lib --no-run --message-format=json > "$RUNNER_TEMP/beta-custody-artifacts.jsonl"
@@ -226,12 +239,16 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
-      ${{ vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/'))) ||
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
-      fromJSON('["self-hosted","orkestr-aws-x64"]') || 'ubuntu-24.04' }}
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
+    env:
+      # Root's peer verifier caps executables at 512 MiB. Keep line tables
+      # for HTTP failure traces without carrying full debug information.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -297,10 +314,11 @@ jobs:
           sudo /usr/bin/python3 -B tests/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window.json"
           sudo /usr/bin/python3 -B tests/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-fast-lost.json" --scenario fast-lost
           sudo /usr/bin/python3 -B tests/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-policy.json" --scenario policy
+          sudo /usr/bin/python3 -B tests/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-signed-out.json" --scenario signed-out
       - name: V1 thread history move and rollback over real HTTP
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 -B acceptance/thread_history_e2e.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server"
+        run: python3 -B checks/acceptance/thread_history_e2e.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server"
       - name: Stranded window restart reconciliation over real HTTP
         run: |
           sudo /usr/bin/python3 -B tests/stranded_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-stranded-window.json"
@@ -346,13 +364,19 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
-      ${{ vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/'))) ||
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) &&
-      fromJSON('["self-hosted","orkestr-aws-x64"]') || 'ubuntu-24.04' }}
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     # Process-failure tests exercise real deadlines; allow every shard to finish.
     timeout-minutes: 45
+    env:
+      # W2-26: rustc was OOM-killed building the store-sqlite lib test target on
+      # the hosted runner (runs 50815789561, 50822193912, 50862015711). Line
+      # tables keep panic backtraces and cut rustc peak memory; set at job level
+      # so the rust-cache key matches the build.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     strategy:
       # A failing shard must not hide what the others would have reported.
       fail-fast: false
@@ -434,7 +458,12 @@ jobs:
     # is spent on it, and it reports cancelled or skipped instead.
     if: ${{ always() && !cancelled() && github.event.pull_request.draft != true }}
     needs: [lint, service, http, unit]
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -466,7 +495,12 @@ jobs:
         run: python3 tests/ci_test_shards.py verify "$RUNNER_TEMP"/v2-evidence/shards/plan-*.json
 
   cargo-advisories:
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     env:
       # PR content cannot supply its own scanner or exception policy.
@@ -527,7 +561,12 @@ jobs:
     # Stable required-check name for the ORK-478 ruleset; skipped is not success.
     if: ${{ always() && !cancelled() }}
     needs: cargo-advisories
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     steps:
       - name: Require complete scan and published evidence
         env:

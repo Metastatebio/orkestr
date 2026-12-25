@@ -116,7 +116,7 @@ class Registry:
             binding.stop.wake()
         return len(woken)
 
-    def _documents(self):
+    def _documents(self, *, max_bytes=None):
         """(source, value-or-error) for every binding document."""
         documents = [("static:%d" % i, value) for i, value in enumerate(self.static)]
         directory = self.service.get("bindings_dir")
@@ -125,7 +125,7 @@ class Registry:
                 if path.suffix != ".json" or path.name.startswith("."):
                     continue
                 try:
-                    value = config_module.binding(config_module.private_json(path), self.service["expected_owner"])
+                    value = config_module.binding(config_module.private_json(path, max_bytes=max_bytes), self.service["expected_owner"])
                     if path.stem != value["remote_thread_id"]:
                         raise ValueError("binding_filename")
                     documents.append((str(path), value))

@@ -26,11 +26,10 @@ const requirePolicy = (condition, code) => { if (!condition) throw new Error(cod
 function permissions(value) {
   requirePolicy(record(value) && Object.keys(value).every(key => key === "contents") && value.contents === "read", "workflow_permissions");
 }
-// Image cache admission reads aggregate repository usage. It never holds
-// actions:write and never changes storage limits or deletes other caches.
-function imageCacheReadPermissions(job, filename) {
+// Image cache admission and release provenance collection use read-only Actions metadata.
+function actionsReadPermissions(job, filename) {
   const value = job.permissions;
-  if (filename !== "v2-image.yml" || !record(value) || !("actions" in value)) return false;
+  if (!["v2-image.yml", "release-debs.yml"].includes(filename) || !record(value) || !("actions" in value)) return false;
   requirePolicy(Object.keys(value).sort().join(",") === "actions,contents" &&
     value.contents === "read" && value.actions === "read", "workflow_permissions");
   return true;
@@ -84,28 +83,23 @@ const publishJobActions = new Set(["actions/download-artifact"]);
 const publishDownloadInputs = new Set(["name", "path"]);
 const publishCommands = new Set(["docker", "echo", "set", "test", "[["]);
 const publishDockerCommands = new Set(["load", "login", "logout", "tag", "push"]);
-// GitHub-hosted runners only; the arm64 runner builds the Apple Silicon image.
+// Pinned GitHub-hosted images; the arm64 runner builds the Apple Silicon image.
 // Both name the production host's Ubuntu release. A floating label such as
 // ubuntu-latest moves to a new release (Python, Bubblewrap, libffi, glibc)
 // without a change in this repository, and rust-cache keys do not include
 // the release, so every hosted image is pinned (docs/ci-workflow-policy.md).
 const githubHostedRunners = new Set(["ubuntu-24.04", "ubuntu-24.04-arm"]);
-// Ephemeral AWS runners (ORK-774, docs/ci-workflow-policy.md): one exact
-// selection per architecture, only in the V2 build and test workflows, only in
-// read-only jobs. The selection routes only trusted events to them (pushes to
-// integration and tags, schedules, manual runs, and pull requests whose head
-// is this repository, never a fork) and only while the repository variable
-// ORKESTR_AWS_RUNNERS is "on". Everything else gets the GitHub-hosted runner
-// named last.
+// Accept the reviewed routing expressions only in read-only CI jobs.
+// See docs/ci-workflow-policy.md for the runner-side admission requirement.
+const awsBranches = `fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]')`;
 const awsTrustedEvent = "vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' && " +
-  "((github.event_name == 'push' && (github.ref == 'refs/heads/integration' || startsWith(github.ref, 'refs/tags/'))) || " +
-  "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || " +
-  "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))";
+  `((github.event_name == 'push' && contains(${awsBranches}, github.ref)) || ` +
+  `(github.event_name == 'merge_group' && contains(${awsBranches}, github.event.merge_group.base_ref)))`;
 export const awsRunnerSelections = Object.freeze({
-  x64: `\${{ ${awsTrustedEvent} && fromJSON('["self-hosted","orkestr-aws-x64"]') || 'ubuntu-24.04' }}`,
-  arm64: `\${{ ${awsTrustedEvent} && fromJSON('["self-hosted","orkestr-aws-arm64"]') || 'ubuntu-24.04-arm' }}`,
+  x64: `\${{ fromJSON( ${awsTrustedEvent} && format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}`,
+  arm64: `\${{ fromJSON( ${awsTrustedEvent} && format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-arm64"]', github.run_id) || '"ubuntu-24.04-arm"') }}`,
 });
-const awsRunnerFiles = new Set(["v2-rust.yml", "v2-image.yml", "v2-browser.yml"]);
+const awsRunnerFiles = new Set(["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"]);
 const awsRunnerSelection = runner => Object.values(awsRunnerSelections).includes(runner);
 function awsRunnerJob(job, filename) {
   if (!awsRunnerSelection(job["runs-on"])) return false;
@@ -194,7 +188,7 @@ export function validateWorkflow(source, filename = "") {
     requirePolicy(record(job), "workflow_runner");
     requirePolicy(!["uses", "secrets", "container", "services", "environment"].some(key => key in job), "workflow_privileged_job");
     if ("permissions" in job && (iosSimulator || (!attestationJob(job) && !publishJob(job, filename) &&
-        !cachePruneJob(job, filename) && !imageCacheReadPermissions(job, filename)))) permissions(job.permissions);
+        !cachePruneJob(job, filename) && !actionsReadPermissions(job, filename)))) permissions(job.permissions);
     requirePolicy(githubHostedRunners.has(job["runs-on"]) || (iosSimulator && job["runs-on"] === "macos-15") ||
       awsRunnerJob(job, filename), "workflow_runner");
     requirePolicy(!job["continue-on-error"], "workflow_ignored_failure");

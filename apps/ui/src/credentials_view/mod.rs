@@ -1,8 +1,11 @@
-//! Credentials (`#credentials`, ORK-826): the passwords, tokens and API keys
-//! the owner's chats and desks may use, as one table. Values are never listed:
-//! adding or replacing one sends it once, and showing one is an explicit
-//! action the store records (this browser's own key for the built-in vault,
-//! the store's own UI under the owner's sign-in for OpenBao).
+//! Credentials (`#credentials`): the passwords, tokens and API keys the owner's chats and desks
+//! may use, as one table. Values are never listed.
+
+// Credentials (`#credentials`): the passwords, tokens and API keys the owner's chats
+// and desks may use, as one table. Values are never listed: adding or replacing one
+// sends it once, and showing one is an explicit action the store records (this
+// browser's own key for the built-in vault, the store's own UI for OpenBao).
+
 use dioxus::prelude::*;
 use orkestr_v2_contracts::SidebarPage;
 use orkestr_v2_ui::credentials::{self, ChatNames, Credential, Page};

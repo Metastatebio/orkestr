@@ -1,7 +1,6 @@
 // Display-only passive quota model. Login status never implies quota availability.
-// Each card has one state (ORK-786): current, stale, expired, unknown (nothing
-// verified was reported) or disconnected (the read itself failed). The summary
-// names a state once; it never repeats "unavailable" or shows old values as live.
+// Each card has one state: current, stale, expired, unknown (nothing verified reported) or
+// disconnected (the read failed). The summary names each state once; old values never show as live.
 const PROVIDERS = [['codex','OpenAI / Codex','Codex'],['claude','Claude','Claude']];
 const STATE_NOTE = {
  current: 'Passive telemetry, current.',

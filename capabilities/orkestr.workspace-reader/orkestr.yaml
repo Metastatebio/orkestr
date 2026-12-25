@@ -1,0 +1,25 @@
+schema_version: 1
+id: orkestr.workspace-reader
+kind: host_tool
+version: 0.1.0
+lifecycle: proposed
+owner:
+  thread: thread:orkestr-platform
+grants:
+  default: deny
+  chats: []
+permissions: [fs:read:workspace]
+trigger: null
+subscribes: []
+operations:
+  - name: read_binds
+    permissions: [fs:read:workspace]
+    input_schema: schemas/read-binds.json
+alert_route:
+  default: warn
+  to: owner_thread
+  escalate: owner_digest
+health:
+  probe: bin/health
+  interval: 10m
+  stale_after: 30m

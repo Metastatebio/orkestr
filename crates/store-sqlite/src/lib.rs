@@ -1,4 +1,35 @@
 //! Authoritative v2 SQLite adapter. FULL synchronous WAL commits precede receipts.
+
+mod access;
+mod conversation;
+mod message;
+mod notification;
+mod runtime_support;
+mod source;
+mod sqlite;
+mod whatsapp;
+pub use whatsapp::ingress as whatsapp_ingress;
+
+pub use access::{browser_devices, owner_password, service_credentials};
+use access::{coordinator_attachment, restricted};
+pub use conversation::conversation_posts;
+use conversation::{sidebar, sidebar_visibility};
+#[cfg(unix)]
+pub use message::attachment_files;
+pub use message::attachment_integrity;
+use message::message_retries;
+pub use notification::{operator_alerts, push_subscriptions};
+use runtime_support::replay;
+pub use runtime_support::{model_rejection_rollback, steering_rollback};
+use source::{intake, source_context, source_continuation, source_receipts};
+#[cfg(target_os = "linux")]
+pub use sqlite::delivery_evidence;
+pub use sqlite::store_diagnostics;
+use sqlite::{change_feed, paths, snapshot_page};
+#[cfg(test)]
+use sqlite::{query_plan_tests, test_template};
+use whatsapp::whatsapp_chats;
+
 use open_error::{OpenError, OpenResult};
 use orkestr_v2_application::{Result, StoreError};
 use orkestr_v2_contracts::*;
@@ -9,37 +40,41 @@ use sqlx::{
 };
 use std::{path::Path, time::Duration};
 use uuid::Uuid;
+pub mod mcp_oauth;
+pub mod postfix_mail;
 pub mod tracker;
 pub use tracker::{ScanRecord, ScannedMessage, TrackerCaller, TrackerConfig};
+// Keep the module path used by diagnostics.
+#[path = "conversation/archived_history/mod.rs"]
 pub mod archived_history;
 pub use archived_history::{
     archived_checksum_next, archived_message_canonical, archived_message_digest,
 };
+#[path = "conversation/conversation_resources/mod.rs"]
 pub mod conversation_resources;
+pub use change_feed::{ChangeFeed, TransactionCounts};
 pub use conversation_resources::codex_default::{
-    codex_default_model, codex_default_valid, configure_codex_default_model, CODEX_DEFAULT_MODEL,
+    codex_default_model, codex_default_valid, configure_codex_default_model, with_codex_default,
+    CODEX_DEFAULT_MODEL,
 };
 pub use conversation_resources::{
-    DesktopCaller, DesktopFence, PreparedAcquire, ResourceError, V1LeaseGrant,
+    DesktopCaller, DesktopFence, NewLease, PreparedAcquire, ResourceError,
 };
-mod change_feed;
-pub use change_feed::ChangeFeed;
 pub use runtime::InboxPoll;
+#[path = "conversation/conversation_export.rs"]
 mod conversation_export;
-pub mod conversation_posts;
-mod coordinator_attachment;
 pub use conversation_posts::{PostListing, PostReceipt};
+#[path = "conversation/conversations.rs"]
 mod conversations;
-mod restricted;
 pub use restricted::{
     PendingApproval, RestrictedApprovalStatus, RestrictedContextRow, RestrictedRunnerThread,
     SESSION_GRANT_TTL_MS,
 };
-mod sidebar;
-mod sidebar_visibility;
 pub use sidebar::{EventTime, SidebarConversation, SidebarConversations};
-mod whatsapp_chats;
+pub use whatsapp::egress as whatsapp_egress;
+pub use whatsapp::switch as whatsapp_switch;
 pub use whatsapp_chats::WhatsAppChatIdentity;
+#[path = "runtime_support/fixture_runtime/mod.rs"]
 pub mod fixture_runtime;
 pub use conversation_export::{
     ConversationExport, ConversationExportError, ConversationExportLimits,
@@ -47,33 +82,48 @@ pub use conversation_export::{
 };
 pub mod history_import;
 pub use history_import::{history_source_digest, HistoryError};
-mod intake;
 pub mod ledger;
-mod message_retries;
+#[path = "message/message_revisions.rs"]
 mod message_revisions;
+#[path = "sqlite/open_error.rs"]
 mod open_error;
-pub mod operator_alerts;
 pub use message_revisions::MessageRevisionError;
-pub mod browser_devices;
-pub mod model_rejection_rollback;
-pub mod owner_password;
-mod paths;
+#[path = "sqlite/pool/mod.rs"]
 mod pool;
+#[path = "sqlite/preflight/mod.rs"]
 mod preflight;
 mod production_runtime;
-pub mod push_subscriptions;
-#[cfg(test)]
-mod query_plan_tests;
-pub mod steering_rollback;
 pub use production_runtime::MetadataFenceDiagnostics;
 pub use production_runtime::{
-    CutCandidate, CutPassRule, CutReleasePass, ReleasedHold, CUT_RELEASE_SLACK_MS,
+    continues_a_turn, CutCandidate, CutPassRule, CutReleasePass, CutTurn, ReleasedHold,
+    CUT_INPUT_OUTDATED, CUT_RELEASE_SLACK_MS,
 };
-mod replay;
 mod runtime;
-pub mod service_credentials;
-mod snapshot_page;
 pub use production_runtime::DeskLoginSetup;
+pub use production_runtime::{
+    auto_accept_request_key, AutomaticReplyConsumption, AutomaticReplyDelivery,
+    AutomaticReplyProducer, AutomaticReplyReservation, AutomaticReplyReservationResult,
+    BoundSessionMetadata, ClaudeProcessInitialization, ClosedExecutionWindowRetirement,
+    CompletedToolDelivery, ConsumedOfflinePython, ConsumedProviderDispatch, ExecutionConsumption,
+    ExecutionWindowBootstrap, ExecutionWindowCredential, ExecutionWindowRetirement,
+    FastAdmissionInput, FastSource, InputState, LedgerSystemTick, LeftInput,
+    OfflinePythonAdmission, OfflinePythonConsumption, OfflinePythonDelegation,
+    OfflinePythonNativeCall, OfflinePythonNativeRequestId, OfflinePythonOutcome,
+    OfflinePythonOutput, OfflinePythonParent, OfflinePythonReceipt, OfflinePythonResultConsumption,
+    OfflinePythonResultPreparation, OfflinePythonResultReservation, OfflinePythonState,
+    OperatorProviderPolicy, ProductionSupervisorStore, ReadySessionTransition, RenewalRefusalInfo,
+    RenewalStage, RetiredExecutionWindowContext, RunLeaseTransition, RunRenewalAuthority,
+    StrandedExecutionWindow, StrandedExecutionWindowPlan, ThreadAskCursor, ThreadAskTick,
+    TimerSchedulerIssuer, WaitingInputs, WorkerAdmissionInput, WorkerDelegation,
+    WorkerDelegationReceipt, WorkerDelegationResult, WorkerDelegationState, WorkerTaskClaim,
+    DEFAULT_DEEP_BURST_QUIET_MS, EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
+    EXECUTION_WINDOW_MAX_LIFETIME_MS, FAST_INPUT_BUDGET, FAST_NOTE_RESERVE,
+    MAX_AUXILIARY_FAST_SLOTS, MAX_DEEP_BURST_QUIET_MS, MAX_PARALLEL_DEEP_SLOTS,
+    PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER,
+};
+pub use production_runtime::{
+    whatsapp_egress_fence, whatsapp_egress_route_id, EgressRoute, WHATSAPP_EGRESS_SESSION_S,
+};
 pub use production_runtime::{CompletedDeskLogin, DeskLoginOutcome};
 pub use production_runtime::{
     CompletedManagedOperation, ConsumedManagedOperation, ManagedCallerEvidence,
@@ -81,41 +131,10 @@ pub use production_runtime::{
     ManagedOperationRenewal, ManagedOperationRequest, ManagedOperationSetup,
     NativeWorkerAvailability, NativeWorkerCall, NativeWorkerObservation,
 };
-mod fast_run_receipt;
-mod source_context;
-pub use source_context::ReleasedContinuation;
-mod source_continuation;
-mod source_intake;
-mod source_receipts;
-#[cfg(test)]
-mod sqlite_security_tests;
-pub mod store_diagnostics;
-#[cfg(test)]
-mod test_template;
-pub use production_runtime::{
-    auto_accept_request_key, AutomaticReplyConsumption, AutomaticReplyDelivery,
-    AutomaticReplyProducer, AutomaticReplyReservation, AutomaticReplyReservationResult,
-    BoundSessionMetadata, ClaudeProcessInitialization, ClosedExecutionWindowRetirement,
-    CompletedToolDelivery, ConsumedOfflinePython, ConsumedProviderDispatch, ExecutionConsumption,
-    ExecutionWindowBootstrap, ExecutionWindowCredential, ExecutionWindowRetirement,
-    FastAdmissionInput, FastSource, LedgerSystemTick, OfflinePythonAdmission,
-    OfflinePythonConsumption, OfflinePythonDelegation, OfflinePythonNativeCall,
-    OfflinePythonNativeRequestId, OfflinePythonOutcome, OfflinePythonOutput, OfflinePythonParent,
-    OfflinePythonReceipt, OfflinePythonResultConsumption, OfflinePythonResultPreparation,
-    OfflinePythonResultReservation, OfflinePythonState, OperatorProviderPolicy,
-    ProductionSupervisorStore, ReadySessionTransition, RenewalRefusalInfo, RenewalStage,
-    RetiredExecutionWindowContext, RunLeaseTransition, RunRenewalAuthority,
-    StrandedExecutionWindow, StrandedExecutionWindowPlan, ThreadAskCursor, ThreadAskTick,
-    TimerSchedulerIssuer, WorkerAdmissionInput, WorkerDelegation, WorkerDelegationReceipt,
-    WorkerDelegationResult, WorkerDelegationState, WorkerTaskClaim, DEFAULT_DEEP_BURST_QUIET_MS,
-    EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
-    EXECUTION_WINDOW_MAX_LIFETIME_MS, FAST_INPUT_BUDGET, FAST_NOTE_RESERVE,
-    MAX_AUXILIARY_FAST_SLOTS, MAX_DEEP_BURST_QUIET_MS, MAX_PARALLEL_DEEP_SLOTS,
-    PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER,
-};
 pub use production_runtime::{
     ConsumedDeskLogin, DeskLoginConsumption, DeskLoginNativeCall, DeskLoginParent,
 };
+pub use source_context::ReleasedContinuation;
 
 pub use production_runtime::inspection::{
     ProductionAttemptInspection, ProductionDispatchState, ProductionScopeInspection,
@@ -135,6 +154,18 @@ pub use production_runtime::{
     WorkspaceLaunchReservation, WorkspaceLaunchReservationResult, WorkspaceOperatorAllowlist,
     WorkspacePreflight,
 };
+type CapabilityWriteFence =
+    std::sync::Arc<std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>>;
+
+#[derive(Clone, Default)]
+struct CapabilityRegistryControls {
+    reads: std::sync::Arc<capability_registry::read::ReadRuntime>,
+    writes_held: CapabilityWriteFence,
+    lock_operations: bool,
+    live_runners: capability_registry::runner::LiveRunners,
+    effect_receipts: Option<std::sync::Arc<dyn capability_registry::runner::EffectReceiptLookup>>,
+}
+
 #[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
@@ -158,6 +189,8 @@ pub struct Store {
     /// Commit revision for the browser live channel (hooks on every pooled
     /// connection; shared by every handle of the same pool).
     changes: ChangeFeed,
+    capability_registry: std::sync::Arc<CapabilityRegistryControls>,
+    whatsapp_chat_rules: std::sync::Arc<whatsapp::chat_rules::ChatRules>,
 }
 fn db(error: impl std::any::Any) -> StoreError {
     crate::store_diagnostics::unavailable(&error, concat!(module_path!(), "::db"));
@@ -178,9 +211,9 @@ async fn migrate_without_temp_files(options: SqliteConnectOptions) -> OpenResult
     let mut connection = sqlx::SqliteConnection::connect_with(&migration_options(options))
         .await
         .map_err(OpenError::db)?;
-    let migrated = sqlx::migrate!("./migrations").run(&mut connection).await;
+    let migrated = preflight::apply(&mut connection).await;
     let closed = connection.close().await;
-    migrated.map_err(OpenError::db)?;
+    migrated?;
     closed.map_err(OpenError::db)
 }
 fn digest(s: &str) -> String {
@@ -243,18 +276,47 @@ impl Store {
             .await
             .map_err(OpenError::into_store_error)
     }
-    async fn connect_validated(path: &Path, created: bool, migrate: bool) -> OpenResult<Self> {
-        let options = SqliteConnectOptions::new()
+    /// Open the database of a running Core for one short write. `open` and
+    /// `open_current` copy the whole database while they hold its write lock,
+    /// so a running Core's writers would time out. This checks the exact
+    /// current schema on the database itself, only reads, and neither creates
+    /// nor migrates anything. Its commits leave checkpoints to Core.
+    pub async fn open_beside_running(path: &Path) -> Result<Self> {
+        paths::validate(path)?;
+        preflight::no_rollback_journal(path).map_err(OpenError::into_store_error)?;
+        let options = Self::options(path).pragma("wal_autocheckpoint", "0");
+        let store = Self::connect(options, false)
+            .await
+            .map_err(OpenError::into_store_error)?;
+        let checked = async {
+            let mut connection = store.pool.acquire().await.map_err(OpenError::db)?;
+            preflight::identify_current(&mut connection).await
+        }
+        .await;
+        if let Err(error) = checked {
+            store.close().await;
+            return Err(error.into_store_error());
+        }
+        Ok(store)
+    }
+    fn options(path: &Path) -> SqliteConnectOptions {
+        SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(false)
             .foreign_keys(true)
             .synchronous(SqliteSynchronous::Full)
-            .busy_timeout(Duration::from_secs(5));
+            .busy_timeout(Duration::from_secs(5))
+    }
+    async fn connect_validated(path: &Path, created: bool, migrate: bool) -> OpenResult<Self> {
+        let options = Self::options(path);
         let options = if created {
             options.journal_mode(SqliteJournalMode::Wal)
         } else {
             options
         };
+        Self::connect(options, migrate).await
+    }
+    async fn connect(options: SqliteConnectOptions, migrate: bool) -> OpenResult<Self> {
         let changes = ChangeFeed::default();
         let pool = pool::options(&changes)
             .connect_with(options.clone())
@@ -287,6 +349,8 @@ impl Store {
             agent_timer_daily: Default::default(),
             goal_completion_pilot: None,
             changes,
+            capability_registry: Default::default(),
+            whatsapp_chat_rules: Default::default(),
         })
     }
 
@@ -321,6 +385,7 @@ impl Store {
         self
     }
     pub async fn close(&self) {
+        self.capability_read_pool().close().await;
         // SQLx 0.8.6 can finish its permit wait before a checked-out
         // connection closes, or leave a late return in the idle queue. Its
         // actual connection count must reach zero before a stopped-namespace
@@ -465,11 +530,15 @@ pub use production_runtime::{
     CodexSteeringAuthority, ConsumedSteering, SteeringConsumption, SteeringReservation,
 };
 
-pub mod attachment_integrity;
+#[path = "capability/capability_registry/mod.rs"]
+pub mod capability_registry;
 
+#[path = "message/attachment_store/mod.rs"]
 pub mod attachment_store;
 
+#[path = "capability/memory/mod.rs"]
 pub mod memory;
 
 /// Owner credential vault (ORK-784).
+#[path = "access/vault/mod.rs"]
 pub mod vault;

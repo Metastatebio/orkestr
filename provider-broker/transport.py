@@ -287,30 +287,33 @@ class Pump:
         for source in list(self.buffers):
             self.drain_buffer(source)
 
+    def pump_frames(self):
+        while True:
+            sources = [self.incoming]
+            if self.child is not None:
+                sources.append(self.child.stdout.fileno())
+            for source in sources:
+                self.drain_buffer(source)
+                if self.capacity() and b"\n" not in self.buffers[source]:
+                    self.watch(source, selectors.EVENT_READ)
+                elif source in self.selector.get_map():
+                    self.selector.unregister(source)
+            for fd, queue in self.queues.items():
+                if queue:
+                    self.watch(fd, selectors.EVENT_WRITE)
+                elif fd in self.selector.get_map():
+                    self.selector.unregister(fd)
+            for key, events in self.selector.select():
+                if events & selectors.EVENT_READ and not self.read(key.fd):
+                    return
+                if events & selectors.EVENT_WRITE:
+                    self.write(key.fd)
+
     def run(self):
         try:
             for fd in (self.incoming, self.outgoing):
                 os.set_blocking(fd, False)
-            while True:
-                sources = [self.incoming]
-                if self.child is not None:
-                    sources.append(self.child.stdout.fileno())
-                for source in sources:
-                    self.drain_buffer(source)
-                    if self.capacity() and b"\n" not in self.buffers[source]:
-                        self.watch(source, selectors.EVENT_READ)
-                    elif source in self.selector.get_map():
-                        self.selector.unregister(source)
-                for fd, queue in self.queues.items():
-                    if queue:
-                        self.watch(fd, selectors.EVENT_WRITE)
-                    elif fd in self.selector.get_map():
-                        self.selector.unregister(fd)
-                for key, events in self.selector.select():
-                    if events & selectors.EVENT_READ and not self.read(key.fd):
-                        return
-                    if events & selectors.EVENT_WRITE:
-                        self.write(key.fd)
+            self.pump_frames()
         except Exception as error:
             if self.diagnostics:
                 self.failure_exit = failure_exit(error, self.child, self.failure_fallback)

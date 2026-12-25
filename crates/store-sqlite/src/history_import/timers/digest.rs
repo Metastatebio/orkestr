@@ -3,6 +3,7 @@
 //! timer supervisor; the delivery adapter picks the text up and acknowledges it.
 use super::authority::store_clock;
 use super::{calendar, policy::DigestConfig, *};
+use orkestr_v2_contracts::name_attachments;
 
 const LISTED: usize = 15;
 
@@ -37,6 +38,17 @@ fn nothing_new(summary: &str) -> bool {
     matches!(summary, "no news" | "no reply")
 }
 
+/// Starts the marker lines at the end of a digest.
+const MARKER_LINE: &str = "\n[orkestr-attachment ";
+
+/// The digest for the timer screen: it names the files, without markers.
+fn shown(text: &str) -> String {
+    let text = text.split_once(MARKER_LINE).map_or(text, |(text, _)| text);
+    name_attachments(text).0
+}
+
+/// Every file of the collected runs goes with the digest, also of a run that
+/// has no line of its own. A line names its files; the markers follow the text.
 /// Pure rendering so the text is deterministic and testable.
 pub(super) fn render(
     label: &str,
@@ -66,12 +78,19 @@ pub(super) fn render(
     }
     for (at, _, summary) in notable.iter().take(LISTED) {
         out.push_str(&format!(
-            "\n- {} {summary}",
-            calendar::local_label(zone, *at, slot_ms)
+            "\n- {} {}",
+            calendar::local_label(zone, *at, slot_ms),
+            name_attachments(summary).0
         ));
     }
     if notable.len() > LISTED {
         out.push_str(&format!("\n- and {} more", notable.len() - LISTED));
+    }
+    for (_, _, summary) in items {
+        for marker in name_attachments(summary).1 {
+            out.push('\n');
+            out.push_str(marker);
+        }
     }
     out
 }
@@ -179,7 +198,15 @@ impl Store {
         let rows = sqlx::query("SELECT * FROM timer_digests WHERE owner_id=? AND conversation_id=? AND item_count>0 ORDER BY slot_ms DESC,rowid DESC LIMIT ?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(i64::from(limit))
             .fetch_all(&mut *tx).await.map_err(unavailable)?;
-        let result = rows.iter().map(digest_from).collect();
+        let result = rows
+            .iter()
+            .map(|row| {
+                digest_from(row).map(|digest| TimerDigest {
+                    text: shown(&digest.text),
+                    ..digest
+                })
+            })
+            .collect();
         tx.commit().await.map_err(unavailable)?;
         result
     }

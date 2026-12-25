@@ -1,0 +1,33 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "account": {
+      "enum": [
+        "orkestr",
+        "german"
+      ],
+      "type": "string"
+    },
+    "chat": {
+      "pattern": "^wa-[0-9a-f]{20}$",
+      "type": "string"
+    },
+    "cursor": {
+      "maxLength": 1024,
+      "type": "string"
+    },
+    "limit": {
+      "maximum": 50,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "since": {
+      "maxLength": 40,
+      "type": "string"
+    }
+  },
+  "required": [
+    "account"
+  ],
+  "type": "object"
+}

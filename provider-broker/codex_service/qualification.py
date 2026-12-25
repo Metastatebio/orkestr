@@ -24,6 +24,8 @@ BOUNDARY = frozenset(('core_private', 'executor_no_authority', 'ipc_denied', 'ma
 INSTANCE = frozenset(('provider_accounts', 'business_resources', 'profile_parity', 'ipc_preflight'))
 CONSUMERS = frozenset(('root-posts', 'v2-canary', 'claude-canary', 'timer-handoff',
     'new-chat', 'root-source', 'agent-timer-grants', 'wa-adapter'))
+SWITCHED_CONSUMERS = CONSUMERS - {'wa-adapter'}
+WHATSAPP_LAYOUTS = ('legacy', 'switched')
 NEGATIVE = frozenset(('status', 'drain', 'uncertain', 'retire', 'reconcile', 'desk_login_poll', 'desk_login_cancel',
     'managed_poll', 'managed_cancel', 'managed_run_close', 'workspace_command_receipt',
     'workspace_command_cancel', 'workspace_attest', 'provider_login_status', 'provider_login_cancel'))
@@ -81,13 +83,17 @@ def code_subject(package):
                          if '/' in key and key.endswith('.py')}}
 
 
-def instance_subject(package):
+def instance_subject(package, *, whatsapp_layout=None):
     # Includes every sealed private path/configuration via the manifest digest,
     # without publishing those paths or credential content in evidence output.
-    return {'manifest_sha256': digest(package.root / 'manifest.json'),
+    subject = {'manifest_sha256': digest(package.root / 'manifest.json'),
         'source_commit': package.manifest['source_commit'],
         'authority_uid': package.authority_uid, 'authority_gid': package.authority_gid,
         'executor_uid': package.executor_uid, 'executor_gid': package.executor_gid}
+    if whatsapp_layout is not None:
+        require(whatsapp_layout in WHATSAPP_LAYOUTS, 'qualification_whatsapp_layout')
+        subject['whatsapp_layout'] = whatsapp_layout
+    return subject
 
 
 def check_path(value, home=None, root=None):
@@ -150,8 +156,13 @@ class Gate:
         require(set(record) == {'format', 'phase', 'subject', 'evidence'}
                 and record['format'] == FORMAT
                 and record['phase'] in ('core_held_bootstrap', 'qualified_runtime')
-                and encoded(record['subject']) == encoded(instance_subject(self.package))
+                and type(record['subject']) is dict
                 and type(record['evidence']) is dict, 'qualification_record_binding')
+        subject = record['subject']
+        layout = subject.get('whatsapp_layout', 'legacy')
+        require(layout in WHATSAPP_LAYOUTS, 'qualification_whatsapp_layout')
+        require(encoded(subject) == encoded(instance_subject(self.package,
+                whatsapp_layout=subject.get('whatsapp_layout'))), 'qualification_record_binding')
         self.record = record
         required = {'code', 'boundary'}
         if record['phase'] == 'qualified_runtime':
@@ -161,7 +172,8 @@ class Gate:
         self.evidence('boundary', record['subject'], BOUNDARY)
         if 'instance' in required:
             self.evidence('instance', record['subject'], INSTANCE)
-            self.evidence('consumers', record['subject'], CONSUMERS)
+            consumers = SWITCHED_CONSUMERS if layout == 'switched' else CONSUMERS
+            self.evidence('consumers', subject, consumers)
         return record, actual
 
     def hold_identity(self):

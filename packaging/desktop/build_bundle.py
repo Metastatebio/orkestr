@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the self-contained Orkestr V2 bundle: server binary plus web UI.
+"""Build the self-contained Orkestr bundle: server binary plus web UI.
 
-Output: <out>/orkestr-v2-<version>-<target>/ and a reproducible .tar.gz of it
+Output: <out>/orkestr-<version>-<target>/ and a reproducible .tar.gz of it
 (sorted entries, fixed owner, mtime from SOURCE_DATE_EPOCH or the commit time).
 With --desktop it also stages the sidecars and UI resources the Tauri shell in
 apps/desktop bundles: the server, the pinned official Codex CLI and ui/.

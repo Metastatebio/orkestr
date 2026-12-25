@@ -1,14 +1,12 @@
-//! Agent side of reply attachments (ORK-779): a running Deep turn stores
-//! files of its own workspace in its OWN conversation's attachment store.
-//!
-//! Authority is the conversation's agent grant (the agent-timer grant): it
-//! proves the caller is the Deep agent of this conversation, and it works
-//! only while that conversation has a dispatched Deep run. Attaching a file
-//! to the reply grants nothing beyond the reply itself: same conversation,
-//! same audience, same turn. The conversation always comes from the grant and
-//! the import's request key from `AGENT_ATTACHMENT_REQUEST_PREFIX`; the bytes
-//! are stored exactly like an owner upload (sealed for the owner's browser
-//! keys when enrolled). Idempotent per request key.
+//! Agent side of reply attachments: a running Deep turn stores files of its own workspace in
+//! its OWN conversation's attachment store.
+
+// Authority is the conversation's agent grant (the agent-timer grant): it proves the caller
+// is the Deep agent of this conversation, and works only while that conversation has a
+// dispatched Deep run. The conversation always comes from the grant and the import's request
+// key from `AGENT_ATTACHMENT_REQUEST_PREFIX`; bytes are stored like an owner upload (sealed
+// for the owner's browser keys when enrolled). Idempotent per request key.
+
 use super::*;
 use crate::attachment_store::{import_in, validate_import, AttachmentError};
 use orkestr_v2_contracts::{

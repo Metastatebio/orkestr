@@ -1,0 +1,4 @@
+#!/bin/sh
+# Replaced 2026-11-13: the coordinator now copies its whole reply (questions included) to the attached chat.
+# Kept as a wrapper because running Claude Code sessions captured this hook path at startup.
+exec /usr/local/bin/orkestr-coordinator-mirror-replies "$@"

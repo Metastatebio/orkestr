@@ -187,13 +187,18 @@ def import_rollout(state_root, codex_home, native):
 # removed compatibility flag (accepted, no effect); its create/list worktree
 # tools are TUI dynamic tools that this broker never registers. No new stable
 # feature adds a model tool family; the new ones are under development (off).
-FAST_FEATURES_VERIFIED_FOR = "0.173.0"
+# 0.180.0 (2026-12-25): every name below is still listed. With these options an
+# offline Fast turn offers the same tools as 0.173.0 except the read-only
+# `list_agent_models` (new) and `request_user_input` (gone).
+FAST_FEATURES_VERIFIED_FOR = "0.180.0"
 FAST_DISABLED_FEATURES = (
     "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external",
     "browser_use_full_cdp_access", "computer_use", "in_app_browser",
     "in_app_local_automation", "multi_agent", "multi_agent_v2", "memories", "goals",
     "worktrees", "workspace_dependencies", "skill_mcp_dependency_install",
     "image_generation", "hooks",
+    # Not a tool family: keeps skill descriptions in the prompt, as for Deep below.
+    "omit_skill_descriptions",
 )
 # Thread defaults for Fast. Core sends the owner's Fast model/effort (else these
 # same defaults) on every turn; this keeps a Fast native from ever falling back
@@ -207,13 +212,21 @@ FAST_DEFAULT_EFFORT = "low"
 # goal the agent sets wedges the thread: every later resume is refused before
 # its turn commits (2026-11-28/29). Disabled at launch, whatever the operator's
 # Codex config says; Fast disables goals with its own list below.
-HOST_DISABLED_FEATURES = ("goals",)
+# `omit_skill_descriptions` (on by default since 0.180) would list skills by name
+# and path only; chats keep the descriptions they choose skills by.
+HOST_DISABLED_FEATURES = ("goals", "omit_skill_descriptions")
+# 0.180 asks ChatGPT for its Statsig gates at every start, before any turn. Off
+# for every role. Given as a setting, not `--disable`: 0.173.0 has no such
+# feature and would refuse to start, but only warns about an unknown setting, so
+# a rollback of the native alone still works. The isolated launch
+# (isolation/supervisor.py) passes the same setting.
+NO_STATSIG = ("-c", "features.statsig_gates=false")
 
 
 def host_options(package):
     """App-server options for a host Deep or Worker native."""
     from .managed_advertisement import codex_options
-    options = list(codex_options(package))
+    options = [*codex_options(package), *NO_STATSIG]
     for feature in HOST_DISABLED_FEATURES:
         options += ["--disable", feature]
     return tuple(options)
@@ -224,7 +237,7 @@ def fast_host_options():
     side-effect feature disabled. Config, rules and hooks are excluded by the
     Fast-only CODEX_HOME (`prepare_fast_home`), not by this list."""
     options = ["-c", f'model="{FAST_DEFAULT_MODEL}"',
-               "-c", f'model_reasoning_effort="{FAST_DEFAULT_EFFORT}"']
+               "-c", f'model_reasoning_effort="{FAST_DEFAULT_EFFORT}"', *NO_STATSIG]
     for feature in FAST_DISABLED_FEATURES:
         options += ["--disable", feature]
     return tuple(options)

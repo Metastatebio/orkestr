@@ -1,6 +1,6 @@
-//! The credentials page's data and wording (ORK-826): what `/api/v2/credentials`
-//! answers, chat names for the ids it uses, search, filters and the owner-facing
-//! status text. No value ever reaches this module.
+//! The credentials page's data and wording: what the credentials endpoint answers, chat
+//! names for the ids it uses, search, filters and the owner-facing status text. No
+//! value ever reaches this module.
 use orkestr_v2_contracts::SidebarEntry;
 use serde::Deserialize;
 use std::collections::BTreeMap;

@@ -1,6 +1,7 @@
-//! Form state for managing a linked V1 chat (V1 web UI parity): timers and
-//! WhatsApp options. A timer create keeps its request id until the server
-//! answers, so a retry never adds a second timer.
+//! Form state for managing a linked older-runtime chat: timers and WhatsApp options. A
+//! timer create keeps its request id until the server answers, so a retry never adds a
+//! second timer.
+//! Retires: W4-07 (linked V1 chat management)
 use orkestr_v2_contracts::{V1Timer, V1TimerInput, V1WhatsAppOptions, V1WhatsAppOptionsUpdate};
 
 #[derive(Clone, PartialEq)]

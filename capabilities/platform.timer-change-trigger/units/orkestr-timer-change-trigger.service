@@ -1,0 +1,26 @@
+[Unit]
+Description=Wake timers only when their source changed (read-only checks, one event per change)
+OnFailure=orkestr-monitor-failed@%N.service
+
+[Service]
+Type=oneshot
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -I -S -B /usr/local/sbin/orkestr-timer-change-trigger run
+CPUWeight=20
+IOWeight=20
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadWritePaths=/var/lib/orkestr-timer-change-trigger /var/log/orkestr-timer-change-trigger -/var/lib/orkestr-notify -/var/lib/orkestr-coordinator/provenance

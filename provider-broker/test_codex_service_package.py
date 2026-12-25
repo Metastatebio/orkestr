@@ -13,7 +13,7 @@ from codex_bounded.trust import digest, exists, process, protected, Refused as T
 from codex_service.contract import Refused
 from codex_service.custody import StateLock, OwnedSocket
 from codex_service.manager import Manager
-from codex_service.package import PROVIDER_QUOTA_ENV, CODEX_QUOTA_FILE_ENV, DESKTOP_BROKER_ENV, TIMER_CONFIG_ENV, V1_CHAT_ICONS_ENV, LIVE_MAP_ENV, METRICS_BIND_ENV, ACCESS_LOG_ENV, WHATSAPP_CHATS_ENV, Package, live_map_path, trusted_origin
+from codex_service.package import PROVIDER_QUOTA_SOURCES_ENV, CODEX_QUOTA_FILE_ENV, DESKTOP_BROKER_ENV, TIMER_CONFIG_ENV, V1_CHAT_ICONS_ENV, LIVE_MAP_ENV, METRICS_BIND_ENV, ACCESS_LOG_ENV, WHATSAPP_CHATS_ENV, WHATSAPP_ROUTE_ENV, WHATSAPP_EGRESS_CONFIG_ENV, Package, live_map_path, trusted_origin
 from codex_service_fixture import ServiceFixture, UID, GID
 
 
@@ -56,10 +56,18 @@ class LiveMapPathTests(unittest.TestCase):
         self.assertNotIn(DESKTOP_BROKER_ENV, Package.environment(stub))
         stub.desktop_broker = "/var/lib/synthetic/desktop-broker.json"
         self.assertEqual(Package.environment(stub)[DESKTOP_BROKER_ENV], "/var/lib/synthetic/desktop-broker.json")
-        with patch.dict(os.environ, {PROVIDER_QUOTA_ENV: "/untrusted/inherited.json"}):
-            self.assertNotIn(PROVIDER_QUOTA_ENV, Package.environment(stub))
-        stub.provider_quota = "/var/lib/synthetic/provider-quota.json"
-        self.assertEqual(Package.environment(stub)[PROVIDER_QUOTA_ENV], stub.provider_quota)
+        with patch.dict(os.environ, {PROVIDER_QUOTA_SOURCES_ENV: "untrusted"}):
+            self.assertNotIn(PROVIDER_QUOTA_SOURCES_ENV, Package.environment(stub))
+        stub.owner, stub.uid = "11111111-1111-4111-8111-111111111111", 986
+        account = "22222222-2222-4222-8222-222222222222"
+        for bad in (None, {}, {"directory": "relative", "account_ref": account},
+                    {"directory": "/q", "account_ref": "not-an-id"}, {"directory": 7, "account_ref": account}):
+            stub.runtime["claude_quota_projection"] = bad
+            self.assertNotIn(PROVIDER_QUOTA_SOURCES_ENV, Package.environment(stub), bad)
+        stub.runtime["codex_quota_projection"] = {"directory": "/q", "account_ref": account}
+        self.assertEqual(json.loads(Package.environment(stub)[PROVIDER_QUOTA_SOURCES_ENV]),
+                         {"owner_id": stub.owner, "writer_uid": 986,
+                          "codex": {"path": "/q/codex.json", "account_ref": account}})
         self.assertNotIn(TIMER_CONFIG_ENV, Package.environment(stub))
         stub.timer_config = "/var/lib/synthetic/timers.json"
         self.assertEqual(Package.environment(stub)[TIMER_CONFIG_ENV], "/var/lib/synthetic/timers.json")
@@ -74,6 +82,20 @@ class LiveMapPathTests(unittest.TestCase):
         stub.codex_quota_file = "/var/lib/orkestr-provider-quota/codex.json"
         self.assertEqual(Package.environment(stub)[CODEX_QUOTA_FILE_ENV],
                          "/var/lib/orkestr-provider-quota/codex.json")
+
+
+class WhatsAppEnvironmentTests(unittest.TestCase):
+    def test_whatsapp_paths_use_the_existing_path_validation(self):
+        stub = object.__new__(Package)
+        stub.provider_home, stub.data, stub.root = Path("/p"), Path("/d"), Path("/r")
+        stub.runtime = {"port": 19842, "trusted_origin": "https://example.invalid"}
+        stub.authority_uid = UID
+        stub.live_map = None
+        for name in ("ORKESTR_V2_WHATSAPP_ROUTE", "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG"):
+            for path in ("", "relative.json", "/var/../config.json", "/config\n.json"):
+                with self.subTest(name=name, path=path), patch.dict(os.environ, {name: path}, clear=True):
+                    with self.assertRaisesRegex(Refused, "live_map_path"):
+                        stub.environment()
 
 
 class TrustedOriginTests(unittest.TestCase):
@@ -126,6 +148,18 @@ class PackageTests(unittest.TestCase):
             self.fixture.alter("beta.json", lambda value: value.update(legacy_companions=invalid))
             with self.assertRaisesRegex(Refused, "beta_legacy_companions"):
                 Package(self.root)
+
+    def test_unknown_beta_key_is_refused_even_with_a_valid_registry(self):
+        self.fixture.alter("beta.json", lambda value: value.update(capability_registry={}, unexpected=True))
+        with self.assertRaisesRegex(Refused, "^beta_format$"):
+            Package(self.root, self.fixture.receipt["manifest_sha256"])
+
+    def test_registry_refuses_unknown_fields_and_non_boolean_lock(self):
+        for invalid in ({"extra": True}, {"lock_operations": 1}):
+            with self.subTest(registry=invalid):
+                self.fixture.alter("beta.json", lambda value: value.update(capability_registry=invalid))
+                with self.assertRaisesRegex(Refused, "^beta_capability_registry$"):
+                    Package(self.root, self.fixture.receipt["manifest_sha256"])
 
     def test_optional_maintenance_marker_is_external_root_controlled_and_not_inventory(self):
         directory = self.fixture.root / "operator-maintenance"
@@ -314,6 +348,92 @@ class PackageTests(unittest.TestCase):
             self.assertTrue(manager.close())
         self.assertFalse(exists(identity))
         self.assertFalse((self.fixture.endpoint / "control.sock").exists())
+
+    def test_manager_forwards_only_configured_whatsapp_paths_to_core(self):
+        route, egress = self.whatsapp_configs()
+        paths = {WHATSAPP_ROUTE_ENV: str(route), WHATSAPP_EGRESS_CONFIG_ENV: str(egress)}
+        unrelated = "ORKESTR_V2_WHATSAPP_UNRELATED"
+        report = self.fixture.home / "data/synthetic-peer.json"
+        for configured in ({}, {WHATSAPP_ROUTE_ENV: str(route)}, {WHATSAPP_EGRESS_CONFIG_ENV: str(egress)}, paths):
+            with self.subTest(configured=list(configured)):
+                report.unlink(missing_ok=True)
+                manager = Manager(self.root, self.receipt["manifest_sha256"])
+                try:
+                    with patch.dict(os.environ, {**configured, unrelated: "synthetic"}, clear=True):
+                        manager.start()
+                    deadline = time.monotonic() + 4
+                    while not report.exists() and time.monotonic() < deadline:
+                        manager.once()
+                    self.assertTrue(report.exists())
+                    proc = Path("/proc") / str(manager.child.pid)
+                    self.assertEqual((proc / "exe").resolve(), self.root / "server")
+                    expected = {key.encode(): value.encode() for key, value in configured.items()}
+                    keys = {key.encode() for key in (*paths, unrelated)}
+                    observed = {}
+                    for entry in (proc / "environ").read_bytes().split(b"\0"):
+                        key, _, value = entry.partition(b"=")
+                        if key in keys:
+                            observed[key] = value
+                    self.assertEqual(observed, expected)
+                finally:
+                    self.assertTrue(manager.close())
+
+    def whatsapp_configs(self):
+        directory = self.fixture.root / "whatsapp"
+        directory.mkdir(mode=0o755)
+        route, egress = directory / "route.json", directory / "egress.json"
+        for path, uid, mode in ((route, 0, 0o644), (egress, UID, 0o600)):
+            path.write_text("{}")
+            os.chown(path, uid, GID)
+            path.chmod(mode)
+        return route, egress
+
+    def test_whatsapp_paths_refuse_symlinks_nonregular_files_and_bad_custody(self):
+        route, egress = self.whatsapp_configs()
+        directory = route.parent
+        ancestor_link = directory.with_name("whatsapp-alias")
+        ancestor_link.symlink_to(directory, target_is_directory=True)
+        writable = directory / "writable"
+        writable.mkdir()
+        writable.chmod(0o777)
+        manager = Manager(self.root, self.receipt["manifest_sha256"])
+        self.addCleanup(manager.close)
+        for name, valid, owner, mode, size_limit in (
+            (WHATSAPP_ROUTE_ENV, route, 0, 0o644, 4 * 1024 * 1024),
+            (WHATSAPP_EGRESS_CONFIG_ENV, egress, UID, 0o600, 4096),
+        ):
+            link = valid.with_suffix(".link")
+            link.symlink_to(valid)
+            fifo = valid.with_suffix(".fifo")
+            os.mkfifo(fifo)
+            writable_child = writable / valid.name
+            wrong_owner = valid.with_suffix(".owner")
+            wrong_mode = valid.with_suffix(".mode")
+            oversized = valid.with_suffix(".large")
+            hardlink = valid.with_suffix(".hardlink")
+            linked = valid.with_suffix(".linked")
+            for path in (writable_child, wrong_owner, wrong_mode, oversized, linked):
+                path.touch()
+            for path in (fifo, writable_child, wrong_mode, oversized, linked):
+                os.chown(path, owner, GID)
+                path.chmod(mode)
+            os.chown(wrong_owner, UID if owner == 0 else 0, GID)
+            wrong_owner.chmod(mode)
+            wrong_mode.chmod(0o666 if owner == 0 else 0o640)
+            with oversized.open("r+b") as stream:
+                stream.truncate(size_limit + 1)
+            hardlink.hardlink_to(linked)
+            for path in (link, ancestor_link / valid.name, directory, fifo, directory / "missing",
+                         writable_child, wrong_owner, wrong_mode, oversized, hardlink,
+                         f"{directory}/./{valid.name}"):
+                with patch.dict(os.environ, {name: str(path)}, clear=True):
+                    for forward in (manager.start, manager.package.environment):
+                        with self.subTest(name=name, path=path, forward=forward.__name__), \
+                             patch("codex_service.manager.subprocess.Popen",
+                                   side_effect=AssertionError("invalid config reached launch")) as launch:
+                            with self.assertRaisesRegex(Refused, "whatsapp_config_custody"):
+                                forward()
+                            launch.assert_not_called()
 
     def test_singleton_and_replaced_socket_refuse_without_unlink(self):
         manager = Manager(self.root, self.receipt["manifest_sha256"])

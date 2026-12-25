@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Operator provisioning of one conversation's V2 local-files grant (ORK-750).
+"""Operator provisioning of one conversation's local-files grant.
 
-  local_files_provision.py --v2-url URL --credentials FILE --grant-dir DIR
+  local_files_provision.py <server option> --credentials FILE --grant-dir DIR
                            --conversation UUID [--rotate] [--revoke]
                            [--chown USER] [--dry-run]
 
@@ -13,7 +13,7 @@ agent-timer grant's (agent_timer_provision.py, whose install it reuses): DIR
 0710 with the --chown user's group, the file 0600 owned by that user. The
 name differs from the agent-timer grant's <conversation>.grant, so both can
 share one directory; a server with `agent_timers` issues and installs this
-grant itself (ORK-804).
+grant itself.
 
 DIR must be the directory the agent actually sees. With a broker that
 projects a Core-written directory into the agent's namespace, install into

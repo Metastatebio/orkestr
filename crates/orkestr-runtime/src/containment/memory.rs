@@ -81,21 +81,41 @@ fn children(pid: u32) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     #[test]
     fn own_process_tree_has_a_peak() {
         let mut child = std::process::Command::new("sleep")
             .arg("5")
             .spawn()
             .unwrap();
-        // VmHWM never shrinks, so the root alone, read first, is a lower
-        // bound of the root's share of the later tree reading.
-        let alone = super::peak_rss_bytes(std::process::id()).unwrap();
-        let own = super::tree_peak_rss_bytes(std::process::id()).unwrap();
-        assert!(alone > 0);
-        // The tree includes the live child's peak.
-        assert!(own > alone);
+        let root = std::process::id();
+        let deadline = Instant::now() + Duration::from_millis(250);
+        let saw_child_peak = loop {
+            // An exiting child can make /proc's children list omit a live
+            // child. Check for this child's PID as well as the tree total.
+            let child_peak = super::peak_rss_bytes(child.id()).unwrap_or_default();
+            let own = super::tree_peak_rss_bytes(root);
+            // Read the root afterward so growth in its VmHWM cannot pass the check.
+            let root_peak = super::peak_rss_bytes(root).unwrap();
+            if root_peak > 0
+                && child_peak > 0
+                && super::children(root).contains(&child.id())
+                && own.is_some_and(|own| own >= root_peak + child_peak)
+            {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
         child.kill().unwrap();
         child.wait().unwrap();
+        assert!(
+            saw_child_peak,
+            "tree never accounted for the live child's peak"
+        );
         assert_eq!(super::tree_peak_rss_bytes(u32::MAX), None);
     }
 }

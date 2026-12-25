@@ -94,7 +94,7 @@ the adapter and renders the conversation's enabled Needs you footer from
 ## Goals API
 
 Paths below are relative to `/api/v2/conversations/{id}/ledger/whatsapp/goals`.
-The adapter uses the same conversation-pinned session as Tasks. Core PR #852
+The adapter uses the same conversation-pinned session as Tasks. Core
 requires an active general-purpose adapter credential, an owned conversation and
 ledger enrollment. A `403 adapter_required` tells the owner that this chat
 requires a verified adapter connection. A `409 ledger_not_enrolled` replies
@@ -102,38 +102,30 @@ requires a verified adapter connection. A `409 ledger_not_enrolled` replies
 
 | Request | Contract |
 | --- | --- |
-| `GET` | Core #852 returns 200 with `goals`, `footer`, its `summary` alias, and `goals_enabled`. The adapter uses each goal's `n`, `title`, `status` and `next_step`, plus the summary's `main_goal`, `extra_goals`, `open_tasks` and `open_decisions`. |
-| `POST /commands` | Core #852 accepts the flat `{command_id, source_message_id, kind, goal_n, fields}` envelope. Add sends a null `goal_n` and both `title` and `done_when`. Edit sends `title` and a goal number. Pause, done and `make_main` send a goal number and empty `fields`. Titles use Core's 200 UTF-8 byte limit. A `goal.set` receipt contains `command_id`, `applied`, `duplicate`, `n`, and the matching `goal.n`, with 201 on first execution and 200 on replay. |
-| `POST /sources` | Required Core follow-up for #852. The adapter sends the same flat envelope without `source_message_id` and waits for `{message_id}`. |
+| `GET` | Returns 200 with `goals`, `footer`, its `summary` alias, and `goals_enabled`. The adapter uses each goal's `n`, `title`, `status` and `next_step`, plus the summary's `main_goal`, `extra_goals`, `open_tasks` and `open_decisions`. |
+| `POST /sources` | Registers the flat `{command_id, kind, goal_n, fields}` command without `source_message_id`; `goal_id` and `order` are accepted as in `/commands`. The command ID is a non-nil UUID and the command follows the `/commands` rules. Core records the command's canonical words, such as `goal 2 pause` or `goal add title "Sample" done when "Public sample"`, as an owner-authored adapter message and retires it in the same transaction. Returns `{message_id}` with 201 on creation or 200 on exact replay. A changed body for a registered command ID returns 409 `ledger_source_key_conflict`. |
+| `POST /commands` | Accepts the flat `{command_id, source_message_id, kind, goal_n, fields}` envelope. Add sends a null `goal_n` and both `title` and `done_when`. Edit sends `title` and a goal number. Pause, done and `make_main` send a goal number and empty `fields`. Titles use Core's 200 UTF-8 byte limit. A `goal.set` receipt contains `command_id`, `applied`, `duplicate`, `n`, and the matching `goal.n`, with 201 on first execution and 200 on replay. |
 
-### Core change needed for no-turn goal writes
+The adapter registers each goal change with `/sources` and sends the returned
+`message_id` as `source_message_id` to `/commands`, with the same command ID and
+body. Both requests can retry once with the same payload. The command route
+checks that the source belongs to the same adapter credential (otherwise 403
+`adapter_required`) and that a registered goal source carries the command's ID
+and canonical words. A different command, or a Tasks source, returns 409
+`ledger_source_not_goal_command`. An ordinary admitted owner message of the
+same adapter stays a valid source. The retired row never reaches a provider
+turn, and the request binder skips it, so a title that names `R-1` never
+answers that request.
 
-Add `POST /api/v2/conversations/{id}/ledger/whatsapp/goals/sources` next to
-`/commands` in `ledger_whatsapp_goals_http.rs`. Use the same `owner_credential`
-and origin/CSRF checks and the store's `whatsapp_goals_scope` in write mode.
-Validate the non-nil UUID `command_id` and the `kind`, `goal_n`, and `fields`
-with the same rules as `/commands`. Return 201 with `{message_id}` when Core
-creates proof and 200 with the same ID on exact replay. Reject changed payloads
-for a previously registered key with `409 ledger_source_key_conflict`.
+## Route contract
 
-Use the task source registration transaction as the model. Give goal sources
-a dedicated request-key prefix and retirement reason. In one transaction,
-record the canonical action as an owner-authored message in the same
-conversation, with `whatsapp_adapter` provenance, the adapter credential ID,
-and a `message_accepted` event. Retire the corresponding inbox row before
-commit. Verify the same credential, retirement reason and canonical payload on
-registration replay. In `/commands`, check that registered proofs match the
-source's command ID and payload. Preserve #852's owner, conversation,
-adapter-credential, acceptance, revision and durable replay checks. Test the
-real registration-to-command sequence, exact replay, changed-body and
-cross-credential rejection, and that no provider turn can see the retired row.
+[`adapter-core-routes.json`](../tests/contracts/whatsapp/v1/adapter-core-routes.json)
+lists every conversation route the adapter's `RustClient` may call and the
+adapter's goal command sequence. The adapter tests keep the list equal to the
+client's route allowlist and check the bodies `goals_command` sends. Core's
+tests check that Core routes every entry and applies the same sequence.
 
-Until Core supplies that route, goal changes reply “Goals are not available
-right now.” The list works once #852's `GET` route lands. A missing list or
-command route gives the same unavailable reply. The adapter uses only the
-returned Core UUID for a mutation. The Tasks `/sources` route is scoped to
-`done` and `drop`, and ordinary `/messages` would enqueue model work.
-
-Merge #822 first. It supplies Tasks source registration and the adapter's
-route wiring, and works before Core exposes goals. Then rebase and merge #852
-with the Goals source route for the full WhatsApp command flow.
+```sh
+python3 -I -S -B tests/run_adapter_tests.py -p 'test_*contract.py'
+cargo test --locked -p orkestr-v2-server -- adapter_routes whatsapp_goals
+```

@@ -14,14 +14,15 @@ from .contract import require
 from .qualification import Gate, FORMAT, check_path, encoded, instance_subject, read
 
 
-def publish(package, phase, evidence):
+def publish(package, phase, evidence, *, whatsapp_layout=None):
     require(os.geteuid() == 0 and package.identity_split, 'qualification_publisher_root')
     package.verify_inventory()
     path = check_path(package.runtime.get('qualification_record'), package.home, package.root)
     protected(path.parent, True)
     if path.exists() or path.is_symlink():
         read(path, 65536)  # Never replace aliases or unprotected existing state.
-    value = dict(format=FORMAT, phase=phase, subject=instance_subject(package), evidence=evidence)
+    subject = instance_subject(package, whatsapp_layout=whatsapp_layout)
+    value = dict(format=FORMAT, phase=phase, subject=subject, evidence=evidence)
     temporary = path.parent / ('.qualification-' + str(uuid.uuid4()) + '.json')
     directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:

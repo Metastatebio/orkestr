@@ -27,6 +27,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
 
+# A first start creates and migrates the database, which is slow on a busy machine.
+# Every start check fails at once when the process exits, so this only ends a hang.
+START_SECONDS = 60
+
+
 def wait_for(operation, description, seconds=8):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -108,7 +113,7 @@ class Case:
             assert len(pending) <= 16384, "ordinary server readiness output exceeded bound"
             return any(line.startswith(expected) and line.endswith(b" connections=none")
                        for line in pending.split(b"\n")[:-1])
-        wait_for(owned_listener, "child-owned listener readiness deadline")
+        wait_for(owned_listener, "child-owned listener readiness deadline", START_SECONDS)
         def healthy():
             if self.process.poll() is not None:
                 raise AssertionError("ordinary server startup failed: " + self.process.stderr.read())

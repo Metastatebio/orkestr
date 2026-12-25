@@ -1,17 +1,7 @@
-"""Root-recorded release interruption: continue the stopped Deep turn once (ORK-792).
-
-The release train publishes one record per Deep run it interrupts, BEFORE it
-stops that run, in a Root-only directory. The adapter then treats that exact
-stop like a window-deadline stop: the input continues once in a new turn of
-the same native session (with its grouped follow-ups) and the chat gets one
-short notice, without an alert.
-
-Core honours the same record once: its released-binding check admits exactly
-one fenced continuation of that run at the recorded provider generation until
-the record expires (apps/server release_interruption.rs). A record selects the
-continuation only; it is never execution authority.
-Without the configuration, or without a valid record for the exact run and
-conversation, a stop keeps today's meaning (final: one notice and an alert).
+"""Root-recorded release interruption: continue the stopped Deep turn once.
+A record for the exact run and conversation continues the stop once in a new turn of the same
+native session, with one short notice. It selects the continuation only; never execution authority.
+Retires: W3-09/W3-10
 """
 import json
 import os

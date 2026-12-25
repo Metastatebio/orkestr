@@ -1,11 +1,10 @@
-"""Optional passive Codex quota projection. No execution or account authority.
+"""Optional passive Codex quota projection. No execution or account authority."""
 
-Codex app-server reports account usage through `account/rateLimits/updated`
-(a sparse RateLimitSnapshot). This projects only the account-wide five-hour
-and weekly windows into the same closed `orkestr-provider-quota-v1` cache the
-Claude broker writes, as `codex.json`, so V1's footer/quota API keeps fresh
-Codex values after Codex work moved from V1 threads to this broker.
-"""
+# Codex app-server reports account usage through `account/rateLimits/updated`
+# (a sparse RateLimitSnapshot). This projects only the account-wide five-hour
+# and weekly windows into the same closed provider quota cache the
+# Claude broker writes, as `codex.json`, so the footer/quota API keeps fresh
+# Codex values for Codex work run through this broker.
 import json
 import math
 import os
@@ -124,6 +123,20 @@ class QuotaSink:
                 or not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
             raise ValueError('quota projection custody')
 
+    def _windows(self, owner, data):
+        """The windows of an earlier valid file; a corrupt one is replaced, never kept."""
+        try:
+            old = json.loads(data) if len(data) <= 8192 else None
+            if set(old) == {'format', 'provider', 'owner_id', 'account_ref', 'windows'} \
+                    and old['format'] == FORMAT and old['provider'] == PROVIDER \
+                    and old['owner_id'] == owner and old['account_ref'] == self.account_ref \
+                    and type(old['windows']) is dict and not set(old['windows']) - set(PERIODS) \
+                    and all(valid_window(value) for value in old['windows'].values()):
+                return old['windows']
+        except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
+            pass
+        return {}
+
     def observe(self, owner, params):
         """The channel's callback: raw notification params in, closed windows out."""
         if type(params) is dict:
@@ -149,17 +162,9 @@ class QuotaSink:
                 try:
                     self._check(fd)
                     data = os.read(fd, 8193)
-                    if len(data) > 8192:
-                        raise ValueError('quota projection bound')
-                    old = json.loads(data)
                 finally:
                     os.close(fd)
-                if set(old) == {'format', 'provider', 'owner_id', 'account_ref', 'windows'} \
-                        and old['format'] == FORMAT and old['provider'] == PROVIDER \
-                        and old['owner_id'] == owner and old['account_ref'] == self.account_ref \
-                        and type(old['windows']) is dict and not set(old['windows']) - set(PERIODS) \
-                        and all(valid_window(value) for value in old['windows'].values()):
-                    previous = old['windows']
+                previous = self._windows(owner, data)
             except FileNotFoundError:
                 pass
             for name, value in windows.items():
@@ -170,6 +175,7 @@ class QuotaSink:
             temporary = '.codex-quota-' + secrets.token_hex(12)
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=directory)
             try:
+                os.fchmod(fd, 0o640)  # The umask takes the group's read bit; Core reads through it.
                 self._check(fd)
                 view = memoryview(data)
                 while view:

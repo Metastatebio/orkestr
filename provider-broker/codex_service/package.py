@@ -1,12 +1,13 @@
 """Closed immutable always-on package. Never inspect account credential bytes."""
 from pathlib import Path
+import json
 import os
 import re
 import stat
 
 from codex_bounded.configuration import BROKER, ISOLATION, MODULES, HOSTS
 from codex_bounded.trust import digest, metadata, private, protected, system_dependency
-from .contract import identifier, require
+from .contract import Refused, identifier, require
 from .identity import FIELDS as IDENTITY_FIELDS, bind as bind_identity
 
 MAX_RUNTIME_WINDOWS = 12
@@ -20,6 +21,7 @@ MODULES_SERVICE = ("__init__.py", "contract.py", "ledger.py", "budget.py", "cust
     "workspace_custody.py", "workspace_setup.py", "workspace_environment.py", "workspace_cgroup.py", "workspace_anchor.py", "workspace_command.py", "workspace_ops.py", "workspace_acl.py",
                    "managed_ingress.py", "managed_journal.py", "managed_budget.py", "managed_workers.py", "managed_worker_reply.py", "managed_control.py", "managed_client.py", "managed_native.py", "managed_runs.py",
                    "managed_socket_owner.py", "managed_http.py", "managed_advertisement.py", "managed_capabilities.py", "managed_context.py",
+                   "capability_gateway.py", "capability_dispatch.py", "model_switch_runner.py",
                    "qualification.py", "qualification_publish.py", "fast_sampler.py", "fast_sample_kernel.py", "fast_sample_evidence.py")
 # Shared with the server and packager: room for many per-conversation
 # command profiles.
@@ -77,9 +79,10 @@ DEPENDENCIES = ("/usr/bin/python3", "/usr/bin/bwrap", "/usr/bin/prlimit",
 LIVE_MAP_ENV = "ORKESTR_V2_LIVE_MAP"
 # The Codex quota projection file the server's parallel Deep gate reads.
 CODEX_QUOTA_FILE_ENV = "ORKESTR_V2_CODEX_QUOTA_FILE"
+# Where the server reads both providers' quota projections (JSON, no secrets).
+PROVIDER_QUOTA_SOURCES_ENV = "ORKESTR_V2_PROVIDER_QUOTA_SOURCES"
 # Private V1 desktop lease broker client file (0600, service user); the server
 # validates and reads it, the package never does.
-PROVIDER_QUOTA_ENV = "ORKESTR_V2_PROVIDER_QUOTA_CONFIG"
 DESKTOP_BROKER_ENV = "ORKESTR_V2_DESKTOP_BROKER_CONFIG"
 # Private durable-timer scheduler config (0600, service user; names the machine
 # token file). The server validates and reads it, the package never does.
@@ -89,6 +92,8 @@ V1_CHAT_ICONS_ENV = "ORKESTR_V2_V1_CHAT_ICONS_DIR"
 # Private "New WhatsApp chat" file (adapter token, owner numbers); the server
 # validates and reads it, the package never does.
 WHATSAPP_CHATS_ENV = "ORKESTR_V2_WHATSAPP_CHATS_CONFIG"
+WHATSAPP_ROUTE_ENV = "ORKESTR_V2_WHATSAPP_ROUTE"
+WHATSAPP_EGRESS_CONFIG_ENV = "ORKESTR_V2_WHATSAPP_EGRESS_CONFIG"
 # Local-only request metrics (Prometheus text and JSON) on the loopback port
 # after the API port. The public proxy only forwards the API port; a busy
 # metrics port is logged by the server and never blocks startup.
@@ -98,12 +103,58 @@ ACCESS_LOG_ENV = "ORKESTR_V2_ACCESS_LOG"
 
 
 def live_map_path(value):
-    """Optional operator-selected live-map JSON. Read-only by the server; never package input."""
+    """Validate the path of an external server configuration."""
     require(type(value) is str and value.startswith("/") and 1 < len(value) <= 4096
             and "\0" not in value and ".." not in Path(value).parts
             and not any(ord(c) < 32 for c in value), "live_map_path")
     return value
 
+
+def quota_sources(package):
+    """The quota projection files for the server, or None without a usable one.
+
+    Shape only, like the broker's quota sinks: a binding they ignore is left out.
+    """
+    files = {}
+    for provider in ("codex", "claude"):
+        binding = package.runtime.get(provider + "_quota_projection")
+        try:
+            files[provider] = {"path": live_map_path(str(Path(binding["directory"]) / (provider + ".json"))),
+                               "account_ref": identifier(binding["account_ref"])}
+        except (Refused, KeyError, TypeError, ValueError):
+            continue
+    return json.dumps({"owner_id": package.owner, "writer_uid": package.uid, **files}) if files else None
+
+
+def check_whatsapp_config(value, owner, size_limit, *, mode_mask, mode):
+    """Check custody of the config path without reading its contents."""
+    path = Path(live_map_path(value))
+    reason = "whatsapp_config_custody"
+    require(value == str(path) and path.anchor == "/", reason)
+    directory_flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        directory = os.open("/", directory_flags)
+        try:
+            for part in path.parts[1:-1]:
+                child = os.open(part, directory_flags, dir_fd=directory)
+                os.close(directory)
+                directory = child
+                info = os.fstat(directory)
+                require(info.st_uid in (0, owner) and not info.st_mode & 0o022, reason)
+            fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                        and info.st_uid == owner and info.st_size <= size_limit
+                        and info.st_mode & mode_mask == mode, reason)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(directory)
+    except OSError:
+        raise Refused(reason) from None
+    return value
 
 
 def trusted_origin(origin):
@@ -156,6 +207,8 @@ class Package:
         self.runtime = metadata(self.root / "service.json")
         self.profile = metadata(self.root / "profile.json")
         self.beta = metadata(self.root / "beta.json", MAX_BETA_CONFIG_BYTES)
+        require('capability_gateway' not in self.runtime or type(self.beta.get('managed_host')) is dict,
+                'capability_gateway_configuration')
         if "resource_namespace" in self.runtime:
             from .resource_receipt import verify_package
             verify_package(self)
@@ -190,7 +243,7 @@ class Package:
 
     def _bind(self):
         value = self.runtime
-        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "managed_workers", "managed_worker_execution_budget_ms", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "provider_quota", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
+        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "managed_workers", "managed_worker_execution_budget_ms", "capability_gateway", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "provider_quota", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
                 "bootstrap_file", "ledger_directory", "endpoint_directory", "port", "trusted_origin"}
                 and value["format"] == "orkestr-v2-codex-service-v1", "service_format")
         require("password_rotation_ready" not in value or type(value["password_rotation_ready"]) is bool,
@@ -205,6 +258,7 @@ class Package:
         self.live_map = live_map_path(value["live_map"]) if "live_map" in value else None
         self.desktop_broker = (live_map_path(value["desktop_broker"])
                                if "desktop_broker" in value else None)
+        # Carried and custody-checked, not read: the file still holds a token.
         self.provider_quota = (live_map_path(value["provider_quota"])
                                if "provider_quota" in value else None)
         self.timer_config = (live_map_path(value["timer_config"])
@@ -248,6 +302,14 @@ class Package:
         if 'managed_worker_execution_budget_ms' in value:
             require(value.get('managed_workers') is True and type(value['managed_worker_execution_budget_ms']) is int
                     and 30000<=value['managed_worker_execution_budget_ms']<=3600000,'managed_worker_budget_configuration')
+        if 'capability_gateway' in value:
+            # Grant-gated host tools need the split managed surface and the
+            # Core-written conversation grants (ORK-921 W1-04).
+            require(self.identity_split,'capability_gateway_configuration')
+            from .capability_gateway import validate_configuration
+            validate_configuration(value['capability_gateway'],value)
+        from .capability_gateway import validate_dispatch_selection
+        validate_dispatch_selection(value.get('capability_gateway', {}), self.beta.get('capability_registry', {}))
         if 'desk_login' in value:
             selected=value['desk_login']
             require(self.identity_split and type(selected) is dict and set(selected)=={'path','sha256'} and
@@ -283,10 +345,14 @@ class Package:
         require(set(beta) - {"roles", "legacy_companions", "workspace_exec", "additional_workspace_exec", "max_active_windows",
                              "window_max_minutes", "conversation_window_max_minutes",
                              "host_full_access", "managed_host", "claude", "conversation_workspaces", "provider_routing", "codex_default_model", "identity_split", "deploy_maintenance_marker",
-                             "release_interruption_dir", "native_attach_dir"} == {"schema_version", "owner_id", "conversation_id", "manager_socket",
+                             "release_interruption_dir", "native_attach_dir", "capability_registry"} == {"schema_version", "owner_id", "conversation_id", "manager_socket",
                 "launcher", "launcher_sha256", "workspace", "namespace", "supervisor_key"}
                 and type(beta["schema_version"]) is int and beta["schema_version"] == 1,
                 "beta_format")
+        registry = beta.get("capability_registry", {})
+        require(type(registry) is dict and set(registry) <= {"lock_operations", "live_runners"}
+                and type(registry.get("lock_operations", False)) is bool
+                and type(registry.get("live_runners", {})) is dict, "beta_capability_registry")
         require(type(beta.get("legacy_companions", False)) is bool, "beta_legacy_companions")
         if "deploy_maintenance_marker" in beta:
             marker = Path(live_map_path(beta["deploy_maintenance_marker"]))
@@ -491,7 +557,22 @@ class Package:
             return self.runtime["metrics_port"]
         return self.runtime["port"] + 1 if self.runtime["port"] < 65535 else None
 
+    def whatsapp_environment(self):
+        environment = {}
+        if WHATSAPP_ROUTE_ENV in os.environ:
+            # The pilot publishes the selector as root:0644. Core caps it at 4 MiB.
+            environment[WHATSAPP_ROUTE_ENV] = check_whatsapp_config(
+                os.environ[WHATSAPP_ROUTE_ENV], 0, 4 * 1024 * 1024, mode_mask=0o022, mode=0)
+        if WHATSAPP_EGRESS_CONFIG_ENV in os.environ:
+            # Core's timer reader checks the egress config against the data-home
+            # owner, which Package has verified is the authority UID.
+            environment[WHATSAPP_EGRESS_CONFIG_ENV] = check_whatsapp_config(
+                os.environ[WHATSAPP_EGRESS_CONFIG_ENV], self.authority_uid, 4096,
+                mode_mask=0o777, mode=0o600)
+        return environment
+
     def environment(self):
+        dispatch = self.runtime.get('capability_gateway', {}).get('dispatch_version')
         return {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(self.home if getattr(self, "identity_split", False) else self.provider_home),
                 "ORKESTR_V2_HOME": str(self.data), "ORKESTR_V2_BIND": f"127.0.0.1:{self.runtime['port']}",
                 "ORKESTR_V2_BETA_CONFIG": str(self.root / "beta.json"),
@@ -500,6 +581,8 @@ class Package:
                 **({"ORKESTR_TRUST_PROXY_HEADERS": "1", "ORKESTR_TRUSTED_PROXY_IPS": "127.0.0.1"}
                    if self.runtime.get("trusted_loopback_proxy") else {}),
                 **({'ORKESTR_V2_DESK_LOGIN_ENABLED':'1'} if 'desk_login' in self.runtime else {}),
+                **({'ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED':'1'} if 'capability_gateway' in self.runtime else {}),
+                **({'ORKESTR_V2_CAPABILITY_DISPATCH_VERSION':str(dispatch)} if dispatch is not None else {}),
                 **({'ORKESTR_V2_MANAGED_OPERATIONS_ENABLED':'1'} if self.runtime.get('managed_operations') else {}),
                 **({'ORKESTR_V2_MANAGED_WORKERS_ENABLED':'1'} if self.runtime.get('managed_workers') else {}),
                 **({'ORKESTR_V2_MANAGED_WORKER_EXECUTION_BUDGET_MS':str(self.runtime['managed_worker_execution_budget_ms'])}
@@ -514,12 +597,12 @@ class Package:
                 **({LIVE_MAP_ENV: self.live_map} if self.live_map else {}),
                 **({DESKTOP_BROKER_ENV: self.desktop_broker}
                    if getattr(self, "desktop_broker", None) else {}),
-                **({PROVIDER_QUOTA_ENV: self.provider_quota}
-                   if getattr(self, "provider_quota", None) else {}),
+                **({PROVIDER_QUOTA_SOURCES_ENV: sources} if (sources := quota_sources(self)) else {}),
                 **({TIMER_CONFIG_ENV: self.timer_config}
                    if getattr(self, "timer_config", None) else {}),
                 **({WHATSAPP_CHATS_ENV: self.whatsapp_chats}
                    if getattr(self, "whatsapp_chats", None) else {}),
+                **self.whatsapp_environment(),
                 **({V1_CHAT_ICONS_ENV: self.v1_chat_icons_dir}
                    if getattr(self, "v1_chat_icons_dir", None) else {}),
                 **({CODEX_QUOTA_FILE_ENV: self.codex_quota_file}

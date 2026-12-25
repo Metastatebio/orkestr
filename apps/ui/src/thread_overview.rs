@@ -144,7 +144,7 @@ pub fn ThreadOverview() -> Element {
                 truncated: loaded.as_ref().is_some_and(|p| p.page.truncated),
                 loading: list.loading, error: list.error, more: list.more, retry: list.retry,
                 label: "Load more updates" }
-            a { class: "task-center-diagnostics", href: Route::LedgerAlerts.hash(), "System alerts" }
+            a { class: "task-center-diagnostics", href: Route::LedgerAlerts.hash(), "Inbox" }
         }
     }
 }

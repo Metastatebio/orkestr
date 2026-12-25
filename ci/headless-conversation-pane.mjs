@@ -1,7 +1,6 @@
-// ORK-786 conversation pane checks, run inside headless-workspace.mjs against
-// its synthetic API: the readable column the transcript and composer share at
-// 1280/1440/1920/768 (and 640, i.e. 1280 at 200% zoom) and 390 CSS px, and the
-// single run state next to the composer. Synthetic data only.
+// Conversation pane checks, run inside headless-workspace.mjs against its synthetic API: the
+// readable column the transcript and composer share at 1280/1440/1920/768 (and 640, i.e. 1280 at
+// 200% zoom) and 390 CSS px, and the single run state next to the composer. Synthetic data only.
 import assert from 'node:assert/strict';
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 250));

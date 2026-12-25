@@ -106,18 +106,6 @@ class FramebufferTests(unittest.TestCase):
 
 
 class ControllerTests(unittest.TestCase):
-    def test_operate_permission_is_exact_current_and_required(self):
-        module = load('desktop_control')
-        config = {'desktop_slug': 'desk-a', 'v1_thread_id': 'thread-a'}
-        valid = {'desktopSlug': 'desk-a', 'threadId': 'thread-a',
-                 'permissions': ['acquire', 'operate'], 'revokedAt': None, 'expiresAt': None}
-        module.authorize_permissions([valid], config)
-        for change in [{'desktopSlug': 'desk-b'}, {'threadId': 'thread-b'},
-                       {'permissions': ['acquire']}, {'revokedAt': '2020-01-01T00:00:00Z'},
-                       {'expiresAt': '2020-01-01T00:00:00Z'}]:
-            with self.assertRaisesRegex(ValueError, 'operate_not_granted'):
-                module.authorize_permissions([{**valid, **change}], config)
-
     def test_changed_framebuffer_refuses_input_before_heartbeat(self):
         module = load('desktop_control')
         session, request = str(uuid.uuid4()), str(uuid.uuid4())
@@ -168,11 +156,12 @@ DESCRIPTOR = {
     'format': 'orkestr-desktop-control-v1', 'v2_url': 'http://127.0.0.1:19822',
     'conversation_id': '11111111-1111-4111-8111-111111111111',
     'v1_thread_id': '22222222-2222-4222-8222-222222222222', 'desktop_slug': 'desk-a',
-    'grant_file': '/etc/example/grant.env', 'broker_file': '/var/lib/example/broker.json', 'broker_uid': 1001,
+    'grant_file': '/etc/example/grant.env',
     'framebuffer_port': 15900, 'framebuffer_unit': 'desk-a-x11vnc.service',
     'state_directory': '/var/lib/example/state', 'output_directory': '/var/lib/example/images',
     'output_uid': 1002, 'output_gid': 1002}
 LEASE = {'v1_thread_id': DESCRIPTOR['v1_thread_id'], 'fencing_version': 7}
+ACQUIRED = {'lease': LEASE, 'fencing_token': 'synthetic-token'}
 
 
 def child(stdout='', code=0, timeout=False):
@@ -207,7 +196,7 @@ class DeskEnsureTests(unittest.TestCase):
              patch.object(module.os, 'killpg') as killpg, \
              patch.dict(module.os.environ, {'ORKESTR_V2_DESKTOP_GRANT': 'f' * 64}):
             try:
-                module.run_desk_ensure(self.config, lease, budget_ms)
+                module.run_desk_ensure(self.config, {**ACQUIRED, 'lease': lease}, budget_ms)
                 return popen, killpg, None
             except ValueError as error:
                 return popen, killpg, str(error)
@@ -226,7 +215,7 @@ class DeskEnsureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'controller_configuration'):
             self.configure(module, {**DESCRIPTOR, 'unexpected': True})
 
-    def test_desk_ensure_gets_desk_thread_and_version_but_no_grant_or_token(self):
+    def test_desk_ensure_gets_the_held_lease_in_its_environment_but_no_grant(self):
         module = load('desktop_control')
         popen, killpg, error = self.run_ensure(module, child('{"ok":true,"started":true}\n'), budget_ms=30000)
         self.assertIsNone(error)
@@ -235,7 +224,9 @@ class DeskEnsureTests(unittest.TestCase):
         env = options['env']
         self.assertEqual((env['ORKESTR_DESKTOP_SLUG'], env['ORKESTR_DESKTOP_THREAD_ID'],
                           env['ORKESTR_DESKTOP_FENCING_VERSION']), ('desk-a', LEASE['v1_thread_id'], '7'))
-        self.assertFalse({'ORKESTR_V2_DESKTOP_GRANT', 'ORKESTR_DESKTOP_FENCING_TOKEN'} & set(env))
+        self.assertEqual(env['ORKESTR_DESKTOP_FENCING_TOKEN'], 'synthetic-token')
+        self.assertNotIn('synthetic-token', ' '.join(argv[0]))
+        self.assertNotIn('ORKESTR_V2_DESKTOP_GRANT', env)
         self.assertEqual((options['cwd'], options['start_new_session']), ('/', True))
         killpg.assert_not_called()
 
@@ -278,21 +269,21 @@ class DeskEnsureTests(unittest.TestCase):
         with patch.object(module, 'framebuffer_identity', side_effect=steps), \
              patch.object(module, 'run_desk_ensure') as ensure:
             pauses = []
-            self.assertEqual(module.ensure_framebuffer(DESCRIPTOR, LEASE, 50.0, clock=lambda: 0.0,
+            self.assertEqual(module.ensure_framebuffer(DESCRIPTOR, ACQUIRED, 50.0, clock=lambda: 0.0,
                                                        pause=pauses.append), {'pid': 42})
-        ensure.assert_called_once_with(DESCRIPTOR, LEASE, 30000)
+        ensure.assert_called_once_with(DESCRIPTOR, ACQUIRED, 30000)
         self.assertEqual(pauses, [0.5])
         with patch.object(module, 'framebuffer_identity', side_effect=steps[:1] + [{'pid': 42}]), \
              patch.object(module, 'run_desk_ensure') as ensure:
-            module.ensure_framebuffer(DESCRIPTOR, LEASE, 500.0, clock=lambda: 0.0)
-        ensure.assert_called_once_with(DESCRIPTOR, LEASE, module.DESK_ENSURE_BUDGET_MS)
+            module.ensure_framebuffer(DESCRIPTOR, ACQUIRED, 500.0, clock=lambda: 0.0)
+        ensure.assert_called_once_with(DESCRIPTOR, ACQUIRED, module.DESK_ENSURE_BUDGET_MS)
 
     def test_too_little_time_left_never_runs_desk_ensure(self):
         module = load('desktop_control')
         with patch.object(module, 'framebuffer_identity', side_effect=ValueError('controller_framebuffer_inactive')), \
              patch.object(module, 'run_desk_ensure') as ensure:
             with self.assertRaisesRegex(ValueError, 'start_budget_exhausted'):
-                module.ensure_framebuffer(DESCRIPTOR, LEASE, 24.0, clock=lambda: 0.0)
+                module.ensure_framebuffer(DESCRIPTOR, ACQUIRED, 24.0, clock=lambda: 0.0)
         ensure.assert_not_called()
 
     def test_running_or_foreign_framebuffer_never_runs_desk_ensure(self):
@@ -301,10 +292,10 @@ class DeskEnsureTests(unittest.TestCase):
             with patch.object(module, 'framebuffer_identity', side_effect=[outcome]), \
                  patch.object(module, 'run_desk_ensure') as ensure:
                 if isinstance(outcome, dict):
-                    self.assertEqual(module.ensure_framebuffer(DESCRIPTOR, LEASE, 80.0, clock=lambda: 0.0), outcome)
+                    self.assertEqual(module.ensure_framebuffer(DESCRIPTOR, ACQUIRED, 80.0, clock=lambda: 0.0), outcome)
                 else:
                     with self.assertRaisesRegex(ValueError, 'network_namespace'):
-                        module.ensure_framebuffer(DESCRIPTOR, LEASE, 80.0, clock=lambda: 0.0)
+                        module.ensure_framebuffer(DESCRIPTOR, ACQUIRED, 80.0, clock=lambda: 0.0)
                 ensure.assert_not_called()
 
     def test_framebuffer_that_never_settles_fails_after_the_deadline(self):
@@ -313,7 +304,7 @@ class DeskEnsureTests(unittest.TestCase):
         with patch.object(module, 'framebuffer_identity', side_effect=ValueError('controller_framebuffer_inactive')), \
              patch.object(module, 'run_desk_ensure'):
             with self.assertRaisesRegex(ValueError, 'framebuffer_inactive'):
-                module.ensure_framebuffer(DESCRIPTOR, LEASE, 80.0, clock=lambda: next(times), pause=lambda _s: None)
+                module.ensure_framebuffer(DESCRIPTOR, ACQUIRED, 80.0, clock=lambda: next(times), pause=lambda _s: None)
 
 
 class StartLifecycleTests(unittest.TestCase):

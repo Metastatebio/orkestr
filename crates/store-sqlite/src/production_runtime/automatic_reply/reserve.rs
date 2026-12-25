@@ -16,6 +16,7 @@ impl Store {
         let mut tx = self.begin_writer().await?;
         producer_in(self, &mut tx, credential, producer).await?;
         let revision = input_in(&mut tx, producer, input).await?;
+        legacy_sender_in(&mut tx, &producer.account_scope, input).await?;
         let digest = sha(output);
         let old=sqlx::query("SELECT * FROM automatic_reply_sends WHERE input_id=? OR (route_id=? AND request_key=?)")
             .bind(input.to_string()).bind(producer.route.to_string()).bind(key).fetch_all(&mut *tx).await.map_err(db)?;
@@ -73,6 +74,12 @@ impl Store {
     ) -> Result<AutomaticReplyConsumption> {
         let mut tx = self.begin_writer().await?;
         producer_in(self, &mut tx, credential, &reservation.producer).await?;
+        legacy_sender_in(
+            &mut tx,
+            &reservation.producer.account_scope,
+            reservation.receipt.input_id,
+        )
+        .await?;
         let revision =
             input_in(&mut tx, &reservation.producer, reservation.receipt.input_id).await?;
         if revision != reservation.receipt.permission_revision {

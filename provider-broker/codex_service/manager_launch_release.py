@@ -53,3 +53,11 @@ def prune(manager):
         return
     windows.intersection_update(
         (handle.window, handle.generation) for handle in launcher.children.values())
+    # Old launch and run files of retired windows go in small steps on the same
+    # tick, one folder at a time.
+    for owner in (launcher, getattr(getattr(manager, 'managed', None), 'runs', None)):
+        retention = getattr(owner, 'retention', None)
+        if retention is not None and not manager.closed:
+            retention.prune(manager.ledger)
+            if retention.entries is not None:
+                break

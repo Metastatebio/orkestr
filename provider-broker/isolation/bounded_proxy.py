@@ -1,6 +1,6 @@
 """Opt-in inner/root paths for the fixed bounded Codex acceptance role.
 
-The new private-v2 prelude carries a same-host monotonic timestamp only. It does
+The private prelude carries a same-host monotonic timestamp only. It does
 not replace root peer/source authentication or the canonical CONNECT policy.
 """
 import socket
