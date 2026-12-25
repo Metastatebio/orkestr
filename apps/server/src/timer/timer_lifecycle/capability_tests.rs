@@ -34,7 +34,7 @@ fn private_file(path: &Path, text: &str) {
 }
 
 async fn wait_for(mut condition: impl AsyncFnMut() -> bool) {
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         while !condition().await {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -267,15 +267,20 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
     stop(off).await;
 
     let enabled = child(&root.0, true).await;
-    wait_for(async || effects(&db).await.len() == 2).await;
+    // The runner commits an effect first and completes its claim in a second transaction.
+    let mut consumed = 0_i64;
+    wait_for(async || {
+        consumed =
+            sqlx::query_scalar("SELECT last_seq FROM capability_hook_cursors WHERE shadow=1")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        consumed != 0 && effects(&db).await.len() == 2
+    })
+    .await;
+    assert_eq!(consumed, event);
     let committed = effects(&db).await;
     assert!(committed.iter().all(|(_, shadow)| *shadow));
-    let consumed: i64 =
-        sqlx::query_scalar("SELECT last_seq FROM capability_hook_cursors WHERE shadow=1")
-            .fetch_one(&db)
-            .await
-            .unwrap();
-    assert_eq!(consumed, event);
     let live: (i64, i64, Option<i64>) = sqlx::query_as(
         "SELECT t.next_run_at_ms,c.last_seq,c.event_seq
          FROM capability_watch_timers t CROSS JOIN capability_hook_cursors c

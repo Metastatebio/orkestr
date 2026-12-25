@@ -1,5 +1,5 @@
 """Owner reset and successor resume through actual HTTP/root manager; no provider."""
-from owned_execution_http import wait_for
+from owned_execution_http import START_SECONDS, wait_for
 
 
 def restart_manager(case):
@@ -7,7 +7,7 @@ def restart_manager(case):
     case.spawn([str(case.fixture.package / 'manager.py'), case.receipt['manifest_sha256']],
                {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'},
                label='manager-reset-' + str(case.reset_restarts))
-    wait_for(lambda: case.listener(case.fixture.package / 'server'), 'restarted manager listener', 15)
+    wait_for(lambda: case.listener(case.fixture.package / 'server'), 'restarted manager listener', START_SECONDS)
 
 
 def run(case, window, prior, *, turn, expect):
