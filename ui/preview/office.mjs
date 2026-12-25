@@ -21,8 +21,8 @@ export async function openPackage(blob,signal){
     return readEntry(blob,entry,{signal});
   };
   const text=async(name,limit)=>(await read(name,limit))?.text()??null;
-  const xml=async name=>{
-    const source=await text(name,PAGE_LIMIT);if(source===null)return null;
+  const xml=async(name,limit=PAGE_LIMIT)=>{
+    const source=await text(name,limit);if(source===null)return null;
     if(/<!DOCTYPE/i.test(source))throw Error('the document contains definitions that are not allowed.');
     const document=new DOMParser().parseFromString(source,'application/xml');
     if(document.getElementsByTagName('parsererror').length)throw Error('the document is damaged.');

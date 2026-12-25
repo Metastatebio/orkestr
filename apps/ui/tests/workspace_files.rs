@@ -66,8 +66,9 @@ fn a_file_over_the_download_limit_opens_with_its_beginning() {
     };
     let whole = viewer_source(CHAT, "docs", &entry(WORKSPACE_DOWNLOAD_MAX));
     assert_eq!(whole["url"], file_url(CHAT, "docs/a b.log"));
-    assert!(whole["head"].is_null());
+    assert_eq!(whole["large"], false);
     let large = viewer_source(CHAT, "docs", &entry(WORKSPACE_DOWNLOAD_MAX + 1));
+    assert_eq!(large["large"], true);
     assert_eq!(large["head"], preview_url(CHAT, "docs/a b.log"));
 }
 

@@ -37,16 +37,17 @@ pub fn file_url(conversation: &str, path: &str) -> String {
         encode(path)
     )
 }
-/// What the file viewer needs of one file: `{name, size, url, head}`. `head` is the
-/// address of a text's beginning, set when the server does not serve the whole file.
+/// What the file viewer needs of one file: `{name, size, url, head, large}`. `head` is the
+/// address of a text's beginning, for a file the server does not serve whole. A link's
+/// size is not listed, so `large` only says what is known beforehand.
 pub fn viewer_source(conversation: &str, folder: &str, entry: &WorkspaceEntry) -> Value {
     let path = child(folder, &entry.name);
-    let large = entry.size.is_some_and(|size| size > WORKSPACE_DOWNLOAD_MAX);
     json!({
         "name": entry.name,
         "size": entry.size,
         "url": file_url(conversation, &path),
-        "head": large.then(|| preview_url(conversation, &path)),
+        "head": preview_url(conversation, &path),
+        "large": entry.size.is_some_and(|size| size > WORKSPACE_DOWNLOAD_MAX),
     })
 }
 

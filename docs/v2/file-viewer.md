@@ -26,10 +26,16 @@ The first bytes of a file decide how it is shown, then its name, then its declar
 | CSV, TSV | Table with a fixed header; a tap shows a whole cell |
 | Markdown | Formatted; HTML inside it stays text |
 | HTML | A frame without scripts, origin, links or network |
-| Excel (xlsx, xlsm) | Each sheet as a table; dates and amounts formatted, formulas as their saved result |
+| Excel (xlsx, xlsm) | Each sheet as a table, without hidden rows and columns; formulas as their saved result, or the formula itself |
 | Word (docx, docm) | Text, headings, lists, tables, pictures and footnotes in reading layout |
 | PowerPoint (pptx, pptm) | Text, tables and pictures of each slide, without its design |
 | Anything else | Text if it reads as text, otherwise its first bytes and Download |
+
+Excel numbers follow their format. Dates read year-month-day. A cell whose format is not
+supported, such as fractions or conditions, shows its raw value, and a line above the table
+says how many cells and where the first is. Merged cells and right-to-left sheets are named
+there too. Links stay links to web and mail addresses only; where a label reads like another
+address, the real host follows it.
 
 ## Limits
 
@@ -46,8 +52,9 @@ They protect the memory of a phone. Where showing more is safe, a button does so
 | Drawn PDF page | 10 megapixels | Drawn less sharp |
 | Picture inside a PDF | 50 megapixels; over 10 a smaller copy is drawn | Left out with a note, Show anyway |
 | JSON when indented | 32 million characters, 10 seconds | Shown as it is written |
-| Excel sheet | 1,048,576 rows, 5 million filled cells, 60 seconds | The first cells, with a note; then the table limits |
-| Word or PowerPoint text | 20 MiB of XML in one part | Download |
+| Excel sheet | 1,048,576 rows, 3 million filled cells, 48 million characters, 60 seconds | The first cells, with a note; then the table limits |
+| Word | 50,000 paragraphs, 20 MiB of XML | The first ones, with a note; or Download |
+| PowerPoint | 1,000 slides, 2 MiB of XML in one | The others are shown |
 | Markdown | 2 million characters, 10 seconds | Shown as text |
 | Download in a browser that cannot write to a chosen file | 512 MiB | A browser with a save dialog |
 

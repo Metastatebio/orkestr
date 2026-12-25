@@ -4,7 +4,11 @@ import {detect,pixels} from './detect.mjs';
 import {MAX_ENTRIES,readEntry,readZip,refusal} from './zip.mjs';
 import {cells,delimiter,openCsv} from './csv.mjs';
 import {formatJson} from './json.mjs';
-import {formatDate,formatNumber,isDate,letters,parseSheet,sharedStrings} from './sheet.mjs';
+import {getEventListeners} from 'node:events';
+import {addressed} from './addressed.mjs';
+import {compute} from './compute.mjs';
+import {formatValue} from './number_format.mjs';
+import {letters,parseSheet,sharedStrings,sheetSource} from './sheet.mjs';
 import {numeric} from './view_table.mjs';
 import {blocksOf,decode,findAll} from './view_text.mjs';
 import {zip} from '../../ci/headless-file-preview-files.mjs';
@@ -83,14 +87,60 @@ test('hostile cells, deep JSON and one very long line cost no noticeable time',(
   assert.equal(blocksOf('x'.repeat(32e6)).length,2000);
   assert.ok(performance.now()-start<3000);
 });
-test('Excel: dates, amounts and cell kinds read as they do in Excel',()=>{
-  assert.deepEqual([1,59,61,46381,46381.75,.5].map(n=>formatDate(n)),['1900-01-01','1900-02-28','1900-03-01','2026-12-25','2026-12-25 18:00','12:00:00']);
-  assert.equal(formatDate(0,true),'1904-01-01');assert.equal(formatDate(1e15),'1000000000000000');
-  assert.deepEqual([['0.1234','0.0%'],['1234.5','[$€-407] #,##0.00'],['0.30000000000000004',''],['5','0'],['1234567','#,##0'],['1.5','0.##'],['7','000000000000000000000000.'+'0'.repeat(99)]].map(([value,code])=>formatNumber(value,code).slice(0,12)),['12.3%','€ 1,234.50','0.3','5','1,234,567','1.5','7.0000000000']);
-  assert.deepEqual([isDate(14),isDate(170,'dd.mm.yyyy'),isDate(170,'[Red]#,##0 "days"'),isDate(0,'General')],[true,true,false,false]);
-  assert.deepEqual([0,25,26,701,702].map(letters),['A','Z','AA','ZZ','AAA']);
+const ACCOUNTING='_-* #,##0.00 "€"_-;-* #,##0.00 "€"_-;_-* "-"?? "€"_-;_-@_-';
+test('Excel: a number reads as its format shows it',()=>{
+  for(const [value,code,shown]of [
+    [27,'00000','00027'],[7,'"No. "0','No. 7'],[.1234,'0.0%','12.3%'],[1234.5,'[$€-407] #,##0.00','€ 1,234.50'],[1234567,'#,##0','1,234,567'],[1.5,'0.##','1.5'],[12345678,'#,##0,,"M"','12M'],
+    [-1234.5,ACCOUNTING,'-1,234.50 €'],[0,ACCOUNTING,'- €'],[-5,'#,##0;[Red](#,##0)','(5)'],[-5,'0.00','-5.00'],[-.001,'0.00','0.00'],[.00012,'0.00E+00','1.20E-04'],[.1+.2,'','0.3'],[-3,'General','-3'],
+    [1.5,'[h]:mm:ss','36:00:00'],[-1.5,'[h]:mm','-36:00:00'],[1.5,'h:mm','12:00'],[.0012345,'mm:ss.0','00:01:46.7'],
+    [46381.75,'dd.mm.yyyy hh:mm','2026-12-25 18:00'],[46381,'[$-407]d. mmmm yyyy;@','2026-12-25'],[1,'yyyy','1900-01-01'],[59,'d.m.yy','1900-02-28'],[60,'d.m.yy','1900-02-29'],[61,'d.m.yy','1900-03-01'],
+  ])assert.equal(formatValue(value,code),shown,`${value} as ${code}`);
+  assert.equal(formatValue(0,'yyyy-mm-dd',true),'1904-01-01');
+});
+test('Excel: a format that is not supported is refused, not guessed',()=>{
+  for(const [value,code]of [[.5,'# ?/?'],[15,'000-00'],[5,'[>100]0;0.0'],[5,';;;'],[3,'ggge'],[2.5,'0.0 x'],[-1,'yyyy-mm-dd'],[1e15,'yyyy-mm-dd'],[1,null],[7,`${'0'.repeat(30)}`]])assert.equal(formatValue(value,code),null,`${value} as ${code}`);
+});
+const sheet=(body,more={})=>parseSheet({strings:[],...more,xml:`<worksheet>${body}</worksheet>`}),table=parsed=>{const source=sheetSource(parsed,200);return Array.from({length:source.count},(_,i)=>i?[source.number(i),...source.row(i)]:source.row(0));};
+test('Excel: cell kinds, formulas without a result, raw values with a remark',()=>{
   const strings=sharedStrings('<x:sst xmlns:x="u"><x:si><x:t xml:space="preserve"> a &#x20AC; </x:t></x:si><x:si><x:t>東</x:t><x:rPh><x:t>hint</x:t></x:rPh></x:si></x:sst>');
-  assert.deepEqual(strings,[' a € ','東']);
-  const {rows,count,columns}=parseSheet({strings,xml:'<sheetData><row><c t="s"><v>1</v></c><c r="C1" t="b"><v>1</v></c></row><!-- <row r="9"> --><row r="4"><c r="A4"><f>A1&amp;"x>y"</f></c><c r="B4" t="e"><v>#N/A</v></c><c t="str"><v><![CDATA[a<b]]></v></c></row></sheetData>'});
-  assert.deepEqual([rows[0],rows[3],count,columns],[['東','','TRUE'],['=A1&"x>y"','#N/A','a<b'],4,3]);
+  assert.deepEqual(strings,[' a € ','東']);assert.deepEqual([0,25,26,701,702].map(letters),['A','Z','AA','ZZ','AAA']);
+  const parsed=sheet('<sheetData><row><c t="s"><v>1</v></c><c r="C1" t="b"><v>1</v></c></row><!-- <row r="9"> --><row r="4"><c r="A4"><f>A1&amp;"x>y"</f></c><c r="B4" t="e"><v>#N/A</v></c><c t="str"><v><![CDATA[a<b]]></v></c></row><row r="5"><c><f>SUM(A1)</f><v></v></c><c><f t="shared" si="0"/><v/></c><c s="1"><v>0.5</v></c><c t="str"><f>""</f><v></v></c></row></sheetData>',{strings,formats:['','# ?/?']});
+  assert.deepEqual(table(parsed),[['A','B','C'],[1,'東',undefined,'TRUE'],[2],[3],[4,'=A1&"x>y"','#N/A','a<b'],[5,'=SUM(A1)','not calculated','0.5']]);
+  assert.deepEqual(parsed.raw,{count:1,first:'C5'});
+});
+test('Excel: hidden rows and columns are left out; merged cells and right-to-left are reported',()=>{
+  const cells=n=>['A','B','C'].map(c=>`<c r="${c}${n}" t="str"><v>${c}${n}</v></c>`).join('');
+  const parsed=sheet(`<sheetViews><sheetView rightToLeft="1"/></sheetViews><cols><col min="2" max="2" hidden="1"/></cols><sheetData><row r="1">${cells(1)}</row><row r="2" hidden="1">${cells(2)}</row><row r="3">${cells(3)}</row></sheetData><mergeCells><mergeCell ref="A1:C1"/></mergeCells>`);
+  assert.deepEqual(table(parsed),[['A','C'],[1,'A1','C1'],[3,'A3','C3']]);
+  assert.deepEqual([sheetSource(parsed,200).left,parsed.merged,parsed.mirrored],[{rows:1,columns:1},true,true]);
+  const unlisted=sheet(`<sheetFormatPr zeroHeight="1"/><sheetData><row r="5">${cells(5)}</row></sheetData>`);
+  assert.deepEqual(table(unlisted),[['A','B','C'],[5,'A5','B5','C5']]);assert.equal(sheetSource(unlisted,200).left.rows,4);
+});
+test('Excel: gaps cost nothing and a text used often counts each time',()=>{
+  const far=sheet(`<sheetData>${Array.from({length:500},(_,i)=>`<row r="${(i+1)*2000}"><c r="XFD${(i+1)*2000}"><v>1</v></c></row>`).join('')}</sheetData>`);
+  assert.ok(JSON.stringify([...far.rows]).length<20000);assert.deepEqual([far.count,far.columns],[1000000,16384]);
+  assert.equal(sheetSource(far,200).row(2000).length,0);
+  const often=sheet(`<sheetData>${'<row><c t="s"><v>0</v></c></row>'.repeat(1000)}</sheetData>`,{strings:['x'.repeat(10000)],maxText:1e6});
+  assert.equal(often.cut,true);assert.ok(often.rows.size<100);
+});
+test('a finished worker leaves nothing on the signal of the open file',async()=>{
+  const native=globalThis.Worker,ended=[];
+  globalThis.Worker=class{postMessage({input}){queueMicrotask(()=>this.onmessage?.({data:input}));}terminate(){ended.push(this);}};
+  try{
+    const abort=new AbortController();
+    assert.equal(await compute('any',{value:7},abort.signal),7);await assert.rejects(compute('any',{error:'no'},abort.signal),/no/);
+    assert.equal(getEventListeners(abort.signal,'abort').length,0);assert.ok(ended.length===2&&ended.every(worker=>!worker.onmessage&&!worker.onerror));
+    const running=compute('any',{value:1},abort.signal);abort.abort();await assert.rejects(running,{name:'AbortError'});assert.equal(ended.length,3);
+  }finally{globalThis.Worker=native;}
+});
+test('a server file that turns out too large shows the beginning of its text',async()=>{
+  const native=globalThis.fetch,asked=[];let kind='text';
+  globalThis.fetch=async address=>{asked.push(address);return address==='head'?Response.json({size:30e6,preview:{kind,text:'first lines'}}):address==='small'?new Response('whole'):Response.json({message:'too large'},{status:413});};
+  try{
+    const load=file=>addressed({name:'a.log',head:'head',...file}).load(undefined,()=>{});
+    const link=await load({url:'file'});assert.deepEqual([await link.blob.text(),link.size,Boolean(link.part)],['first lines',30e6,true]);
+    assert.ok((await load({url:'file',size:9e7,large:true})).part);assert.deepEqual(asked,['file','head','head']);
+    const small=await load({url:'small'});assert.deepEqual([await small.blob.text(),small.part],['whole',undefined]);
+    kind='binary';await assert.rejects(load({url:'file'}),/too large to be opened/);
+  }finally{globalThis.fetch=native;}
 });

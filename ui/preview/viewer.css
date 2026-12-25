@@ -78,11 +78,16 @@ audio.fp-media { width:min(32rem, 92%); }
 .fp-page table { border-collapse:collapse; font-size:.9rem; }
 .fp-page th, .fp-page td { border:1px solid var(--border-strong); padding:.35rem .6rem; vertical-align:top; }
 .fp-page th { background:var(--surface-2); }
+.fp-tools > .fp-tools { flex:0 1 auto; }
 .fp-tools select { flex:0 1 14rem; min-width:4rem; min-height:2.5rem; font-size:16px; }
 .fp-inline { display:block; max-width:100%; height:auto; margin:.6rem 0; background:var(--surface-3); }
 .fp-word p { white-space:pre-wrap; }
 .fp-word .fp-gap { min-height:.6rem; margin:0; }
 .fp-word td > p, .fp-slide td > p { margin:0; }
+/* Laid out only near the screen; a table piece keeps the width of its columns. */
+.fp-piece { content-visibility:auto; contain-intrinsic-size:auto 60rem; }
+.fp-page .fp-fixed { table-layout:fixed; }
+.fp-fixed + .fp-fixed { margin-top:-1px; }
 .fp-mark { color:var(--muted); }
 .fp-box { display:block; margin:.5rem 0; padding:.4rem .8rem; border:1px solid var(--border); border-radius:.4rem; }
 .fp-note { display:flex; gap:.4rem; font-size:.85rem; }
