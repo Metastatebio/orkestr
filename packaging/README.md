@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Builds and verifies release artifacts: directory package, OSS Docker image, desktop bundle, persistent service package and candidate acceptance.
+Builds and verifies release artifacts: directory package, OSS Docker image, desktop bundle and persistent service package.
 
 ## Entry points
 
 - `package.py` (directory package) and `local/` (its launcher, install state and recovery)
 - `oss/build.py`, `oss/compose.yaml`
-- `candidate/package_candidate.py`
+- `candidate/receipt.py` (binds a server binary and a web build to one source commit)
 - `service/` (service package)
 
 ## Depends on / used by
@@ -25,4 +25,4 @@ The W3 attempt-6 cut release (N″, 2026-12-23) uses the integration source mark
 
 ## How to test
 
-`python3 -B -m unittest discover -s packaging/<subdir>/tests` (subdirs: `candidate`, `desktop`, `docker`, `local`, `oss`, `service`)
+`python3 -B -m unittest discover -s packaging/<subdir>/tests` (subdirs: `candidate`, `desktop`, `local`, `oss`, `service`)
