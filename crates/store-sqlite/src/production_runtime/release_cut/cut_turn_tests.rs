@@ -3,7 +3,9 @@ use super::super::ledger_fixture::{Cut, LedgerCase};
 use super::*;
 use crate::source_context::ReleasedContinuation;
 use orkestr_v2_application::IntakeStore;
-use orkestr_v2_contracts::{InputAuthor, MessageRequest, RunId};
+use orkestr_v2_contracts::{
+    AgentTimerControl, AgentTimerOperation, InputAuthor, MessageRequest, RunId,
+};
 
 fn release_key(run: Uuid) -> String {
     format!("release-0123456789ab-{run}")
@@ -322,6 +324,51 @@ async fn a_continuation_of_a_timer_turned_off_never_starts() {
             }
             case.finish().await;
         }
+    }
+}
+
+/// "Done, stop checking": a timer turn that cancelled its own timer still goes
+/// on after a release cut it, and may cancel it only then as well.
+#[tokio::test]
+async fn a_turn_that_cancelled_its_own_timer_continues_after_a_cut() {
+    for cancelled_first in [true, false] {
+        let case = LedgerCase::new().await;
+        let (c, _, run) = timer_turn(&case).await;
+        let timer: String = sqlx::query_scalar("SELECT namespace FROM dormant_timer_inputs")
+            .fetch_one(&case.store().pool)
+            .await
+            .unwrap();
+        let grant = case
+            .store()
+            .issue_agent_timer_grant(case.token(), case.owner(), &c)
+            .await
+            .unwrap()
+            .grant;
+        let cancel = || async {
+            let request = AgentTimerControl {
+                request_key: "done".into(),
+                operation: AgentTimerOperation::Cancel,
+                until_ms: None,
+            };
+            case.store()
+                .control_agent_timer(&grant, &c, timer.parse().unwrap(), &request)
+                .await
+                .unwrap()
+        };
+        if cancelled_first {
+            assert!(cancel().await.changed);
+        }
+        case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+        case.start_turn(&c, "turn-2").await;
+        if !cancelled_first {
+            assert!(cancel().await.changed);
+            // The continuation itself is cut: it goes on once more.
+            let (second, _) = case.running_run(&c).await;
+            case.stop_turn(&c, &release_key(second), Cut::Guarded).await;
+            assert!(matches!(go(&case, second).await, CutTurn::Continued(_)));
+        }
+        case.finish().await;
     }
 }
 

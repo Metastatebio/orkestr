@@ -18,7 +18,7 @@
 // timer that is no longer enabled.
 use super::cut_release::{occurred_ms, release_stop};
 use super::*;
-use crate::history_import::timers::input::owner_stopped_after;
+use crate::history_import::timers::{agent::AGENT_CANCEL_KEY, input::owner_stopped_after};
 use crate::whatsapp_ingress::{INGRESS_REQUEST_PREFIX, READMIT_REQUEST_PREFIX};
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::{ConversationId, MessageId, MessageInput};
@@ -70,14 +70,58 @@ pub enum CutTurn {
     NotYet,
 }
 
+/// SQL: the firing `i` of the timer `t` was revoked by its own turn only: the timer's last
+/// control is the cancel that turn made ("done, stop checking"). It ends every later firing, but
+/// the turn that made it finishes. A cancel by the owner or by another turn is no such cancel.
+fn cancelled_by_own_turn() -> String {
+    format!(
+        "(t.state='disabled' AND t.generation=i.generation+1 AND EXISTS(SELECT 1 FROM agent_timer_audit a
+     JOIN dormant_timer_controls k ON k.owner_id=a.owner_id AND k.namespace=a.namespace AND k.request_key='{AGENT_CANCEL_KEY}'||a.request_key
+     JOIN production_runs r ON r.id=a.run_id AND r.owner_id=a.owner_id AND r.conversation_id=a.conversation_id
+     WHERE a.owner_id=t.owner_id AND a.conversation_id=t.conversation_id AND a.namespace=t.namespace AND a.operation='cancel'
+      AND a.outcome='accepted' AND k.generation=t.generation AND COALESCE({},r.message_id)=i.message_id))",
+        first_message("r")
+    )
+}
+
+/// Whether the run of input `event` may not go on: its input is held, and not merely because
+/// this very turn cancelled the timer that started it.
+pub(in crate::production_runtime) async fn run_held(
+    conn: &mut SqliteConnection,
+    event: &str,
+) -> Result<bool> {
+    let held: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ordinary_input_holds WHERE event_id=?)")
+            .bind(event)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(db)?;
+    if !held {
+        return Ok(false);
+    }
+    let own: bool = sqlx::query_scalar(&format!(
+        "SELECT NOT EXISTS(SELECT 1 FROM production_held_inputs WHERE event_id=?1)
+  AND NOT EXISTS(SELECT 1 FROM owner_input_retirements WHERE event_id=?1)
+  AND EXISTS(SELECT 1 FROM dormant_timer_inputs i JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace
+   WHERE i.event_id=?1 AND {})",
+        cancelled_by_own_turn()
+    ))
+    .bind(event)
+    .fetch_one(conn)
+    .await
+    .map_err(db)?;
+    Ok(!own)
+}
+
 /// SQL: message `{message}` is a timer's firing that was cancelled, or whose timer the owner
-/// turned off or changed since (the rule of `ordinary_input_holds`).
+/// turned off or changed since (the rule of `ordinary_input_holds`), other than by its own turn.
 fn revoked_firing(message: &str) -> String {
     format!(
         "EXISTS(SELECT 1 FROM dormant_timer_inputs i JOIN dormant_timer_claims c ON c.claim_id=i.claim_id
     JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace
     WHERE i.message_id={message} AND (c.cancelled=1 OR c.generation!=i.generation OR t.generation!=i.generation
-     OR t.state NOT IN ('enabled','exhausted')))"
+     OR t.state NOT IN ('enabled','exhausted')) AND NOT {})",
+        cancelled_by_own_turn()
     )
 }
 

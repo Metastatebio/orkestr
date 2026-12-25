@@ -550,6 +550,9 @@ fn paused(policy: &TimerPolicy, now_ms: i64) -> bool {
     policy.pause_until_ms.is_some_and(|until| until > now_ms)
 }
 
+/// The control key of an agent's own cancel: this and its request key.
+pub(crate) const AGENT_CANCEL_KEY: &str = "agent-cancel:";
+
 /// Cancel (disable), pause, resume or skip the next run of one timer of this
 /// conversation. Returns whether anything changed; a repeat of a step already
 /// in effect changes nothing. Stop and rollback stay owner-only.
@@ -586,7 +589,7 @@ pub(crate) async fn agent_timer_control(
                 &TimerControlRequest {
                     namespace,
                     expected_revision: receipt.revision,
-                    request_key: format!("agent-cancel:{request_key}"),
+                    request_key: format!("{AGENT_CANCEL_KEY}{request_key}"),
                     action: TimerControl::Disable,
                 },
             )
