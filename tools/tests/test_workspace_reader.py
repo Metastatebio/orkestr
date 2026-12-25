@@ -232,7 +232,10 @@ class Socket(Folders):
     def exchange(self, path, request):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.connect(path)
-            client.sendall(json.dumps(request).encode() + b'\n')
+            try:
+                client.sendall(json.dumps(request).encode() + b'\n')
+            except BrokenPipeError:
+                pass  # A refused peer may be closed before it asks; the read below shows what it got.
             data = b''
             while True:
                 try:
