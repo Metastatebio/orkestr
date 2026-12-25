@@ -30,6 +30,11 @@ async fn go(case: &LedgerCase, run: Uuid) -> CutTurn {
     case.store().continue_cut_turn(&grant(run)).await.unwrap()
 }
 
+/// Whether nothing is left to continue, whatever its record says.
+async fn over(case: &LedgerCase, run: Uuid) -> bool {
+    case.store().cut_turn_over(&RunId(run)).await.unwrap()
+}
+
 /// A running turn of a due timer occurrence: its message and run.
 async fn timer_turn(case: &LedgerCase) -> (ConversationId, Uuid, Uuid) {
     let c = case.conversation("Cut").await;
@@ -192,10 +197,12 @@ async fn a_newer_turn_or_another_provider_generation_ends_the_right_to_continue(
         case.store().continue_cut_turn(&other).await.unwrap(),
         CutTurn::Over
     );
+    assert!(!over(&case, run).await);
     case.message(&c, "newer", "Says newer", None, true).await;
     case.start_turn(&c, "turn-2").await;
     assert!(!state(&case, &c, input).await.cut);
     assert_eq!(go(&case, run).await, CutTurn::Over);
+    assert!(over(&case, run).await);
     case.finish().await;
 }
 
@@ -211,7 +218,9 @@ async fn a_note_whose_continuation_is_cut_as_well_continues_again() {
         case.start_turn(&c, turn).await;
         let (run, _) = case.running_run(&c).await;
         case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        assert!(!over(&case, run).await);
         assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+        assert!(over(&case, run).await);
         assert_eq!(go(&case, run).await, CutTurn::Over);
     }
     assert_eq!(state(&case, &c, note).await.runs.len(), 3);
