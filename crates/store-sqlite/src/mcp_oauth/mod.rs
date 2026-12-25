@@ -216,10 +216,10 @@ impl FilePermission {
         }
     }
 
-    pub fn allows(&self, v1_thread_id: &str) -> bool {
+    pub fn allows(&self, thread_id: &str) -> bool {
         match self {
             Self::All => true,
-            Self::Threads(ids) => ids.contains(v1_thread_id),
+            Self::Threads(ids) => ids.contains(thread_id),
             Self::None => false,
         }
     }
@@ -315,11 +315,11 @@ pub enum Access {
     Message,
 }
 
-/// A conversation a grant reaches, with the V1 thread it came from.
+/// A conversation a grant reaches, with the thread id assistants know it by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BridgeConversation {
     pub conversation_id: String,
-    pub v1_thread_id: String,
+    pub thread_id: String,
     pub name: String,
 }
 
@@ -786,8 +786,7 @@ impl Store {
     }
 
     /// The conversations a grant reaches for one permission: only the grant
-    /// owner's conversations that came from a V1 thread and are neither hidden
-    /// nor archived. A V2-only conversation is never included; `all` means
+    /// owner's conversations that are neither hidden nor archived. `all` means
     /// all of that set, a list means the listed threads within it.
     pub async fn mcp_bridge_conversations(
         &self,
@@ -798,8 +797,22 @@ impl Store {
         bridge_conversations_on(&mut conn, grant, access).await
     }
 
+    /// The thread id of the conversation `id` names, else `id` as given. It
+    /// checks no permission.
+    pub async fn mcp_thread_id(&self, owner_id: &str, id: &str) -> Result<String> {
+        let thread: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT thread_id FROM {THREADS} WHERE owner_id = ? AND conversation_id = ?"
+        ))
+        .bind(owner_id)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
+        Ok(thread.unwrap_or_else(|| id.to_owned()))
+    }
+
     /// One conversation of [`Store::mcp_bridge_conversations`], named by its
-    /// V1 thread id or its conversation id.
+    /// thread id or its conversation id.
     pub async fn mcp_bridge_conversation(
         &self,
         grant: &Grant,
@@ -810,7 +823,7 @@ impl Store {
             .mcp_bridge_conversations(grant, access)
             .await?
             .into_iter()
-            .find(|c| c.v1_thread_id == thread || c.conversation_id == thread))
+            .find(|c| c.thread_id == thread || c.conversation_id == thread))
     }
 
     /// The owner's live connections, newest first.
@@ -968,19 +981,26 @@ async fn principal_on(
         .filter(|p| p.grant.agent_id == agent_id_for_client(&p.client_id)))
 }
 
-/// The V1 thread of each conversation, one row per conversation, to use as
-/// `FROM {V1_THREADS} l`. A WhatsApp chat created for a V1 thread has a
-/// provision and no lineage. A chat created on Core has no V1 thread: its
-/// provision names the WhatsApp binding (`whatsapp-core:`) instead.
-const V1_THREADS: &str = "(
-    SELECT owner_id, conversation_id, source_thread_id, source_parent_thread_id
-      FROM conversation_lineage
-    UNION ALL
-    SELECT p.owner_id, p.conversation_id, p.v1_thread_id, NULL
-      FROM whatsapp_chat_provisions p
-     WHERE p.archived = 0 AND p.v1_thread_id NOT LIKE 'whatsapp-core:%'
-       AND NOT EXISTS (SELECT 1 FROM conversation_lineage o
-                        WHERE o.owner_id = p.owner_id AND o.conversation_id = p.conversation_id))";
+/// Every conversation with the thread id assistants know it by, to use as
+/// `FROM {THREADS} l`: its V1 thread (from lineage, or from the provision of a
+/// WhatsApp chat created for one), else its own id. A chat created on Core has
+/// no V1 thread; its provision names the WhatsApp binding (`whatsapp-core:`).
+/// A chat whose WhatsApp group now belongs to another conversation is only the
+/// leftover of its setup and stays out.
+const THREADS: &str = "(
+    SELECT d.owner_id, d.conversation_id, o.source_parent_thread_id,
+           coalesce(o.source_thread_id,
+                    CASE WHEN p.v1_thread_id NOT LIKE 'whatsapp-core:%' THEN p.v1_thread_id END,
+                    d.conversation_id) AS thread_id
+      FROM conversation_directory d
+      LEFT JOIN conversation_lineage o
+        ON o.owner_id = d.owner_id AND o.conversation_id = d.conversation_id
+      LEFT JOIN whatsapp_chat_provisions p
+        ON p.owner_id = d.owner_id AND p.conversation_id = d.conversation_id
+     WHERE o.conversation_id IS NOT NULL
+        OR NOT EXISTS (SELECT 1 FROM whatsapp_ingress_bindings b
+                        WHERE b.owner_id = d.owner_id AND b.chat_id = p.chat_id
+                          AND b.conversation_id <> d.conversation_id AND b.state <> 'revoked'))";
 
 async fn bridge_conversations_on(
     conn: &mut sqlx::SqliteConnection,
@@ -989,9 +1009,9 @@ async fn bridge_conversations_on(
 ) -> Result<Vec<BridgeConversation>> {
     let rows = sqlx::query(&format!(
         "{UNLISTED_CONVERSATIONS}
-             SELECT d.conversation_id, l.source_thread_id, d.name
+             SELECT d.conversation_id, l.thread_id, d.name
                FROM conversation_directory d
-               JOIN {V1_THREADS} l
+               JOIN {THREADS} l
                  ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
               WHERE d.owner_id = ?1
                 AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
@@ -1010,10 +1030,10 @@ async fn bridge_conversations_on(
         .iter()
         .map(|row| BridgeConversation {
             conversation_id: row.get("conversation_id"),
-            v1_thread_id: row.get("source_thread_id"),
+            thread_id: row.get("thread_id"),
             name: row.get("name"),
         })
-        .filter(|c| permission.allows(&c.v1_thread_id) || permission.allows(&c.conversation_id))
+        .filter(|c| permission.allows(&c.thread_id) || permission.allows(&c.conversation_id))
         .collect())
 }
 

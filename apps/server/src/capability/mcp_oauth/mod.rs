@@ -894,13 +894,13 @@ Nothing is sent, reacted to or marked as read;</li>",
         .collect();
     let body = format!(
         "{notice}<p><strong>{name}</strong> (returns to {host}) asks to:</p><ul>\
-<li>read the visible messages of <strong>your conversations that came from your earlier Orkestr threads</strong>, including later messages in them;</li>\
+<li>read the visible messages of <strong>all your Orkestr conversations</strong>, including new ones and later messages;</li>\
 <li>see the Codex and Claude quota readings Orkestr already shows you;</li>\
 {whatsapp}\
 <li>add comments to those conversations, labelled as coming from this assistant;</li>\
 <li>read files published by those conversations and send files to their agents;</li>\
 <li><strong>send messages to those conversations' agents</strong>, which then start work as if asked, labelled as coming from this assistant.</li></ul>\
-<p>Conversations created only in this Orkestr, and hidden or archived ones, are not included. Nothing is ever sent as you. Access lasts 90 days; you can revoke it at any time.</p>\
+<p>Hidden and archived conversations are not included. Nothing is ever sent as you. Access lasts 90 days; you can revoke it at any time.</p>\
 <form method=\"post\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"csrf_token\" value=\"{consent}\">\
 <button type=\"submit\" name=\"decision\" value=\"approve\">Allow</button><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
         host = escape(host),

@@ -128,18 +128,20 @@ connections keep working after an edge route flip.
   `reply` and `message` (V1 consent writes `all`), the consented WhatsApp
   read accounts and the expiry. Revoking removes every token and code of the
   grant, effective on the next request.
-- **What `all` covers.** Exactly what it covers in V1: the grant owner's own
-  conversations that came from a V1 thread (by lineage or WhatsApp provision) and are not
-  hidden or archived in Core. It never covers a V2-only conversation (canary,
-  test, coordinator or any conversation created in Core). A named list covers
-  only listed threads within that same set. Reaching any other conversation
-  needs a new consent with a new scope. The set is evaluated on every call, so
-  hiding or archiving a conversation removes it at once.
+- **What `all` covers.** The grant owner's own conversations that are not
+  hidden or archived in Core, including ones created in Core later (owner's
+  decision of 2026-12-25; before, only those that came from a V1 thread).
+  Canary and test conversations stay out by being hidden. So does the
+  leftover of a chat whose WhatsApp group now belongs to another conversation.
+  A named list covers only listed threads within that same set. The set is
+  evaluated on every call, so hiding or archiving a conversation removes it at
+  once.
 - **Gate per call.** Resolve the token; re-read the grant and the capability
   row (lifecycle active, health healthy); validate arguments against the
   operation schema before any effect; check the operation's scope; resolve
-  `thread_id` (a V1 thread id through Core's V1 link table, or a conversation
-  id) and check it against the grant; then run the Core handler. Writes keep
+  `thread_id` (the V1 thread id of a conversation that has one, else its
+  conversation id; both are accepted) and check it against the grant; then run
+  the Core handler. Writes keep
   V1's idempotency (`request_id`), the 30 per hour message budget, passive
   source labelling and no command parsing. Each request records operation,
   outcome class, era and duration, never arguments.

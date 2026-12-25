@@ -1,7 +1,7 @@
 //! Native projections and input admission for the delegated thread bridge.
 use super::{
     bridge_conversations_on, journal, principal_on, Access, BridgeConversation, ChangeKind,
-    Principal, V1_THREADS,
+    Principal, THREADS,
 };
 use crate::{
     archived_history::{selected_mcp_source, MCP_VISIBLE_ARCHIVE},
@@ -117,7 +117,7 @@ async fn target(
         .await
         .map_err(|_| FAILED)?
         .into_iter()
-        .find(|thread| thread.v1_thread_id == id)
+        .find(|thread| thread.thread_id == id)
         .ok_or(THREAD_MISSING)
 }
 
@@ -268,7 +268,7 @@ impl Store {
              JOIN whatsapp_ingress_bindings b ON b.binding_id=e.binding_id
              JOIN whatsapp_transport_accounts t ON t.account_id=b.account_id
              JOIN messages m ON m.id=e.message_id AND m.owner_id=b.owner_id AND m.conversation_id=b.conversation_id
-             JOIN {V1_THREADS} l ON l.owner_id=b.owner_id AND l.conversation_id=b.conversation_id
+             JOIN {THREADS} l ON l.owner_id=b.owner_id AND l.conversation_id=b.conversation_id
              WHERE b.owner_id=?1 AND b.account_id=?2 AND b.chat_kind='group' AND b.state='enabled' AND t.enabled=1
                AND NOT EXISTS(SELECT 1 FROM unlisted WHERE id=b.conversation_id)
                AND e.state='admitted' AND e.kind='message' AND e.from_me=0 AND e.author_role='member'
@@ -293,17 +293,17 @@ impl Store {
                     max(coalesce((SELECT max(e.occurred_at) FROM events e WHERE e.owner_id=l.owner_id AND e.conversation_id=l.conversation_id),''),
                         coalesce((SELECT max(coalesce(m.updated_at,m.created_at)) FROM archived_history_sources s
                          JOIN archived_history_messages m ON m.source_row=s.row_sequence
-                         WHERE s.owner_id=l.owner_id AND s.conversation_id=l.conversation_id AND s.source_thread_id=l.source_thread_id),''),
+                         WHERE s.owner_id=l.owner_id AND s.conversation_id=l.conversation_id AND s.source_thread_id=l.thread_id),''),
                         coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ',max(c.created_at_ms)/1000.0,'unixepoch') FROM mcp_bridge_comments c
                          WHERE c.owner_id=l.owner_id AND c.conversation_id=l.conversation_id),'')
                     ) AS updated
-                 FROM {V1_THREADS} l WHERE l.owner_id=? AND l.conversation_id=?",
+                 FROM {THREADS} l WHERE l.owner_id=? AND l.conversation_id=?",
             ))
             .bind(&principal.grant.owner_id).bind(&thread.conversation_id)
             .fetch_one(&mut *tx).await.map_err(|_| FAILED)?;
             let parent: Option<String> = row.get("source_parent_thread_id");
             summaries.push(ThreadSummary {
-                id: thread.v1_thread_id,
+                id: thread.thread_id,
                 name: thread.name,
                 kind: if parent.is_some() { "worker" } else { "thread" },
                 parent_thread_id: parent,

@@ -308,7 +308,7 @@ pub(super) async fn read(cx: &Call, p: &Principal, input: &Value) -> Result<Valu
                     .trim();
                 let text: Vec<u16> = body.encode_utf16().take(4001).collect();
                 messages.push((row.observed_ms,key,json!({
-                    "id":provider_key,"account":account,"chat":{"id":id,"name":name(&thread.name),"kind":"group","threadId":thread.v1_thread_id},
+                    "id":provider_key,"account":account,"chat":{"id":id,"name":name(&thread.name),"kind":"group","threadId":thread.thread_id},
                     "sender":{"name":name(&row.author_label),"number":number(&row.sender_id),"ref":sender},
                     "receivedAt":{"utc":iso(row.observed_ms),"berlin":berlin},"type":row.media_kind.as_deref().unwrap_or("text"),
                     "text":(!text.is_empty()).then(||String::from_utf16_lossy(&text[..text.len().min(4000)])),"textTruncated":text.len()>4000

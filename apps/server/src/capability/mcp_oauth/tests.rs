@@ -207,7 +207,7 @@ impl Lab {
         assert_eq!(headers["x-frame-options"], "DENY");
         assert_eq!(headers["content-security-policy"],
             "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://chatgpt.com");
-        assert!(page.contains("came from your earlier Orkestr threads"));
+        assert!(page.contains("all your Orkestr conversations"));
         assert!(!text.contains("mcc_"));
         page
     }

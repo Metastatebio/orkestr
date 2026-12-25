@@ -965,6 +965,14 @@ async fn v1_import_refuses_widened_or_mismatched_tokens_and_commits_nothing() {
     ));
 }
 
+/// The conversation every owner starts with.
+async fn home(store: &Store) -> String {
+    sqlx::query_scalar("SELECT id FROM conversations WHERE standalone = 0")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+}
+
 async fn conversation(store: &Store, owner: &str, v1_thread: Option<&str>) -> String {
     linked_conversation(store, owner, v1_thread, None).await
 }
@@ -1019,10 +1027,10 @@ async fn provision(
         .unwrap();
 }
 
-/// The bridge once knew only lineage and lost the chats created from WhatsApp.
 #[tokio::test]
-async fn a_provisioned_chat_is_reached_by_its_v1_thread_without_lineage() {
+async fn a_chat_is_reached_by_its_v1_thread_else_by_its_own_id() {
     let (store, owner) = store().await;
+    let home = home(&store).await;
     let mut chats = Vec::new();
     for (thread, lineage, archived) in [
         ("fixture-provisioned", None, false),
@@ -1047,13 +1055,45 @@ async fn a_provisioned_chat_is_reached_by_its_v1_thread_without_lineage() {
         let reached = reached.unwrap().into_iter();
         assert_eq!(
             reached
-                .map(|c| (c.conversation_id, c.v1_thread_id))
+                .map(|c| (c.conversation_id, c.thread_id))
                 .collect::<Vec<_>>(),
             [
+                (home.clone(), home.clone()),
                 (chats[0].clone(), "fixture-provisioned".to_owned()),
                 (chats[1].clone(), "fixture-lineage".to_owned()),
+                (chats[4].clone(), chats[4].clone()),
             ]
         );
+    }
+    let named = store.mcp_thread_id(&owner, &chats[0]).await.unwrap();
+    assert_eq!(named, "fixture-provisioned");
+
+    // The group of the first two chats is now the last one's: a chat known
+    // only by its setup is a leftover, one with a lineage stays.
+    sqlx::raw_sql(&format!(
+        "UPDATE whatsapp_chat_provisions SET chat_id = 'group@fixture' WHERE conversation_id IN ('{}', '{}');
+         INSERT INTO whatsapp_transport_accounts(account_id, peer_id) VALUES ('fixture-account', 'fixture-peer');
+         INSERT INTO whatsapp_ingress_bindings(binding_id, account_id, chat_id, chat_kind, owner_id, conversation_id, state, pending_limit)
+         VALUES ('fixture-binding', 'fixture-account', 'group@fixture', 'group', '{owner}', '{}', 'enabled', 8)",
+        chats[0], chats[1], chats[4]
+    ))
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let reached = store
+        .mcp_bridge_conversations(&grant, Access::Observe)
+        .await;
+    let reached = reached.unwrap().into_iter().map(|c| c.conversation_id);
+    assert_eq!(
+        reached.collect::<Vec<_>>(),
+        [home, chats[1].clone(), chats[4].clone()]
+    );
+    for (given, thread) in [
+        (&chats[1], "fixture-lineage"),
+        (&chats[4], &chats[4]),
+        (&"fixture-lineage".to_owned(), "fixture-lineage"),
+    ] {
+        assert_eq!(store.mcp_thread_id(&owner, given).await.unwrap(), thread);
     }
     let other = Grant {
         owner_id: "fixture-other-owner".into(),
@@ -1066,7 +1106,7 @@ async fn a_provisioned_chat_is_reached_by_its_v1_thread_without_lineage() {
 }
 
 #[tokio::test]
-async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
+async fn all_covers_the_owners_visible_conversations() {
     let (store, owner) = store().await;
     let linked = conversation(&store, &owner, Some("fixture-thread-1")).await;
     let second = conversation(&store, &owner, Some("fixture-thread-2")).await;
@@ -1104,19 +1144,16 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
             .map(|c| c.conversation_id)
             .collect::<Vec<_>>()
     };
+    let home = home(&store).await;
     let all = ids(store
         .mcp_bridge_conversations(&grant, Access::Observe)
         .await
         .unwrap());
-    assert_eq!(all, vec![linked.clone(), second.clone()]);
-    for excluded in [
-        &native,
-        &archived,
-        &hidden_v1,
-        &child,
-        &grandchild,
-        &wa_archived,
-    ] {
+    assert_eq!(
+        all,
+        vec![home, linked.clone(), second.clone(), native.clone()]
+    );
+    for excluded in [&archived, &hidden_v1, &child, &grandchild, &wa_archived] {
         assert!(store
             .mcp_bridge_conversation(&grant, Access::Message, excluded)
             .await
@@ -1130,14 +1167,18 @@ async fn all_covers_only_the_owners_visible_v1_lineage_conversations() {
         .unwrap();
     assert_eq!(by_thread.conversation_id, linked);
 
-    // A named list stays within the same set; a V2-only id never widens it.
-    grant.message = Permission::Threads(vec!["fixture-thread-2".into(), native.clone()]);
+    // A named list stays within the same set; a hidden id never widens it.
+    grant.message = Permission::Threads(vec![
+        "fixture-thread-2".into(),
+        native.clone(),
+        archived.clone(),
+    ]);
     assert_eq!(
         ids(store
             .mcp_bridge_conversations(&grant, Access::Message)
             .await
             .unwrap()),
-        vec![second]
+        vec![second, native]
     );
     // Another owner's grant reaches none of these conversations.
     let other = Grant {
