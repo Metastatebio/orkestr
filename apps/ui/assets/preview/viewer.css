@@ -103,5 +103,6 @@ audio.fp-media { width:min(32rem, 92%); }
   .fp-viewer > header button:not(.fp-icon) { padding:.3rem .5rem; font-size:.85rem; }
   .fp-viewer > footer { padding:.35rem .4rem; }
   .fp-tools { gap:.25rem; }
+  .fp-count { white-space:normal; }
   .fp-tools button { padding:.3rem .55rem; }
 }
