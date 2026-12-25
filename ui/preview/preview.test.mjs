@@ -7,7 +7,8 @@ import {formatJson} from './json.mjs';
 import {getEventListeners} from 'node:events';
 import {addressed} from './addressed.mjs';
 import {compute} from './compute.mjs';
-import {formatValue} from './number_format.mjs';
+import {builtIn,formatValue} from './number_format.mjs';
+import {inside} from './office.mjs';
 import {tree} from './xml.mjs';
 import {letters,parseSheet,sharedStrings,sheetSource} from './sheet.mjs';
 import {numeric} from './view_table.mjs';
@@ -91,15 +92,19 @@ test('hostile cells, deep JSON and one very long line cost no noticeable time',(
 const ACCOUNTING='_-* #,##0.00 "€"_-;-* #,##0.00 "€"_-;_-* "-"?? "€"_-;_-@_-';
 test('Excel: a number reads as its format shows it',()=>{
   for(const [value,code,shown]of [
-    [27,'00000','00027'],[7,'"No. "0','No. 7'],[.1234,'0.0%','12.3%'],[1234.5,'[$€-407] #,##0.00','€ 1,234.50'],[1234567,'#,##0','1,234,567'],[1.5,'0.##','1.5'],[12345678,'#,##0,,"M"','12M'],
+    [27,'00000','00027'],[7,'"No. "0','No. 7'],[.1234,'0.0%','12.3%'],[1234.5,'[$€-407] #,##0.00','€ 1,234.50'],[1234567,'#,##0','1,234,567'],[1.5,'0.##','1.5'],[1,'0.##','1.'],[.5,'#.00','.50'],[1.005,'0.00','1.01'],[.285,'0%','29%'],[9.996,'0.00E+00','1.00E+01'],[12345678,'#,##0,,"M"','12M'],
     [-1234.5,ACCOUNTING,'-1,234.50 €'],[0,ACCOUNTING,'- €'],[-5,'#,##0;[Red](#,##0)','(5)'],[-5,'0.00','-5.00'],[-.001,'0.00','0.00'],[.00012,'0.00E+00','1.20E-04'],[.1+.2,'','0.3'],[-3,'General','-3'],
-    [1.5,'[h]:mm:ss','36:00:00'],[-1.5,'[h]:mm','-36:00:00'],[1.5,'h:mm','12:00'],[.0012345,'mm:ss.0','00:01:46.7'],
-    [46381.75,'dd.mm.yyyy hh:mm','2026-12-25 18:00'],[46381,'[$-407]d. mmmm yyyy;@','2026-12-25'],[1,'yyyy','1900-01-01'],[59,'d.m.yy','1900-02-28'],[60,'d.m.yy','1900-02-29'],[61,'d.m.yy','1900-03-01'],
+    [1.5,'[h]:mm:ss','36:00:00'],[1.5,'[h]:mm','36:00'],[1.5,'h:mm','12:00'],[.3784722,'h:mm','9:04'],[.3784722,'hh:mm:ss.0','09:05:00.0'],[.99999,'h:mm','23:59'],
+    [46381.75,'dd.mm.yyyy hh:mm','2026-12-25 18:00'],[46381,'[$-407]d. mmmm yyyy;@','2026-12-25'],[46381,'yyyymmdd','2026-12-25'],[1,'yyyy','1900-01-01'],[59,'d.m.yy','1900-02-28'],[60,'d.m.yy','1900-02-29'],[61,'d.m.yy','1900-03-01'],
   ])assert.equal(formatValue(value,code),shown,`${value} as ${code}`);
   assert.equal(formatValue(0,'yyyy-mm-dd',true),'1904-01-01');
 });
+test('Excel: a percent sign that is only text does not multiply',()=>{
+  for(const code of ['0"%"','0\\%','0[$%]'])assert.equal(formatValue(12,code),'12%',code);
+  assert.equal(formatValue(12,'0%'),'1200%');
+});
 test('Excel: a format that is not supported is refused, not guessed',()=>{
-  for(const [value,code]of [[.5,'# ?/?'],[15,'000-00'],[5,'[>100]0;0.0'],[5,';;;'],[3,'ggge'],[2.5,'0.0 x'],[-1,'yyyy-mm-dd'],[1e15,'yyyy-mm-dd'],[1,null],[7,`${'0'.repeat(30)}`]])assert.equal(formatValue(value,code),null,`${value} as ${code}`);
+  for(const [value,code]of [[42.5/86400,'mm:ss'],[42.5/86400,'mm:ss.0'],[.75,'h:mm AM/PM'],[.75,builtIn(18)],[.75,'[mm]:ss'],[.75,'hh:mm "h"'],[.75,'h:mm;0'],[-1.5,'[h]:mm'],[46381,'mmmmm yy'],[5,'?/8'],[1500,'0.0,'],[5,'0*-'],[-5,'0;h:mm'],[5,'[$-D000401]0'],[.5,'# ?/?'],[15,'000-00'],[5,'[>100]0;0.0'],[5,';;;'],[3,'ggge'],[2.5,'0.0 x'],[-1,'yyyy-mm-dd'],[1e15,'yyyy-mm-dd'],[1,null],[7,`${'0'.repeat(30)}`]])assert.equal(formatValue(value,code),null,`${value} as ${code}`);
 });
 const sheet=(body,more={})=>parseSheet({strings:[],...more,xml:`<worksheet>${body}</worksheet>`}),table=parsed=>{const source=sheetSource(parsed,200);return Array.from({length:source.count},(_,i)=>i?[source.number(i),...source.row(i)]:source.row(0));};
 test('Excel: cell kinds, formulas without a result, raw values with a remark',()=>{
@@ -135,13 +140,14 @@ test('a finished worker leaves nothing on the signal of the open file',async()=>
   }finally{globalThis.Worker=native;}
 });
 test('a server file that turns out too large shows the beginning of its text',async()=>{
+  // The listing may be old: only the server's answer decides.
   const native=globalThis.fetch,asked=[];let kind='text';
   globalThis.fetch=async address=>{asked.push(address);return address==='head'?Response.json({size:30e6,preview:{kind,text:'first lines'}}):address==='small'?new Response('whole'):Response.json({message:'too large'},{status:413});};
   try{
     const load=file=>addressed({name:'a.log',head:'head',...file}).load(undefined,()=>{});
     const link=await load({url:'file'});assert.deepEqual([await link.blob.text(),link.size,Boolean(link.part)],['first lines',30e6,true]);
-    assert.ok((await load({url:'file',size:9e7,large:true})).part);assert.deepEqual(asked,['file','head','head']);
-    const small=await load({url:'small'});assert.deepEqual([await small.blob.text(),small.part],['whole',undefined]);
+    assert.ok((await load({url:'file',size:5})).part);assert.deepEqual(asked,['file','head','file','head']);
+    const small=await load({url:'small',size:9e7});assert.deepEqual([await small.blob.text(),small.part],['whole',undefined]);
     kind='binary';await assert.rejects(load({url:'file'}),/too large to be opened/);
   }finally{globalThis.fetch=native;}
 });
@@ -152,4 +158,6 @@ test('XML: read once, in steps, and refused when it is not well-formed',async()=
   const start=performance.now();
   for(const bad of ['','text','<a>','<a></b>','<a/><b/>','<a b=1/>','<!DOCTYPE a><a/>','<a>'+'<!--'.repeat(2e6),'<a '+' '.repeat(5e6),'<a>'+'<![CDATA['.repeat(1e6)])await assert.rejects(tree(bad,async()=>{}),/damaged/);
   assert.ok(performance.now()-start<3000);
+  const deep=n=>tree('<a>'.repeat(n)+'</a>'.repeat(n),async()=>{});
+  assert.equal(inside(await deep(256),'b'),null);await assert.rejects(deep(100000),/nested too deeply/);
 });

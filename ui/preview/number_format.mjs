@@ -1,72 +1,63 @@
-// Excel number formats. What a format does is either reproduced or refused (null): the
-// caller then shows the raw value and says so, rather than a value that looks right.
+// Excel number formats. A format is applied only when every part of it is known here;
+// otherwise the answer is null, and the caller shows the raw value and says so.
 // Formats that Excel fills in from the user's language, such as id 44, stay unknown.
-const BUILT_IN={0:'General',1:'0',2:'0.00',3:'#,##0',4:'#,##0.00',9:'0%',10:'0.00%',11:'0.00E+00',14:'yyyy-mm-dd',15:'yyyy-mm-dd',16:'yyyy-mm-dd',17:'yyyy-mm-dd',18:'h:mm',19:'h:mm:ss',20:'h:mm',21:'h:mm:ss',22:'yyyy-mm-dd h:mm',37:'#,##0;-#,##0',38:'#,##0;-#,##0',39:'#,##0.00;-#,##0.00',40:'#,##0.00;-#,##0.00',45:'mm:ss',46:'[h]:mm:ss',47:'mm:ss.0',49:'@'};
+const BUILT_IN={0:'General',1:'0',2:'0.00',3:'#,##0',4:'#,##0.00',9:'0%',10:'0.00%',11:'0.00E+00',14:'yyyy-mm-dd',15:'yyyy-mm-dd',16:'yyyy-mm-dd',17:'yyyy-mm-dd',18:'h:mm AM/PM',19:'h:mm:ss AM/PM',20:'h:mm',21:'h:mm:ss',22:'yyyy-mm-dd h:mm',37:'#,##0;-#,##0',38:'#,##0;-#,##0',39:'#,##0.00;-#,##0.00',40:'#,##0.00;-#,##0.00',45:'mm:ss',46:'[h]:mm:ss',47:'mm:ss.0',49:'@'};
 export const builtIn=id=>BUILT_IN[id]??null;
 
-const TOKEN=/"([^"]*)"|\\(.)|_.|\*.|\[([^\]]*)\]|General|@|E[+-]0+|AM\/PM|A\/P|[ymdhs]+|\.0+(?=[^0#?]*$)|[0#?][0#?,]*(?:\.[0#?]*)?|\.[0#?]+|[^A-Za-z]/gi;
-const COLOR=/^(black|blue|cyan|green|magenta|red|white|yellow|color ?\d+)$/i;
+// Named groups are the parts that are understood; anything else refuses the format.
+// `mark` belongs to dates only: in a number a loose comma scales and a slash is a fraction.
+const TOKEN=/"(?<quoted>[^"]*)"|\\(?<escaped>.)|(?<gap>_.)|(?<fill>\* )|\[(?:(?<elapsed>hh?)|\$(?<currency>[^\]-]*)(?:-[\da-f]{1,4})?|(?<color>black|blue|cyan|green|magenta|red|white|yellow|color ?\d+))\]|(?<general>General|@)|(?<power>E[+-]0+)|(?<date>[ymdhs]+)|(?<digits>\.0+(?=[^0#?]*$)|[0#?][0#?,]*(?:\.[0#?]*)?|\.[0#?]+)|(?<percent>%)|(?<next>;)|(?<mark>[.,/])|(?<plain>[-+$()!^&'~{}<>=:\s\u00a3\u00a5\u20ac\u20ba])/giy;
 /** The sections between semicolons, each a list of [kind, text]; null when something is not understood. */
 function parse(code){
   const sections=[[]];let end=0;TOKEN.lastIndex=0;
-  for(let match;(match=TOKEN.exec(code));end=TOKEN.lastIndex){
-    if(match.index!==end)return null;
-    const [all,quoted,escaped,bracket]=match,out=sections.at(-1),add=(kind,text)=>out.push([kind,text]);
-    if(quoted!==undefined||escaped!==undefined)add('text',quoted??escaped);
-    else if(bracket!==undefined){
-      if(/^(h+|m+|s+)$/i.test(bracket))add('elapsed',bracket);
-      else if(bracket.startsWith('$'))add('text',bracket.slice(1).replace(/-[^-]*$/,''));
-      else if(!COLOR.test(bracket))return null;
-    }
-    else if(all===';')sections.push([]);
-    else if(all[0]==='_'&&all.length===2)add('text',' ');
-    else if(all[0]==='*'&&all.length===2)continue;
-    else if(/^general$/i.test(all))add('general',all);
-    else if(all==='@')add('general',all);
-    else if(/^E/i.test(all))add('power',all);
-    else if(/^A/i.test(all))add('half',all);
-    else if(/^[ymdhs]/i.test(all))add('date',all.toLowerCase());
-    else if(/^[.]?[0#?]/.test(all))add('digits',all);
-    else add('text',all);
+  for(let match;end<code.length&&(match=TOKEN.exec(code));end=TOKEN.lastIndex){
+    const [kind,text]=Object.entries(match.groups).find(([,value])=>value!==undefined);
+    if(kind==='next')sections.push([]);
+    else if(kind==='gap')sections.at(-1).push(['text',' ']);
+    else if(['quoted','escaped','currency','plain'].includes(kind))sections.at(-1).push(['text',text]);
+    else if(kind!=='fill'&&kind!=='color')sections.at(-1).push([kind,text]);
   }
   return end===code.length&&sections.length<5?sections:null;
 }
 const two=n=>String(n).padStart(2,'0');
+const MOMENT=/^([ymd](?:[ymd\s.,/-]*[ymd])?)?[\s.,]*(?:(\[)?(hh?)\]?:mm(:ss(?:\.(0{1,3}))?)?)?$/;
+/** A date as year-month-day, whatever its order in the format, and a time as the format has it. */
 function moment(serial,tokens,base1904){
-  const has=letter=>tokens.some(([kind,text])=>(kind==='date'||kind==='elapsed')&&text.includes(letter)),elapsed=tokens.some(([kind])=>kind==='elapsed');
-  if(tokens.some(([kind])=>kind==='general'||kind==='power'))return null;
-  const last=tokens.findLastIndex(([kind,text])=>(kind==='date'||kind==='elapsed')&&text.includes('s')),after=last<0?null:tokens[last+1];
-  const places=after?.[0]==='digits'&&/^\.0+$/.test(after[1])?Math.min(3,after[1].length-1):0;
-  if(tokens.some((token,i)=>token[0]==='digits'&&!(places&&i===last+1)))return null;
-  if(serial<0&&!elapsed)return null;
-  const unit=10**places,all=Math.round(Math.abs(serial)*86400*unit),day=Math.floor(all/unit/86400);
-  const clock=(seconds,hours)=>`${two(hours)}:${two(Math.floor(seconds/60)%60)}${has('s')||elapsed?`:${two(Math.floor(seconds)%60)}`:''}${places?`.${String(all%unit).padStart(places,'0')}`:''}`;
-  if(elapsed)return `${serial<0?'-':''}${clock(all/unit,Math.floor(all/unit/3600))}`;
-  const rest=all/unit-day*86400,time=has('h')||has('s')?clock(rest,Math.floor(rest/3600)):'';
-  if(!has('y')&&!has('d')&&time)return time;
+  const shape=tokens.map(([kind,text])=>kind==='elapsed'?`[${text}]`:['date','digits','mark'].includes(kind)||kind==='text'&&/^[\s.,/:-]*$/.test(text)?text:'"').join('').toLowerCase().trim();
+  const [,date,elapsed,hour,seconds,fraction='']=MOMENT.exec(shape)??[],runs=date?.match(/y+|m+|d+/g)??[];
+  if(!date&&!hour||date&&elapsed||serial<0)return null;
+  if(runs.some(run=>!/^(yy|yyyy|m{1,4}|d{1,4})$/.test(run))||['y','m'].some(letter=>runs.filter(run=>run[0]===letter).length>1))return null;
+  // Seconds are rounded as shown; without them a minute that is not over does not count.
+  const unit=seconds?10**fraction.length:1000,all=Math.round(serial*86400*unit),total=Math.floor(all/unit),day=Math.floor(total/86400);
+  const hours=Math.floor((elapsed?total:total-day*86400)/3600);
+  const time=hour?`${hour==='hh'?two(hours):hours}:${two(Math.floor(total/60)%60)}${seconds?`:${two(total%60)}`:''}${fraction?`.${String(all%unit).padStart(fraction.length,'0')}`:''}`:'';
+  if(!date)return time;
   // Excel's calendar has a day 0 and a 29 February in 1900.
-  const date=!base1904&&day===0?'1900-01-00':!base1904&&day===60?'1900-02-29':new Date((day+(base1904?1462:day<60?1:0)-25569)*86400000);
-  if(typeof date!=='string'&&!(date.getTime()<253402300800000))return null;
-  return `${typeof date==='string'?date:date.toISOString().slice(0,10)}${time?` ${time}`:''}`;
+  const known=!base1904&&day===0?'1900-01-00':!base1904&&day===60?'1900-02-29':new Date((day+(base1904?1462:day<60?1:0)-25569)*86400000);
+  if(typeof known!=='string'&&!(known.getTime()<253402300800000))return null;
+  return `${typeof known==='string'?known:known.toISOString().slice(0,10)}${time?` ${time}`:''}`;
 }
 function amount(value,tokens,signed){
-  const places=tokens.flatMap(([kind],i)=>kind==='digits'?[i]:[]),powers=tokens.filter(([kind])=>kind==='power');
-  if(places.length>1||powers.length>1||tokens.some(([kind])=>['general','half'].includes(kind)))return null;
-  if(!places.length)return powers.length?null:signed&&tokens.length?`-${tokens.map(token=>token[1]).join('')}`:tokens.map(token=>token[1]).join('');
-  const [whole,fraction='']=tokens[places[0]][1].split('.'),count=text=>(text.match(/0/g)??[]).length,least=count(whole),scale=/,*$/.exec(whole)[0].length;
-  const percent=tokens.filter(token=>token[0]==='text'&&token[1]==='%').length,number=Math.abs(value)*100**percent/1000**scale;
-  if(least>21||fraction.length>20||fraction.includes(','))return null;
+  const of=kind=>tokens.filter(token=>token[0]===kind),[place,...more]=of('digits'),[power]=of('power'),percent=of('percent').length;
+  if(more.length||tokens.some(([kind])=>!['text','digits','power','percent'].includes(kind)))return null;
+  const join=digits=>tokens.map(token=>token===place?digits:token===power?'':token[1]).join('');
+  if(!place)return power||percent?null:`${signed?'-':''}${join('')}`;
+  const [whole,fraction]=place[1].split('.'),count=text=>(text.match(/0/g)??[]).length,least=count(whole),scale=/,*$/.exec(whole)[0].length;
+  if(least>21||fraction?.length>20||fraction?.includes(','))return null;
+  // Excel counts with 15 digits; the text form keeps 1.005 from becoming 1.00499\u2026
+  const [digits15,exponent]=Math.abs(value).toExponential(14).split('e');
+  const write=number=>new Intl.NumberFormat('en-US',{minimumIntegerDigits:Math.max(1,least),minimumFractionDigits:count(fraction??''),maximumFractionDigits:fraction?.length??0,useGrouping:/[#0?],+[#0?]/.test(whole)}).format(number);
   let digits;
-  if(powers.length){
-    if(!/^0$/.test(whole)||tokens[places[0]+1]?.[0]!=='power')return null;
-    const [mantissa,power]=number.toExponential(fraction.length).split('e'),width=powers[0][1].length-2;
-    digits=`${mantissa}E${power[0]==='-'?'-':powers[0][1][1]==='+'?'+':''}${power.slice(1).padStart(width,'0')}`;
+  if(power){
+    if(!/^0(\.0+)?$/.test(place[1])||percent||tokens[tokens.indexOf(place)+1]!==power)return null;
+    let raised=Number(exponent);digits=write(digits15);if(digits.startsWith('10')){digits=write(1);raised++;}
+    digits+=`E${raised<0?'-':power[1][1]==='+'?'+':''}${String(Math.abs(raised)).padStart(power[1].length-2,'0')}`;
   }else{
-    digits=new Intl.NumberFormat('en-US',{minimumIntegerDigits:Math.max(1,least),minimumFractionDigits:count(fraction),maximumFractionDigits:fraction.length,useGrouping:/[#0?],+[#0?]/.test(whole)}).format(number);
-    if(!least&&!count(fraction)&&Number(digits)===0)digits='';
+    digits=write(`${digits15}e${Number(exponent)+2*percent-3*scale}`);
+    if(!least)digits=digits.replace(/^0(?=\.|$)/,'');
+    if(fraction!==undefined&&!digits.includes('.'))digits+='.';
   }
-  const text=tokens.map(([kind,part],i)=>i===places[0]?digits:kind==='power'?'':part).join('');
-  return `${signed&&/[1-9]/.test(digits)?'-':''}${text}`;
+  return `${signed&&/[1-9]/.test(digits)?'-':''}${join(digits)}`;
 }
 const general=value=>String(Number(value.toPrecision(15)));
 const parsed=new Map();
@@ -75,9 +66,8 @@ export function formatValue(value,code,base1904=false){
   if(code===null)return null;
   if(!parsed.has(code))parsed.set(code,code===''?[[['general','General']]]:parse(code));
   const sections=parsed.get(code);if(!sections)return null;
-  const timed=sections[0].some(([kind])=>kind==='date'||kind==='elapsed');
-  if(timed)return moment(value,sections[0],base1904);
-  const numbers=sections.filter((section,i)=>i<3&&!(i===sections.length-1&&i>0&&section.some(token=>token[1]==='@')));
+  if(sections[0].some(([kind])=>kind==='date'||kind==='elapsed'))return sections.slice(1).every(section=>section.length===1&&section[0][1]==='@')?moment(value,sections[0],base1904):null;
+  const numbers=sections.filter((section,i)=>i<3&&!(i===sections.length-1&&i>0&&section.some(token=>token[0]==='general'&&token[1]==='@')));
   const index=value<0&&numbers.length>1?1:value===0&&numbers.length>2?2:0,tokens=numbers[index],own=index===1;
   if(!tokens.length)return null;
   if(tokens.some(([kind])=>kind==='general')){

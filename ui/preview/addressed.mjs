@@ -1,10 +1,11 @@
 import {blobParts} from './blob_parts.mjs';
 
-/** A source for openViewer from a file this site serves. When the file is too large to be
- * served whole, known from `large` or from the answer, `head` gives the beginning of a text. */
-export const addressed=({name,size,url,head,large},{expired=()=>{}}={})=>({name,type:'',size,load:async(signal,progress)=>{
-  const get=address=>fetch(address,{signal,cache:'no-store'});let response=large?null:await get(url);
-  const part=large||response.status===413;if(part)response=await get(head);
+/** A source for openViewer from a file this site serves. Whether it is too large
+ * to be served whole is the server's answer, not the listed size, which may be old; `head`
+ * then gives the beginning of a text. */
+export const addressed=({name,size,url,head},{expired=()=>{}}={})=>({name,type:'',size,limited:true,load:async(signal,progress)=>{
+  const get=address=>fetch(address,{signal,cache:'no-store'});let response=await get(url);
+  const part=response.status===413;if(part)response=await get(head);
   if(response.status===401){expired();throw Error('your session has ended.');}
   if(!response.ok)throw Error((await response.json().catch(()=>({}))).message??`the server answered with ${response.status}.`);
   if(part){

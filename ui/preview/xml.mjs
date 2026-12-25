@@ -2,6 +2,8 @@
 // available in workers; this one stops at the first thing that is not well-formed,
 // knows no definitions, and therefore reads every byte only once.
 const TAG=/<(\/?)([\w.-]+:)?([\w.-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>|<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>/y;
+// Real documents stay far below this; code that walks the tree may call itself per level.
+const DEPTH=256;
 const ATTRIBUTE=/([\w.-]+:)?([\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const NAMED={lt:'<',gt:'>',amp:'&',quot:'"',apos:"'"};
 const plain=text=>text.includes('&')?text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(\w{2,4}));/gi,(all,number,hex,name)=>{
@@ -31,6 +33,7 @@ export function scan(xml,open,close){
       if(match[1]){const tag=stack.pop();if(tag?.localName!==name)throw damaged();tag.textContent=text;close(tag);}
       else{
         if(!stack.length&&seen)throw damaged();seen=true;
+        if(stack.length>=DEPTH)throw Error('the document is nested too deeply to be shown here.');
         const tag=new Tag(name,match[4]);open(tag,stack.at(-1));if(match[5])close(tag);else stack.push(tag);
       }
       text='';

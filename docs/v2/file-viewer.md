@@ -31,8 +31,9 @@ The first bytes of a file decide how it is shown, then its name, then its declar
 | PowerPoint (pptx, pptm) | Text, tables and pictures of each slide, without its design |
 | Anything else | Text if it reads as text, otherwise its first bytes and Download |
 
-Excel numbers follow their format. Dates read year-month-day. A cell whose format is not
-supported, such as fractions or conditions, shows its raw value, and a line above the table
+Excel numbers follow their format if every part of it is supported. Dates read
+year-month-day. A cell with any other format, such as fractions, conditions, AM/PM or
+minutes without hours, shows its raw value, and a line above the table
 says how many cells and where the first is. Merged cells and right-to-left sheets are named
 there too. Links stay links to web and mail addresses only; where a label reads like another
 address, the real host follows it.

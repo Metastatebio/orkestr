@@ -1,6 +1,6 @@
 use orkestr_v2_contracts::{
     ConversationId, WorkspaceEntry, WorkspaceEntryKind, WorkspaceListing, WorkspaceRootKind,
-    WorkspaceState, WORKSPACE_DOWNLOAD_MAX,
+    WorkspaceState,
 };
 use orkestr_v2_ui::workspace_files::*;
 
@@ -56,20 +56,17 @@ fn urls_encode_the_path() {
 }
 
 #[test]
-fn a_file_over_the_download_limit_opens_with_its_beginning() {
-    let entry = |size| WorkspaceEntry {
+fn the_viewer_gets_the_addresses_of_the_file_and_of_its_beginning() {
+    let entry = WorkspaceEntry {
         name: "a b.log".into(),
         kind: WorkspaceEntryKind::File,
-        size: Some(size),
+        size: Some(7),
         modified_ms: 1,
         target: None,
     };
-    let whole = viewer_source(CHAT, "docs", &entry(WORKSPACE_DOWNLOAD_MAX));
-    assert_eq!(whole["url"], file_url(CHAT, "docs/a b.log"));
-    assert_eq!(whole["large"], false);
-    let large = viewer_source(CHAT, "docs", &entry(WORKSPACE_DOWNLOAD_MAX + 1));
-    assert_eq!(large["large"], true);
-    assert_eq!(large["head"], preview_url(CHAT, "docs/a b.log"));
+    let source = viewer_source(CHAT, "docs", &entry);
+    assert_eq!(source["url"], file_url(CHAT, "docs/a b.log"));
+    assert_eq!(source["head"], preview_url(CHAT, "docs/a b.log"));
 }
 
 #[test]

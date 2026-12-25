@@ -1,9 +1,7 @@
 //! The Files panel's folder view: the conversation's working folder on the host, read-only.
 //! Pure presentation: paths, breadcrumbs, URLs and wording. The server and the workspace
 //! reader decide what may be shown.
-use orkestr_v2_contracts::{
-    WorkspaceEntry, WorkspaceListing, WorkspaceRootKind, WorkspaceState, WORKSPACE_DOWNLOAD_MAX,
-};
+use orkestr_v2_contracts::{WorkspaceEntry, WorkspaceListing, WorkspaceRootKind, WorkspaceState};
 use serde_json::{json, Value};
 
 /// Percent-encode a query value (every byte outside unreserved characters).
@@ -37,9 +35,8 @@ pub fn file_url(conversation: &str, path: &str) -> String {
         encode(path)
     )
 }
-/// What the file viewer needs of one file: `{name, size, url, head, large}`. `head` is the
-/// address of a text's beginning, for a file the server does not serve whole. A link's
-/// size is not listed, so `large` only says what is known beforehand.
+/// What the file viewer needs of one file: `{name, size, url, head}`. `head` is the
+/// address of a text's beginning, for a file the server does not serve whole.
 pub fn viewer_source(conversation: &str, folder: &str, entry: &WorkspaceEntry) -> Value {
     let path = child(folder, &entry.name);
     json!({
@@ -47,7 +44,6 @@ pub fn viewer_source(conversation: &str, folder: &str, entry: &WorkspaceEntry) -
         "size": entry.size,
         "url": file_url(conversation, &path),
         "head": preview_url(conversation, &path),
-        "large": entry.size.is_some_and(|size| size > WORKSPACE_DOWNLOAD_MAX),
     })
 }
 

@@ -58,7 +58,8 @@ function save(file){
 /**
  * Shows sources[index]. A source is {name, type, size, load(signal, progress)} and may
  * add describe(signal), which returns verified {name, type, size} before the bytes are
- * fetched, and `refusal`, the reason it cannot be opened. load may answer with `part`, a
+ * fetched, `refusal`, the reason it cannot be opened, and `limited` when
+ * the server itself refuses files too large for this device. load may answer with `part`, a
  * note that these bytes are only a part, which is then neither saved nor shared. Returns {close}.
  */
 export function openViewer(sources,index=0,{onclose=()=>{}}={}){
@@ -97,7 +98,7 @@ export function openViewer(sources,index=0,{onclose=()=>{}}={}){
         if(source.refusal){say(source.refusal);return;}
         say('Loading\u2026');
         const known=source.describe?await source.describe(signal):source;if(signal.aborted)return;
-        if(known.size>ASK_BYTES&&!options.whole){
+        if(known.size>ASK_BYTES&&!known.limited&&!options.whole){
           level.file={...known,blob:null};header(level);level.file=null;
           say(`This file has ${size(known.size)}. Showing it loads all of it into this device's memory.`,button('Show anyway',()=>show(level,{whole:true})));return;
         }
