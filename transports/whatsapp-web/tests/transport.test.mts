@@ -351,7 +351,8 @@ test('media stages separate binary bytes, preserves caption and checks the send 
 });
 
 test('Core that takes every type also gets the name of a file the leaf cannot hand over', async () => {
-  const fixture = await setup();
+  // Three tries take two seconds of pauses.
+  const fixture = await setup(new MockCore(), epoch, undefined, 5000);
   await ready(fixture);
   const { core, provider, transport } = fixture;
   core.mediaLimits = { max_bytes: 10, mime_types: ['image/png', '*/*'] };

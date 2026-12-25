@@ -334,7 +334,7 @@ async fn an_older_core_can_settle_every_stored_whatsapp_file_event() {
         .await
         .unwrap();
     assert!(
-        texts[0].ends_with("[WhatsApp file not received.]"),
+        texts[0].contains("[WhatsApp file not received: its content could not be fetched."),
         "{texts:?}"
     );
     assert!(texts[1].contains("my video\n\n[WhatsApp attachments imported"));
@@ -494,7 +494,8 @@ async fn a_late_copy_holds_the_connection_once_and_only_for_its_limit() {
     copies.next = Some(next);
     copies.first_try(long).await;
     assert!(copies.late.is_some());
-    hanging.send(()).unwrap();
+    // Copies are written in order, so only the newest one is watched.
+    assert!(hanging.send(()).is_err());
     queued.send(()).unwrap();
     let (tried, next) = tokio::sync::oneshot::channel();
     copies.next = Some(next);
