@@ -6,7 +6,7 @@ import {createServer} from 'node:http';
 import puppeteer from 'puppeteer';
 
 assert.equal(process.env.CI, 'true', 'Run only against the isolated synthetic API');
-const file = name => readFile(new URL(`../ui/owner/desk/${name}`, import.meta.url));
+const file = name => readFile(new URL(`../apps/ui/assets/owner/desk/${name}`, import.meta.url));
 const VIEW = '/api/v2/desktops/sample/view/';
 const CLIENT = {
     'core/rfb.js': `export default class RFB extends EventTarget {
