@@ -75,7 +75,7 @@ operator commands. Tests use synthetic homes only:
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/tests -v
-python3 -B checks/tests/thread_history_e2e.py PATH/TO/orkestr-v2-server
+python3 -B checks/acceptance/thread_history_e2e.py PATH/TO/orkestr-v2-server
 ```
 
 ## Worker sub-threads

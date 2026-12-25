@@ -218,7 +218,7 @@ jobs:
         run: |
           python3 -I -S -B tests/run_adapter_tests.py migration/tests -v
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B tests/run_adapter_tests.py migration/tests -p test_service_client.py -v
-          python3 -I -S -B checks/tests/migration_quarantine_replay.py --checkout . --revision "$(git rev-parse HEAD)"
+          python3 -I -S -B checks/acceptance/migration_quarantine_replay.py --checkout . --revision "$(git rev-parse HEAD)"
       - name: Protected beta configuration custody regressions
         run: |
           cargo +1.99.1 test --locked -p orkestr-v2-server --lib --no-run --message-format=json > "$RUNNER_TEMP/beta-custody-artifacts.jsonl"
@@ -318,7 +318,7 @@ jobs:
       - name: V1 thread history move and rollback over real HTTP
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 -B checks/tests/thread_history_e2e.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server"
+        run: python3 -B checks/acceptance/thread_history_e2e.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server"
       - name: Stranded window restart reconciliation over real HTTP
         run: |
           sudo /usr/bin/python3 -B tests/stranded_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-stranded-window.json"

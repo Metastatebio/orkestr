@@ -43,7 +43,7 @@ jobs:
           fi
           python3 -I -S -B "$RUNNER_TEMP/ci_hygiene.py" "$DIFF_BASE" "$CANDIDATE"
       - name: Exercise hygiene policy with synthetic commits
-        run: python3 -I -S -B -m unittest discover -s checks/tests -p test_ci_hygiene.py -v
+        run: python3 -I -S -B -m unittest discover -s checks/acceptance -p test_ci_hygiene.py -v
       - name: Limit Rust module directory size
         run: |
           scanner=tools/ci_rust_module_size.py
