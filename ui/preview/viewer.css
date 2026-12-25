@@ -31,6 +31,7 @@ audio.fp-media { width:min(32rem, 92%); }
 .fp-paper { background:var(--surface-3); }
 .fp-pdf { margin:8px auto; }
 .fp-pdf-page { width:100%; margin-bottom:1.2%; background:#fff; color:#333; box-shadow:0 1px 3px #0004; overflow:hidden; }
+.fp-pdf-page:empty::before { content:"Loading\2026"; display:block; padding:2.5rem; text-align:center; color:#777; }
 .fp-pdf-page canvas { display:block; width:100%; height:100%; }
 .fp-password { margin:auto; padding:1.2rem; display:flex; flex-direction:column; gap:.7rem; width:min(20rem, 90%); }
 .fp-password input { font-size:16px; }

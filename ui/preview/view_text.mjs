@@ -53,8 +53,10 @@ export function textView({stage,tools},text){
       if(!watch?.near.has(i))block.style.height=`${rows*LINE}px`;
     });
   };
+  const drawn=new Set();
+  const clear=i=>{if(drawn.delete(i)){blocks[i].style.height=`${blocks[i].getBoundingClientRect().height}px`;blocks[i].replaceChildren();}};
   const draw=i=>{
-    const parts=[];let at=starts[i];
+    drawn.add(i);const parts=[];let at=starts[i];
     for(let m=last(found,at-1,x=>x[0])+1;m<found.length&&found[m][0]<end(i);m++){
       const [from,length]=found[m];
       parts.push(text.slice(at,from),el('mark',{className:m===current?'fp-current':''},text.slice(from,from+length)));at=from+length;
@@ -63,15 +65,16 @@ export function textView({stage,tools},text){
     keepPlace(scroller,blocks[i],()=>{blocks[i].style.height='';blocks[i].replaceChildren(...parts);});
   };
   let watch=null;estimate();
-  watch=watchBlocks(scroller,blocks,draw,i=>{blocks[i].style.height=`${blocks[i].getBoundingClientRect().height}px`;blocks[i].replaceChildren();});
+  watch=watchBlocks(scroller,blocks,draw,clear);
+  // A jump can draw a block before the watcher reports it, so both are redrawn.
+  const redraw=()=>{for(const i of [...drawn])if(watch.near.has(i))draw(i);else clear(i);};
 
   const count=el('span',{className:'fp-count',role:'status'});
   const go=step=>{
     if(!found.length)return;
     current=(current+step+found.length)%found.length;
     const target=last(starts,found[current][0]);
-    for(const i of watch.near)draw(i);
-    if(!watch.near.has(target))draw(target);
+    redraw();if(!drawn.has(target))draw(target);
     blocks[target].querySelector('.fp-current')?.scrollIntoView({block:'center',inline:'nearest'});
     count.textContent=`${current+1} / ${found.length}${found.length===MATCHES?'+':''}`;
   };
@@ -79,7 +82,7 @@ export function textView({stage,tools},text){
     found=findAll(text,input.value);
     const place=starts[last(blocks,scroller.scrollTop,block=>block.offsetTop)]??0;
     current=last(found,place-1,x=>x[0]);
-    if(found.length)go(1);else{for(const i of watch.near)draw(i);count.textContent=input.value?'None':'';}
+    if(found.length)go(1);else{redraw();count.textContent=input.value?'None':'';}
   },200);
   const input=el('input',{type:'search',placeholder:'Search',ariaLabel:'Search in this file',oninput:search,onkeydown:event=>{if(event.key==='Enter'){event.preventDefault();go(event.shiftKey?-1:1);}}});
   const toggle=button('Wrap',()=>{wrap=!wrap;scroller.classList.toggle('fp-nowrap',!wrap);toggle.setAttribute('aria-pressed',String(wrap));estimate();},{ariaPressed:'true'});
