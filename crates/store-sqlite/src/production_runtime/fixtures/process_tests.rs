@@ -19,7 +19,9 @@ pub(super) fn checkpoint(name: &str) {
     }
     let root =
         PathBuf::from(std::env::var_os("CORE_PRODUCTION_CHILD_ROOT").expect("owned child root"));
-    std::fs::write(root.join("marker"), name).unwrap();
+    // The parent acts as soon as the marker exists.
+    std::fs::write(root.join("marker.partial"), name).unwrap();
+    std::fs::rename(root.join("marker.partial"), root.join("marker")).unwrap();
     // Bounded even if an owning parent disappears. This is test binary only.
     for _ in 0..300 {
         std::thread::park_timeout(Duration::from_millis(100));
