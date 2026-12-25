@@ -3,7 +3,7 @@
 The owner manages these items on the Credentials page (`credentials.md`,
 ORK-826), which can also use OpenBao as the store instead of this vault.
 
-The V1 app has a password vault (`docs/vault.md`). Its items can only be
+The V1 app has a password vault. Its items can only be
 added through a V1 browser session, and the stored-login helper (a root-run
 deployment tool that types a saved login into a managed desk without showing
 it to anyone) reads V1's files directly. This page describes the V2-native
