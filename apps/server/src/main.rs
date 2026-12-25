@@ -351,6 +351,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("google connect: {}", state.google_connect_status());
     // Optional: the MCP OAuth authorization server; off without its file.
     state = state.with_mcp_oauth(&home);
+    state.remove_mcp_end_dates().await;
     eprintln!("mcp oauth: {}", state.mcp_oauth_status());
     // Optional: the host's sites catalog (ORK-834), read per request; a
     // missing file lists no sites.

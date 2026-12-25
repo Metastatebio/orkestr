@@ -21,7 +21,9 @@ use orkestr_v2_contracts::{
     AttachmentReference, AttachmentReferenceMapping, AttachmentState, ConversationId, OwnerId,
 };
 use orkestr_v2_store_sqlite::{
-    attachment_store::AttachmentError, whatsapp_egress::ReplyPart, Store,
+    attachment_store::{AttachmentError, StoredObject},
+    whatsapp_egress::ReplyPart,
+    Store,
 };
 use sha2::{Digest, Sha256};
 
@@ -48,7 +50,7 @@ impl DocumentStore<'_> {
         };
         let key = format!("{REQUEST_PREFIX}{}:{}", output.kind.id, output.export_id);
         let request = import_request(self.owner, self.conversation, &key, document)?;
-        let receipt = self
+        let (reference, bytes) = match self
             .store
             .import_attachment_bundle_authenticated(
                 self.credential,
@@ -57,24 +59,55 @@ impl DocumentStore<'_> {
                 &request,
             )
             .await
-            .map_err(store_error)?;
-        let reference = receipt
-            .manifest
-            .references
-            .first()
-            .filter(|reference| reference.state == AttachmentState::Available)
-            .ok_or(RuntimeStoreError::Fenced)?;
-        // Content-addressed: a replay finds the copy already there.
+        {
+            Ok(receipt) => {
+                let reference = receipt.manifest.references.into_iter().next();
+                let reference = reference.ok_or(RuntimeStoreError::Fenced)?;
+                (reference, document.text.as_bytes().to_vec())
+            }
+            // Stored before an interrupted enqueue and rendered differently
+            // since: the first document stays.
+            Err(AttachmentError::Conflict) => self.imported(&request).await?,
+            Err(error) => return Err(store_error(error)),
+        };
+        if reference.state != AttachmentState::Available {
+            return Err(RuntimeStoreError::Fenced);
+        }
+        // Content-addressed: a replay finds the copy already there. A copy
+        // that cannot be written must not hold the reply back.
         export(
             self.export,
             self.conversation,
             &reference.sha256,
             &reference.media_type,
             &reference.filename,
-            document.text.as_bytes(),
+            &bytes,
         )
-        .ok_or(RuntimeStoreError::Unavailable)?;
-        file_part(&self.export.dir, effect, self.conversation, reference).map(Some)
+        .ok_or(RuntimeStoreError::InvalidInput)?;
+        file_part(&self.export.dir, effect, self.conversation, &reference).map(Some)
+    }
+
+    /// The document stored earlier under the IDs of `request`.
+    async fn imported(
+        &self,
+        request: &AttachmentImportRequest,
+    ) -> Result<(AttachmentReference, Vec<u8>)> {
+        let manifest = &request.target_manifest;
+        let (reference, stored) = self
+            .store
+            .download_attachment_authenticated(
+                self.credential,
+                self.owner,
+                self.conversation,
+                manifest.manifest_id,
+                manifest.references[0].reference_id,
+            )
+            .await
+            .map_err(store_error)?;
+        match stored {
+            StoredObject::Plain(bytes) => Ok((reference, bytes)),
+            StoredObject::Sealed { .. } => Err(RuntimeStoreError::Conflict),
+        }
     }
 }
 
