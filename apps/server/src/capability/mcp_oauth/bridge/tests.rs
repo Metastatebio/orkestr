@@ -21,6 +21,12 @@ impl Drop for TempDir {
 }
 
 pub(super) async fn fixture() -> (TempDir, AppState, Grant, String, ConversationId) {
+    linked_fixture(false).await
+}
+
+/// One conversation of the V1 thread `thread-fixture`: linked by lineage or,
+/// like a WhatsApp chat created on V1, by its provision only.
+async fn linked_fixture(provisioned: bool) -> (TempDir, AppState, Grant, String, ConversationId) {
     let dir =
         TempDir(std::env::temp_dir().join(format!("mcp-bridge-fixture-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir(dir.path()).unwrap();
@@ -100,19 +106,39 @@ pub(super) async fn fixture() -> (TempDir, AppState, Grant, String, Conversation
         )
         .await
         .unwrap();
-    store
-        .record_conversation_lineage(
-            &credential,
-            &owner,
-            &conversation,
-            &ConversationLineage {
-                source_instance: source_instance.into(),
-                source_thread_id: thread.into(),
-                source_parent_thread_id: None,
-            },
+    if provisioned {
+        let mut db = <sqlx::SqliteConnection as sqlx::Connection>::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("core.sqlite3")),
         )
         .await
         .unwrap();
+        sqlx::query(
+            "INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,
+                remote_thread_id,stage,created_at_ms,updated_at_ms) VALUES(?,?,?,'Fixture',?,?,6,1,1)",
+        )
+        .bind(owner.to_string())
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(conversation.to_string())
+        .bind(thread)
+        .bind(uuid::Uuid::new_v4().to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+    } else {
+        store
+            .record_conversation_lineage(
+                &credential,
+                &owner,
+                &conversation,
+                &ConversationLineage {
+                    source_instance: source_instance.into(),
+                    source_thread_id: thread.into(),
+                    source_parent_thread_id: None,
+                },
+            )
+            .await
+            .unwrap();
+    }
     let cursor = raw[0]["expected"]["changesCursor"].as_str().unwrap();
     let (epoch, _) = cursor.split_once(':').unwrap();
     store
@@ -769,7 +795,17 @@ async fn wait_deadline_runs_while_the_request_body_is_arriving() {
 
 #[tokio::test]
 async fn pinned_fixture_operation_errors_and_core_writes() {
-    let (dir, state, grant, token, conversation) = fixture().await;
+    pinned_operations(fixture().await).await;
+}
+
+#[tokio::test]
+async fn a_provisioned_chat_without_lineage_has_every_pinned_operation() {
+    pinned_operations(linked_fixture(true).await).await;
+}
+
+async fn pinned_operations(
+    (dir, state, grant, token, conversation): (TempDir, AppState, Grant, String, ConversationId),
+) {
     let cases: Vec<Value> = serde_json::from_str(include_str!("operations.json")).unwrap();
     // Neither file exists: the answer for "no reading".
     let sources = json!({"owner_id":grant.owner_id,"writer_uid":1,"codex":null,"claude":null});
@@ -1229,7 +1265,7 @@ async fn tool_calls_are_counted_by_era_operation_and_outcome() {
 #[tokio::test]
 async fn whatsapp_coverage_starts_at_the_newest_cut() {
     use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
-    let (dir, state, mut grant, token, conversation) = fixture().await;
+    let (dir, state, mut grant, token, conversation) = linked_fixture(true).await;
     grant.whatsapp_read = vec!["orkestr".into()];
     state.store.mcp_upsert_grant(&grant).await.unwrap();
     std::fs::write(
