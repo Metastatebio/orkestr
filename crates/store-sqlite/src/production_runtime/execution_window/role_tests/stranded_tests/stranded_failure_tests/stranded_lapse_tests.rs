@@ -559,3 +559,6 @@ mod workspace_history;
 
 #[path = "stranded_lapse_tests/model_rejection_tests.rs"]
 mod model_rejection;
+
+#[path = "stranded_lapse_tests/never_started_tests.rs"]
+mod never_started;

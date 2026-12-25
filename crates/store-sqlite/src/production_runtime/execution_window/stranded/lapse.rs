@@ -12,7 +12,8 @@
 //! `lease_expired_process_gone`. Children settle before parents. A Worker's
 //! binding is lost; a Deep or Fast binding is released at the next generation
 //! so the conversation resumes its native session. A parent proposal stays
-//! acceptable. Nothing is stopped, accepted or re-executed.
+//! acceptable. Nothing is stopped or accepted, and nothing that may have begun
+//! is re-executed: only the input of a run the provider never got runs again.
 use super::*;
 
 impl Store {
@@ -149,6 +150,10 @@ impl Store {
             None,
         )
         .await?;
+        for run in &failed {
+            crate::production_runtime::cut_turn::repeat_never_started(&mut tx, &run.to_string())
+                .await?;
+        }
         self.commit_inbox(tx, conversation).await.map_err(db)?;
         if !failed.is_empty() {
             self.changes.wake_acceptance();

@@ -17,11 +17,13 @@
 // It never continues what the owner stopped: a later Stop of the owner, a retired input, or a
 // timer that is no longer enabled.
 use super::cut_release::{occurred_ms, release_stop};
+use super::execution_window::SCAN_MAX_AGE_MS;
 use super::*;
 use crate::history_import::timers::input::owner_stopped_after;
 use crate::whatsapp_ingress::{INGRESS_REQUEST_PREFIX, READMIT_REQUEST_PREFIX};
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::{ConversationId, MessageId, MessageInput};
+use sqlx::Connection;
 
 /// `timer:release-continue:<message of the first turn>:<cut run>`. An older Core reads it as a
 /// timer's key too, so after a rollback it is no message of the owner.
@@ -196,60 +198,17 @@ impl Store {
                 CutTurn::NotYet
             });
         }
-        let owner = OwnerId(row.get::<String, _>("owner_id").parse().map_err(db)?);
         let conversation = ConversationId(
             row.get::<String, _>("conversation_id")
                 .parse()
                 .map_err(db)?,
         );
-        let key: String = row.get("request_key");
-        let first = key
-            .strip_prefix(CONTINUATION_PREFIX)
-            .and_then(|rest| rest.get(..36))
-            .map_or_else(|| row.get("message_id"), str::to_owned);
-        let input = MessageInput {
-            client_message_id: format!("{CONTINUATION_PREFIX}{first}:{run}"),
-            text: under_note(&request_of(&mut tx, run).await?),
-        };
-        let admitted = crate::intake::admit_with_request_source_in(
-            &mut tx,
-            &owner,
-            &conversation,
-            &input,
-            None,
-            Some(grant.provider_generation),
-            Some(run),
-            None,
-            None,
-            Some(grant),
-            false,
-            crate::intake::IntakeRoute::Internal,
-            None,
-        )
-        .await;
-        let receipt = match admitted {
-            // Dropping the transaction leaves nothing behind.
-            Err(StoreError::SourceSuperseded) => {
-                return Ok(if over(&mut tx, &run.to_string()).await? {
-                    CutTurn::Over
-                } else {
-                    CutTurn::NotYet
-                });
-            }
-            Err(StoreError::ProviderGenerationMismatch) => return Ok(CutTurn::Over),
-            Err(_) => return Err(RuntimeStoreError::Unavailable),
-            Ok(admission) if admission.duplicate => return Ok(CutTurn::Over),
-            Ok(admission) => admission.receipt,
-        };
-        match crate::source_continuation::enqueue(&mut tx, &owner, &conversation, &input, &receipt)
-            .await
-        {
-            Ok(()) => {}
-            Err(StoreError::Conflict) => return Ok(CutTurn::NotYet),
-            Err(_) => return Err(RuntimeStoreError::Unavailable),
+        let turn = admit_continuation(&mut tx, &row, grant).await?;
+        // Otherwise dropping the transaction leaves nothing behind.
+        if matches!(turn, CutTurn::Continued(_)) {
+            self.commit_inbox(tx, &conversation).await.map_err(db)?;
         }
-        self.commit_inbox(tx, &conversation).await.map_err(db)?;
-        Ok(CutTurn::Continued(receipt.message_id))
+        Ok(turn)
     }
 
     /// Whether the WhatsApp recovery has decided about the cut turn in `row` since it ended: it
@@ -332,6 +291,121 @@ fn under_note(request: &str) -> String {
         end -= 1;
     }
     format!("{NOTE}{}{CUT_SHORT}", &request[..end])
+}
+
+/// Admit the continuation of the turn in `row` (`run_id`, `owner_id`, `conversation_id`,
+/// `message_id`, `request_key`) with its window intent. The caller keeps the writes only when
+/// it is `Continued`.
+async fn admit_continuation(
+    tx: &mut SqliteConnection,
+    row: &sqlx::sqlite::SqliteRow,
+    grant: &crate::source_context::ReleasedContinuation,
+) -> Result<CutTurn> {
+    let run = &grant.source_run_id;
+    let owner = OwnerId(row.get::<String, _>("owner_id").parse().map_err(db)?);
+    let conversation = ConversationId(
+        row.get::<String, _>("conversation_id")
+            .parse()
+            .map_err(db)?,
+    );
+    let key: String = row.get("request_key");
+    let first = key
+        .strip_prefix(CONTINUATION_PREFIX)
+        .and_then(|rest| rest.get(..36))
+        .map_or_else(|| row.get("message_id"), str::to_owned);
+    let input = MessageInput {
+        client_message_id: format!("{CONTINUATION_PREFIX}{first}:{run}"),
+        text: under_note(&request_of(&mut *tx, run).await?),
+    };
+    let admitted = crate::intake::admit_with_request_source_in(
+        &mut *tx,
+        &owner,
+        &conversation,
+        &input,
+        None,
+        Some(grant.provider_generation),
+        Some(run),
+        None,
+        None,
+        Some(grant),
+        false,
+        crate::intake::IntakeRoute::Internal,
+        None,
+    )
+    .await;
+    let receipt = match admitted {
+        Err(StoreError::SourceSuperseded) => {
+            return Ok(if over(&mut *tx, &run.to_string()).await? {
+                CutTurn::Over
+            } else {
+                CutTurn::NotYet
+            });
+        }
+        Err(StoreError::ProviderGenerationMismatch) => return Ok(CutTurn::Over),
+        Err(_) => return Err(RuntimeStoreError::Unavailable),
+        Ok(admission) if admission.duplicate => return Ok(CutTurn::Over),
+        Ok(admission) => admission.receipt,
+    };
+    match crate::source_continuation::enqueue(&mut *tx, &owner, &conversation, &input, &receipt)
+        .await
+    {
+        Ok(()) => {}
+        Err(StoreError::Conflict) => return Ok(CutTurn::NotYet),
+        Err(_) => return Err(RuntimeStoreError::Unavailable),
+    }
+    Ok(CutTurn::Continued(receipt.message_id))
+}
+
+/// Run the input of a lapsed turn once again whose run was created, but never handed to the
+/// provider: Core ended in between, so nothing of it can have happened. An input has one Deep
+/// run, so its repetition is a continuation like that of a cut turn. Only once: a repetition
+/// that ends the same way stays ended. WhatsApp's recovery answers for its own messages.
+pub(in crate::production_runtime) async fn repeat_never_started(
+    tx: &mut SqliteConnection,
+    run: &str,
+) -> Result<Option<MessageId>> {
+    let row = sqlx::query(&format!(
+        "SELECT r.id AS run_id,r.owner_id,r.conversation_id,m.id AS message_id,m.request_key,
+  COALESCE((SELECT s.provider_generation FROM conversation_settings s WHERE s.owner_id=r.owner_id AND s.conversation_id=r.conversation_id),0) AS provider_generation
+ FROM production_runs r JOIN production_run_lapses l ON l.run_id=r.id
+ JOIN messages m ON m.id=r.message_id AND m.owner_id=r.owner_id AND m.conversation_id=r.conversation_id
+ JOIN events e ON e.id=r.event_id
+ WHERE r.id=?1 AND r.role='deep' AND r.deep_slot=0 AND r.dispatch_state IN ('candidate','reserved')
+  AND NOT EXISTS(SELECT 1 FROM production_observations o WHERE o.run_id=r.id)
+  AND {accepted}>?2
+  AND substr(m.request_key,1,{ingress})!='{INGRESS_REQUEST_PREFIX}' AND substr(m.request_key,1,{readmit})!='{READMIT_REQUEST_PREFIX}'
+  AND substr(m.request_key,1,{again})!='{CONTINUATION_PREFIX}'
+  AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=r.event_id)
+  AND NOT {stopped}",
+        accepted = occurred_ms("e"),
+        ingress = INGRESS_REQUEST_PREFIX.len(),
+        readmit = READMIT_REQUEST_PREFIX.len(),
+        again = CONTINUATION_PREFIX.len(),
+        stopped = owner_stopped_after("r.owner_id", "r.conversation_id", "m.sequence"),
+    ))
+    .bind(run)
+    .bind(crate::conversation_resources::now_ms() - SCAN_MAX_AGE_MS)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    let Some(row) = row else { return Ok(None) };
+    let grant = crate::source_context::ReleasedContinuation {
+        source_run_id: orkestr_v2_contracts::RunId(run.parse().map_err(db)?),
+        provider_generation: row.get("provider_generation"),
+    };
+    // Whatever stands in the way, the lapse itself must be settled.
+    let mut step = tx.begin().await.map_err(db)?;
+    match admit_continuation(&mut step, &row, &grant).await {
+        Ok(CutTurn::Continued(message)) => {
+            step.commit().await.map_err(db)?;
+            Ok(Some(message))
+        }
+        refused => {
+            step.rollback().await.map_err(db)?;
+            eprintln!("ALERT orkestr-v2-server never_started_turn_not_repeated run={run} last={refused:?}");
+            Ok(None)
+        }
+    }
 }
 
 /// Whether an input admitted after the cut already continues `run`, or a later turn that neither
