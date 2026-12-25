@@ -1,6 +1,5 @@
 {
  "source": "Legacy v1-live-connectors-20261217 packages/connectors/src: acknowledgement-language.js, scoped-acknowledgement-activity.js, scoped-group-acknowledgements.js",
- "generator": "tests/contracts/whatsapp/v1/egress/gen_acknowledgement.mjs",
  "fallbackMs": 20000,
  "texts": {
   "en": {
