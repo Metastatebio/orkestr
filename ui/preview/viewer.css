@@ -72,6 +72,7 @@ audio.fp-media { width:min(32rem, 92%); }
 .fp-markdown blockquote { margin:.8rem 0; padding:.1rem .9rem; border-left:3px solid var(--border-strong); color:var(--muted); }
 .fp-markdown li > p { margin:.2rem 0; }
 .fp-task { list-style:none; margin-left:-1.3rem; }
+.fp-task > p { display:inline; }
 .fp-viewer .fp-task input { width:auto; min-height:0; margin:0 .5rem 0 0; }
 .fp-wide { overflow:auto; }
 .fp-page table { border-collapse:collapse; font-size:.9rem; }
