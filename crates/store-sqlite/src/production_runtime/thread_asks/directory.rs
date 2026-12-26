@@ -73,7 +73,7 @@ pub(super) async fn targets_in(
         .map(serde_json::to_string)
         .transpose()
         .map_err(unavailable)?;
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "SELECT c.id,coalesce(d.name,'Assistant') AS name,
          (SELECT json_extract(g.state,'$.title') FROM ledger_goals g
           WHERE g.owner_id=c.owner_id AND g.conversation_id=c.id AND json_extract(g.state,'$.status')='active'
@@ -82,9 +82,10 @@ pub(super) async fn targets_in(
          WHERE c.owner_id=?1 AND c.id!=?2 AND c.id>?3
           AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
           AND NOT EXISTS(SELECT 1 FROM restricted_threads r WHERE r.conversation_id=c.id AND r.enabled=1)
-          AND NOT EXISTS(SELECT 1 FROM whatsapp_chat_provisions p WHERE p.owner_id=c.owner_id AND p.conversation_id=c.id AND p.archived=1)
+          AND NOT {}
          ORDER BY c.id LIMIT ?5",
-    )
+        crate::conversation::archive::archived_sql("c.owner_id", "c.id")
+    ))
     .bind(caller.owner.to_string())
     .bind(source.to_string())
     .bind(after.map(ToString::to_string).unwrap_or_default())

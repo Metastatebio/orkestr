@@ -75,7 +75,8 @@ impl From<HistoryError> for AgentTimerRefusal {
         match error {
             HistoryError::Invalid => Self::InvalidSchedule,
             HistoryError::NotFound => Self::NotFound,
-            HistoryError::Conflict => Self::Conflict,
+            HistoryError::Conflict | HistoryError::Archived => Self::Conflict,
+
             HistoryError::Unauthorized | HistoryError::Unavailable => Self::Unavailable,
         }
     }

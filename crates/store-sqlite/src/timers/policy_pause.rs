@@ -208,6 +208,53 @@ pub(super) async fn refresh_conversation(
     Ok(())
 }
 
+/// The timers of an archived conversation stay stopped.
+pub(super) async fn refuse_archived(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &str,
+) -> Result<()> {
+    if crate::conversation::archive::archived_in(tx, &owner.to_string(), conversation)
+        .await
+        .map_err(unavailable)?
+    {
+        return Err(HistoryError::Archived);
+    }
+    Ok(())
+}
+
+/// Pause every timer of a conversation until an instant (`None` resumes).
+pub(crate) async fn pause_conversation_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    conversation: &str,
+    until_ms: Option<i64>,
+) -> Result<()> {
+    let now_ms = store_clock(tx).await?;
+    let was_paused = conversation_until(tx, owner, conversation)
+        .await?
+        .is_some_and(|until| until > now_ms);
+    match until_ms {
+        Some(until) if until > now_ms => {
+            sqlx::query("INSERT INTO conversation_timer_pauses(owner_id,conversation_id,pause_until_ms,updated_ms) VALUES(?,?,?,?) ON CONFLICT(owner_id,conversation_id) DO UPDATE SET pause_until_ms=excluded.pause_until_ms,updated_ms=excluded.updated_ms")
+                .bind(owner.to_string()).bind(conversation).bind(until).bind(now_ms)
+                .execute(&mut **tx).await.map_err(unavailable)?;
+        }
+        // A pause in the past is a resume.
+        _ => {
+            sqlx::query(
+                "DELETE FROM conversation_timer_pauses WHERE owner_id=? AND conversation_id=?",
+            )
+            .bind(owner.to_string())
+            .bind(conversation)
+            .execute(&mut **tx)
+            .await
+            .map_err(unavailable)?;
+        }
+    }
+    refresh_conversation(tx, owner, conversation, now_ms, was_paused).await
+}
+
 impl Store {
     /// Pause one timer until an instant (`None` resumes). Does not need a revision.
     pub async fn pause_timer(
@@ -240,30 +287,9 @@ impl Store {
         }
         let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
-        let now_ms = store_clock(&mut tx).await?;
         let id = conversation.to_string();
-        let was_paused = conversation_until(&mut tx, owner, &id)
-            .await?
-            .is_some_and(|u| u > now_ms);
-        match until_ms {
-            Some(until) if until > now_ms => {
-                sqlx::query("INSERT INTO conversation_timer_pauses(owner_id,conversation_id,pause_until_ms,updated_ms) VALUES(?,?,?,?) ON CONFLICT(owner_id,conversation_id) DO UPDATE SET pause_until_ms=excluded.pause_until_ms,updated_ms=excluded.updated_ms")
-                    .bind(owner.to_string()).bind(&id).bind(until).bind(now_ms)
-                    .execute(&mut *tx).await.map_err(unavailable)?;
-            }
-            // A pause in the past is a resume.
-            _ => {
-                sqlx::query(
-                    "DELETE FROM conversation_timer_pauses WHERE owner_id=? AND conversation_id=?",
-                )
-                .bind(owner.to_string())
-                .bind(&id)
-                .execute(&mut *tx)
-                .await
-                .map_err(unavailable)?;
-            }
-        }
-        refresh_conversation(&mut tx, owner, &id, now_ms, was_paused).await?;
+        refuse_archived(&mut tx, owner, &id).await?;
+        pause_conversation_in(&mut tx, owner, &id, until_ms).await?;
         let current = conversation_until(&mut tx, owner, &id).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(current)

@@ -223,9 +223,14 @@ async fn enroll(store: &Store, manifest: &RouteManifest) -> Result<EnrollReceipt
     {
         return Err("instructions_unreadable");
     }
-    retry_store(|| store.enroll_whatsapp_route(manifest))
+    let receipt = retry_store(|| store.enroll_whatsapp_route(manifest))
         .await
-        .map_err(store_reason)
+        .map_err(store_reason)?;
+    for binding in &receipt.skipped {
+        let short: String = binding.chars().take(8).collect();
+        eprintln!("whatsapp_route skipped an archived chat without a link binding={short}");
+    }
+    Ok(receipt)
 }
 
 pub async fn apply(
@@ -426,7 +431,10 @@ async fn apply_core(
     let bindings = manifest
         .bindings
         .iter()
-        .filter(|binding| !archived.contains(&binding.binding_id))
+        .filter(|binding| {
+            !archived.contains(&binding.binding_id)
+                && !enrollment.skipped.contains(&binding.binding_id)
+        })
         .filter_map(|binding| {
             let conversation = binding.conversation_id.parse().ok()?;
             Some((

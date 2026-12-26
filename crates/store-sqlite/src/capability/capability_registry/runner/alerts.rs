@@ -222,9 +222,9 @@ pub(in crate::capability_registry) async fn dispatch(
          FROM capability_thread_alerts a JOIN capability_versions v ON v.seq=a.capability_seq
          {QUALIFIED}
          LEFT JOIN conversations c ON c.owner_id=a.owner_id AND c.id=a.conversation_id
-           AND NOT EXISTS(SELECT 1 FROM whatsapp_chat_provisions w
-             WHERE w.owner_id=c.owner_id AND w.conversation_id=c.id AND w.archived=1)
-         WHERE a.owner_id=?2 ORDER BY a.at_ms,a.delivery_key LIMIT ?3"
+           AND NOT {}
+         WHERE a.owner_id=?2 ORDER BY a.at_ms,a.delivery_key LIMIT ?3",
+        crate::conversation::archive::archived_sql("c.owner_id", "c.id")
     ))
     .bind(qualified)
     .bind(owner)

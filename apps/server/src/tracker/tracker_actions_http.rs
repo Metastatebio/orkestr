@@ -39,7 +39,7 @@ pub(crate) fn history(error: HistoryError) -> Error {
             "tracker_action_not_found",
             "Tracker action not found",
         ),
-        HistoryError::Conflict => Error(
+        HistoryError::Conflict | HistoryError::Archived => Error(
             StatusCode::CONFLICT,
             "tracker_action_changed",
             "The source or check changed. Refresh to continue.",

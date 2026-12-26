@@ -76,6 +76,7 @@ pub(super) async fn enable_in_transaction(
         let result = replay(&current, &old, &digest, TimerState::Enabled)?;
         return Ok(result);
     }
+    policy_pause::refuse_archived(tx, owner, &request.conversation_id.to_string()).await?;
     let result = receipt(&current)?;
     // A timer moved into a specific conversation can only be enabled there.
     let mapped: Option<String> = sqlx::query_scalar(

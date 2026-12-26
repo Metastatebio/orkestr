@@ -509,6 +509,16 @@ async fn apply(
         }
     }
     let number: i64 = row.get("attempt_number");
+    // Nothing waits for a link that is off, e.g. of an archived chat.
+    let retryable = retryable
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_sends s JOIN whatsapp_ingress_bindings i USING(binding_id)
+             WHERE s.send_id=? AND i.state='enabled')",
+        )
+        .bind(row.get::<&str, _>("send_id"))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
     let send_state = match next {
         "unknown" => "terminal_unknown",
         "not_attempted" if retryable && number < 3 => "retry_wait",

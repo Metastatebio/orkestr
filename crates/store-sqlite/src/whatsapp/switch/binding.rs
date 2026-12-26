@@ -12,6 +12,7 @@ use super::{
     enroll_aliases, enroll_binding, enroll_egress, wire_id, ManifestAlias, ManifestBinding,
     ManifestChatKind, ManifestRole, RouteManifest, MANIFEST_FORMAT,
 };
+use crate::conversation::archive::archived_in;
 use crate::whatsapp::egress::{append_core_chat_in, open_cut_in, SendScope};
 use crate::{db, OwnerId, Store};
 use std::{collections::BTreeMap, sync::Mutex};
@@ -134,6 +135,13 @@ impl Store {
         .map_err(db)?;
         if foreign {
             return Err(StoreError::Conflict);
+        }
+        // Also for a link it already has: a replay must not route it again.
+        if archived_in(&mut tx, &owner, &binding.conversation_id)
+            .await
+            .map_err(db)?
+        {
+            return Err(StoreError::Archived);
         }
         let created = enroll_binding(&mut tx, account_id, &owner, binding).await?;
         let aliases_created = enroll_aliases(&mut tx, binding).await?;
@@ -349,6 +357,23 @@ mod tests {
             SwitchOutcome::Switched { .. }
         ));
 
+        // A chat archived before its link was created never gets one.
+        let gone = conversation(&store, &owner).await;
+        store.save_session("synthetic", &owner).await.unwrap();
+        store
+            .archive_conversation(
+                "synthetic",
+                &owner,
+                &orkestr_v2_contracts::ConversationId(gone.parse().unwrap()),
+            )
+            .await
+            .unwrap();
+        let late = binding("fixture-binding-gone", "fixture-group-gone@g.us", &gone);
+        assert!(matches!(
+            store.enroll_whatsapp_binding(ACCOUNT, &owner, &late).await,
+            Err(StoreError::Archived)
+        ));
+
         let enrolled = store
             .enroll_whatsapp_binding(ACCOUNT, &owner, &new)
             .await
@@ -461,6 +486,19 @@ mod tests {
             count(&store, "SELECT count(*) FROM whatsapp_ingress_bindings").await,
             2
         );
+        // Archived after its link was created: a replay gives it no route.
+        store
+            .archive_conversation(
+                "synthetic",
+                &owner,
+                &orkestr_v2_contracts::ConversationId(fresh.parse().unwrap()),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.enroll_whatsapp_binding(ACCOUNT, &owner, &new).await,
+            Err(StoreError::Archived)
+        ));
         store.close().await;
     }
 

@@ -106,7 +106,9 @@ impl Store {
         // Listed after settling, so an outcome settled in this pass returns now.
         let mut tx = self.pool.begin().await.map_err(db)?;
         context.validate(&mut tx).await?;
-        let ended: Vec<String> = sqlx::query_scalar(&format!("SELECT a.id FROM thread_asks a WHERE a.owner_id=? AND a.outcome IS NOT NULL AND a.return_path IS NULL AND a.id>? AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.id=a.source_run_id AND r.state IN {ACTIVE_RUN}) ORDER BY a.id LIMIT ?"))
+        let ended: Vec<String> = sqlx::query_scalar(&format!("SELECT a.id FROM thread_asks a WHERE a.owner_id=? AND a.outcome IS NOT NULL AND a.return_path IS NULL AND a.id>? AND NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.id=a.source_run_id AND r.state IN {ACTIVE_RUN}) AND NOT {} ORDER BY a.id LIMIT ?",
+            // The answer stays recorded with the request; an archived chat runs nothing.
+            crate::conversation::archive::archived_sql("a.owner_id", "a.source_conversation_id")))
             .bind(owner.to_string()).bind(cursor.returns.as_deref().unwrap_or("")).bind(PASS_LIMIT)
             .fetch_all(&mut *tx).await.map_err(db)?;
         tx.commit().await.map_err(db)?;

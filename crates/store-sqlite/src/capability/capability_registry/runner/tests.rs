@@ -617,6 +617,67 @@ async fn overlap_preserves_first_calendar_slot_during_execution_and_backoff() {
 }
 
 #[tokio::test]
+async fn an_urgent_alert_of_an_archived_thread_reaches_the_operator() {
+    let (_scratch, store, chat, owner) = fixture().await;
+    let mut proposal = sample("watcher", "1.0.0", &chat);
+    manifest_change(&mut proposal, |m| {
+        m["owner"]["thread"] = json!("thread:sample-maintainer");
+        m["alert_route"]["default"] = json!("warn");
+    });
+    sqlx::query(
+        "INSERT INTO conversation_lineage(owner_id,conversation_id,source_instance,source_thread_id,recorded_at_ms)
+         VALUES(?,?,'fixture','sample-maintainer',?)",
+    )
+    .bind(owner.to_string()).bind(chat.to_string()).bind(now_ms())
+    .execute(&store.pool).await.unwrap();
+    let package = install(&store, &proposal).await;
+    health(&store, &proposal, &package, ProbeResult::Healthy)
+        .await
+        .unwrap();
+    change(&store, &proposal, LifecycleAction::Activate)
+        .await
+        .unwrap();
+    health(&store, &proposal, &package, ProbeResult::Failed)
+        .await
+        .unwrap();
+    let at = now_ms() + 16 * 60_000;
+    let run = watch(&store, &owner, at).await.remove(0);
+    finish(
+        &store,
+        run.id,
+        RunOutcome::Failed(FailureCode::WorkerFailed),
+        at,
+    )
+    .await
+    .unwrap();
+    store
+        .archive_conversation(BROWSER, &owner, &chat)
+        .await
+        .unwrap();
+    let mut tx = store.capability_runner_write().await.unwrap();
+    supervise_live_alerts(&store, &mut tx, &owner, now_ms())
+        .await
+        .unwrap();
+    store.commit_capability_runner(tx).await.unwrap();
+    let (posts, messages): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM conversation_posts),(SELECT count(*) FROM messages)",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!((posts, messages), (0, 0));
+    let snapshot = store.operator_alerts(BROWSER).await.unwrap();
+    assert!(
+        snapshot
+            .alerts
+            .iter()
+            .any(|alert| format!("{alert:?}").contains("Watcher attempts exhausted")),
+        "{:?}",
+        snapshot.alerts
+    );
+}
+
+#[tokio::test]
 async fn urgent_alert_reaches_named_thread_and_routine_warning_reaches_digest() {
     let (_scratch, store, chat, owner) = fixture().await;
     let mut proposal = sample("watcher", "1.0.0", &chat);

@@ -197,9 +197,17 @@ pub(crate) async fn unavailable_conversation(
     owner: &OwnerId,
     conversation: &str,
 ) -> R<bool> {
-    let n: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM restricted_threads WHERE conversation_id=?1 AND enabled=1)+(SELECT count(*) FROM whatsapp_chat_provisions WHERE owner_id=?2 AND conversation_id=?1 AND archived=1)")
-        .bind(conversation).bind(owner.to_string()).fetch_one(tx).await.map_err(unavailable)?;
-    Ok(n != 0)
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM restricted_threads WHERE conversation_id=?1 AND enabled=1",
+    )
+    .bind(conversation)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(unavailable)?;
+    Ok(n != 0
+        || crate::conversation::archive::archived_in(tx, &owner.to_string(), conversation)
+            .await
+            .map_err(unavailable)?)
 }
 
 /// Exact Core facts for the target input; no provider output or caller claim.
