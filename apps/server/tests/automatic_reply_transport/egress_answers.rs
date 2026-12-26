@@ -372,7 +372,7 @@ async fn many_awaited_messages_stay_cheap_and_never_spin() {
     c.cleanup().await;
 }
 
-/// 2026-12-23, otcanClaw-hosting: a task continued after an update wrote 32
+/// 2026-12-23: a task continued after an update wrote 32
 /// updates and the chat got three; its answer was awaited for five hours.
 #[tokio::test]
 async fn a_long_continuation_keeps_reporting_and_its_late_answer_arrives() {

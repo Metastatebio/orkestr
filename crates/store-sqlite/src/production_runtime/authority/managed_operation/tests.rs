@@ -9,13 +9,13 @@ mod results;
 #[path = "intake_tests.rs"]
 mod intake;
 
-async fn fixture_with_renewal() -> (
+async fn fixture_with_dispatch() -> (
     Case,
     Store,
     String,
     ManagedOperationParent,
     ManagedCallerEvidence,
-    RunRenewalAuthority,
+    ConsumedProviderDispatch,
 ) {
     let f = fixtures::setup().await;
     let roles = f
@@ -139,8 +139,26 @@ async fn fixture_with_renewal() -> (
         caller_start: 10002,
         caller_uid: 10003,
     };
+    (
+        f,
+        bound,
+        grant.credential().into(),
+        parent,
+        source,
+        *consumed,
+    )
+}
+async fn fixture_with_renewal() -> (
+    Case,
+    Store,
+    String,
+    ManagedOperationParent,
+    ManagedCallerEvidence,
+    RunRenewalAuthority,
+) {
+    let (f, bound, token, parent, source, consumed) = fixture_with_dispatch().await;
     let renewal = bound.authorize_running_renewal(&consumed).await.unwrap();
-    (f, bound, grant.credential().into(), parent, source, renewal)
+    (f, bound, token, parent, source, renewal)
 }
 pub(super) async fn fixture() -> (
     Case,

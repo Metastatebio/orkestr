@@ -634,3 +634,18 @@ transport_cases! {
     partial_read_shares_deadline => "partial_deadline", explicit_refusal_stays_refused => "refused", unavailable_stays_refused => "unavailable",
     refused_admission_keeps_receipt_and_code => "refused_admit",
 }
+
+/// The manager decodes a closed field set. `test_codex_service_managed_ingress`
+/// checks that it answers the refused caller for exactly this request.
+#[test]
+fn a_refused_claim_is_sent_with_its_reason() {
+    let operation = Uuid::from_u128(7);
+    assert_eq!(
+        client()
+            .refusal_request(&window(), operation, "managed_submit_inputs_unproven")
+            .unwrap(),
+        json!({"version":1,"operation":"managed_cancel","request_id":format!("managed:{operation}"),
+            "owner_id":owner(),"conversation_id":conversation(),"window_id":window().window_id,
+            "generation":1,"operation_id":operation,"refusal":"managed_submit_inputs_unproven"})
+    );
+}

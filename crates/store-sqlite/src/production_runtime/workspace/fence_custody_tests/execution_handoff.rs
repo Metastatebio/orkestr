@@ -1,5 +1,13 @@
 use super::*;
+use crate::production_runtime::terminal_restart::handoff_test_control::{arm, Armed, Fault};
 use sqlx::sqlite::SqlitePoolOptions;
+
+/// A fixed handoff clock without an injected fault: a slow test machine cannot
+/// expire the real 100 ms handoff. The five-second budget stays on real time.
+fn fixed_handoff(f: &Case, capability: &ConsumedProviderDispatch) -> Armed {
+    let run = &capability.provider().run.run_id;
+    arm(run, &f.conversation, Fault::Expire, 0)
+}
 
 async fn consumed(f: &Case, metadata: BoundSessionMetadata) -> Box<ConsumedProviderDispatch> {
     let session = metadata.binding().session_id.clone();
@@ -135,6 +143,7 @@ async fn command_output_before_writer_gets_one_fresh_check_and_one_execution_act
     let capability = consumed(&f, metadata).await;
     check.probing.store(true, Ordering::SeqCst);
     let (store, wrote, checks) = mutation_store(&f, &check, Mutation::Output).await;
+    let _clock = fixed_handoff(&f, &capability);
     let mut actions = 0;
     assert_eq!(
         store.with_execution_fence(capability.provider(), || {
@@ -163,6 +172,8 @@ async fn changes_cannot_refresh_forever_or_bypass_root_policy_git_mode_or_deadli
         let (metadata, check) = prepared(&f).await;
         let capability = consumed(&f, metadata).await;
         let (store, wrote, checks) = mutation_store(&f, &check, mutation).await;
+        let _clock =
+            (!matches!(mutation, Mutation::ExpiredOutput)).then(|| fixed_handoff(&f, &capability));
         let mut actions = 0;
         assert_eq!(
             store.with_execution_fence(capability.provider(), || {
@@ -348,7 +359,9 @@ async fn refresh_keeps_original_five_second_physical_budget() {
     });
     let metadata = prepared_with_check(&f, budget.clone()).await;
     let capability = consumed(&f, metadata).await;
-    let (store, wrote, _) = mutation_store(&f, &check, Mutation::Output).await;
+    // ExpiredOutput also outlasts the handoff, as a busy machine does.
+    let (store, wrote, _) = mutation_store(&f, &check, Mutation::ExpiredOutput).await;
+    let _clock = fixed_handoff(&f, &capability);
     budget.armed.store(true, Ordering::SeqCst);
     let started = std::time::Instant::now();
     let mut actions = 0;
