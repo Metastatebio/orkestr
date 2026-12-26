@@ -92,11 +92,12 @@ replayed. Held occurrences finish without any export.
 Private output directories (`umask 077`), a private credentials file
 `{"username": …, "password": …}` (mode 0600), and the reviewed `orkestr` V1 CLI
 on `PATH` (or `--v1-cli`). Reports contain identifiers and states only.
+`CORE_URL` stands for the address of your Core.
 
 ```sh
 M=migration/thread_timers.py
 OUT=/var/tmp/orkestr-timers/$(date -u +%Y%m%dT%H%M%SZ); mkdir -p -m 700 "$OUT"
-V2="--v2-url http://127.0.0.1:19822 --credentials-file CREDS"
+V2="--v2-url CORE_URL --credentials-file CREDS"
 
 # 1. Export the thread's V1 timers (read-only) into a private bundle.
 python3 -I -B $M v1-export --thread THREAD_ID --source-instance orkestr-v1-production \
