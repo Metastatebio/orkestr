@@ -5,11 +5,13 @@
 //! with a copy the agents read. The message naming it is admitted in the same
 //! transaction as the stored file.
 use super::{
-    bridge_tools::{identifier, target, ToolResult, FAILED},
+    bridge_tools::{identifier, send_room, target, ToolResult, FAILED},
     listed_conversations_on, Access, Principal, SendError, SendRequest, Sent,
 };
 use crate::{
-    attachment_files::{clean_filename, export, exported, note, publish, ExportDir, APP_FILES},
+    attachment_files::{
+        self, clean_filename, copies_of, export, note, publish, ExportDir, APP_FILES,
+    },
     attachment_store::{validate_import, AttachmentError},
     db,
     whatsapp::ingress::media::{import_request, media_type},
@@ -39,6 +41,9 @@ pub struct SentFile {
     pub name: String,
     pub media_type: String,
     pub bytes: Vec<u8>,
+    /// When the assistant asked to send it. Its access token must have been
+    /// valid then; the grant and the token must not be revoked now.
+    pub asked_at_ms: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -82,11 +87,23 @@ impl Store {
             return Err("file_size_invalid".into());
         }
         let principal = self
-            .mcp_principal(bearer, resource, now)
+            .mcp_principal(bearer, resource, file.asked_at_ms)
             .await
             .map_err(|_| FAILED)?
             .ok_or("bridge_grant_revoked")?;
         let (owner, conversation) = self.file_scope(&principal, request.thread_id).await?;
+        // One file at a time, from the checks to the saved message.
+        static SENDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _sending = SENDING.lock().await;
+        let earlier = self.mcp_file_receipt(&principal, request.thread_id, request.request_id);
+        if let Some(sent) = earlier.await? {
+            return Ok((sent, None));
+        }
+        let mut conn = self.pool.acquire().await.map_err(|_| FAILED)?;
+        send_room(&mut conn, &principal.grant, &conversation.to_string(), now).await?;
+        crate::production_runtime::ensure_queue_capacity(&mut conn, &owner)
+            .await
+            .map_err(|_| "bridge_queue_full")?;
         let kind = file_type(&file.name, &file.media_type);
         let reference = AttachmentReference {
             reference_id: Uuid::new_v4(),
@@ -99,10 +116,17 @@ impl Store {
         };
         let import = import_request(&owner, &conversation, &reference, file.bytes, "mcp-file:");
         let mut valid = validate_import(&import, &owner, &conversation).map_err(refused)?;
-        let mut conn = self.pool.acquire().await.map_err(|_| FAILED)?;
         valid.preseal(&mut conn).await.map_err(refused)?;
         drop(conn);
         // The copy comes first: the agent may start as soon as the message is in.
+        let place = attachment_files::path(
+            &copies,
+            &conversation,
+            &reference.sha256,
+            &reference.media_type,
+            &reference.filename,
+        );
+        let new = std::fs::symlink_metadata(&place).is_err();
         let path = export(
             &copies,
             &conversation,
@@ -132,9 +156,13 @@ impl Store {
                     ..request
                 },
                 now,
-                Some(valid),
+                Some((valid, file.asked_at_ms)),
             )
-            .await?;
+            .await;
+        if sent.is_err() && new && self.copy_unused(&conversation, &reference.sha256).await {
+            let _ = std::fs::remove_file(&place);
+        }
+        let sent = sent?;
         let stored = (!sent.duplicate).then_some(StoredFile {
             name: reference.filename,
             mime: reference.media_type,
@@ -142,6 +170,19 @@ impl Store {
             sha256: reference.sha256,
         });
         Ok((sent, stored))
+    }
+
+    /// Whether no stored file of the chat has this content. Doubt keeps a copy.
+    async fn copy_unused(&self, conversation: &ConversationId, sha256: &str) -> bool {
+        sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT 1 FROM attachment_manifests
+              WHERE conversation_id=? AND instr(manifest_json,?)>0)",
+        )
+        .bind(conversation.to_string())
+        .bind(sha256)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or(false)
     }
 
     /// Whether the principal may hand files to this chat, and the chat.
@@ -295,12 +336,19 @@ fn summary(file: &AttachmentReference) -> MessageAttachmentSummary {
 type Listed = (ConversationId, String, MessageAttachmentSummary, String);
 
 fn write_index(copies: &ExportDir, files: Vec<Listed>) -> std::io::Result<()> {
+    let mut stored = HashMap::new();
+    for (conversation, ..) in &files {
+        stored
+            .entry(conversation.to_string())
+            .or_insert_with(|| copies_of(copies, conversation));
+    }
     let mut lines: Vec<(jiff::Timestamp, String)> = files
         .iter()
         .filter_map(|(conversation, chat, file, stem)| {
             // Only what an agent can open.
-            let path = exported(copies, conversation, stem, file)?;
-            let written = std::fs::metadata(&path).ok()?.modified().ok()?;
+            let stored = stored.get(&conversation.to_string())?;
+            let path = stored.get(&(stem.clone(), file.byte_length))?;
+            let written = std::fs::metadata(path).ok()?.modified().ok()?;
             let written = jiff::Timestamp::try_from(written).ok()?;
             let line = format!(
                 "{written:.0}\t{}\t{}\t{}\t{}\t{}\t{}\n",

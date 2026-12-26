@@ -5,8 +5,8 @@ use orkestr_v2_contracts::OwnerId;
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 mod execution_window;
-pub(crate) use execution_window::enqueue_trusted_intent;
 pub(crate) use execution_window::provider_handoff_status::provider_handoff_status;
+pub(crate) use execution_window::{enqueue_trusted_intent, ensure_queue_capacity};
 
 // Stopped is the final observation: the writer moves the run from
 // cancel_requested to cancelled and refuses any further observations.

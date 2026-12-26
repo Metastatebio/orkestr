@@ -12,6 +12,10 @@ Metastatebio/orkestr-v1-legacy. The adjacent fixtures retain the original schema
 bytes and include replies from the pinned server using synthetic inputs. Only
 `send_file_to_thread` has changed since.
 
+`thread_id` takes a thread ID, a conversation ID, or the exact name of a chat
+while only one listed chat has it. An assistant's text cannot carry the lines
+Core reads as chat rules or as a read-only turn; they are made plain words.
+
 The OAuth store validates bearer and grant lifetime. Calls recheck the current
 grant, and native admission checks the same bearer and thread in the write
 transaction. An authorized send creates a Core input with delegated authorship.
@@ -39,8 +43,9 @@ valid texts above the Core conversation-post limit of 16,000 UTF-8 bytes.
 chat's attachment store, with a copy in the attachment export directory for the
 agents, up to 16 MiB of any type and without a malware scan. The stored file
 and the message naming it (name, type, size, SHA-256) commit together. A
-repeated `request_id` answers with the first message. The bytes come one of
-three ways:
+repeated `request_id` answers with the first message. The hourly limit and the
+queue are checked before the copy is written, and a copy whose message could not
+be saved is removed. The bytes come one of three ways:
 
 - ChatGPT fills the `file` parameter (`openai/fileParams`). Core fetches its
   `download_url` over HTTPS on port 443 from the hosts in `file_hosts`, by
@@ -51,9 +56,10 @@ three ways:
   opens a page to pick one file; a client with a shell sends it by `PUT` or
   `POST` to `/mcp/files/<name>` with the secret as bearer. The secret is never
   part of an address the server sees, so no log holds it, and Core keeps its
-  hash only. The link serves one chat and one file for 15 minutes, while the
-  assistant's access token is valid. The first whole upload uses it up; one that
-  breaks off leaves it valid. Links live in memory, so a restart ends them.
+  hash only. The link serves one chat and one file for 15 minutes, also when the
+  assistant's access token runs out meanwhile, but not after it or the grant was
+  revoked. The first whole upload uses it up; one that breaks off leaves it
+  valid. The page may send from `public_origin`; no other route accepts it. Links live in memory, so a restart ends them.
   Claude transfers files itself only for connectors in its directory; other
   connectors use this link.
 

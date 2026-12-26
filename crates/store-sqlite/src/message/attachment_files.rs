@@ -195,6 +195,26 @@ pub(crate) fn exported(
     (meta.len() == file.byte_length && meta.mode() & 0o040 != 0).then_some(path)
 }
 
+/// The copies of a chat that agents can read, by the stem and size they are
+/// stored with. A copy's extension comes from the name its sender gave, which
+/// need not be the name on record.
+pub(crate) fn copies_of(
+    target: &ExportDir,
+    conversation: &ConversationId,
+) -> std::collections::HashMap<(String, u64), PathBuf> {
+    let folder = target.dir.join(conversation.to_string());
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| {
+            let path = entry.path();
+            let (_, meta) = open(&path)?;
+            let stem = path.file_stem()?.to_str()?.to_owned();
+            (!stem.starts_with('.') && meta.mode() & 0o040 != 0)
+                .then_some(((stem, meta.len()), path))
+        })
+        .collect()
+}
+
 /// The text the agent reads for the files of one manifest.
 pub fn note(
     source: &str,

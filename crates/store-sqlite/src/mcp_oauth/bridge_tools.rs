@@ -2,7 +2,7 @@
 use super::{
     bridge_conversations_on, journal, principal_on,
     timeline::{Entry, Timeline},
-    Access, BridgeConversation, ChangeKind, Principal, THREADS,
+    Access, BridgeConversation, ChangeKind, Grant, Principal, THREADS,
 };
 use crate::{
     archived_history::selected_mcp_source,
@@ -13,7 +13,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use orkestr_v2_contracts::{
-    parse_v1_source_kind, ConversationId, InputAuthor, MessageInput, OwnerId,
+    parse_v1_source_kind, without_core_marks, ConversationId, InputAuthor, MessageInput, OwnerId,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -127,6 +127,45 @@ pub(super) async fn target(
         .into_iter()
         .find(|thread| thread.thread_id == id)
         .ok_or(THREAD_MISSING)
+}
+
+/// Whether the assistant may send one more message to this chat now.
+pub(super) async fn send_room(
+    conn: &mut SqliteConnection,
+    grant: &Grant,
+    conversation: &str,
+    now: i64,
+) -> Result<(), SendError> {
+    let restricted: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=? AND enabled=1)",
+    )
+    .bind(conversation)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|_| FAILED)?;
+    if restricted {
+        return Err(THREAD_MISSING.into());
+    }
+    let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
+    let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
+        "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m
+           JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
+          WHERE m.owner_id=? AND substr(m.request_key,1,?)=? AND e.occurred_at>?",
+    )
+    .bind(&grant.owner_id)
+    .bind(prefix.len() as i64)
+    .bind(prefix)
+    .bind(timestamp(now - 3_600_000))
+    .fetch_one(conn)
+    .await
+    .map_err(|_| FAILED)?;
+    if count >= HOURLY_LIMIT {
+        return Err(SendError::RateLimited {
+            retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
+            limit_per_hour: HOURLY_LIMIT,
+        });
+    }
+    Ok(())
 }
 
 fn send_key(agent: &str, request_id: &str, whatsapp: bool) -> String {
@@ -442,14 +481,16 @@ impl Store {
         resource: &str,
         request: SendRequest<'_>,
         now: i64,
-        file: Option<ValidImport<'_>>,
+        file: Option<(ValidImport<'_>, i64)>,
     ) -> Result<Sent, SendError> {
+        // A file may arrive after the access token it was asked with ran out.
+        let asked_at = file.as_ref().map_or(now, |(_, asked_at)| *asked_at);
         let mut tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|_| FAILED)?;
-        let principal = principal_on(&mut tx, bearer, resource, now)
+        let principal = principal_on(&mut tx, bearer, resource, asked_at)
             .await
             .map_err(|_| FAILED)?
             .ok_or("bridge_grant_revoked")?;
@@ -511,31 +552,11 @@ impl Store {
         let owner = OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| FAILED)?);
         let conversation =
             ConversationId(Uuid::parse_str(&thread.conversation_id).map_err(|_| FAILED)?);
-        let restricted: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=? AND enabled=1)",
-        )
-        .bind(&thread.conversation_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| FAILED)?;
-        if restricted {
-            return Err(THREAD_MISSING.into());
-        }
-        let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
-        let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
-            "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
-             WHERE m.owner_id=? AND substr(m.request_key,1,?)=? AND e.occurred_at>?",
-        ).bind(&grant.owner_id).bind(prefix.len() as i64).bind(prefix)
-          .bind(timestamp(now - 3_600_000)).fetch_one(&mut *tx).await.map_err(|_| FAILED)?;
-        if count >= HOURLY_LIMIT {
-            return Err(SendError::RateLimited {
-                retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
-                limit_per_hour: HOURLY_LIMIT,
-            });
-        }
+        send_room(&mut tx, &grant, &thread.conversation_id, now).await?;
         let input = MessageInput {
             client_message_id: key.clone(),
-            text: text.into(),
+            // An assistant's words never pass for Core's own lines.
+            text: without_core_marks(text),
         };
         let receipt = admit_with_request_source_in(
             &mut tx,
@@ -556,7 +577,7 @@ impl Store {
         .map_err(|_| FAILED)?
         .receipt;
         let id = receipt.message_id.to_string();
-        if let Some(file) = file {
+        if let Some((file, _)) = file {
             import_in(&mut tx, file).await.map_err(|_| FAILED)?;
         }
         journal::record(

@@ -58,6 +58,7 @@ struct Link {
     thread: String,
     request: String,
     note: String,
+    asked_at_ms: i64,
     expires: Instant,
 }
 
@@ -119,8 +120,15 @@ pub(super) async fn run(cx: &Call, p: &Principal, input: &Value) -> Output {
 async fn send(cx: &Call, p: &Principal, input: &Value) -> Result<Output, Failure> {
     let thread = string(input, "thread_id");
     let store = &cx.state.store;
-    if let Err(code) = store.mcp_may_send_file(p, thread).await {
-        return Ok(tools::error_code(code));
+    match store.mcp_may_send_file(p, thread).await {
+        Ok(()) => {}
+        Err(code @ "bridge_thread_not_found") => {
+            return Err(failed(
+                code,
+                "No chat has this thread_id or exact name. Look it up with list_threads, then pass its thread_id.",
+            ))
+        }
+        Err(code) => return Ok(tools::error_code(code)),
     }
     let request = format!("f.{}", request_id(input));
     match store.mcp_file_receipt(p, thread, &request).await {
@@ -128,19 +136,25 @@ async fn send(cx: &Call, p: &Principal, input: &Value) -> Result<Output, Failure
         Ok(Some(sent)) => return Ok(tools::success(sent)),
         Err(code) => return Ok(outcome::<Value>(Err(code))),
     }
+    let asked_at_ms = now_ms();
     let given = &input["file"];
+    // Held until the file is stored: it bounds the files in memory.
+    let mut _slot = None;
     let file = if given.is_object() {
         let hosts = runtime(&cx.state)
             .map(|runtime| runtime.config.file_hosts.clone())
             .unwrap_or_default();
-        let _slot = DOWNLOADS
-            .acquire()
-            .await
-            .map_err(|_| failed("bridge_error", ""))?;
+        _slot = Some(
+            DOWNLOADS
+                .acquire()
+                .await
+                .map_err(|_| failed("bridge_error", ""))?,
+        );
         SentFile {
             name: string(given, "file_name").into(),
             media_type: string(given, "mime_type").into(),
             bytes: download(string(given, "download_url").trim(), &hosts).await?,
+            asked_at_ms,
         }
     } else if input["content_base64"].is_string() {
         let bytes = crate::message_attachments::decode_base64(string(input, "content_base64"))
@@ -155,6 +169,7 @@ async fn send(cx: &Call, p: &Principal, input: &Value) -> Result<Output, Failure
             name: string(input, "file_name").into(),
             media_type: String::new(),
             bytes,
+            asked_at_ms,
         }
     } else {
         return link(cx, input, thread, request);
@@ -164,6 +179,7 @@ async fn send(cx: &Call, p: &Principal, input: &Value) -> Result<Output, Failure
         thread: thread.into(),
         request,
         note: string(input, "note").into(),
+        asked_at_ms,
         expires: Instant::now(),
     };
     Ok(match deliver(&link, file).await {
@@ -207,6 +223,7 @@ fn link(cx: &Call, input: &Value, thread: &str, request: String) -> Result<Outpu
         thread: thread.into(),
         request,
         note: string(input, "note").into(),
+        asked_at_ms: now_ms(),
         expires: Instant::now() + LINK_TTL,
     });
     let page = format!("{}{UPLOADS}", base(&cx.state));
@@ -311,6 +328,12 @@ async fn fetch(client: &reqwest::Client, url: reqwest::Url) -> Result<Vec<u8>, F
     Ok(bytes)
 }
 
+/// Whether a browser on the address the upload page is served at sends this
+/// upload. That is the connector's public address, not Core's own.
+pub(crate) fn page_origin(state: &AppState, path: &str, origin: &str) -> bool {
+    path.starts_with(UPLOADS) && runtime(state).is_some() && origin == base(state)
+}
+
 pub(in super::super) fn router() -> Router<AppState> {
     Router::new()
         .route(UPLOADS, get(upload_page).put(upload).post(upload))
@@ -352,7 +375,7 @@ async fn upload(
         "application/x-www-form-urlencoded" => String::new(),
         kind => kind.to_owned(),
     };
-    let Ok(_slot) = RECEIVING.acquire().await else {
+    let Ok(slot) = RECEIVING.acquire().await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     // An upload that hangs or breaks off never touches the link.
@@ -367,10 +390,12 @@ async fn upload(
         name,
         media_type,
         bytes,
+        asked_at_ms: link.asked_at_ms,
     };
     // On its own task: a client that goes away neither cancels a delivery nor
-    // takes the link with it.
+    // takes the link with it, and the bytes count until they are stored.
     let work = tokio::spawn(async move {
+        let _slot = slot;
         let answer = answer(deliver(&link, file).await);
         if answer.status() != StatusCode::OK {
             runtime.links.give_back(key, link);

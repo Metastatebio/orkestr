@@ -651,7 +651,10 @@ async fn guard(
         return StatusCode::NOT_FOUND.into_response();
     }
     if let Some(origin) = request.headers().get(header::ORIGIN) {
-        if origin.to_str().ok() != Some(state.origin.as_str()) {
+        let origin = origin.to_str().unwrap_or_default();
+        let path = request.uri().path();
+        if origin != state.origin.as_str() && !mcp_oauth::bridge::page_origin(&state, path, origin)
+        {
             return Error(StatusCode::FORBIDDEN, "origin_rejected", "Origin rejected")
                 .into_response();
         }

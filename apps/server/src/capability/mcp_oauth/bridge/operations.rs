@@ -3,7 +3,7 @@ mod native_status;
 mod quota;
 pub(super) mod send_file;
 mod whatsapp;
-pub(crate) use send_file::{Links, UPLOAD, UPLOADS, UPLOAD_LIMIT};
+pub(crate) use send_file::{page_origin, Links, UPLOAD, UPLOADS, UPLOAD_LIMIT};
 pub(crate) use whatsapp::GermanConfig;
 
 use super::super::now_ms;
@@ -11,7 +11,8 @@ use super::tools::{self, Operation, Output};
 use crate::AppState;
 use orkestr_v2_application::StoreError;
 use orkestr_v2_store_sqlite::mcp_oauth::{
-    self, Access, CommentError, CommentRequest, Permission, Principal, SendError, SendRequest,
+    self, Access, CommentError, CommentRequest, NamedThread, Permission, Principal, SendError,
+    SendRequest,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -98,6 +99,23 @@ pub(super) async fn run(
         .await
     else {
         return outcome::<Value>(Err("bridge_error"));
+    };
+    // Or by the chat's exact name, while only one chat has it.
+    let thread = match cx
+        .state
+        .store
+        .mcp_named_thread(&principal.grant.owner_id, &thread)
+        .await
+    {
+        Ok(NamedThread::One(id)) => id,
+        Ok(NamedThread::Unknown) => thread,
+        Ok(NamedThread::Several) => {
+            return tools::error_json(json!({
+                "error":"bridge_thread_not_unique",
+                "detail":"More than one chat has this name. Look it up with list_threads, then pass its thread_id.",
+            }))
+        }
+        Err(_) => return outcome::<Value>(Err("bridge_error")),
     };
     let mut named = input.clone();
     if thread != given {
