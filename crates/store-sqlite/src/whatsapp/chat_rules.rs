@@ -250,45 +250,15 @@ fn read_line(_: &str) -> Option<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, path::Path, process::Command};
+    use std::{fs, path::Path};
 
-    const PYTHON_ORACLE: &str = r#"
-import sys
-from types import SimpleNamespace
-sys.path.insert(0, sys.argv[1])
-from compat.v1_runtime.worker import Worker
-path, text = sys.argv[2:]
-worker = SimpleNamespace(instructions_path=path or None,
-                         ledger=SimpleNamespace(save=lambda data: None),
-                         note_instructions_size=lambda size: None)
-sys.stdout.buffer.write(Worker.with_rules(worker, {}, text).encode('utf-8'))
-"#;
-
-    /// In CI the checked-in adapter is the oracle. Set ORKESTR_TEST_ADAPTER_ROOT
-    /// to the installed SRC's v2 directory to run against that exact release.
-    fn adapter(path: Option<&Path>, text: &str) -> Vec<u8> {
-        let root = std::env::var_os("ORKESTR_TEST_ADAPTER_ROOT").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-            PathBuf::from,
-        );
-        let output = Command::new("python3")
-            .args(["-I", "-S", "-B", "-c", PYTHON_ORACLE])
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .arg(root)
-            .arg(path.unwrap_or_else(|| Path::new("")))
-            .arg(text)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output.stdout
+    /// The fixed text and version of the V1 adapter; the version is the start of the content's SHA-256.
+    fn expected(version: &str, path: &Path, text: &str) -> String {
+        format!("[Chat rules v{version}: before answering, read {} (cat it) unless you already read this version in this session, and follow it.]\n\n{text}", path.display())
     }
 
     #[test]
-    fn rule_prefix_matches_adapter_at_eaeec07cd3e8() {
+    fn rule_prefix_keeps_the_adapter_text() {
         let dir = crate::capability_registry::tests::Scratch::new();
         let folder = dir.db();
         fs::create_dir(&folder).unwrap();
@@ -296,16 +266,15 @@ sys.stdout.buffer.write(Worker.with_rules(worker, {}, text).encode('utf-8'))
         let alias = folder.join("alias.md");
         let fifo = folder.join("fifo.md");
         let text = "[WhatsApp: Synthetic]\n\nÜye 📎\n";
-        let compare = |path: Option<&Path>| {
-            let line = path.and_then(|path| read_line(path.to_str().unwrap()));
-            let actual = prefix(line.as_deref(), text.to_owned());
-            assert_eq!(actual.as_bytes(), adapter(path, text));
-            line
+        let line = |path: &Path| read_line(path.to_str().unwrap());
+        let compare = |path: &Path, version: &str| {
+            let actual = prefix(line(path).as_deref(), text.to_owned());
+            assert_eq!(actual, expected(version, path, text));
         };
 
-        assert!(compare(None).is_none());
-        assert!(compare(Some(&rules)).is_none());
-        assert!(compare(Some(&folder)).is_none());
+        assert_eq!(prefix(None, text.to_owned()), text);
+        assert!(line(&rules).is_none());
+        assert!(line(&folder).is_none());
         rustix::fs::mknodat(
             rustix::fs::CWD,
             &fifo,
@@ -314,21 +283,35 @@ sys.stdout.buffer.write(Worker.with_rules(worker, {}, text).encode('utf-8'))
             0,
         )
         .unwrap();
-        assert!(compare(Some(&fifo)).is_none());
+        assert!(line(&fifo).is_none());
         fs::write(&rules, b"First\r\n\xff\0\n").unwrap();
-        let first = compare(Some(&rules)).unwrap();
+        compare(&rules, "375275fd0840");
         std::os::unix::fs::symlink(&rules, &alias).unwrap();
-        assert!(compare(Some(&alias))
-            .unwrap()
-            .contains(alias.to_str().unwrap()));
+        compare(&alias, "375275fd0840");
         fs::write(&rules, b"Other\r\n\xff\0\n").unwrap();
-        assert_ne!(first, compare(Some(&rules)).unwrap());
-        for size in [0, 32 * 1024 + 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1] {
+        compare(&rules, "36ff915decd0");
+        for (size, version) in [
+            (0, "e3b0c44298fc"),
+            (32 * 1024 + 1, "7ef43086d6ff"),
+            (16 * 1024 * 1024, "080acf35a507"),
+        ] {
             fs::File::create(&rules).unwrap().set_len(size).unwrap();
-            assert!(compare(Some(&rules)).is_some());
+            compare(&rules, version);
         }
+        // Above 16 MiB the version follows the file's size and time, not its content.
+        let large = fs::File::create(&rules).unwrap();
+        large.set_len(16 * 1024 * 1024 + 1).unwrap();
+        let changed = |seconds| {
+            large
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+            line(&rules).unwrap()
+        };
+        let first = changed(1);
+        assert!(!first.contains("1003b1b5dc07"));
+        assert_ne!(first, changed(2));
         fs::remove_file(&rules).unwrap();
-        assert!(compare(Some(&alias)).is_none());
+        assert!(line(&alias).is_none());
     }
 
     #[tokio::test]
