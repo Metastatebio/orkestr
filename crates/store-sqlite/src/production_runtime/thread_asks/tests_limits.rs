@@ -155,7 +155,7 @@ async fn cross_owner_allowlist_self_rate_and_revocation_are_refused_and_audited(
 
 #[tokio::test]
 async fn only_turns_serving_the_owners_own_message_may_ask() {
-    use crate::history_import::timers::{authority::DurableTimerEnable, *};
+    use crate::timers::{authority::DurableTimerEnable, *};
     let f = setup().await;
     let member = conversation(&f, "Members").await;
     let machine = conversation(&f, "Machine").await;

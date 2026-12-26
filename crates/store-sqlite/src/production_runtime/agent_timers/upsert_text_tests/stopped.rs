@@ -1,5 +1,5 @@
 use super::*;
-use crate::history_import::timers::{
+use crate::timers::{
     authority::DurableTimerEnable, TimerControl, TimerControlRequest, TimerEnableRequest,
 };
 use crate::HistoryError;

@@ -6,7 +6,7 @@ on:
     paths: ['apps/**', 'crates/**', 'capabilities/**', 'provider-broker/**', 'compat/**', 'checks/**', 'ci/**', 'packaging/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
   pull_request:
     branches: [integration, 'v2/**', 'ork-921/w4-02-mail-acceptance']
-    paths: ['apps/**', 'crates/**', 'provider-broker/**', 'compat/**', 'checks/**', 'ci/**', 'packaging/**', 'tools/**', 'tests/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml', 'scripts/security/cargo-*', 'scripts/security/dependency-*']
+    # The required rust-v2 check must appear on every pull request.
     # Draft PRs run only the advisory scan; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
@@ -37,10 +37,82 @@ concurrency:
 # `unit` shards share the `rust-v2` cache the single job used to save.
 #
 # Draft PRs skip every job that builds or tests Rust (lint, service, http, unit
-# and the `rust-v2` summary); the Cargo advisory scan still runs.
+# and the `rust-v2` summary); the Cargo advisory scan still runs. A pull request
+# that changes only documents skips the parts, and `rust-v2` reports success. So
+# does a push of a commit that the merge queue has tested.
 jobs:
+  changes:
+    # Pull requests and pushes only: a merge group or manual run always tests everything.
+    if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true) }}
+    runs-on: >-
+      ${{ fromJSON(
+      vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      documents-only: ${{ steps.paths.outputs.documents-only }}
+      queue-tested: ${{ steps.queue.outputs.queue-tested }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether only documents changed
+        id: paths
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Documents are docs/ and the Markdown files at the top level, except the
+          # one that a Rust test reads. An empty list or an unusual name means "test".
+          changed=$(git diff --name-only --no-renames "$BASE...$HEAD")
+          answer=true
+          [ -n "$changed" ] || answer=false
+          while IFS= read -r path; do
+            case "$path" in
+              docs/architecture/whatsapp-egress-inventory.md) answer=false ;;
+              docs/*) ;;
+              */*) answer=false ;;
+              *.md) ;;
+              *) answer=false ;;
+            esac
+          done <<< "$changed"
+          echo "documents-only=$answer" | tee -a "$GITHUB_OUTPUT"
+      - name: Decide whether the merge queue has tested this commit
+        id: queue
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The queue lands the commit it tested. Only a push may save the dependency
+          # caches, so it still runs every part when one of the four is missing or
+          # older than the last dependency change. A failed question means "test".
+          ask() {
+            curl -sSf --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1"
+          }
+          tested=$(ask "runs?head_sha=$GITHUB_SHA&event=merge_group&per_page=100" | jq --arg sha "$GITHUB_SHA" \
+            '[.workflow_runs[] | select(.path == ".github/workflows/v2-rust.yml" and .event == "merge_group"
+              and .head_sha == $sha and .conclusion == "success")] | length')
+          changed=$(git log --first-parent -1 --format=%ct -- Cargo.lock rust-toolchain.toml)
+          caches=$(ask "caches?ref=refs/heads/integration&key=v0-rust-&per_page=100" | jq --argjson changed "$changed" \
+            '[.actions_caches[] | select((.created_at | sub("\\.[0-9]+"; "") | fromdate) > $changed)
+              | .key | capture("^v0-rust-(?<job>lint|service|http|rust-v2)-Linux-x64-").job] | unique | length')
+          answer=false
+          if [ "$tested" -ge 1 ] && [ "$caches" -eq 4 ]; then answer=true; fi
+          echo "queue runs: $tested; current caches: $caches of 4"
+          echo "queue-tested=$answer" | tee -a "$GITHUB_OUTPUT"
+
   lint:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.changes.outputs.documents-only == 'false') && needs.changes.outputs.queue-tested != 'true' }}
     # GitHub-hosted: keeps two of a round's AWS runners for the longer jobs (ORK-791).
     runs-on: >-
       ${{ fromJSON(
@@ -72,7 +144,8 @@ jobs:
         run: cargo +1.99.1 clippy --locked --workspace --all-targets -- -D warnings
 
   service:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.changes.outputs.documents-only == 'false') && needs.changes.outputs.queue-tested != 'true' }}
     # GitHub-hosted: keeps two of a round's AWS runners for the longer jobs (ORK-791).
     runs-on: >-
       ${{ fromJSON(
@@ -235,7 +308,8 @@ jobs:
           PY
 
   http:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.changes.outputs.documents-only == 'false') && needs.changes.outputs.queue-tested != 'true' }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
       ${{ fromJSON(
@@ -356,7 +430,8 @@ jobs:
           retention-days: 7
 
   unit:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.changes.outputs.documents-only == 'false') && needs.changes.outputs.queue-tested != 'true' }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
       ${{ fromJSON(
@@ -448,11 +523,11 @@ jobs:
           retention-days: 7
 
   rust-v2:
-    # Runs even when a part failed, so the check reports failure instead of "skipped".
-    # It does not run for a cancelled (superseded) run or a draft PR: no runner
-    # is spent on it, and it reports cancelled or skipped instead.
-    if: ${{ always() && !cancelled() && github.event.pull_request.draft != true }}
-    needs: [lint, service, http, unit]
+    # Required for merging. GitHub counts "skipped" as passed, so this also runs
+    # when a part failed or the run was cancelled, and then fails. Only a draft,
+    # which cannot be merged, skips it.
+    if: ${{ always() && github.event.pull_request.draft != true }}
+    needs: [changes, lint, service, http, unit]
     runs-on: >-
       ${{ fromJSON(
       vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
@@ -461,32 +536,51 @@ jobs:
       format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     steps:
+      - name: Require every part of the suite
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          DOCUMENTS_ONLY: ${{ needs.changes.outputs.documents-only }}
+          QUEUE_TESTED: ${{ needs.changes.outputs.queue-tested }}
+          RESULTS: ${{ needs.lint.result }} ${{ needs.service.result }} ${{ needs.http.result }} ${{ needs.unit.result }}
+        run: |
+          echo "changes: $CHANGES; documents only: $DOCUMENTS_ONLY; lint, service, http, unit: $RESULTS"
+          if [ "$EVENT" = pull_request ]; then
+            [ "$CHANGES" = success ] || exit 1
+            if [ "$DOCUMENTS_ONLY" = true ]; then
+              [ "$RESULTS" = "skipped skipped skipped skipped" ] || exit 1
+              echo "Only documents changed: nothing to test."
+              exit 0
+            fi
+          fi
+          if [ "$EVENT" = push ] && [ "$CHANGES" = success ] && [ "$QUEUE_TESTED" = true ]; then
+            [ "$RESULTS" = "skipped skipped skipped skipped" ] || exit 1
+            echo "The merge queue has tested this commit."
+            exit 0
+          fi
+          [ "$RESULTS" = "success success success success" ]
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: ${{ needs.changes.outputs.documents-only != 'true' && needs.changes.outputs.queue-tested != 'true' }}
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Collect the evidence of every part
+        if: ${{ !cancelled() && needs.changes.outputs.documents-only != 'true' && needs.changes.outputs.queue-tested != 'true' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: v2-evidence-*-${{ github.run_id }}-*
           path: ${{ runner.temp }}/v2-evidence
           merge-multiple: true
       - name: Retain synthetic worker lifecycle evidence
+        if: ${{ !cancelled() && needs.changes.outputs.documents-only != 'true' && needs.changes.outputs.queue-tested != 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: v2-worker-lifecycle-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/v2-evidence
           if-no-files-found: ignore
           retention-days: 7
-      - name: Require every part of the suite
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "lint, service, http, unit: $RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
-          done
       - name: Prove the workspace tests were split without gaps or repeats
+        if: ${{ needs.changes.outputs.documents-only != 'true' && needs.changes.outputs.queue-tested != 'true' }}
         run: python3 tests/ci_test_shards.py verify "$RUNNER_TEMP"/v2-evidence/shards/plan-*.json
 
   cargo-advisories:

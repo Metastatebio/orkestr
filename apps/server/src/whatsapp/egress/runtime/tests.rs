@@ -17,6 +17,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
+mod archive;
 mod cut_notice;
 mod host_results;
 mod intake_dispatch;
@@ -884,6 +885,17 @@ async fn a_retry_waiting_send_goes_out_once_after_the_leaf_reconnects() {
         .await;
     let (mut leaf, _) = h.connect().await;
     let send = next_send(&mut leaf).await;
+    // Core counts whole seconds, so its own first wait can be over at once and
+    // the retry could still go to this leaf: the test sets the due time itself.
+    sqlx::raw_sql(
+        "CREATE TRIGGER fixture_retry_waits AFTER UPDATE OF state ON whatsapp_sends
+         WHEN NEW.state='retry_wait' BEGIN
+           UPDATE whatsapp_sends SET retry_at_ms=9223372036854775807 WHERE send_id=NEW.send_id;
+         END",
+    )
+    .execute(&mut h.db().await)
+    .await
+    .unwrap();
     report(
         &mut leaf,
         json!({"schema_version":1,"kind":"failure","account_id":ACCOUNT,
@@ -898,6 +910,11 @@ async fn a_retry_waiting_send_goes_out_once_after_the_leaf_reconnects() {
     // nothing is ambiguous.
     drop(leaf);
     let (mut leaf, _) = h.connect().await;
+    let due = sqlx::query("UPDATE whatsapp_sends SET retry_at_ms=0 WHERE state='retry_wait'")
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    assert_eq!(due.rows_affected(), 1);
     let retry = next_send(&mut leaf).await;
     assert_eq!(retry["send_id"].as_str(), Some(id.as_str()));
     assert_ne!(retry["attempt_id"], send["attempt_id"]);

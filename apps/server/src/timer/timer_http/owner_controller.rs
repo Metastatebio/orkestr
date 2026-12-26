@@ -1,6 +1,6 @@
 //! Durable owner transitions. No browser credential or instruction cache.
 use super::*;
-use orkestr_v2_store_sqlite::history_import::timers::authority::DurableTimerEnable;
+use orkestr_v2_store_sqlite::timers::authority::DurableTimerEnable;
 #[derive(Clone)]
 pub struct DurableOwnerController {
     store: Store,

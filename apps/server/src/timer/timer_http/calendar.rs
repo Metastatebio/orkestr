@@ -5,7 +5,7 @@
 //! taken from a request except the claim id of a run the adapter relays.
 use super::*;
 use orkestr_v2_contracts::{CalendarRule, ConversationId};
-use orkestr_v2_store_sqlite::history_import::timers::{
+use orkestr_v2_store_sqlite::timers::{
     calendar_timer::{preview_schedule, CalendarTimerCreate},
     digest::TimerDigest,
     local_time_label,

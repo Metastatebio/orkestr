@@ -21,5 +21,4 @@ the exact candidate has been tested and approved.
 | [0006](0006-autonomy-and-escalation.md) | Autonomy and escalation |
 | [0007](0007-hygiene-and-ci-guardrails.md) | Hygiene and CI guardrails |
 
-These decisions describe the target. For current deployment procedures, see
-the [release train runbook](../release-train.md).
+These decisions describe the target.

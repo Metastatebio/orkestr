@@ -1,5 +1,5 @@
 use super::*;
-use orkestr_v2_store_sqlite::history_import::timers::{TimerImportRequest, TimerSchedule};
+use orkestr_v2_store_sqlite::timers::{TimerImportRequest, TimerSchedule};
 use sha2::Digest;
 use std::io::{Read, Write};
 const NOW: i64 = 1_767_225_600_000;

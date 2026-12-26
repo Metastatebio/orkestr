@@ -4,15 +4,13 @@ The package carries the V1 thread-bridge MCP tools as operations with their V1
 input schemas. These tests install it into the W1-04 gateway lab (fake Core,
 fake systemd-run, disposable directories) and check that:
 
-- the package schemas equal the V1 snapshot and every operation has an
-  inventory row in docs/architecture/v1-connector-mcp-switch.tsv;
+- the package schemas equal the V1 snapshot;
 - an ungranted or revoked chat discovers and executes zero operations;
 - three authorized non-owner probes pass the whole gate and reach the runner;
 - invalid arguments, Core writes and long waits refuse before any runner.
 
 Synthetic fixtures only. No provider, account, Core database or unit is touched.
 """
-import csv
 import json
 from pathlib import Path
 import unittest
@@ -23,7 +21,6 @@ from test_codex_service_managed_capability_gateway import CONVERSATION, FOREIGN,
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / 'capabilities' / 'connector.thread-bridge'
-INVENTORY = ROOT / 'docs' / 'architecture' / 'v1-connector-mcp-switch.tsv'
 CAPABILITY = 'connector.thread-bridge'
 READ_RUNNER = {'core_read_peer': {'socket': '/run/orkestr/core-read-fixture.sock', 'uid': 65534, 'gid': 65534}}
 
@@ -79,11 +76,6 @@ def call(operation, arguments):
     return {'id': CAPABILITY, 'version': VERSION, 'operation': operation, 'arguments': arguments}
 
 
-def inventory_rows():
-    with INVENTORY.open(newline='') as handle:
-        return list(csv.DictReader(handle, delimiter='\t'))
-
-
 class ContractTests(unittest.TestCase):
     def test_package_schemas_equal_the_v1_snapshot(self):
         self.assertEqual(sorted(OPERATIONS), sorted(SNAPSHOT))
@@ -101,23 +93,6 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(sorted(scoped), sorted(OPERATIONS))
         read_only = {name for name, row in SNAPSHOT.items() if row['read_only_hint']}
         self.assertLessEqual(read_only, set(SOURCE['oauth_scope_per_operation']['threads:read']))
-
-    def test_inventory_rows_cover_every_operation_with_a_disposition(self):
-        rows = inventory_rows()
-        self.assertTrue(rows)
-        for row in rows:
-            with self.subTest(row=row['surface'] + ':' + row['operation']):
-                self.assertIn(row['disposition'], ('port', 'retire', 'keep'))
-                self.assertTrue(row['reason'])
-                self.assertRegex(row['count'], r'^(\d+|n/a)$')
-                if row['disposition'] == 'retire':
-                    self.assertTrue(row['count'] == '0' or row['reason'].startswith('zero successful'), row)
-        bridge = {row['operation']: row for row in rows if row['surface'] == 'thread_bridge_mcp'
-                  and row['kind'] == 'tool'}
-        self.assertEqual(sorted(bridge), sorted(OPERATIONS))
-        for name, row in bridge.items():
-            self.assertEqual(row['disposition'], 'port', name)
-            self.assertEqual(row['v2_route'], CAPABILITY + '.' + name)
 
     def test_probe_fixtures_match_the_schemas(self):
         self.assertEqual(len(PROBES['authorized']), 3)

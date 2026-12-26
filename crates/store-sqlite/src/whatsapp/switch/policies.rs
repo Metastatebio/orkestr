@@ -27,6 +27,7 @@
 //! - A manifest binding without a policy is reported; the egress runtime
 //!   refuses to send for it.
 use super::{db, ManifestBinding, ManifestChatKind, ManifestRole, RouteManifest};
+use crate::conversation::archive::archived_links_in;
 use crate::whatsapp::egress::{
     enroll_whatsapp_egress_policy_in, restart_whatsapp_egress_policy_in, reviewed_policy_digest,
     whatsapp_egress_policy_in, EgressPresentation, EgressSettings, SendScope, StoredPolicy,
@@ -171,7 +172,16 @@ pub(super) async fn enroll_manifest_policies_in(
             .fetch_one(&mut *tx)
             .await
             .map_err(db)?;
+    let archived = archived_links_in(&mut *tx, &manifest.account_id)
+        .await
+        .map_err(db)?;
     for binding in &manifest.bindings {
+        // Nothing is sent for an archived chat; taking it back moves its
+        // switch point.
+        if archived.contains(&binding.binding_id) {
+            receipt.kept += 1;
+            continue;
+        }
         let Some(policy) = &binding.egress_policy else {
             receipt.missing.push(binding.binding_id.clone());
             continue;

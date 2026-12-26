@@ -1,7 +1,7 @@
 //! The recurring floor (owner decision 2026-12-03): an agent timer may run
 //! every 10 minutes, never more often.
 use super::*;
-use crate::history_import::timers::agent::runs_too_close;
+use crate::timers::agent::runs_too_close;
 use orkestr_v2_contracts::AGENT_TIMER_MIN_INTERVAL_MS;
 
 #[test]

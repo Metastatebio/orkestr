@@ -1,5 +1,5 @@
 use super::*;
-use orkestr_v2_store_sqlite::history_import::timers::{
+use orkestr_v2_store_sqlite::timers::{
     authority::DurableTimerEnable, TimerEnableRequest, TimerImportRequest, TimerSchedule,
 };
 

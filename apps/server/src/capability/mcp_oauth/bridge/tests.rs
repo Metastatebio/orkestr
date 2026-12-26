@@ -507,7 +507,7 @@ async fn pinned_read_thread_visibility_and_old_archive_refresh() {
                 ),
             )
             .await,
-        Err(orkestr_v2_store_sqlite::history_import::HistoryError::Invalid)
+        Err(orkestr_v2_store_sqlite::timers::access::HistoryError::Invalid)
     ));
     state
         .store

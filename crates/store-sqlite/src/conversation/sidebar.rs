@@ -226,6 +226,13 @@ impl Store {
         let mut tx = self.sidebar_scope(credential, owner, true).await?;
         if let SidebarKey::V2(conversation) = key {
             crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
+            // The archive keeps its state in this row; only `archive` ends it.
+            if super::archive::archived_in(&mut tx, &owner.to_string(), &conversation.to_string())
+                .await
+                .map_err(unavailable)?
+            {
+                return Err(ResourceError::Conflict(super::archive::ARCHIVED_CONFLICT));
+            }
         }
         let changed = if hidden {
             sqlx::query(

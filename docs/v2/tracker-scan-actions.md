@@ -112,7 +112,7 @@ fixtures assert that new action tables remain empty and every prior row is
 preserved. Fixtures may remove only empty new tables. Real profile acceptance,
 configuration activation and deployment require the separately reviewed train.
 
-Focused development checks are the Store `history_import::timers`,
+Focused development checks are the Store `timers`,
 `production_runtime::timer`, preflight and reader regressions, plus the server
 `tracker_actions_http`, `tracker_scan_pool` and durable scheduler tests. The
 synthetic HTTP case discovers Inbox/Sent, commits one informative scan, reopens

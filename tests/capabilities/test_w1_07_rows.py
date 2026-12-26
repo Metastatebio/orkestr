@@ -25,7 +25,6 @@ PAYLOAD_SUITES = {
     "desk.idle-stop": ["node", "--test", "tests/desk-idle-stop.test.mjs"],
     "desk.reserve": ["node", "--test", "tests/desk-reserve.test.mjs"],
     "page.qa": ["node", "--test", "tests/page-qa.test.mjs"],
-    "linkedin.connect-claim": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests"],
     "connector.files": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests"],
     "desk.rfb-keepalive": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests"],
 }
@@ -101,12 +100,10 @@ class DeniedAccessTests(unittest.TestCase):
             self.assertEqual(published.returncode, 2, published.stdout)
             self.assertEqual(json.loads(published.stdout)["error"], "conversation_unknown")
 
-    def test_desk_reserve_and_claim_refuse_without_root_or_binding(self):
+    def test_desk_reserve_refuses_without_binding(self):
         reserve = run(["node", str(DIRS["desk.reserve"] / "desk-reserve.mjs"), "status", "--desk", "pa-4",
                        "--conv", "00000001-1111-4111-8111-111111111111"])
         self.assertFalse(json.loads(reserve.stdout)["ok"], reserve.stdout)
-        claim = run([sys.executable, "-I", "-S", "-B", str(DIRS["linkedin.connect-claim"] / "orkestr-linkedin-connect-claim"), "claim"])
-        self.assertFalse(json.loads(claim.stdout)["ok"], claim.stdout)
 
     def test_idle_stop_stops_nothing_without_a_trusted_reservation_module(self):
         result = run(["node", str(DIRS["desk.idle-stop"] / "desk-idle-stop.mjs"), "run", "--dry-run"])

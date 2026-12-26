@@ -167,7 +167,7 @@ async fn interrupted_upload_reopens_retries_finishes_and_never_stores_plaintext(
         .await,
         Err(AttachmentError::Conflict)
     );
-    s.pool.close().await;
+    s.close().await;
     let s = Store::open(&d.join("store.sqlite3")).await.unwrap();
     let resumed = s
         .encrypted_upload_start(TOKEN, &o, &c, &file)

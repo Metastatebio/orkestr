@@ -9,7 +9,7 @@ Orkestr-authored text.
 
 ## Version 1 wire contract
 
-[`contracts::whatsapp_transport`](../../crates/contracts/src/whatsapp_transport.rs)
+[`contracts::whatsapp_transport`](../../crates/contracts/src/whatsapp_transport/)
 defines the five envelope kinds. The [generated JSON Schema](../../crates/contracts/schema/whatsapp-transport-v1.json)
 and [TypeScript and Python bindings](../../tests/contracts/whatsapp/v1/) travel
 with the same synthetic exchange. V1 is a closed contract. Unknown versions,

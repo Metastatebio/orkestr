@@ -4,7 +4,7 @@ use orkestr_v2_contracts::tracker_actions::{
     SelectedMailSource, TrackerMailFolder, TrackerMailSource,
 };
 use orkestr_v2_mail_reader::{profile, MailFolder, ScanFolder};
-use orkestr_v2_store_sqlite::history_import::timers::scan_action::TrackerLocalSource;
+use orkestr_v2_store_sqlite::timers::scan_action::TrackerLocalSource;
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},

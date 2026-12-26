@@ -249,7 +249,7 @@ async fn a_deploy_drain_counts_a_held_conversation_with_only_queued_intents_as_q
 /// A due timer occurrence of `conversation`, admitted by the durable timer
 /// controller with its Deep window intent (a `timer-window:` queue row).
 async fn timer_intent(f: &Fixture, conversation: &ConversationId) {
-    use orkestr_v2_store_sqlite::history_import::timers::{
+    use orkestr_v2_store_sqlite::timers::{
         authority::DurableTimerEnable, TimerEnableRequest, TimerImportRequest, TimerSchedule,
     };
     const MACHINE: &str = "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef";

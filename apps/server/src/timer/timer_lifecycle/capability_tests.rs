@@ -136,6 +136,14 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
     let db = SqlitePool::connect_with(SqliteConnectOptions::new().filename(database))
         .await
         .unwrap();
+    // The next calendar run stays half an hour away. A run during the test would
+    // add a third effect.
+    let minute = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 60;
+    let schedule = format!("*:{}", (minute + 30) % 60);
     let mut producer = None;
     for kind in ["watcher", "hook", "skill"] {
         let mut body = json!({
@@ -147,7 +155,7 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
             body["permissions"] = json!(["core:read:fixture"]);
             body["health"] = json!({"probe":"fixture/probe","interval":"10s","stale_after":"1h"});
             if kind == "watcher" {
-                body["trigger"] = json!({"schedule":"*:0/15","deadline":"1m","overlap":"skip"});
+                body["trigger"] = json!({"schedule":schedule,"deadline":"1m","overlap":"skip"});
             } else {
                 body["subscribes"] = json!(["capability.state_changed"]);
             }
@@ -267,7 +275,7 @@ async fn restarted_core_recovers_a_due_watcher_and_a_leased_typed_hook() {
     stop(off).await;
 
     let enabled = child(&root.0, true).await;
-    // The runner commits an effect first and completes its claim in a second transaction.
+    // The watcher runs at once; the hook's expired claim is retried after five seconds.
     let mut consumed = 0_i64;
     wait_for(async || {
         consumed =

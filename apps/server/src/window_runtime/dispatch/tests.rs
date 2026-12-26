@@ -77,6 +77,63 @@ async fn repeated_admission_refusals_keep_the_same_intent_across_restart() {
     );
 }
 
+#[tokio::test]
+async fn an_unreadable_store_keeps_the_queued_input_and_its_order() {
+    let f = fixture().await;
+    let waiting = f.conversation("unreadable").await;
+    let head = f.request(&waiting, "first").await;
+    let next = f.request(&waiting, "second").await;
+    let mut queued = Vec::new();
+    for request in [&head, &next] {
+        queued.push(
+            f.store
+                .enqueue_execution_window_authenticated(BROWSER, &waiting, request)
+                .await
+                .unwrap(),
+        );
+    }
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(f.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE source_admission_fences RENAME TO unreadable_fences")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.store
+            .inspect_execution_window_request_authenticated(BROWSER, &waiting, &head)
+            .await,
+        Err(RuntimeStoreError::Unavailable)
+    ));
+    let controller = f.controller(8);
+    for _ in 0..3 {
+        controller.drain_locked(BROWSER).await;
+        let rows = f
+            .store
+            .execution_window_queue_authenticated(BROWSER, Some(&waiting))
+            .await
+            .unwrap();
+        assert_eq!(rows, queued);
+        assert_eq!(f.windows(&waiting).await, 0);
+    }
+    sqlx::query("ALTER TABLE unreadable_fences RENAME TO source_admission_fences")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    controller.drain_locked(BROWSER).await;
+    let sent = f
+        .store
+        .queued_execution_window_authenticated(BROWSER, &waiting, &head)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sent.state, QueuedWindowState::Dispatched);
+    assert_eq!(sent.request_key, queued[0].request_key);
+    assert_eq!(f.windows(&waiting).await, 1);
+}
+
 #[test]
 fn retry_is_bounded_and_another_event_does_not_inherit_backoff() {
     let queue = QueueState::default();

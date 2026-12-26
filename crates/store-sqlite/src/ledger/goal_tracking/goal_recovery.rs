@@ -92,7 +92,7 @@ async fn recover_one(
     };
     let revoked: bool = sqlx::query_scalar(&format!(
         "SELECT {}",
-        crate::history_import::timers::input::stop_revoked("?1", "?2", "?3")
+        crate::timers::input::stop_revoked("?1", "?2", "?3")
     ))
     .bind(owner)
     .bind(conversation)

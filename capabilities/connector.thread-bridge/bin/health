@@ -1,6 +1,6 @@
 #!/bin/sh
 # Health probe: fails closed until Core serves the connector.thread-bridge
-# operations natively (see docs/architecture/v1-connector-mcp-switch.md).
+# operations natively.
 # An unhealthy capability is neither listed nor callable, even when granted.
 echo "core_route_not_installed" >&2
 exit 1

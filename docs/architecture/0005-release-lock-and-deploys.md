@@ -10,8 +10,7 @@ The existing train pins an integrated source, imports its CI artifact and
 takes a stopped checkpoint before activation.
 The host also needs a single record of the product and capability versions to
 install together. Running builds and qualification before approval shortens
-the time between approval and verified service. See the
-[release train runbook](../release-train.md).
+the time between approval and verified service.
 
 ## Decision
 

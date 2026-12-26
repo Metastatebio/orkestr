@@ -512,3 +512,93 @@ async fn a_policy_the_store_refuses_is_reported_as_its_own_reason() {
         Some("legacy")
     );
 }
+
+/// The state a later release writes when the owner archives a chat.
+#[tokio::test]
+async fn a_core_start_accepts_an_archived_chat_but_no_other_paused_link() {
+    let f = Fixture::new().await;
+    let token = "browser:archive".to_string();
+    f.store.save_session(&token, &f.owner).await.unwrap();
+    let handover = fixture_handover(&f.manifest, 1);
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    f.store
+        .switch_whatsapp_route_with_cut(&f.manifest, &handover)
+        .await
+        .unwrap();
+    let pause = |index: usize| {
+        sqlx::query("UPDATE whatsapp_ingress_bindings SET state='paused' WHERE binding_id=?")
+            .bind(format!("fixture-binding-{index}"))
+            .execute(&f.store.pool)
+    };
+    pause(0).await.unwrap();
+    assert!(matches!(
+        f.store.enroll_whatsapp_route(&f.manifest).await,
+        Err(StoreError::Conflict)
+    ));
+    sqlx::query(
+        "INSERT INTO sidebar_hidden_entries(owner_id,entry_key,reason,hidden_at_ms)
+         VALUES(?,'v2:'||?,'Archived by the owner; links=fixture-binding-0',1)",
+    )
+    .bind(f.owner.to_string())
+    .bind(f.conversations[0].to_string())
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        f.store.archived_whatsapp_links(ACCOUNT).await.unwrap(),
+        BTreeSet::from(["fixture-binding-0".to_string()])
+    );
+    f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+    let (outcome, receipt) = f
+        .store
+        .switch_whatsapp_route_with_cut(&f.manifest, &handover)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, SwitchOutcome::Unchanged { .. }));
+    assert_eq!((receipt.kept, receipt.drifted.len()), (2, 0));
+    // So do a reversal and a fresh cut.
+    assert!(matches!(
+        f.store
+            .switch_all_whatsapp_routes_to_legacy(Some(&handover.unchanged_handback()))
+            .await
+            .unwrap(),
+        ReversalOutcome::Reversed { seals, .. } if matches!(
+            seals.as_slice(),
+            [(_, crate::whatsapp::egress::SealStatus::Sealed { .. })]
+        )
+    ));
+    let (outcome, _) = f
+        .store
+        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 2))
+        .await
+        .unwrap();
+    assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM whatsapp_ingress_bindings WHERE binding_id='fixture-binding-0'",
+    )
+    .fetch_one(&f.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "paused");
+    // Showing the chat again would leave a paused link nothing explains.
+    assert_eq!(
+        f.store
+            .set_sidebar_hidden(
+                &token,
+                &f.owner,
+                &orkestr_v2_contracts::SidebarKey::V2(f.conversations[0].clone()),
+                false,
+                None
+            )
+            .await,
+        Err(crate::conversation_resources::ResourceError::Conflict(
+            "conversation_archived"
+        ))
+    );
+
+    pause(1).await.unwrap();
+    assert!(matches!(
+        f.store.enroll_whatsapp_route(&f.manifest).await,
+        Err(StoreError::Conflict)
+    ));
+}

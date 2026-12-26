@@ -3,7 +3,7 @@ use orkestr_v2_application::runtime::{
     ProductionSupervisorConfig, ProductionTakeover, ProviderKind,
 };
 use orkestr_v2_contracts::{ConversationId, OwnerId};
-use orkestr_v2_store_sqlite::history_import::timers::{
+use orkestr_v2_store_sqlite::timers::{
     authority::DurableTimerEnable, TimerEnableRequest, TimerImportRequest, TimerSchedule,
 };
 
@@ -214,7 +214,7 @@ async fn actual_store_clock_due_once_is_not_readmitted_after_controller_restart(
             .await
             .unwrap()
             .state,
-        orkestr_v2_store_sqlite::history_import::timers::TimerState::Exhausted
+        orkestr_v2_store_sqlite::timers::TimerState::Exhausted
     );
     reopened.close().await;
     store.close().await;
@@ -309,7 +309,7 @@ async fn due_occurrence_that_cannot_be_admitted_backs_off_without_rescanning() {
             .await
             .unwrap()
             .state,
-        orkestr_v2_store_sqlite::history_import::timers::TimerState::Enabled
+        orkestr_v2_store_sqlite::timers::TimerState::Enabled
     );
     store.close().await;
     std::fs::remove_dir_all(dir).unwrap();

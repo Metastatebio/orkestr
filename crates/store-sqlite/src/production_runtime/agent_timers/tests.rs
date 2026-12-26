@@ -1,7 +1,7 @@
 use super::super::tests::{setup, Case};
 use super::super::thread_asks::tests::{asking_turn, conversation, next_turn};
 use super::*;
-use crate::history_import::timers::{TimerImportRequest, TimerTarget};
+use crate::timers::{TimerImportRequest, TimerTarget};
 use orkestr_v2_contracts::{
     AgentTimerCapMode, AgentTimerDailyCaps, AgentTimerLimitsUpdate, AgentTimerOperation,
     AgentTimerSchedule, AGENT_TIMER_DAILY_CREATES_MAX, AGENT_TIMER_OWNER_ONLY_DAILY_CREATES_MAX,
@@ -78,8 +78,8 @@ async fn owner_timer(f: &Case, c: &ConversationId, id: &str) -> Uuid {
         .enable_durable_timer(
             &f.token,
             &f.owner,
-            &crate::history_import::timers::authority::DurableTimerEnable {
-                timer: crate::history_import::timers::TimerEnableRequest {
+            &crate::timers::authority::DurableTimerEnable {
+                timer: crate::timers::TimerEnableRequest {
                     namespace,
                     expected_revision: receipt.revision,
                     request_key: format!("enable-{id}"),

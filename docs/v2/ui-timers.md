@@ -12,10 +12,7 @@ The instruction shown is the text of the timer's latest durable grant, returned
 only by the owner's single-timer read (`GET /api/v2/timers/{namespace}`), never
 by a listing. An import that was never enabled in V2 has none.
 
-The strict browser adapter follows server DTOs at
-`1a92f5450cac9a3d896e242cbe38d7d3469aec34` and
-the migration timer contract at `docs/v2/migration-audit/timer-http-contract.md`
-in that checkpoint. GET polls the
+The browser adapter follows the server's types strictly. GET polls the
 exact namespace. Enable uses fresh editable owner text and the selected
 conversation; disable, schedule stop and rollback use the sampled revision.
 Only the `execution-controls` build exposes enabled mutation buttons. This

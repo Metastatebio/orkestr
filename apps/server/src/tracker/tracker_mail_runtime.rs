@@ -7,7 +7,7 @@ use orkestr_v2_mail_reader::{
     classify, store::scan_folders_with_identity, Cursor, Outcome, RulePack, ScanLimits,
 };
 use orkestr_v2_store_sqlite::{
-    history_import::{HistoryError, Result},
+    timers::access::{HistoryError, Result},
     ScannedMessage, Store, TimerSchedulerIssuer,
 };
 use sha2::{Digest, Sha256};
@@ -286,7 +286,7 @@ impl TrackerMailRuntime {
         &self,
         store: &Store,
         issuer: &TimerSchedulerIssuer,
-        claim: &orkestr_v2_store_sqlite::history_import::timers::scan_action::TrackerScanClaim,
+        claim: &orkestr_v2_store_sqlite::timers::scan_action::TrackerScanClaim,
         namespace: Uuid,
     ) {
         if let Err(error) = store.abandon_tracker_scan(issuer, claim).await {

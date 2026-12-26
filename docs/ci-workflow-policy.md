@@ -66,7 +66,9 @@ permissions, and immutable scanner policy remain intact. See GitHub's
 
 The dependency and secret gates require completed scans and published evidence.
 The Rust and image summary jobs require their applicable upstream jobs to
-succeed. These jobs stop on workflow cancellation.
+succeed. The image summary stops on workflow cancellation. The Rust summary,
+`rust-v2`, still runs then and fails, because GitHub counts a skipped required
+check as passed.
 
 ## Draft and documentation pull requests
 
@@ -76,10 +78,19 @@ rendering and native image jobs. Marking a PR ready starts the applicable
 checks on the same commit, and manual dispatch can validate an exact draft
 branch on GitHub Actions.
 
-Rust and browser workflows filter pushes and pull requests by source paths.
-Image CI filters pushes and reports the required `image` check on every pull
-request. Merge groups run on the combined candidate SHA. Image publication
+The browser workflow filters pushes and pull requests by source paths. Rust and
+image CI filter pushes and report `rust-v2` and `image` on every pull request.
+When a pull request changes only documents (`docs/` and the Markdown files at
+the top level), a short first job says so, no Rust job starts and `rust-v2`
+succeeds. One document that a Rust test reads counts as code. Merge groups run
+the full set on the combined candidate SHA. Image publication
 uses the dedicated beta-tag workflow.
+
+The merge queue lands the commit it tested. A push to `integration` therefore
+skips the four Rust parts when a merge-queue run of that commit is green. It
+runs them when one of their dependency caches is missing or older than the last
+change to `Cargo.lock` or `rust-toolchain.toml`, because only a push may save
+those caches. The images, the browser test and the short checks run on every push.
 
 ## Ephemeral AWS runners
 

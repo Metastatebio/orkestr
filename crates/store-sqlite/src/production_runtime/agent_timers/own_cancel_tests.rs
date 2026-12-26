@@ -5,7 +5,7 @@
 use super::super::super::observation_tests::input;
 use super::super::super::thread_asks::tests::{finish, ready_in};
 use super::*;
-use crate::history_import::timers::{TimerControl, TimerControlRequest};
+use crate::timers::{TimerControl, TimerControlRequest};
 use orkestr_v2_contracts::{InputAuthor, MessageInput};
 use std::time::Duration;
 
