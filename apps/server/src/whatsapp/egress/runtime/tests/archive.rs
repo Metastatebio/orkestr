@@ -95,9 +95,10 @@ async fn an_archived_chat_loses_its_route_and_a_start_keeps_the_others() {
     route.shutdown().await;
 }
 
-/// Only the owner's own sign-in archives; a machine token may only read.
+/// Only the owner's own sign-in archives; a machine token and a service
+/// session may only read.
 #[tokio::test]
-async fn a_machine_token_cannot_archive() {
+async fn only_the_owners_own_sign_in_archives() {
     let h = Harness::new().await;
     let (owner, _) = h
         .store
@@ -112,12 +113,43 @@ async fn a_machine_token_cannot_archive() {
         .unwrap();
     let chat = ConversationId(chat.parse().unwrap());
     let mut app = App::new(&h, LeafHandle::default(), &chat).await;
-    app.headers.remove("cookie");
-    app.headers.insert(
-        "authorization",
-        format!("Bearer {}", h.token).parse().unwrap(),
+    let own = app.headers.clone();
+    let (service, session) = ("6".repeat(64), "7".repeat(64));
+    h.store
+        .create_service_credential(
+            &format!("browser:{}", "a".repeat(64)),
+            "synthetic-hash",
+            "adapter",
+            &service,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    h.store
+        .exchange_service_session(&service, &format!("browser:{session}"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    for (name, value) in [
+        ("authorization", format!("Bearer {}", h.token)),
+        ("cookie", format!("orkestr_v2_session={session}")),
+    ] {
+        app.headers = own.clone();
+        app.headers.remove("cookie");
+        app.headers.insert(name, value.parse().unwrap());
+        // The credential itself is good: it reads the chat's state.
+        assert!(!app.state().await.archived, "{name}");
+        let refused = app.archive().await.expect_err(name);
+        assert_eq!(refused.0, axum::http::StatusCode::UNAUTHORIZED, "{name}");
+    }
+
+    app.headers = own;
+    assert!(!app.state().await.archived);
+    assert!(
+        app.archive()
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.1))
+            .archived
     );
-    assert!(!app.state().await.archived);
-    assert!(app.archive().await.is_err());
-    assert!(!app.state().await.archived);
 }

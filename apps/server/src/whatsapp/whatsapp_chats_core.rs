@@ -179,6 +179,7 @@ pub(crate) async fn enroll(
         Err(StoreError::Conflict | StoreError::NotFound) => {
             Err(StageError("whatsapp_binding_refused"))
         }
+        Err(StoreError::Archived) => Err(StageError("conversation_archived")),
         Err(StoreError::Invalid) => Err(StageError("whatsapp_binding_invalid")),
         Err(_) => Err(StageError("store_unavailable")),
     }

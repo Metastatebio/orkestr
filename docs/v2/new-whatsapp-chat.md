@@ -150,7 +150,8 @@ Creating a group on the Core route requires the owner's password-signed-in brows
   came back; the retry asks the leaf journal), `whatsapp_group_outcome_unknown`
   (the leaf cannot prove whether a group exists), `whatsapp_group_failed`,
   `whatsapp_binding_refused` (Core does not own the account, or another
-  binding holds the group) and `whatsapp_route_changed`. The last one means the
+  binding holds the group), `conversation_archived` (the chat was archived
+  meanwhile) and `whatsapp_route_changed`. The last one means the
   provision was started on the adapter route and has no group recorded, so
   that route may already have created one. An operator decides.
 - A chat started on the Core route is refused on the adapter route

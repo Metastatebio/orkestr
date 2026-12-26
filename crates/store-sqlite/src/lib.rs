@@ -50,6 +50,7 @@ pub mod archived_history;
 pub use archived_history::{
     archived_checksum_next, archived_message_canonical, archived_message_digest,
 };
+pub use conversation::archive::conflicts as archive_conflicts;
 #[path = "conversation/conversation_resources/mod.rs"]
 pub mod conversation_resources;
 pub use change_feed::{ChangeFeed, TransactionCounts};

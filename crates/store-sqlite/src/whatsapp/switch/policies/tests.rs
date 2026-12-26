@@ -537,7 +537,7 @@ async fn a_core_start_accepts_an_archived_chat_but_no_other_paused_link() {
     ));
     sqlx::query(
         "INSERT INTO sidebar_hidden_entries(owner_id,entry_key,reason,hidden_at_ms)
-         VALUES(?,'v2:'||?,'Archived by the owner; links=fixture-binding-0',1)",
+         VALUES(?,'v2:'||?,'Archived by the owner; WhatsApp and timers stopped',1)",
     )
     .bind(f.owner.to_string())
     .bind(f.conversations[0].to_string())

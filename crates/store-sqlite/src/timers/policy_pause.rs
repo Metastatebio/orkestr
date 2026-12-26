@@ -208,6 +208,21 @@ pub(super) async fn refresh_conversation(
     Ok(())
 }
 
+/// The timers of an archived conversation stay stopped.
+pub(super) async fn refuse_archived(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &str,
+) -> Result<()> {
+    if crate::conversation::archive::archived_in(tx, &owner.to_string(), conversation)
+        .await
+        .map_err(unavailable)?
+    {
+        return Err(HistoryError::Archived);
+    }
+    Ok(())
+}
+
 /// Pause every timer of a conversation until an instant (`None` resumes).
 pub(crate) async fn pause_conversation_in(
     tx: &mut Transaction<'_, Sqlite>,
@@ -273,6 +288,7 @@ impl Store {
         let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         let id = conversation.to_string();
+        refuse_archived(&mut tx, owner, &id).await?;
         pause_conversation_in(&mut tx, owner, &id, until_ms).await?;
         let current = conversation_until(&mut tx, owner, &id).await?;
         tx.commit().await.map_err(unavailable)?;

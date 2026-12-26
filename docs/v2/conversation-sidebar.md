@@ -141,28 +141,43 @@ Archiving, in one transaction:
   leaf may still go out; it is never tried again;
 - pauses all timers of the chat without an end;
 - hides the chat from the list, the Task Center and Needs You. Its history
-  opens by its URL and under "Show system threads". Posts to it are refused
-  with `409 conversation_archived`.
+  opens by its URL and under "Show system threads".
 
-Repeating the request changes nothing. The state is the chat's hidden entry,
-whose reason starts with "Archived by the owner". A Core start accepts the
-switched-off link only while this entry exists, so
-`PUT /api/v2/sidebar/visibility` refuses to change it.
+An archived chat takes nothing new. Messages, posts, timers and a new WhatsApp
+link are refused with `conversation_archived`; the app shows no composer and no
+"Resume all". A capability alert for the chat goes to the operator instead. The
+answer to a question the chat had asked another chat stays recorded with the
+question and starts no run.
 
-**Operator: bringing a chat back.** There is no route and no command for it, on
-purpose. Never edit the database by hand: removing only the entry, or changing
-only the link, makes the next Core start refuse WhatsApp for all chats. If a
-chat has to come back, a reviewed Core command must, in one transaction, enable
-the link and remove the entry. It also has to settle what waited in between:
-held incoming messages, undelivered posts, the chat's switch point for answers,
-and one-time timers whose time has passed. Then Core is restarted.
+**A partly sent reply.** Archiving is refused while one part of a reply is out
+and another still waits, because cutting it there would block the next route
+change of the whole account. The answer says why it waits:
 
-**Operator: going back to an older release.** The release before the one that
-brought this button already starts with archived chats. An older one refuses the
-WhatsApp route of all chats if a chat of the route manifest is archived. Before
-going back two releases, check for that and bring such chats back first, or
-write a manifest without them. A chat that is not in the manifest does not
-block the start.
+- `archive_reply_sending`: the parts are going out now. An unconfirmed text
+  holds the next part for one minute, an unconfirmed file for three; then the
+  rest goes out and the chat can be archived;
+- `archive_whatsapp_disconnected`: they go out once WhatsApp is connected;
+- `archive_sending_held`: nothing moved for five minutes although WhatsApp is
+  connected. The operator has to find what holds the chat's sending.
+
+Repeating the request changes nothing. The state is the chat's hidden entry
+with one of two exact reasons that only archiving writes. A Core start accepts a
+switched-off link only with the one that says archiving switched it off.
+`PUT /api/v2/sidebar/visibility` can neither write such a reason nor change the
+entry of an archived chat.
+
+**Operator: bringing a chat back.** There is no route, no command and no tested
+way. Never edit the database by hand: removing only the entry, or changing only
+the link, makes the next Core start refuse WhatsApp for all chats.
+
+**Operator: going back to an older release.**
+
+- One release back is safe: that release already starts with archived chats. It
+  still accepts new posts to them; they stay in Core and nothing goes to
+  WhatsApp.
+- Don't go back two releases while a chat of the WhatsApp route is archived.
+  There is no tested way to bring it back yet; fix forward instead. An archived
+  chat that is not in the route manifest does not block the start.
 
 ## Sub-chats and lineage
 

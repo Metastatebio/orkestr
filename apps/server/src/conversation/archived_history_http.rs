@@ -82,7 +82,7 @@ fn failure(error: HistoryError) -> Error {
         HistoryError::NotFound => {
             Error(StatusCode::NOT_FOUND, "not_found", "Conversation not found")
         }
-        HistoryError::Conflict => Error(
+        HistoryError::Conflict | HistoryError::Archived => Error(
             StatusCode::CONFLICT,
             "archive_conflict",
             "Archived history failed verification",

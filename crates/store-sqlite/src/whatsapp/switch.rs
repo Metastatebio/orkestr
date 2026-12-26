@@ -5,7 +5,7 @@
 //! An account owned by the adapter has its transport disabled, which fences
 //! leaf sessions. The switch moves the account with a compare-and-swap on the
 //! sender owner. Each move advances the epoch and fences earlier leaf sessions.
-use crate::conversation::archive::archived_links_in;
+use crate::conversation::archive::{archived_in, archived_links_in};
 use crate::{db, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::{Deserialize, Serialize};
@@ -540,7 +540,7 @@ async fn enroll_binding(
     .await
     .map_err(db)?;
     if let Some(row) = existing {
-        // An archived chat's link is off until the owner takes the chat back.
+        // Archiving the chat switched its link off.
         let on = row.get::<&str, _>("state") == "enabled"
             || archived_links_in(&mut *tx, account)
                 .await
@@ -559,6 +559,12 @@ async fn enroll_binding(
         } else {
             Err(StoreError::Conflict)
         };
+    }
+    if archived_in(&mut *tx, owner, &binding.conversation_id)
+        .await
+        .map_err(db)?
+    {
+        return Err(StoreError::Archived);
     }
     let inserted = sqlx::query(
         "INSERT INTO whatsapp_ingress_bindings

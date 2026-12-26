@@ -337,6 +337,16 @@ async fn insert_input(
             if r.get::<String,_>("payload_digest") != hash { return Err(StoreError::Conflict); }
             return Ok(Admission { duplicate: true, receipt: Receipt { message_id: MessageId(parse(r.get("id"))?), event_id: EventId(parse(r.get("event_id"))?), sequence: r.get("sequence"), status: AcceptanceStatus::Accepted, disposition: None } });
         }
+    if crate::conversation::archive::archived_in(
+        &mut *tx,
+        &owner.to_string(),
+        &conversation.to_string(),
+    )
+    .await
+    .map_err(db)?
+    {
+        return Err(StoreError::Archived);
+    }
     let sequence: i64 = sqlx::query_scalar(
         "UPDATE conversations SET sequence=sequence+1 WHERE id=? AND owner_id=? RETURNING sequence",
     )

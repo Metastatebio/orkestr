@@ -267,6 +267,28 @@ pub fn ChatSettings(
     }
 }
 
+async fn archive_state(path: &str) -> Result<ConversationArchive, crate::transport::Failure> {
+    crate::transport::request("GET", path, Value::Null, "", "").await
+}
+
+/// Whether the chat is archived; `false` until Core has said so, and Core
+/// refuses new messages and timers either way.
+pub fn use_archived(conversation: &str, session_scope: Signal<SessionScope>) -> Signal<bool> {
+    let owner = session_scope.read().generation();
+    let mut archived = use_signal(|| false);
+    let path = format!("/api/v2/conversations/{conversation}/archive");
+    use_future(move || {
+        let path = path.clone();
+        async move {
+            let result = archive_state(&path).await;
+            if session_scope.read().is_current(owner) {
+                archived.set(result.is_ok_and(|value| value.archived));
+            }
+        }
+    });
+    archived
+}
+
 /// Archive the chat for good, after one confirmation that names it.
 #[component]
 fn ArchiveChat(
@@ -285,9 +307,7 @@ fn ArchiveChat(
     use_future(move || {
         let path = read_path.clone();
         async move {
-            let result =
-                crate::transport::request::<ConversationArchive>("GET", &path, Value::Null, "", "")
-                    .await;
+            let result = archive_state(&path).await;
             if !session_scope.read().is_current(owner) {
                 return;
             }
@@ -322,7 +342,20 @@ fn ArchiveChat(
             match result {
                 Ok(value) => state.set(Some(value)),
                 Err(error) if error.status == 401 => onexpired.call(()),
-                Err(error) => status.set(error.message),
+                Err(error) => {
+                    status.set(error.message);
+                    // The answer can be lost after the chat was archived.
+                    let current = archive_state(&path).await;
+                    if !session_scope.read().is_current(owner) {
+                        return;
+                    }
+                    if let Ok(value) = current {
+                        if value.archived {
+                            status.set(String::new());
+                        }
+                        state.set(Some(value));
+                    }
+                }
             }
         });
     };

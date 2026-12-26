@@ -564,3 +564,45 @@ async fn failure_after_the_asking_turn_is_returned_as_one_input() {
         0
     );
 }
+
+/// The answer to an archived chat's question stays with the question.
+#[tokio::test]
+async fn an_archived_asker_gets_no_new_turn() {
+    let f = setup().await;
+    let a = conversation(&f, "Academic").await;
+    let b = conversation(&f, "Hosting").await;
+    let g = grant(&f, &a, Some(vec![b.clone()])).await;
+    let (_, asker) = asking_turn(&f, &a, "owner-a1").await;
+    let id = f
+        .store
+        .create_thread_ask(&g, &a, &ask("q1", &b, "Bedrock access?"), true)
+        .await
+        .unwrap()
+        .ask
+        .ask_id;
+    finish(&f, &a, &asker, "Sent the request; not answered yet.", "a1").await;
+    f.store
+        .archive_conversation(&f.token, &f.owner, &a)
+        .await
+        .unwrap();
+    let bb = ready_in(&f, &b).await;
+    let target = start(&f, &b, &bb, "target-b1").await;
+    finish(&f, &b, &target, "Use profile hosting-bedrock.", "b1").await;
+    let before = messages(&f, &a).await;
+    for settled in [1, 0] {
+        let tick = f
+            .handle
+            .advance_thread_asks(true, &mut Default::default())
+            .await
+            .unwrap();
+        assert_eq!((tick.settled, tick.returned, tick.skipped), (settled, 0, 0));
+    }
+    assert_eq!(messages(&f, &a).await, before);
+    let answer: Option<String> =
+        sqlx::query_scalar("SELECT answer_text FROM thread_asks WHERE id=?")
+            .bind(id.to_string())
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+    assert_eq!(answer.as_deref(), Some("Use profile hosting-bedrock."));
+}

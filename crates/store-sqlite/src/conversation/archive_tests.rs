@@ -130,6 +130,127 @@ async fn a_message_at_the_leaf_is_not_tried_again_after_the_archive() {
     assert_eq!(case.state(&send).await, "refused");
 }
 
+/// The mark is written by archiving only, and says whether the link was on.
+#[tokio::test]
+async fn only_archiving_writes_the_mark() {
+    let chat = Chat::new().await;
+    for reason in [
+        ARCHIVED_LINK,
+        ARCHIVED_NO_LINK,
+        "Archived by the owner; else",
+    ] {
+        assert_eq!(
+            chat.hide(true, Some(reason)).await,
+            Err(ResourceError::Invalid)
+        );
+    }
+    let links = || async {
+        chat.case
+            .store
+            .archived_whatsapp_links("fixture-account")
+            .await
+            .unwrap()
+    };
+    // A link that was off for another reason is not explained by the archive.
+    sqlx::query("UPDATE whatsapp_ingress_bindings SET state='paused'")
+        .execute(&chat.case.store.pool)
+        .await
+        .unwrap();
+    assert!(chat.archive().await.unwrap().archived);
+    assert!(links().await.is_empty());
+    // Nor does any other text make a chat archived.
+    sqlx::query("UPDATE sidebar_hidden_entries SET reason='Archived by the owner; else'")
+        .execute(&chat.case.store.pool)
+        .await
+        .unwrap();
+    assert!(links().await.is_empty());
+    let value = chat
+        .case
+        .store
+        .conversation_archive(&chat.case.credential, &chat.owner, &chat.conversation)
+        .await
+        .unwrap();
+    assert!(!value.archived);
+}
+
+/// Nothing new starts in an archived chat: no message, no timer.
+#[tokio::test]
+async fn an_archived_chat_takes_no_message_and_starts_no_timer() {
+    use crate::timers::access::HistoryError;
+    use crate::timers::{TimerEnableRequest, TimerImportRequest, TimerSchedule};
+    use orkestr_v2_application::{IntakeStore, StoreError};
+    use orkestr_v2_contracts::MessageInput;
+    let chat = Chat::new().await;
+    let store = &chat.case.store;
+    let message = |key: &str| MessageInput {
+        client_message_id: key.into(),
+        text: "synthetic".into(),
+    };
+    let old = message("before");
+    store
+        .admit(&chat.owner, &chat.conversation, &old)
+        .await
+        .unwrap();
+    let timer = TimerImportRequest {
+        namespace: uuid::Uuid::from_u128(7),
+        source_namespace: "synthetic-source".into(),
+        source_timer_id: "fake-timer".into(),
+        source_enabled: true,
+        schedule: TimerSchedule::Interval { every_ms: 60_000 },
+    };
+    store
+        .import_dormant_timer(&chat.case.credential, &chat.owner, &timer)
+        .await
+        .unwrap();
+    chat.archive().await.unwrap();
+
+    assert!(matches!(
+        store
+            .admit(&chat.owner, &chat.conversation, &message("after"))
+            .await,
+        Err(StoreError::Archived)
+    ));
+    // A message accepted before is still answered as accepted.
+    assert!(
+        store
+            .admit(&chat.owner, &chat.conversation, &old)
+            .await
+            .unwrap()
+            .duplicate
+    );
+    for until in [None, Some(1), Some(FOREVER_MS)] {
+        assert_eq!(
+            store
+                .pause_conversation_timers(
+                    &chat.case.credential,
+                    &chat.owner,
+                    &chat.conversation,
+                    until
+                )
+                .await,
+            Err(HistoryError::Archived)
+        );
+    }
+    assert_eq!(chat.pause().await, Some(FOREVER_MS));
+    let enabled = store
+        .enable_dormant_timer(
+            &chat.case.credential,
+            &chat.owner,
+            &TimerEnableRequest {
+                namespace: timer.namespace,
+                expected_revision: 1,
+                request_key: "fake-enable".into(),
+                conversation_id: chat.conversation.clone(),
+            },
+            1_767_225_600_000,
+        )
+        .await;
+    assert!(
+        matches!(enabled, Err(HistoryError::Archived)),
+        "{enabled:?}"
+    );
+}
+
 #[tokio::test]
 async fn strangers_are_refused() {
     let chat = Chat::new().await;

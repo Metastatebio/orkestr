@@ -16,7 +16,7 @@ use axum::extract::{
 };
 use orkestr_v2_contracts::runtime::RunState;
 use orkestr_v2_contracts::ExecutionWindowStatus;
-use orkestr_v2_store_sqlite::{ResourceError, SidebarConversation};
+use orkestr_v2_store_sqlite::{archive_conflicts, ResourceError, SidebarConversation};
 use std::collections::{HashMap, HashSet};
 
 use projection::{apply_visibility, compose};
@@ -72,6 +72,24 @@ fn failure(error: ResourceError) -> Error {
             "lineage_conflict",
             "A different lineage is already recorded",
         ),
+        ResourceError::Conflict(code @ archive_conflicts::REPLY_SENDING) => Error(
+            StatusCode::CONFLICT,
+            code,
+            "Not archived: a reply is just being sent. Try again in a minute.",
+        ),
+        ResourceError::Conflict(code @ archive_conflicts::REPLY_DISCONNECTED) => Error(
+            StatusCode::CONFLICT,
+            code,
+            "Not archived: WhatsApp is disconnected and a reply is only partly sent. Try again once WhatsApp is connected.",
+        ),
+        ResourceError::Conflict(code @ archive_conflicts::REPLY_HELD) => Error(
+            StatusCode::CONFLICT,
+            code,
+            "Not archived: sending in this chat is held and a reply is only partly sent. Its remaining parts have to go out first.",
+        ),
+        ResourceError::Conflict(code @ archive_conflicts::ARCHIVED_CONFLICT) => {
+            Error(StatusCode::CONFLICT, code, "This chat is archived.")
+        }
         ResourceError::Conflict(_) => Error(
             StatusCode::CONFLICT,
             "lineage_source_not_imported",
