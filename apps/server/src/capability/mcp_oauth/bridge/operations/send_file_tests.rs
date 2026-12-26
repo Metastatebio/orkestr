@@ -444,7 +444,7 @@ async fn a_file_that_is_not_sent_is_in_no_list() {
     let count = || {
         let folders = std::fs::read_dir(&copies).into_iter().flatten().flatten();
         folders
-            .flat_map(|folder| std::fs::read_dir(folder.path()).unwrap())
+            .flat_map(|folder| std::fs::read_dir(folder.path()).into_iter().flatten())
             .count()
     };
     let run = async |db: &mut SqliteConnection, sql: &str| {
