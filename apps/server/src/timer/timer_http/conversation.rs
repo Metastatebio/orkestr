@@ -9,7 +9,7 @@
 
 use super::*;
 use orkestr_v2_contracts::ConversationId;
-use orkestr_v2_store_sqlite::history_import::timers::{
+use orkestr_v2_store_sqlite::timers::{
     DormantTimerReason, TimerImportRequest, TimerInputRecord, TimerListing, TimerTarget,
 };
 use serde::{Deserialize, Serialize};
@@ -70,8 +70,8 @@ pub struct Listed {
     pub source_namespace: String,
     pub source_timer_id: String,
     pub source_enabled: bool,
-    pub policy: orkestr_v2_store_sqlite::history_import::timers::policy::TimerPolicy,
-    pub stats: orkestr_v2_store_sqlite::history_import::timers::outcome::RunStats,
+    pub policy: orkestr_v2_store_sqlite::timers::policy::TimerPolicy,
+    pub stats: orkestr_v2_store_sqlite::timers::outcome::RunStats,
     /// Created natively (editable here), not imported from V1.
     pub native: bool,
     /// Times in the timer's own zone, for display only.
@@ -170,7 +170,7 @@ fn conversation(id: &str) -> Result<ConversationId, Error> {
         .ok_or_else(|| error(HistoryError::Invalid))
 }
 async fn listed(controller: &DurableOwnerController, value: TimerListing) -> Listed {
-    use orkestr_v2_store_sqlite::history_import::timers::{
+    use orkestr_v2_store_sqlite::timers::{
         calendar_timer::CALENDAR_SOURCE,
         local_time_label,
         policy::{display_zone, FOREVER_MS},
@@ -284,10 +284,7 @@ pub(super) async fn list(
     let conversation_zone = rows
         .iter()
         .map(|row| {
-            orkestr_v2_store_sqlite::history_import::timers::policy::display_zone(
-                &row.detail.schedule,
-                &row.policy,
-            )
+            orkestr_v2_store_sqlite::timers::policy::display_zone(&row.detail.schedule, &row.policy)
         })
         .find(|zone| zone != "UTC")
         .unwrap_or_else(|| "UTC".into());
@@ -301,14 +298,9 @@ pub(super) async fn list(
         .await
         .map_err(error)?;
     let pause_until_local = pause_until_ms
-        .filter(|until| {
-            *until < orkestr_v2_store_sqlite::history_import::timers::policy::FOREVER_MS
-        })
+        .filter(|until| *until < orkestr_v2_store_sqlite::timers::policy::FOREVER_MS)
         .and_then(|until| {
-            orkestr_v2_store_sqlite::history_import::timers::local_time_label(
-                &conversation_zone,
-                until,
-            )
+            orkestr_v2_store_sqlite::timers::local_time_label(&conversation_zone, until)
         });
     let digests = s
         .store

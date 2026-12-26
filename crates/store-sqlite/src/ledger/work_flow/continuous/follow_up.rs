@@ -4,7 +4,7 @@ use super::*;
 mod gate;
 #[path = "follow_up/recovery.rs"]
 mod recovery;
-use crate::history_import::timers::input::stop_revoked;
+use crate::timers::input::stop_revoked;
 pub(crate) use gate::admitted_is_current;
 pub(in crate::ledger) use gate::{admission, Admission};
 pub(crate) use recovery::{recover, recovery_needed};

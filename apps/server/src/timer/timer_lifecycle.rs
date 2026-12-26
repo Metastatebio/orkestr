@@ -2,7 +2,7 @@
 use crate::observability::try_log_line;
 use crate::timer_bootstrap::TimerSupervisorBootstrap;
 use crate::timer_http::durable::DurableTimerController;
-use orkestr_v2_store_sqlite::{history_import::HistoryError, Store};
+use orkestr_v2_store_sqlite::{timers::access::HistoryError, Store};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},

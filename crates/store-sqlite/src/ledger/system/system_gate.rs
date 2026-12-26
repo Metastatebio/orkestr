@@ -10,7 +10,7 @@ use super::system_limits::{
     chain, limits_in, needs_direction, next_step, open_direction, RAN_OR_MAY_RUN,
 };
 use super::*;
-use crate::history_import::timers::input::stop_revoked;
+use crate::timers::input::stop_revoked;
 use orkestr_v2_contracts::MessageInput;
 
 const MINUTE_MS: i64 = 60_000;

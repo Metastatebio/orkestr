@@ -41,7 +41,7 @@ struct Scope {
 /// source. Eligibility only makes the task a candidate for bounded continuation
 /// and grants no authority. Spending, outreach, and credential use stay gated.
 fn eligible() -> String {
-    let revoked = crate::history_import::timers::input::owner_stopped_after(
+    let revoked = crate::timers::input::owner_stopped_after(
         "t.owner_id",
         "t.conversation_id",
         "accepted.sequence",

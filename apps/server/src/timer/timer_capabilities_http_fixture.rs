@@ -4,7 +4,7 @@ use orkestr_v2_application::runtime::{
     DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig, ProductionTakeover,
     ProviderKind, RuntimeStore,
 };
-use orkestr_v2_store_sqlite::history_import::timers::{
+use orkestr_v2_store_sqlite::timers::{
     input::TimerInputRequest, TimerClaimRequest, TimerEnableRequest, TimerImportRequest,
     TimerSchedule, TimerTarget,
 };

@@ -4,7 +4,7 @@
 use super::observation_tests::{consumed, input};
 use super::tests::setup;
 use super::*;
-use crate::history_import::timers::scan_action::migration_fixture::downgrade_payload_bound;
+use crate::timers::scan_action::migration_fixture::downgrade_payload_bound;
 use orkestr_v2_application::runtime::MAX_PROVIDER_PROGRESS_BYTES as MAX;
 use orkestr_v2_contracts::PayloadId;
 

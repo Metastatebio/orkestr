@@ -3,14 +3,16 @@
 //! context can call these; browsers can only record events and read results.
 use super::timer_issuer::timer_context_error;
 use super::*;
-use crate::history_import::{
-    timers::{authority, digest, input::TimerInputReceipt, trigger},
-    unavailable, HistoryError,
+use crate::timers::{
+    access::{unavailable, HistoryError},
+    authority, digest,
+    input::TimerInputReceipt,
+    trigger,
 };
 
 impl Store {
     /// Create the digests that are due now (store clock). Returns how many had content.
-    pub async fn generate_timer_digests(&self) -> crate::history_import::Result<u32> {
+    pub async fn generate_timer_digests(&self) -> crate::timers::access::Result<u32> {
         let context = self.context().map_err(|_| HistoryError::Unauthorized)?;
         let mut tx = self
             .pool
@@ -31,7 +33,7 @@ impl Store {
     pub async fn pending_timer_trigger_namespaces(
         &self,
         limit: u16,
-    ) -> crate::history_import::Result<Vec<Uuid>> {
+    ) -> crate::timers::access::Result<Vec<Uuid>> {
         if !(1..=32).contains(&limit) {
             return Err(HistoryError::Invalid);
         }
@@ -53,7 +55,7 @@ impl Store {
         issuer: &crate::TimerSchedulerIssuer,
         namespace: Uuid,
         queue_window: bool,
-    ) -> crate::history_import::Result<Option<TimerInputReceipt>> {
+    ) -> crate::timers::access::Result<Option<TimerInputReceipt>> {
         let (mut tx, owner) = self.timer_scheduler_transaction(issuer, namespace).await?;
         let now_ms = authority::store_clock(&mut tx).await?;
         let result =
@@ -75,7 +77,7 @@ impl Store {
         }
         tx.commit().await.map_err(unavailable)?;
         if let Some(admitted) = &result {
-            crate::history_import::timers::input::report_system_stop_crossing(admitted);
+            crate::timers::input::report_system_stop_crossing(admitted);
         }
         Ok(result)
     }

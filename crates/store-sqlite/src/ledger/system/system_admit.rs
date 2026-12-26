@@ -198,7 +198,7 @@ pub(super) async fn render(
     } else {
         match (due.cause, until, zone) {
             (SystemCause::WaitElapsed, Some(until), Some(zone)) => {
-                let at = crate::history_import::timers::local_time_label(&zone, until)
+                let at = crate::timers::local_time_label(&zone, until)
                     .unwrap_or_else(|| format!("{until} ms UTC"));
                 format!("the wait until {at} ({zone}) was reached: {description}")
             }

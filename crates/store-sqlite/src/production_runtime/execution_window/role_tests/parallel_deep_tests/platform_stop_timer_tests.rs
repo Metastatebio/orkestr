@@ -4,11 +4,11 @@
 //! them again. Real Store transactions; every Stop boundary comes from the
 //! path that issues it in production.
 use super::*;
-use crate::history_import::timers::{
+use crate::timers::access::HistoryError;
+use crate::timers::{
     authority::DurableTimerEnable, input::SystemStopCrossing, TimerControl, TimerControlRequest,
     TimerEnableRequest, TimerImportRequest, TimerSchedule, TimerTarget,
 };
-use crate::history_import::HistoryError;
 use orkestr_v2_contracts::ExecutionControlRequest;
 
 /// The timer service's own machine session, separate from the window's.
@@ -101,7 +101,7 @@ async fn due(w: &Window, namespace: Uuid) {
 async fn fire(
     scheduler: &Store,
     namespace: Uuid,
-) -> crate::history_import::Result<crate::history_import::timers::input::TimerInputReceipt> {
+) -> crate::timers::access::Result<crate::timers::input::TimerInputReceipt> {
     let issuer = scheduler
         .authorize_timer_scheduler(namespace)
         .await

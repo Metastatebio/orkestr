@@ -5,7 +5,7 @@ use crate::tracker_actions_http::{body, history, unavailable};
 use crate::*;
 use axum::extract::{rejection::JsonRejection, Path};
 use orkestr_v2_contracts::tracker_automation::*;
-use orkestr_v2_store_sqlite::history_import::HistoryError;
+use orkestr_v2_store_sqlite::timers::access::HistoryError;
 
 pub(crate) fn router() -> Router<AppState> {
     let base = "/api/v2/conversations/{id}/tracker/automation";

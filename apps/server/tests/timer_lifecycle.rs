@@ -1,6 +1,6 @@
 //! Real ordinary server lifecycle with synthetic Store-issued timer records.
 use orkestr_v2_store_sqlite::{
-    history_import::timers::{TimerImportRequest, TimerSchedule},
+    timers::{TimerImportRequest, TimerSchedule},
     Store,
 };
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -11,14 +11,6 @@ pub enum ProductionCheckpoint {
     AttachmentImportAfterCommit,
     AttachmentRemoveBeforeCommit,
     AttachmentRemoveAfterCommit,
-    RecoveryRestoreBeforeCommit,
-    RecoveryRestoreAfterCommit,
-    RecoveryRollbackBeforeCommit,
-    RecoveryRollbackAfterCommit,
-    HistoryImportBeforeCommit,
-    HistoryImportAfterCommit,
-    HistoryRollbackBeforeCommit,
-    HistoryRollbackAfterCommit,
     ExecutionFenceAfterActionRollback,
     AdmitBeforeAck,
     AdmitBeforeCommit,
@@ -49,14 +41,6 @@ impl ProductionCheckpoint {
             Self::AttachmentImportAfterCommit => "attachment-import-after-commit",
             Self::AttachmentRemoveBeforeCommit => "attachment-remove-before-commit",
             Self::AttachmentRemoveAfterCommit => "attachment-remove-after-commit",
-            Self::RecoveryRestoreBeforeCommit => "recovery-restore-before-commit",
-            Self::RecoveryRestoreAfterCommit => "recovery-restore-after-commit",
-            Self::RecoveryRollbackBeforeCommit => "recovery-rollback-before-commit",
-            Self::RecoveryRollbackAfterCommit => "recovery-rollback-after-commit",
-            Self::HistoryImportBeforeCommit => "history-import-before-commit",
-            Self::HistoryImportAfterCommit => "history-import-after-commit",
-            Self::HistoryRollbackBeforeCommit => "history-rollback-before-commit",
-            Self::HistoryRollbackAfterCommit => "history-rollback-after-commit",
             Self::ExecutionFenceAfterActionRollback => "execution-fence-after-action-rollback",
             Self::AdmitBeforeAck => "admit-before-ack",
             Self::AdmitBeforeCommit => "admit-before-commit",
@@ -154,9 +138,9 @@ impl Store {
         self.production_checkpoint = Some(std::sync::Arc::new(ArmedCheckpoint { stage, marker }));
         Ok(())
     }
-    /// Test-only dormant history probe. No target conversation or provider grant
-    /// is created. Import/rollback still authenticate inside their own write TX.
-    pub async fn production_arm_history_checkpoint(
+    /// Test-only attachment probe. No provider grant is created. Import and
+    /// removal still authenticate inside their own write TX.
+    pub async fn production_arm_attachment_checkpoint(
         &mut self,
         credential: &str,
         owner: &OwnerId,
@@ -170,14 +154,6 @@ impl Store {
                     | ProductionCheckpoint::AttachmentImportAfterCommit
                     | ProductionCheckpoint::AttachmentRemoveBeforeCommit
                     | ProductionCheckpoint::AttachmentRemoveAfterCommit
-                    | ProductionCheckpoint::RecoveryRestoreBeforeCommit
-                    | ProductionCheckpoint::RecoveryRestoreAfterCommit
-                    | ProductionCheckpoint::RecoveryRollbackBeforeCommit
-                    | ProductionCheckpoint::RecoveryRollbackAfterCommit
-                    | ProductionCheckpoint::HistoryImportBeforeCommit
-                    | ProductionCheckpoint::HistoryImportAfterCommit
-                    | ProductionCheckpoint::HistoryRollbackBeforeCommit
-                    | ProductionCheckpoint::HistoryRollbackAfterCommit
             )
         {
             return Err(RuntimeStoreError::Unauthorized);

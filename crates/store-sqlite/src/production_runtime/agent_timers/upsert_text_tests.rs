@@ -4,7 +4,7 @@
 use super::super::super::observation_tests::input;
 use super::super::super::thread_asks::tests::{finish, owner_input};
 use super::*;
-use crate::history_import::timers::authority::TEST_TIMER_CLOCK_MS;
+use crate::timers::authority::TEST_TIMER_CLOCK_MS;
 
 async fn fire(f: &Case, namespace: Uuid, due_ms: i64) {
     sqlx::query("UPDATE dormant_timers SET next_due_ms=? WHERE namespace=?")

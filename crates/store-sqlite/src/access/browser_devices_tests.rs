@@ -519,8 +519,7 @@ async fn a_106_database_upgrades_to_107_and_keeps_ordinary_sessions() {
     // then 0108 (push subscriptions, A3: it references 0107's devices, and
     // the 0107 check refuses while its table exists), then the reviewed 0107
     // down-step on empty device tables.
-    crate::history_import::timers::scan_action::migration_fixture::downgrade_task_ledger(&store)
-        .await;
+    crate::timers::scan_action::migration_fixture::downgrade_task_ledger(&store).await;
     let found: i64 = sqlx::query_scalar(ROLLBACK_0107_CHECK)
         .fetch_one(&store.pool)
         .await
