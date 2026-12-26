@@ -63,6 +63,10 @@ ARGUMENT_MESSAGES = {
                            'several smaller calls, or put long text in a file and pass its path.',
     'managed_submit_fields': 'Root did not run this call: send exactly the fields action, resource and summary. '
                              'Nothing was executed. This is a format check, not a permission or policy decision.',
+    'managed_submit_inputs_unproven': 'Orkestr did not run this call: it could not prove which messages of this turn '
+                                      'the request came from. Nothing was executed. This is not a permission or policy '
+                                      'decision: do not repeat it in this turn; tell the owner, or send it again in '
+                                      'your next turn.',
 }
 STATE_MESSAGES = {
     'refused': 'Root refused this call before running it. Nothing was executed. Do not retry it unchanged.',

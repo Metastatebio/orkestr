@@ -258,8 +258,14 @@ impl ManagedTools {
                 )
                 .await
                 .map_err(|_| "managed Core admission refused")?;
-            let ManagedOperationConsumption::Operation(operation) = consumed else {
-                return Err("managed operation already consumed; reconciliation required");
+            let operation = match consumed {
+                ManagedOperationConsumption::Operation(operation) => operation,
+                ManagedOperationConsumption::ReconciliationRequired => {
+                    return Err("managed operation already consumed; reconciliation required")
+                }
+                ManagedOperationConsumption::Refused(reason) => {
+                    return self.refuse(request.request_id, reason).await
+                }
             };
             self.operation = Some(operation);
             let started = Instant::now();
@@ -363,6 +369,28 @@ impl ManagedTools {
                 );
             }
         }
+        Ok(())
+    }
+    /// Core did not accept the claim. Its caller gets the reason as the answer
+    /// of that call, and the run continues. A stalled Root is asked again as in
+    /// `settle_unanswered_consume`: the refusal only ends an unapplied claim.
+    async fn refuse(&self, id: uuid::Uuid, reason: &'static str) -> Result<(), &'static str> {
+        const UNKNOWN: &str = "managed refusal delivery unknown";
+        let until = super::managed_observation::within(
+            self.context.work_deadline(),
+            self.parent.lease_deadline_ms(),
+            STALL_GRACE,
+        )
+        .map_err(|_| UNKNOWN)?;
+        let (manager, window) = (&self.context.manager, &self.context.window);
+        across_stall(
+            until,
+            super::managed_observation::control_allowance(),
+            move |deadline| manager.refuse_managed(window, id, reason, deadline),
+        )
+        .await
+        .map_err(|_| UNKNOWN)?;
+        eprintln!("owned execution managed request refused: {reason}; run continues");
         Ok(())
     }
     /// Core's consumption got no answer, or the manager refused it. The request

@@ -188,6 +188,17 @@ async fn root_intake_projects_each_group_member_with_its_own_actual_authenticati
             .await,
         Err(crate::StoreError::Conflict)
     ));
+    // The same refusal is the answer of a new call, before anything is stored.
+    let before = fixtures::snapshot(&f.store).await;
+    let refused = Uuid::new_v4();
+    assert!(matches!(
+        bound
+            .consume_managed_operation(&token, &parent, refused, &source, &request())
+            .await
+            .unwrap(),
+        ManagedOperationConsumption::Refused("managed_submit_inputs_unproven")
+    ));
+    assert_eq!(fixtures::snapshot(&f.store).await, before);
     f.store.close().await;
     std::fs::remove_dir_all(f.root).unwrap();
 }
@@ -214,6 +225,77 @@ async fn root_intake_rejects_changed_captured_evidence_without_any_write() {
         .await
         .is_err());
     assert_eq!(fixtures::snapshot(&f.store).await, before);
+    f.store.close().await;
+    std::fs::remove_dir_all(f.root).unwrap();
+}
+
+/// 2026-12-26: a turn that took up 29 host results could not use the host tool.
+/// Core refused the proof of each request, after the call had been answered.
+#[tokio::test]
+async fn a_turn_with_29_inputs_can_use_the_host_tool() {
+    let (f, bound, token, parent, source) = intake_fixture().await;
+    let run = parent.parent.run.run_id.to_string();
+    for index in 1..29 {
+        let input = f
+            .store
+            .admit_attributed(
+                &f.owner,
+                &f.conversation,
+                &MessageInput {
+                    client_message_id: format!("synthetic-input-{index}"),
+                    text: format!("Synthetic input {index}"),
+                },
+                None,
+                None,
+                None,
+                Some(InputAuthor::V1Agent),
+            )
+            .await
+            .unwrap();
+        let message = input.receipt.message_id.to_string();
+        if index < 28 {
+            sqlx::query("INSERT INTO source_admission_fences(message_id,expected_provider_generation,source_run_id,source_native_session_id,source_provider,source_binding_generation) VALUES(?,1,?,'synthetic-native-deep','codex',1)")
+                .bind(&message)
+                .bind(&run)
+                .execute(&f.store.pool)
+                .await
+                .unwrap();
+        }
+        sqlx::query(
+            "UPDATE reasoning_inbox SET state='consumed',admitted_run_id=? WHERE message_id=?",
+        )
+        .bind(&run)
+        .bind(&message)
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    }
+    let inputs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM reasoning_inbox WHERE admitted_run_id=?")
+            .bind(&run)
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+    assert_eq!(inputs, 29);
+    let id = Uuid::new_v4();
+    assert!(matches!(
+        bound
+            .consume_managed_operation(&token, &parent, id, &source, &request())
+            .await
+            .unwrap(),
+        ManagedOperationConsumption::Operation(_)
+    ));
+    let lookup = RootIntakeQuery { operation_id: id };
+    let proof = f
+        .store
+        .root_intake(&f.token, &f.owner, &f.conversation, &lookup)
+        .await
+        .unwrap();
+    // The proof names the head and the one message without a source fence (a
+    // person's); the 27 results that joined the turn are context.
+    assert_eq!(proof.consumed_inputs.len(), 2);
+    assert_eq!(proof.consumed_inputs[0].message_id, proof.source_message_id);
+    assert_eq!(proof.consumed_inputs[1].original_text, "Synthetic input 28");
     f.store.close().await;
     std::fs::remove_dir_all(f.root).unwrap();
 }

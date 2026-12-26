@@ -126,6 +126,9 @@ pub struct ConsumedManagedOperation {
 pub enum ManagedOperationConsumption {
     Operation(ConsumedManagedOperation),
     ReconciliationRequired,
+    /// Core cannot prove which inputs this submission came from. Nothing was
+    /// recorded or sent; the caller gets this reason as its answer.
+    Refused(&'static str),
 }
 /// Only from an authenticated, exact Root receipt. A submission is not approval.
 pub enum ManagedOperationOutcome {
@@ -359,6 +362,26 @@ impl Store {
             .bind(i64::try_from(p.run.dispatch_fence).map_err(db)?).bind(sha).bind(&request.operation)
             .bind(serde_json::to_string(&json!({"evidence":evidence,"hard_deadline_ms":hard_deadline})).map_err(db)?).bind(expires)
             .bind(now).execute(&mut *tx).await.map_err(db)?;
+        // Root asks for this proof before it runs a submission. One it cannot
+        // get is refused here, not in silence after the call was answered.
+        if request.operation == "root_request_submit" {
+            match crate::source::source_intake::root_intake_proof(
+                &mut tx,
+                &p.run.owner_id,
+                &p.run.conversation_id,
+                id,
+            )
+            .await
+            {
+                Ok(_) => {}
+                Err(crate::StoreError::Unavailable) => return Err(RuntimeStoreError::Unavailable),
+                Err(_) => {
+                    return Ok(ManagedOperationConsumption::Refused(
+                        "managed_submit_inputs_unproven",
+                    ))
+                }
+            }
+        }
         tx.commit().await.map_err(db)?;
         Ok(ManagedOperationConsumption::Operation(
             ConsumedManagedOperation {

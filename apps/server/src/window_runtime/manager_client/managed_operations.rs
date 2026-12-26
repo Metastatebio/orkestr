@@ -469,6 +469,44 @@ impl ManagerClient {
             &operation.root_request()["run_id"],
         )
     }
+    /// Answers a claim Core did not accept: its caller gets `reason` at once.
+    /// Core consumed nothing, so the claim can only end unapplied.
+    pub(crate) async fn refuse_managed(
+        &self,
+        window: &Window,
+        operation: Uuid,
+        reason: &str,
+        deadline: Instant,
+    ) -> Result<()> {
+        let request = self.refusal_request(window, operation, reason)?;
+        let (value, _) = self.exchange(request, deadline).await?;
+        self.note_managed_refusal("managed_cancel", &value);
+        success_fields(&value, Some("managed_operation"))?;
+        self.window_receipt(&value["receipt"], window)?;
+        let r = &value["managed_operation"];
+        if r["window_id"] != window.window_id.to_string()
+            || r["generation"].as_u64() != Some(window.generation)
+            || managed_proof(r, &operation.to_string(), &Value::Null)? != ManagedProof::NotApplied
+        {
+            return Err(ManagerError::Protocol);
+        }
+        Ok(())
+    }
+    pub(super) fn refusal_request(
+        &self,
+        window: &Window,
+        operation: Uuid,
+        reason: &str,
+    ) -> Result<Value> {
+        let mut request = self.request(
+            "managed_cancel",
+            &format!("managed:{operation}"),
+            Some(window),
+        )?;
+        request["operation_id"] = json!(operation);
+        request["refusal"] = json!(reason);
+        Ok(request)
+    }
     fn managed_receipt(
         &self,
         value: Value,
