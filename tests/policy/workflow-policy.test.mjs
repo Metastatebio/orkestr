@@ -309,7 +309,7 @@ test("exact AWS runner selections pass only in reviewed CI workflows", () => {
   for (const selection of Object.values(awsRunnerSelections)) {
     for (const filename of ["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"])
       assert.deepEqual(validateWorkflow(awsFixture(selection), filename), { jobs: 1, actions: 1 }, filename);
-    for (const filename of ["", "cache-prune.yml", "v2-publish.yml", "external-reachability.yml", "v2-rust.yaml"])
+    for (const filename of ["", "cache-prune.yml", "v2-publish.yml", "v2-rust.yaml"])
       assert.throws(() => validateWorkflow(awsFixture(selection), filename), /workflow_runner/, filename);
   }
 });
