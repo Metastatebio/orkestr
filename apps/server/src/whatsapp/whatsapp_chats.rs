@@ -691,8 +691,7 @@ async fn call(
         Ok((_, value)) if outcome_unknown(&value) => {
             Err(StageError("whatsapp_group_outcome_unknown"))
         }
-        Ok(_) | Err(BrokerError::Denied) => Err(StageError(code)),
-        Err(BrokerError::Unavailable) => Err(StageError(code)),
+        Ok(_) | Err(BrokerError::Unavailable) => Err(StageError(code)),
     }
 }
 

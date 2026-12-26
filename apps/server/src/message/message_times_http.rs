@@ -1,7 +1,5 @@
 //! `GET /api/conversations/{id}/message-times`: durable event times of owner inputs and
-//! accepted replies, plus delivery receipts the older runtime recorded for replies exported to
-//! it (WhatsApp-delegated conversations). Observation only.
-//! Retires: W4-07 (older-runtime delivery receipts)
+//! accepted replies. Observation only.
 use crate::archived_history_http::owner_credential;
 use crate::*;
 use axum::extract::{rejection::QueryRejection, Path, Query};
@@ -24,21 +22,6 @@ fn invalid() -> Error {
         "invalid_input",
         "Invalid message times request",
     )
-}
-
-/// The V1 thread this conversation came from or is delegated by.
-async fn v1_thread(
-    state: &AppState,
-    owner: &OwnerId,
-    credential: &str,
-    id: &ConversationId,
-) -> Result<Option<String>, Error> {
-    Ok(state
-        .store
-        .conversation_v1_link(credential, owner, id)
-        .await
-        .map_err(failure)?
-        .filter(|thread| valid_v1_thread_id(thread)))
 }
 
 fn failure(error: ResourceError) -> Error {
@@ -79,29 +62,6 @@ pub(crate) async fn read(
         .message_times(&credential, &owner, &conversation, after, limit)
         .await
         .map_err(failure)?;
-    // Receipts exist only where V1 recorded them for an exported reply.
-    let mut receipts = std::collections::HashMap::new();
-    if rows.iter().any(|r| r.reply) {
-        if let Some(broker) = state.desktop_broker.clone() {
-            if let Some(thread) = v1_thread(&state, &owner, &credential, &conversation).await? {
-                let observed = state
-                    .message_receipts
-                    .observe(&owner, &conversation, &thread, broker.clone())
-                    .await;
-                // Cached data and in-flight responses never replace current
-                // owner, conversation, link, or broker authority.
-                let current = v1_thread(&state, &owner, &credential, &conversation).await?;
-                if current.as_deref() == Some(thread.as_str())
-                    && state
-                        .desktop_broker
-                        .as_ref()
-                        .is_some_and(|b| std::sync::Arc::ptr_eq(b, &broker))
-                {
-                    receipts = observed;
-                }
-            }
-        }
-    }
     let times: Vec<MessageTime> = rows
         .into_iter()
         .filter_map(|r| {
@@ -113,11 +73,7 @@ pub(crate) async fn read(
                     MessageTimeKind::Input
                 },
                 at_ms: crate::live_map::timestamp_ms(&r.occurred_at).filter(|t| *t > 0)?,
-                receipts: if r.reply {
-                    receipts.remove(&r.event_id).unwrap_or_default()
-                } else {
-                    Vec::new()
-                },
+                receipts: Vec::new(),
             })
         })
         .collect();

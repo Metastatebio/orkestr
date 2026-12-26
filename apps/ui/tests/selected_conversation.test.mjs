@@ -31,7 +31,7 @@ test('fragment construction refuses arbitrary navigation and empty identity',()=
  for(const input of ['',null,'../admin',id+'?x=1']) assert.throws(()=>conversationFragment(input));
 });
 test('host, V1 and tab fragments survive reselecting the same conversation',()=>{
- for(const hash of ['#host','#host/details?range=24h','#v1/group-a',`#conversation/${id}/timers`]) assert.equal(keepsFragment(hash,id),true,hash);
+ for(const hash of ['#host','#host/details?range=24h',`#conversation/${id}/timers`]) assert.equal(keepsFragment(hash,id),true,hash);
  for(const hash of ['',`#conversation/${id}`,`#conversation/00000000-0000-4000-8000-00000000000b/timers`,'#hostile']) assert.equal(keepsFragment(hash,id),false,hash);
 });
 test('a question permalink selects and preserves only its source conversation',()=>{

@@ -15,13 +15,13 @@ import { capabilitiesApi } from './headless-capabilities-mock.mjs';
 import { appLinksApi } from './headless-apps-mock.mjs';
 import {
   A, B, C, HOST_STEPS, LIMITS, names, uuid, createState, hostSummary, hostConsumers, hostDisks, hostHistory, json,
-  missing, body, liveMap, V1_GROUP, V1_WORKER, V1_INSTANCE_REF, V1_LINKS, sidebar, v1History,
+  missing, body, liveMap, V1_INSTANCE_REF, V1_LINKS, sidebar,
 } from './headless-workspace-fixtures.mjs';
 import { taskCenterApi } from './headless-task-center-mock.mjs';
 import { ownerTasksApi } from './headless-owner-tasks-mock.mjs';
 import { conversationApi } from './headless-workspace-conversation-mock.mjs';
 
-export { A, B, C, V1_GROUP, V1_WORKER, V1_INSTANCE_REF, V1_LINKS, FORMATTED, createState } from './headless-workspace-fixtures.mjs';
+export { A, B, C, GROUP, WORKER, V1_INSTANCE_REF, V1_LINKS, FORMATTED, createState } from './headless-workspace-fixtures.mjs';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css' };
 
 async function api(state, req, res, url) {
@@ -241,44 +241,27 @@ async function api(state, req, res, url) {
   const link = /^\/api\/v2\/v1-links\/(thr_[A-Za-z0-9_-]{22})$/.exec(path);
   if (link && req.method === 'GET') {
     if (q.get('instance') !== V1_INSTANCE_REF) return missing(res);
-    if (link[1] === V1_LINKS.group) return json(res, 200, { kind: 'v1_thread', thread_id: V1_GROUP });
     if (link[1] === V1_LINKS.migrated) return json(res, 200, { kind: 'conversation', conversation_id: B });
     return json(res, 404, { code: 'not_found', message: 'Link not found' });
   }
-  // V1 chat icons: any listed V1 thread gets the V1 design (synthetic SVG here).
+  // Chat icons (synthetic SVG here).
   const icon = /^\/api\/v2\/thread-icons\/([A-Za-z0-9._:-]+)$/.exec(path);
   if (icon && req.method === 'GET') {
-    if (![V1_GROUP, V1_WORKER].includes(icon[1])) return missing(res);
+    if (!['synthetic-group', 'worker-synthetic-group-0001'].includes(icon[1])) return missing(res);
     res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'private, max-age=3600' });
     return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#061006"/><text x="32" y="38" fill="#25d366" font-size="12" text-anchor="middle">ORKESTR</text></svg>');
   }
-  // Attach / Paste text: native uploads return the model note; V1 uploads return ids.
-  const upload = /^\/api\/v2\/(?:conversations\/([0-9a-f-]{36})\/message-attachments|v1-threads\/([A-Za-z0-9._:-]+)\/uploads)$/.exec(path);
+  // Attach / Paste text: uploads return the model note.
+  const upload = /^\/api\/v2\/conversations\/([0-9a-f-]{36})\/message-attachments$/.exec(path);
   if (upload && req.method === 'POST') {
     if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf', message: 'CSRF required' });
     const request = JSON.parse(await body(req));
-    state.uploads.push({ target: upload[1] ?? `v1:${upload[2]}`, ...request });
+    state.uploads.push({ target: upload[1], ...request });
     const attachments = request.files.map((f, i) => ({ attachment_id: uuid(700 + state.uploads.length * 10 + i), filename: f.filename,
       media_type: f.media_type, byte_length: Buffer.from(f.content_base64, 'base64').length }));
-    const note = upload[1] ? `[Files attached in the Orkestr app, manifest ${uuid(799)}:\n` +
-      attachments.map(a => `- ${a.filename} (${a.media_type}, ${a.byte_length} bytes, reference ${a.attachment_id}, local file /synthetic/attachments/${a.filename})`).join('\n') + ']' : '';
-    return json(res, 200, { manifest_id: upload[1] ? uuid(799) : null, attachments, note });
-  }
-  const v1 = /^\/api\/v2\/v1-threads\/([A-Za-z0-9._:-]+)\/messages$/.exec(path);
-  if (v1 && req.method === 'GET') {
-    if (![V1_GROUP, V1_WORKER].includes(v1[1])) return missing(res);
-    return json(res, 200, v1History(state, v1[1]));
-  }
-  if (v1 && req.method === 'POST') {
-    if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf', message: 'CSRF required' });
-    if (![V1_GROUP, V1_WORKER].includes(v1[1])) return missing(res);
-    const input = JSON.parse(await body(req));
-    state.v1Posts.push({ thread: v1[1], ...input });
-    let index = state.v1Inputs.findIndex(x => x.thread === v1[1] && x.client_message_id === input.client_message_id);
-    const duplicate = index >= 0;
-    if (!duplicate) { state.v1Inputs.push({ thread: v1[1], ...input }); index = state.v1Inputs.length - 1; }
-    if (state.v1LoseFirst) { state.v1LoseFirst = false; return json(res, 504, { code: 'v1_receipt_unknown', message: 'V1 did not confirm.' }); }
-    return json(res, duplicate ? 200 : 202, { thread_id: v1[1], message_id: `v1-input-${index}`, duplicate, state: 'queued' });
+    const note = `[Files attached in the Orkestr app, manifest ${uuid(799)}:\n` +
+      attachments.map(a => `- ${a.filename} (${a.media_type}, ${a.byte_length} bytes, reference ${a.attachment_id}, local file /synthetic/attachments/${a.filename})`).join('\n') + ']';
+    return json(res, 200, { manifest_id: uuid(799), attachments, note });
   }
   if (path === '/api/v2/projects' && req.method === 'GET') return json(res, 200, { next_cursor: null, projects: [
     { project_id: uuid(601), conversation_id: C, name: 'Errand project', resources: { local_git: 'not_configured', local_oxrm: 'not_configured' } }] });

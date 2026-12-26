@@ -1,6 +1,6 @@
 //! Durable native chat visibility shared by the sidebar, Needs You and Task Center.
 
-/// Parameter ?1 is the owner. The linked V1 thread follows the same precedence
+/// Parameter ?1 is the owner. The V1 thread follows the same precedence
 /// as the sidebar: recorded lineage, the first imported source, then provision.
 /// UNION visits each hidden conversation once, even if a lineage contains a cycle.
 pub(crate) const UNLISTED_CONVERSATIONS: &str = "

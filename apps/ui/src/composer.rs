@@ -97,7 +97,7 @@ pub fn Composer(
                 oninput: move |event| { if session_scope.read().is_current(owner) { drafts.write().entry(input_id.clone()).or_default().edit(event.value()); } }
             }
             div { class: "composer-actions",
-                crate::composer_tools::AttachTools { target: crate::composer_tools::AttachTarget::Native(attach_id.clone()), csrf: csrf.clone(), attached, disabled: preparing() || answering }
+                crate::composer_tools::AttachTools { conversation: attach_id.clone(), csrf: csrf.clone(), attached, disabled: preparing() || answering }
                 div { class: "composer-context", role: "group", "aria-label": "Your folder", {children} }
             }
             crate::composer_tools::EnterSend { id: "composer" }

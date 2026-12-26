@@ -6,7 +6,6 @@
 // - `#conversation/<id>` (chat) or `#conversation/<id>/<tab>`
 // - `#conversation/<id>?question=<event>&at=<sequence>` (accepted question)
 // - `#conversation/<id>/history?input=<message>&at=<sequence>` (owner input)
-// - a linked older-runtime chat, addressed by its thread id
 // - `#host` (overview) and `#host/details?range=15m|1h|24h|7d`
 // - `/virtual-desks`: owner-wide desks (`#conversation/<id>/virtual-desks` links open
 //   it too)
@@ -187,9 +186,6 @@ pub enum Route {
         id: String,
         anchor: InputBookmark,
     },
-    V1Thread {
-        thread: String,
-    },
     Host {
         charts: bool,
         range: HostMetricsRange,
@@ -244,16 +240,6 @@ fn uuid(value: &str) -> Option<String> {
         })
         && value != "00000000-0000-0000-0000-000000000000";
     ok.then(|| value.to_ascii_lowercase())
-}
-
-fn thread(value: &str) -> Option<String> {
-    ((1..=200).contains(&value.len())
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
-        && value != "."
-        && value != "..")
-        .then(|| value.to_owned())
 }
 
 fn question_anchor(query: &str) -> Option<QuestionAnchor> {
@@ -317,9 +303,6 @@ impl Route {
                 id: uuid(id)?,
                 tab: Tab::from_slug(slug)?,
             }),
-            ["v1", id] => Some(Route::V1Thread {
-                thread: thread(id)?,
-            }),
             ["host"] | ["host", "details"] => {
                 let range = query
                     .split('&')
@@ -367,7 +350,6 @@ impl Route {
                 "#conversation/{id}/history?input={}&at={}",
                 anchor.message, anchor.sequence
             ),
-            Route::V1Thread { thread } => format!("#v1/{thread}"),
             Route::Host { charts: false, .. } => "#host".into(),
             Route::Host {
                 charts: true,

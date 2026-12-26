@@ -9,15 +9,10 @@ pub const MESSAGE_TIMES_PAGE_MAX: u32 = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageReceiptKind {
-    /// V1's WhatsApp relay sent the message (V1 `deliveryState: delivered`
-    /// with WhatsApp message ids or a WhatsApp connector).
+    /// WhatsApp took the message.
     SentToWhatsapp,
-    /// V1 delivered the message in the app (no WhatsApp send recorded).
+    /// Delivered in the app (no WhatsApp send recorded).
     DeliveredInApp,
-    /// V1 acknowledged a V2 reply exported to it (`remoteMirrorAck: delivered`).
-    HandedToV1,
-    /// V1 acknowledged the export and sent nothing (`NO_REPLY`).
-    SuppressedByV1,
     /// The sender is still waiting to deliver (`pending_delivery`, `awaiting_ack`, …).
     Pending,
     /// The transport recorded a failed delivery.

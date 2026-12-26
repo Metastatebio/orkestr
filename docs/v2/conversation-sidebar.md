@@ -1,4 +1,4 @@
-# Conversation sidebar: activity order, linked V1 chats and sub-chats
+# Conversation sidebar: activity order and sub-chats
 
 The web UI sidebar lists every chat the owner has, newest activity first,
 the way a messaging app does. One request, `GET /api/v2/sidebar` (owner
@@ -7,15 +7,18 @@ Bearer or browser cookie), returns the whole list. The UI polls it every
 
 ## Entries
 
-| Field | Native conversation (`v2:<uuid>`) | Linked V1 chat (`v1:<thread>`) |
-| --- | --- | --- |
-| `last_activity_ms` | newest event (`events.occurred_at`) or newest imported message | V1 `lastActivityAt` / `lastMessageAt` |
-| `preview` | latest owner message or accepted reply (the reply's last progress payload); imported history if there is no native message | latest V1 message (`messages?limit=3`), cached by `lastMessageId` |
-| `unread` | accepted replies after `max(read mark, owner's latest message)` | `1` when the last V1 message is an assistant reply after the read mark |
-| `activity` | durable rows: an open window (opening/active/retiring), a running Fast role (`typing…`), a running Deep role or an opening window (`thinking…`), running Worker runs | V1 `working` / `foregroundWorking` / `runningCount` |
-| `read_only` | `false` | `true` |
-| `coordinator` | `false` | a live session is attached to the thread in the host live map (for example a Claude Code coordinator through V1 `api-session`) |
-| `parent_key` | the V1 parent from durable lineage, else the V1 registry | V1 `parentThreadId`; map-only: `worker-<parent>-<suffix>` ids |
+| Field | Conversation (`v2:<uuid>`) |
+| --- | --- |
+| `last_activity_ms` | newest event (`events.occurred_at`) or newest imported message |
+| `preview` | latest owner message or accepted reply (the reply's last progress payload); imported history if there is no message |
+| `unread` | accepted replies after `max(read mark, owner's latest message)` |
+| `activity` | durable rows: an open window (opening/active/retiring), a running Fast role (`typing…`), a running Deep role or an opening window (`thinking…`), running Worker runs |
+| `coordinator` | the working coordinator is in this chat |
+| `parent_key` | the parent from durable lineage, else the saved V1 registry |
+| `whatsapp` | the WhatsApp group name from the saved V1 registry |
+
+`source`, `read_only` and `v1_status` always hold the same value. They stay
+for app pages that are still open from before.
 
 Previews are one line of at most 160 characters. Connector headers such as
 `[WhatsApp: …]` are skipped. The list holds at most 400 entries
@@ -27,76 +30,13 @@ Worker roles are read only for open windows. Observation never sweeps or
 reconciles a window. Fast replies live in the Fast store and do not count
 toward unread or the preview.
 
-## Linked V1 chats
+## Saved V1 registry
 
-These are the owner's chats that still run on V1:
-
-- **Source.** With the private V1 loopback client configured
-  (`ORKESTR_V2_DESKTOP_BROKER_CONFIG`, the same operator credential as the
-  desktop broker), the server reads `GET /api/threads/summary?includeRetired=1`.
-  That response is about 2.5 MB, read with an 8 MiB cap and a 5 s timeout. The
-  server caches it for 15 s and serves a stale copy for up to 2 minutes.
-- **After V1 is off.** `v1-registry.json` next to that file holds
-  `{"saved_registry":{"threads":[...]}}`, private like it. Read at start, it
-  replaces the V1 client: chat names, icons and old links stay, nothing
-  connects to V1, and every other V1 read or write is unavailable. An
-  unusable file means an empty list, a missing one keeps the V1 client. Core
-  starts in every case and logs one `ALERT orkestr-v2-server v1_registry_…`.
-- **Listed.** Threads bound to an enabled WhatsApp chat, plus their sub-threads
-  whose parent chain reaches such a thread.
-- **Not listed.** Retired threads, task agents, and threads already imported
-  into a V2 conversation. An imported thread appears once, as V2.
-- **Map only.** Without the V1 client, the host live map (`ORKESTR_V2_LIVE_MAP`)
-  supplies the views (`v1_status: map_only`). These entries carry names,
-  session activity and coordinator flags, but no previews or V1 runtime state.
-- **Previews.** At most 6 V1 preview reads per request. The rest fill in on
-  later polls.
-
-Opening a linked chat shows its recent history:
-`GET /api/v2/v1-threads/{thread}/messages[?before=<cursor>]`, 50 messages per
-page, oldest first, with each text capped at 16 KiB. Only threads that the
-sidebar lists can be read. Any other thread returns `404`, whether it is
-unbound, retired, a task agent or belongs to someone else. The page carries:
-
-- `writable`: false for a thread whose V1 binding delegates its runtime to V2
-  (`remoteThreadId` set and `remoteRuntimeEnabled` not `false`);
-- `working`: V1 reports a running turn, or an owner input is still queued;
-- per message, `coordinator`: an assistant post from the attached coordinator
-  session (V1 source `api-session`), labelled "Coordinator".
-
-The view polls every 2.5 s while V1 works and for about two minutes after a
-send, otherwise every 8 s, and shows "typing…" while `working`.
-
-## Writing to a linked V1 chat
-
-`POST /api/v2/v1-threads/{thread}/messages` with
-`{"client_message_id": "<uuid>", "text": "…"}` (at most 16 KiB) posts owner input
-into the same V1 thread. The server forwards it through the private loopback
-client as V1 web UI input, `POST /api/threads/{thread}/ui-input`, with
-`clientMessageId: "orkestr-v2-<uuid>"` and `replyDelivery: "ui_only"`. V1 records
-it as owner input and runs it as usual: for "Orkestr Rust" the V1 fast layer
-(its Codex executor) answers, and it may wake the coordinator through its
-existing escalation. Nothing routes it to another runtime.
-
-- **Exactly once.** V1 dedupes on `clientMessageId` per thread. The composer
-  keeps the key until V1 answers definitely, so a retry after a timeout or a lost
-  response (`504 v1_receipt_unknown`) returns the first message (`200`,
-  `duplicate: true`) instead of creating a second one. The same key with other
-  text is `409 idempotency_conflict`.
-- **Delegated threads.** A thread delegated to V2 is refused with
-  `409 v1_thread_delegated`, and the view hides the composer. Migrated threads
-  are normally listed as their V2 conversation, and the UI writes to that
-  conversation directly. So an input never reaches both V1 and V2.
-- **Replies stay in the app.** `ui_only` creates no WhatsApp reply-delivery
-  intent. The scoped group relay sends only replies whose parent is an input it
-  routed itself. So the fast layer's answer to app input is not sent to the group.
-  - **Caveat (#164).** A coordinator `api-session` post without an explicit
-    parent is parented to the newest relay-routed owner input of the last 6 h
-    (`ORKESTR_API_SESSION_RELAY_PARENT_MAX_AGE_MS`). The relay then delivers it
-    once to WhatsApp, even when the coordinator was answering a message sent
-    from this app. This is accepted behaviour.
-- Other refusals: `404` (not listed, or V1 does not know the thread), `409
-  v1_refused` (a definite V1 4xx), `400` (malformed body or key).
+`v1-registry.json` next to `ORKESTR_V2_DESKTOP_BROKER_CONFIG` holds
+`{"saved_registry":{"threads":[...]}}`, private like that file. Chat names,
+icons, WhatsApp group names, parents and old links come from it; nothing
+connects to V1. An unusable file means an empty list. Core starts in every
+case and logs one `ALERT orkestr-v2-server v1_registry_…`.
 
 ## Old V1 deep links
 
@@ -110,19 +50,16 @@ a prefix and 22 base64url characters); V1 reports them as `publicRef` and
   Malformed references are a plain `404`.
 - After sign-in the UI calls `GET /api/v2/v1-links/{thr}?instance={ins}` (owner
   only). A thread imported into a V2 conversation (lineage or archived source)
-  answers `{"kind":"conversation","conversation_id":…}`. A thread the sidebar
-  lists answers `{"kind":"v1_thread","thread_id":…}` and opens its linked
-  entry. Anything else is `404`: unknown, retired, task agent, another
-  instance, or V1 not configured.
+  answers `{"kind":"conversation","conversation_id":…}`. Anything else is
+  `404`.
 - The UI then replaces the fragment with the conversation's own. When a link does
   not resolve, it says so and keeps the default conversation.
 
 ## Read marks
 
 `PUT /api/v2/sidebar/read {"key": "...", "marker": N}` (cookie + CSRF, or
-Bearer) stores the owner's last view. A native key's marker is the
-conversation sequence and is refused past the current sequence. A V1 key's
-marker is the V1 message cursor. Marks only move forward: a database trigger
+Bearer) stores the owner's last view. The marker is the
+conversation sequence and is refused past the current sequence. Marks only move forward: a database trigger
 refuses moving one back, and an older mark is a no-op. The UI marks the open
 entry at every poll in which its marker advanced or it shows unread.
 
@@ -194,7 +131,6 @@ V1 worker sub-threads (`threadKind: worker`, `parentThreadId`, for example
 - A collapsed parent shows the unread replies and the working state of its
   sub-chats.
 - Selecting a sub-chat opens its group.
-- A parent may be a native conversation or a linked V1 chat.
 
 An imported conversation keeps its parent link in durable lineage. The
 `conversation_lineage` table was added in migration 0057:
@@ -210,8 +146,8 @@ source_parent_thread_id}`.
   every applied import. The bundle registry now keeps `threadKind` next to
   `parentThreadId`. Task agents never get a parent.
 
-Until lineage is recorded, the sidebar fills the parent from the live V1
-registry. That covers only threads V1 still knows about.
+Until lineage is recorded, the sidebar fills the parent from the saved V1
+registry.
 
 ## Sub-chat toggle placement
 
@@ -227,9 +163,7 @@ and only real sub-chats are indented, with a guide line.
 Chats show their Orkestr icon from the V1 app: "ORKESTR" over the chat name,
 or "W<n>" for worker sub-threads, on the green WhatsApp-style disc.
 `GET /api/v2/thread-icons/{thread}` (owner cookie or Bearer) serves it for
-any V1 thread the sidebar knows. That covers linked V1 chats and the V1
-sources of imported conversations. Native chats without a V1 thread keep
-their initials.
+the V1 thread of an imported conversation. Other chats keep their initials.
 
 - **V1's saved picture.** When the operator makes V1's saved icon directory
   readable (`ORKESTR_V2_V1_CHAT_ICONS_DIR=<V1 home>/whatsapp-bridge/outbound-media/chat-icons`),
@@ -247,13 +181,13 @@ their initials.
 
 - **Enter and Shift+Enter.** Enter sends; Shift+Enter inserts a newline.
   Enter never sends while an input method is composing (`isComposing`, or
-  keyCode 229) or while the composer is busy. This applies to both the native
-  and the linked V1 composer.
-- **Attach.** Opens the file picker: up to 8 files and 16 MiB per message.
+  keyCode 229) or while the composer is busy.
+- **Attach.** Opens the file picker: up to 8 files, 1 GB each, sent encrypted
+  (`encrypted-browser-uploads.md`).
 - **Paste text.** Opens a box for long text, which is attached as
   `pasted-text-<time>.txt`. Files upload at once and show as removable chips
   until the message is sent.
-- **Native conversations** (`POST /api/v2/conversations/{id}/message-attachments`):
+- **Small unencrypted uploads** (`POST /api/v2/conversations/{id}/message-attachments`):
   - **Storage.** The server stores the files in the conversation attachment
     store, idempotent per request key.
   - **Local copy.** It writes each file, readable by the group, as
@@ -266,16 +200,6 @@ their initials.
     the note to the message, so the model opens the file with its file or
     image tool. The note is part of the frozen input, so a retry resends the
     same text.
-- **Linked V1 chats** (`POST /api/v2/v1-threads/{thread}/uploads`):
-  - **Upload.** The server uploads the files to V1 as the V1 web UI does:
-    `POST /api/threads/:id/uploads` with base64 file contents.
-  - **Upload ids.** It keeps V1's attachment descriptors for an hour under
-    upload ids. The composer sends those ids with the input
-    (`attachment_ids`), and the server passes the descriptors to V1
-    `ui-input` as `attachments`.
-  - **Rules.** Ids belong to their thread. Unknown or expired ids are refused
-    with `409 v1_upload_expired` before V1 is contacted. A message with
-    files but no text is sent as `Attached: <names>`.
 
 ## Work slots
 
@@ -295,16 +219,5 @@ and any recorded receipts.
   returns the durable event time (`events.occurred_at`) of each owner input
   (`message_accepted`) and each accepted reply (`execution_accepted`), keyed
   by conversation sequence.
-- **Receipts for exported replies.** For a reply exported to V1 (a
-  WhatsApp-delegated conversation), the receipts are what V1 recorded on its
-  mirror message, matched by `remoteMessageId` = the acceptance event:
-  - `remoteMirrorAck` (`delivered` becomes "✓ Handed to V1"; `suppressed`
-    becomes "Not sent (no reply)"), with `acknowledgedAt`;
-  - V1 `deliveryState: delivered` with `deliveredAt` becomes "✓ Sent to
-    WhatsApp", or "✓ Delivered in the app" without a WhatsApp send.
-- **Linked V1 chats.** Their history carries `created_at_ms` and the same
-  receipts per message.
 - **Archived (imported) messages** show their V1 `createdAt` the same way.
 - **Nothing is inferred.** A receipt without a recorded time shows no time.
-  Owner inputs carry no delivery receipts. WhatsApp's own delivered and read
-  acknowledgements are not recorded by V1, so they are never shown.

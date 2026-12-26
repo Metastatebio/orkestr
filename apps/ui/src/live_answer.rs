@@ -58,16 +58,6 @@ pub fn working_line(phase: ExecutionPhase) -> Option<&'static str> {
     }
 }
 
-/// The kind a V1 history message reports by its phase: `commentary` is a
-/// progress note, `final_answer` the answer. Owner messages have none.
-pub fn v1_kind(phase: Option<&str>) -> Option<MessageKind> {
-    match phase? {
-        "commentary" => Some(MessageKind::Update),
-        "final_answer" => Some(MessageKind::Final),
-        _ => None,
-    }
-}
-
 /// The newest text of a run that has reached the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {

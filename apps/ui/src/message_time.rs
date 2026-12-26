@@ -171,12 +171,10 @@ pub fn receipt_mark(receipts: &[MessageReceipt]) -> &'static str {
     use MessageReceiptKind as K;
     if receipts.iter().any(|r| r.kind == K::Failed) {
         "!"
-    } else if receipts.iter().any(|r| {
-        matches!(
-            r.kind,
-            K::SentToWhatsapp | K::DeliveredInApp | K::HandedToV1
-        )
-    }) {
+    } else if receipts
+        .iter()
+        .any(|r| matches!(r.kind, K::SentToWhatsapp | K::DeliveredInApp))
+    {
         "✓"
     } else {
         ""
@@ -188,8 +186,6 @@ pub fn receipt_label(receipt: &MessageReceipt) -> &'static str {
     match receipt.kind {
         K::SentToWhatsapp => "✓ Sent to WhatsApp",
         K::DeliveredInApp => "✓ Delivered in the app",
-        K::HandedToV1 => "✓ Handed to V1",
-        K::SuppressedByV1 => "Not sent (no reply)",
         K::Pending => "Waiting to send",
         K::Failed => "! Delivery failed",
     }

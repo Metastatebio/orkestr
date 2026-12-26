@@ -8,12 +8,9 @@ use std::{net::SocketAddrV4, path::Path, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// V1 admits input before it answers; a busy V1 can take a few seconds.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(12);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrokerError {
-    /// What was asked for is not there or not allowed.
-    Denied,
     /// Transport failure, timeout or unexpected response.
     Unavailable,
 }
@@ -95,6 +92,13 @@ impl Broker {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn saved(registry: Value) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            source: Source::Saved(registry),
+        })
+    }
+
     pub(crate) fn new(url: &str, token: String) -> Result<Self, &'static str> {
         let rest = url
             .strip_prefix("http://")
@@ -118,16 +122,13 @@ impl Broker {
         })
     }
 
-    /// Read-only V1 GET for the sidebar (thread registry, recent messages).
-    /// Larger responses than the lease routes; same loopback credential.
+    /// Read-only V1 GET.
     pub(crate) async fn read(&self, path: &str, cap: usize) -> Result<(u16, Value), BrokerError> {
         tokio::time::timeout(READ_TIMEOUT, self.exchange("GET", path, None, cap))
             .await
             .map_err(|_| BrokerError::Unavailable)?
     }
 
-    /// Owner write forwarded to V1 (thread input). The caller supplies the
-    /// idempotency key in the body, so a timeout is retried, never guessed.
     pub(crate) async fn write(
         &self,
         method: &str,
@@ -139,8 +140,7 @@ impl Broker {
             .await
     }
 
-    /// [`Self::write`] with an explicit deadline, for V1 operations that wait
-    /// on WhatsApp (group creation takes well over the default).
+    /// V1 write with an explicit deadline: WhatsApp group creation takes a while.
     pub(crate) async fn write_within(
         &self,
         deadline: Duration,
@@ -152,30 +152,6 @@ impl Broker {
         tokio::time::timeout(deadline, self.exchange(method, path, Some(body), cap))
             .await
             .map_err(|_| BrokerError::Unavailable)?
-    }
-
-    /// Raw-body write forwarded to V1 (an `application/age` ciphertext for
-    /// the encrypted inbound upload), with an explicit deadline.
-    pub(crate) async fn write_bytes_within(
-        &self,
-        deadline: Duration,
-        method: &str,
-        path: &str,
-        content_type: &str,
-        bytes: Vec<u8>,
-        cap: usize,
-    ) -> Result<(u16, Value), BrokerError> {
-        let started = std::time::Instant::now();
-        let result = tokio::time::timeout(
-            deadline,
-            self.exchange_once(method, path, Some((content_type, bytes)), cap),
-        )
-        .await
-        .map_err(|_| BrokerError::Unavailable)
-        .and_then(|r| r);
-        let status = result.as_ref().map_or(0, |(status, _)| *status);
-        crate::observability::upstream("v1", route_template(method, path), status, started);
-        result
     }
 
     async fn exchange(

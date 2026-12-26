@@ -110,7 +110,6 @@ mod tracker_view;
 mod transport;
 mod ui_build_notice;
 mod upload_progress_view;
-mod v1_thread_view;
 mod views;
 mod virtual_desks_view;
 mod work_view;

@@ -94,7 +94,7 @@ in between.
   link to the newest live one. It opens in a new tab
   (`target="_blank" rel="noopener noreferrer"`). If the chat has more sites,
   a small **+N** button next to it opens the Sites page. No link shows for a
-  chat without a live site, a linked V1 chat, an older server without the
+  chat without a live site, an older server without the
   route, or when the list could not be read.
 - **Sites page** (`#sites`). Opened from Orkestr settings ("Open sites"),
   from a chat's **+N**, or from the Apps page ("All sites and versions",

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { A, B, C, V1_INSTANCE_REF, V1_LINKS, V1_WORKER } from './headless-workspace-mock.mjs';
+import { A, B, C, WORKER, V1_INSTANCE_REF, V1_LINKS } from './headless-workspace-mock.mjs';
 import { silentReplies } from './headless-silent-replies.mjs';
 import { answerLoading } from './headless-answer-loading.mjs';
 import { liveAnswer } from './headless-live-answer.mjs';
@@ -62,18 +62,10 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
     }],
     ['v1-deep-links', async label => {
       const open = ref => page.goto(`${origin}/instance/${V1_INSTANCE_REF}/thread/${ref}`, { waitUntil: 'domcontentloaded' });
-      // A thread still on V1 opens its linked entry.
-      await open(V1_LINKS.group);
-      await page.waitForSelector('.v1-banner', { timeout: 20000 });
-      await page.waitForFunction(() => document.querySelector('.heading-title h2')?.textContent === 'Synthetic group');
-      // The old V1 fragment gives way to the chat's own deep link.
-      await page.waitForFunction(() => /^#v1\/[A-Za-z0-9._:-]+$/.test(location.hash));
-      await screenshot(label, 'v1-link-v1');
-      // A migrated thread opens its V2 conversation.
+      // An old link opens the conversation its thread moved to.
       await open(V1_LINKS.migrated);
       await page.waitForFunction(() => document.querySelector('.heading-title h2')?.textContent === 'Research notes', { timeout: 20000 });
       await page.waitForSelector('#composer');
-      assert.equal(await page.$('.v1-banner'), null);
       // An unknown link explains itself and keeps the default conversation.
       await open(V1_LINKS.unknown);
       await waitText('This V1 link does not open here');
@@ -83,10 +75,10 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
     ['message-formatting', async label => {
       // Agent Markdown, WhatsApp emphasis and the reply context render as
       // elements; markup in message text stays text.
-      await page.goto(`${origin}/#v1/${V1_WORKER}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => document.querySelectorAll('.v1-thread .chat-messages > li').length === 3, { timeout: 20000 });
+      await page.goto(`${origin}/#conversation/${WORKER}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.querySelectorAll('.chat-messages > li').length === 3, { timeout: 20000 });
       const view = await page.evaluate(() => {
-        const scope = document.querySelector('.v1-thread .chat-messages');
+        const scope = document.querySelector('.chat-messages');
         const texts = sel => [...scope.querySelectorAll(sel)].map(n => n.textContent);
         return { strong: texts('.rich-text strong'), em: texts('.rich-text em'), strike: texts('.rich-text s'), heading: texts('.rich-text h4'),
           code: texts('.rich-text pre.rt-code'), bullets: scope.querySelectorAll('.rt-list li').length, cells: texts('.rt-table td'),
@@ -102,24 +94,24 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
       assert.deepEqual(view.links[0], ['https://example.invalid/runbook', 'noopener noreferrer nofollow']);
       assert.equal(view.html, 0, 'message markup is never parsed as HTML');
       assert.equal(view.raw, false, 'no literal Markdown markers remain');
-      // A V1 answer says it is the final answer; owner and member messages carry no mark.
-      assert.deepEqual(await page.$$eval('.v1-thread .chat-messages article', n => n.map(a => [a.dataset.messageKind, a.querySelector('.message-kind')?.textContent ?? ''])),
+      // The answer says it is the final answer; owner and member messages carry no mark.
+      assert.deepEqual(await page.$$eval('.chat-messages article', n => n.map(a => [a.dataset.messageKind ?? '', a.querySelector('.message-kind')?.textContent ?? ''])),
         [['', ''], ['', ''], ['final', 'Final']]);
       // Every message, and each code block, has its own Copy button.
       await page.evaluate(() => {
         window.__copied = [];
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied.push(text); } } });
       });
-      assert.equal(await page.$$eval('.v1-thread .chat-messages > li .message-copy .copy-button', n => n.length), 3);
-      await page.click('.v1-thread .rt-code-block .copy-button');
-      await page.waitForFunction(() => document.querySelector('.v1-thread .rt-code-block .copy-button')?.dataset.copyState === 'copied');
+      assert.equal(await page.$$eval('.chat-messages > li .message-copy .copy-button', n => n.length), 3);
+      await page.click('.rt-code-block .copy-button');
+      await page.waitForFunction(() => document.querySelector('.rt-code-block .copy-button')?.dataset.copyState === 'copied');
       let copied = await page.evaluate(() => window.__copied);
       assert.match(copied[0], /^cargo test --offline --locked -p orkestr-v2-ui/, 'a code block copies its own text');
       assert.ok(!copied[0].includes('```') && !copied[0].includes('Synthetic status'), 'no fences, nothing outside the block');
-      assert.equal(await page.$eval('.v1-thread .rt-code-block .copy-button', b => b.textContent.trim()), 'Copied');
+      assert.equal(await page.$eval('.rt-code-block .copy-button', b => b.textContent.trim()), 'Copied');
       // From the keyboard: focus a message's Copy button and press Enter. It
       // copies the message's original text.
-      await page.focus('.v1-thread .chat-messages > li:first-child .message-copy .copy-button');
+      await page.focus('.chat-messages > li:first-child .message-copy .copy-button');
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => window.__copied.length === 2);
       copied = await page.evaluate(() => window.__copied);
@@ -129,7 +121,7 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
         document.execCommand = command => { window.__copied.push(`fallback:${document.querySelector('textarea[aria-hidden=true]')?.value}`); return command === 'copy'; };
       });
-      await page.click('.v1-thread .chat-messages > li:last-child .message-copy .copy-button');
+      await page.click('.chat-messages > li:last-child .message-copy .copy-button');
       await page.waitForFunction(() => window.__copied.length === 3);
       assert.match((await page.evaluate(() => window.__copied))[2], /^fallback:## Synthetic status/);
       assert.equal(await page.$('textarea[aria-hidden=true]'), null, 'the fallback leaves nothing behind');
@@ -277,7 +269,7 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
       await page.reload({ waitUntil: 'domcontentloaded' });
     }],
     ['answer-loading', label => answerLoading({ page, state, origin, conversation: C, returnConversation: A, screenshot, label })],
-    ['silent-replies', label => silentReplies({ page, state, origin, conversation: C, returnConversation: A, worker: V1_WORKER, screenshot, label })],
+    ['silent-replies', label => silentReplies({ page, state, origin, conversation: C, returnConversation: A, screenshot, label })],
     ['agent-reply-attachment', label => agentAttachments({ page, state, origin, conversation: C, returnConversation: A, screenshot, label })],
     ['message-revisions', label => messageRevisions({ page, state, origin, conversation: B, returnConversation: A, screenshot, label })],
     ['message-retries', label => messageRetries({ page, state, origin, conversation: B, returnConversation: A, screenshot, label })],

@@ -1,5 +1,5 @@
 use orkestr_v2_contracts::{ExecutionPhase, ExecutionStatus, RunId};
-use orkestr_v2_ui::live_answer::{live_kind, v1_kind, working_line, LiveAnswer, MessageKind};
+use orkestr_v2_ui::live_answer::{live_kind, working_line, LiveAnswer, MessageKind};
 use serde_json::json;
 
 const PAYLOAD: &str = "00000000-0000-4000-8000-000000000010";
@@ -186,9 +186,4 @@ fn every_assistant_message_says_whether_it_is_an_update_or_the_answer() {
         [MessageKind::Update, MessageKind::Final].map(MessageKind::label),
         ["Update", "Final"]
     );
-    // V1 history: a progress note is an update, a final answer the answer.
-    assert_eq!(v1_kind(Some("commentary")), Some(MessageKind::Update));
-    assert_eq!(v1_kind(Some("final_answer")), Some(MessageKind::Final));
-    assert_eq!(v1_kind(None), None);
-    assert_eq!(v1_kind(Some("other")), None);
 }

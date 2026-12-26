@@ -114,16 +114,7 @@ impl ChatNames {
                     .insert(id.to_string(), entry.name.clone());
             }
             if let Some(thread) = &entry.v1_thread_id {
-                // A V2 conversation imported from a V1 chat keeps that chat's name.
-                names
-                    .threads
-                    .entry(thread.clone())
-                    .and_modify(|n| {
-                        if entry.conversation_id.is_some() {
-                            n.clone_from(&entry.name)
-                        }
-                    })
-                    .or_insert_with(|| entry.name.clone());
+                names.threads.insert(thread.clone(), entry.name.clone());
             }
         }
         names

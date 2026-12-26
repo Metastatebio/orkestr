@@ -1,6 +1,5 @@
 //! Files attached in a composer before sending. A native message carries the server's
-//! note (file names, local paths) in its text; a message of the older runtime carries
-//! the upload ids. Pure helpers; uploads happen in the component.
+//! note (file names, local paths) in its text. Pure helpers; uploads happen in the component.
 use orkestr_v2_contracts::{MessageAttachmentReceipt, MessageAttachmentSummary};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,25 +37,6 @@ pub fn native_text(typed: &str, attached: &[Attached]) -> String {
         (true, false) => notes.join("\n\n"),
         (false, false) => format!("{}\n\n{}", typed.trim_end(), notes.join("\n\n")),
     }
-}
-
-/// Text for a V1 message that has files but no typed text.
-pub fn v1_text(typed: &str, attached: &[Attached]) -> String {
-    if !typed.trim().is_empty() || attached.is_empty() {
-        return typed.to_owned();
-    }
-    let names: Vec<&str> = attached
-        .iter()
-        .map(|a| a.summary.filename.as_str())
-        .collect();
-    format!("Attached: {}", names.join(", "))
-}
-
-pub fn ids(attached: &[Attached]) -> Vec<String> {
-    attached
-        .iter()
-        .map(|a| a.summary.attachment_id.clone())
-        .collect()
 }
 
 /// `12 KB`, `1.4 MB`.

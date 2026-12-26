@@ -4,24 +4,21 @@ use orkestr_v2_ui::credentials::*;
 
 const A: &str = "00000000-0000-4000-8000-00000000000a";
 const B: &str = "00000000-0000-4000-8000-00000000000b";
+const C: &str = "00000000-0000-4000-8000-00000000000c";
 
-fn entry(name: &str, conversation: Option<&str>, thread: Option<&str>) -> SidebarEntry {
+fn entry(name: &str, conversation: &str, thread: Option<&str>) -> SidebarEntry {
     SidebarEntry {
-        key: conversation.map_or_else(|| format!("v1:{}", thread.unwrap()), |c| format!("v2:{c}")),
-        source: if conversation.is_some() {
-            SidebarSource::V2
-        } else {
-            SidebarSource::V1
-        },
+        key: format!("v2:{conversation}"),
+        source: SidebarSource::V2,
         name: name.into(),
-        conversation_id: conversation.map(|c| ConversationId(c.parse().unwrap())),
+        conversation_id: Some(ConversationId(conversation.parse().unwrap())),
         v1_thread_id: thread.map(str::to_owned),
         parent_key: None,
         last_activity_ms: None,
         preview: None,
         unread: 0,
         activity: SidebarActivity::default(),
-        read_only: conversation.is_none(),
+        read_only: false,
         coordinator: false,
         read_marker: 0,
         whatsapp: None,
@@ -31,10 +28,9 @@ fn entry(name: &str, conversation: Option<&str>, thread: Option<&str>) -> Sideba
 
 fn names() -> ChatNames {
     ChatNames::from_sidebar(&[
-        entry("Research notes", Some(A), Some("thr_research")),
-        entry("Old research (V1)", None, Some("thr_research")),
-        entry("Errands", Some(B), None),
-        entry("Legacy group", None, Some("thr_legacy")),
+        entry("Research notes", A, Some("thr_research")),
+        entry("Errands", B, None),
+        entry("Legacy group", C, Some("thr_legacy")),
     ])
 }
 
@@ -70,7 +66,7 @@ fn chats_are_named_not_shown_as_ids() {
         used_by(&row, &names),
         ["Research notes", "Chat not in your list", DESKS]
     );
-    // A V1 chat imported into V2 is named as the V2 chat; V1-only chats keep theirs.
+    // A V1 thread is named as the chat it moved to.
     assert_eq!(names.label("thr_research"), "Research notes");
     assert_eq!(names.label("thr_legacy"), "Legacy group");
     let conversations: Vec<String> = names
@@ -78,7 +74,7 @@ fn chats_are_named_not_shown_as_ids() {
         .into_iter()
         .map(|c| c.1)
         .collect();
-    assert_eq!(conversations, ["Errands", "Research notes"]);
+    assert_eq!(conversations, ["Errands", "Legacy group", "Research notes"]);
     let threads: Vec<String> = names
         .choices("v1_thread")
         .into_iter()

@@ -1,14 +1,9 @@
-//! Owner conversation sidebar: native and linked older-runtime threads in one activity-ordered
-//! list, with read marks, import lineage, linked-thread history and owner input into them.
-//! Retires: W4-07 (linked older-runtime threads)
-
-// Owner conversation sidebar. Native conversations and linked older-runtime threads in one
-// activity-ordered list with previews, unread counts and live activity; forward-only read
-// marks; write-once lineage of imported conversations; recent history of linked threads and
-// owner input into them, which the older runtime admits and runs like its own web input.
+//! Owner conversation sidebar: conversations in one activity-ordered list with previews, unread
+//! counts and live activity, forward-only read marks and import lineage.
+//! Retires: W4-07 (names, groups and parents from the older runtime's saved registry)
 
 use crate::archived_history_http::owner_credential;
-use crate::sidebar_v1::{self, V1Thread};
+use crate::sidebar_v1::V1Thread;
 use crate::*;
 use axum::extract::{
     rejection::{JsonRejection, QueryRejection},
@@ -17,12 +12,12 @@ use axum::extract::{
 use orkestr_v2_contracts::runtime::RunState;
 use orkestr_v2_contracts::ExecutionWindowStatus;
 use orkestr_v2_store_sqlite::{archive_conflicts, ResourceError, SidebarConversation};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use projection::{apply_visibility, compose};
 
 #[cfg(test)]
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -35,10 +30,6 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             "/api/v2/conversations/{id}/archive",
             get(archive_state).post(archive),
-        )
-        .route(
-            "/api/v2/v1-threads/{thread}/messages",
-            get(v1_history).post(v1_send),
         )
         .route(
             "/api/v2/conversations/{id}/lineage",
@@ -108,15 +99,6 @@ fn now_ms() -> i64 {
         .max(1)
 }
 
-/// Where linked (not yet migrated) V1 entries come from.
-pub(crate) enum LinkedSource<'a> {
-    /// The V1 thread registry (authoritative names, parents, activity).
-    Registry(&'a [V1Thread]),
-    /// Only the host live map: views and attached sessions.
-    Map(&'a [LiveView]),
-    None,
-}
-
 /// Native input to [`compose`]: the store row and its live runtime state.
 pub(crate) struct Native {
     pub row: SidebarConversation,
@@ -149,15 +131,6 @@ pub(crate) fn activity(live: &LiveConversation) -> SidebarActivity {
     }
 }
 
-/// Views with a live attached session (e.g. a coordinator via V1 `api-session`).
-pub(crate) fn coordinators(views: &[LiveView]) -> HashSet<String> {
-    views
-        .iter()
-        .filter(|v| v.sessions.iter().any(|s| s.live && s.role == "attached"))
-        .filter_map(|v| v.thread_id.clone())
-        .collect()
-}
-
 /// Conversation id -> the live V1 thread whose binding delegates its runtime
 /// to it by id (V1 `remoteThreadId`). Covers delegated chats that have no
 /// recorded lineage yet.
@@ -188,31 +161,21 @@ pub(crate) fn linked_thread(
 mod projection {
     //! Compose and filter a sidebar page from already-loaded conversation data.
 
-    use super::{delegations, linked_thread, LinkedSource, Native};
+    use super::{delegations, linked_thread, Native};
     use crate::sidebar_v1::V1Thread;
     use crate::*;
-    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+    use std::collections::{BTreeSet, HashMap, HashSet};
 
     /// Build the page. Pure: every input was read before.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compose(
         native: Vec<Native>,
-        linked: LinkedSource<'_>,
-        v1_marks: &BTreeMap<String, i64>,
-        previews: &HashMap<String, SidebarPreview>,
-        coordinator: &HashSet<String>,
-        v1_status: SidebarV1Status,
+        threads: &[V1Thread],
         truncated: bool,
         observed_at_ms: i64,
     ) -> SidebarPage {
-        let registry: HashMap<&str, &V1Thread> = match &linked {
-            LinkedSource::Registry(threads) => threads.iter().map(|t| (t.id.as_str(), t)).collect(),
-            _ => HashMap::new(),
-        };
-        let delegated = match &linked {
-            LinkedSource::Registry(threads) => delegations(threads),
-            _ => HashMap::new(),
-        };
+        let registry: HashMap<&str, &V1Thread> =
+            threads.iter().map(|t| (t.id.as_str(), t)).collect();
+        let delegated = delegations(threads);
         // V1 thread -> native entry it was imported into or delegated to.
         let mut imported: HashMap<String, String> = HashMap::new();
         for n in &native {
@@ -275,99 +238,12 @@ mod projection {
                 parent,
             ));
         }
-        match linked {
-            LinkedSource::Registry(threads) => {
-                for thread in sidebar_v1::listed(threads, &|id| imported.contains_key(id)) {
-                    let mark = v1_marks.get(&thread.id).copied();
-                    let unread = u32::from(
-                        thread.last_role.as_deref() == Some("assistant")
-                            && mark.is_some_and(|m| thread.last_cursor > m),
-                    );
-                    entries.push((
-                        SidebarEntry {
-                            key: format!("v1:{}", thread.id),
-                            source: SidebarSource::V1,
-                            name: thread.name.clone(),
-                            conversation_id: None,
-                            v1_thread_id: Some(thread.id.clone()),
-                            parent_key: None,
-                            last_activity_ms: thread.last_activity_ms,
-                            preview: previews.get(&thread.id).cloned(),
-                            unread,
-                            activity: SidebarActivity {
-                                deep: thread.working,
-                                ..Default::default()
-                            },
-                            read_only: true,
-                            coordinator: coordinator.contains(&thread.id),
-                            read_marker: thread.last_cursor,
-                            whatsapp: thread.whatsapp_group(),
-                            hidden: false,
-                        },
-                        thread.parent.clone(),
-                    ));
-                }
-            }
-            LinkedSource::Map(views) => {
-                let ids: HashSet<&str> = views
-                    .iter()
-                    .filter_map(|v| v.thread_id.as_deref())
-                    .collect();
-                let mut seen = HashSet::new();
-                for view in views {
-                    let Some(id) = view.thread_id.as_deref().filter(|t| valid_v1_thread_id(t))
-                    else {
-                        continue;
-                    };
-                    if imported.contains_key(id) || !seen.insert(id) {
-                        continue;
-                    }
-                    let name = view
-                        .name
-                        .as_deref()
-                        .map(|n| sidebar_v1::display(n, SIDEBAR_NAME_MAX))
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or_else(|| id.to_owned());
-                    entries.push((
-                        SidebarEntry {
-                            key: format!("v1:{id}"),
-                            source: SidebarSource::V1,
-                            name,
-                            conversation_id: None,
-                            v1_thread_id: Some(id.to_owned()),
-                            parent_key: None,
-                            last_activity_ms: view
-                                .sessions
-                                .iter()
-                                .filter_map(|s| s.last_activity_ms)
-                                .filter(|t| *t > 0)
-                                .max(),
-                            preview: None,
-                            unread: 0,
-                            activity: SidebarActivity::default(),
-                            read_only: true,
-                            coordinator: coordinator.contains(id),
-                            read_marker: 0,
-                            whatsapp: None,
-                            hidden: false,
-                        },
-                        sidebar_v1::encoded_parent(id, &|p| ids.contains(p)),
-                    ));
-                }
-            }
-            LinkedSource::None => {}
-        }
         let keys: HashSet<String> = entries.iter().map(|(e, _)| e.key.clone()).collect();
         let mut out: Vec<SidebarEntry> = entries
             .into_iter()
             .map(|(mut entry, parent)| {
                 entry.parent_key = parent
-                    .and_then(|p| {
-                        imported
-                            .get(&p)
-                            .cloned()
-                            .or_else(|| Some(format!("v1:{p}")))
-                    })
+                    .and_then(|p| imported.get(&p).cloned())
                     .filter(|p| *p != entry.key && keys.contains(p));
                 entry
             })
@@ -390,7 +266,7 @@ mod projection {
         SidebarPage {
             schema_version: 1,
             observed_at_ms,
-            v1_status,
+            v1_status: SidebarV1Status::Ready,
             entries: out,
             truncated,
             hidden_count: 0,
@@ -517,58 +393,11 @@ async fn activities(
     out
 }
 
-/// Linked V1 threads plus coordinator flags, from the registry or the map.
-struct Linked {
-    status: SidebarV1Status,
-    registry: Option<Arc<Vec<V1Thread>>>,
-    views: Vec<LiveView>,
-}
-async fn linked(state: &AppState) -> Linked {
-    let started = std::time::Instant::now();
-    let views = match state.live_map.clone() {
-        Some(path) => tokio::task::spawn_blocking(move || {
-            crate::live_map::read_host_cached(&path, crate::live_map::MAX_FILE_BYTES)
-        })
-        .await
-        .map(|h| h.views)
-        .unwrap_or_default(),
-        None => Vec::new(),
-    };
-    let (status, registry) = match &state.desktop_broker {
-        Some(broker) => match state.sidebar_v1.registry(broker).await {
-            Some(threads) => (SidebarV1Status::Ready, Some(threads)),
-            None => (SidebarV1Status::Unavailable, None),
-        },
-        None if state.live_map.is_some() => (SidebarV1Status::MapOnly, None),
-        None => (SidebarV1Status::Unconfigured, None),
-    };
-    crate::observability::span("linked", started);
-    Linked {
-        status,
-        registry,
-        views,
+async fn registry(state: &AppState) -> Arc<Vec<V1Thread>> {
+    match &state.desktop_broker {
+        Some(broker) => state.sidebar_v1.registry(broker).await.unwrap_or_default(),
+        None => Default::default(),
     }
-}
-
-async fn linked_previews(
-    state: &AppState,
-    linked: &Linked,
-    rows: &[SidebarConversation],
-) -> HashMap<String, SidebarPreview> {
-    let (Some(threads), Some(broker)) = (&linked.registry, &state.desktop_broker) else {
-        return HashMap::new();
-    };
-    let started = std::time::Instant::now();
-    let delegated = delegations(threads);
-    let imported: HashSet<String> = rows
-        .iter()
-        .filter_map(|row| linked_thread(row, &delegated))
-        .collect();
-    let mut shown = sidebar_v1::listed(threads, &|id| imported.contains(id));
-    shown.sort_by_key(|t| std::cmp::Reverse(t.last_activity_ms));
-    let previews = state.sidebar_v1.previews(broker, &shown).await;
-    crate::observability::span("previews", started);
-    previews
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -598,41 +427,21 @@ pub(crate) async fn read(
         crate::observability::span("db_list", started);
         list
     };
-    let (list, linked) = tokio::try_join!(list, async { Ok(linked(&state).await) })?;
-    let (activity, previews) = tokio::join!(
-        activities(&state, &owner, &credential, &list.conversations),
-        linked_previews(&state, &linked, &list.conversations),
-    );
+    let (list, threads) = tokio::try_join!(list, async { Ok(registry(&state).await) })?;
+    let activity = activities(&state, &owner, &credential, &list.conversations).await;
     let native = list
         .conversations
         .into_iter()
         .zip(activity)
         .map(|(row, activity)| Native { row, activity })
         .collect();
-    let coordinator = coordinators(&linked.views);
-    let source = match (&linked.registry, linked.status) {
-        (Some(threads), _) => LinkedSource::Registry(threads),
-        (None, SidebarV1Status::MapOnly | SidebarV1Status::Unavailable) => {
-            LinkedSource::Map(&linked.views)
-        }
-        _ => LinkedSource::None,
-    };
-    let mut page = compose(
-        native,
-        source,
-        &list.v1_marks,
-        &previews,
-        &coordinator,
-        linked.status,
-        list.truncated,
-        now_ms(),
-    );
+    let mut page = compose(native, &threads, list.truncated, now_ms());
     apply_visibility(&mut page, &list.hidden, query.include_hidden);
     if let Some(id) = state.store.working_coordinator().await {
         if let Some(entry) = page
             .entries
             .iter_mut()
-            .find(|row| !row.hidden && !row.read_only && row.conversation_id.as_ref() == Some(&id))
+            .find(|row| !row.hidden && row.conversation_id.as_ref() == Some(&id))
         {
             entry.coordinator = true;
             entry.activity.deep = true;
@@ -642,7 +451,7 @@ pub(crate) async fn read(
         let visible = page
             .entries
             .iter()
-            .filter(|row| !row.hidden && !row.read_only)
+            .filter(|row| !row.hidden)
             .filter_map(|row| row.conversation_id.clone())
             .collect::<Vec<_>>();
         page.main_goals = state
@@ -665,7 +474,7 @@ pub(crate) async fn mark_read(
     let (owner, credential) = owner_credential(&state, &headers).await?;
     let Json(mark) = body.map_err(|_| invalid())?;
     let key = SidebarKey::parse(&mark.key)
-        .filter(|_| mark.is_valid())
+        .filter(|key| mark.is_valid() && matches!(key, SidebarKey::V2(_)))
         .ok_or_else(invalid)?;
     let marker = state
         .store
@@ -780,146 +589,6 @@ pub(crate) async fn record_lineage(
         Json(lineage),
     )
         .into_response())
-}
-
-#[derive(Default, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct HistoryQuery {
-    before: Option<i64>,
-}
-
-/// Recent history of a linked V1 thread. Only threads the sidebar lists
-/// (owner group threads and their sub-threads, not migrated) are readable.
-pub(crate) async fn v1_history(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(thread): Path<String>,
-    query: Result<Query<HistoryQuery>, QueryRejection>,
-) -> Result<Response, Error> {
-    let (owner, credential) = owner_credential(&state, &headers).await?;
-    let Query(query) = query.map_err(|_| invalid())?;
-    if !valid_v1_thread_id(&thread) || query.before.is_some_and(|b| b < 0) {
-        return Err(invalid());
-    }
-    let (broker, record) = listed_thread(&state, &owner, &credential, &thread).await?;
-    let linked = linked(&state).await;
-    let coordinator = coordinators(&linked.views).contains(&record.id);
-    let page = state
-        .sidebar_v1
-        .history(&broker, &record, coordinator, query.before)
-        .await
-        .map_err(|error| match error {
-            crate::desktop_broker::BrokerError::Denied => not_listed(),
-            _ => unavailable(),
-        })?;
-    if !page.is_valid() {
-        return Err(unavailable());
-    }
-    Ok(Json(page).into_response())
-}
-
-pub(crate) fn not_listed() -> Error {
-    Error(StatusCode::NOT_FOUND, "not_found", "V1 thread not listed")
-}
-
-/// The V1 client and a thread the sidebar lists (owner group threads and
-/// their sub-threads, not imported into V2). Anything else is not found.
-pub(crate) async fn listed_thread(
-    state: &AppState,
-    owner: &OwnerId,
-    credential: &str,
-    thread: &str,
-) -> Result<(Arc<crate::desktop_broker::Broker>, V1Thread), Error> {
-    let broker = state.desktop_broker.clone().ok_or(Error(
-        StatusCode::NOT_FOUND,
-        "v1_unconfigured",
-        "V1 history is not configured",
-    ))?;
-    let list = state
-        .store
-        .sidebar_conversations(credential, owner)
-        .await
-        .map_err(failure)?;
-    let threads = state
-        .sidebar_v1
-        .registry(&broker)
-        .await
-        .ok_or_else(unavailable)?;
-    let delegated = delegations(&threads);
-    let imported: HashSet<String> = list
-        .conversations
-        .iter()
-        .filter_map(|c| linked_thread(c, &delegated))
-        .collect();
-    let record = sidebar_v1::listed(&threads, &|id| imported.contains(id))
-        .into_iter()
-        .find(|t| t.id == thread)
-        .cloned()
-        .ok_or_else(not_listed)?;
-    Ok((broker, record))
-}
-
-/// Owner input into a linked V1 thread, forwarded as V1 web UI input
-/// (`ui-input`): V1 records it as owner input and runs or routes it as usual
-/// (for a coordinated thread, its attached session sees it). Exactly once:
-/// the client key becomes V1's `clientMessageId`, which V1 dedupes, so a retry
-/// after an unknown outcome returns the first message. A thread delegated to
-/// V2 is refused: its input belongs to its V2 conversation, never to V1 too.
-pub(crate) async fn v1_send(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(thread): Path<String>,
-    body: Result<Json<V1ThreadInput>, JsonRejection>,
-) -> Result<Response, Error> {
-    let (owner, credential) = owner_credential(&state, &headers).await?;
-    let Json(input) = body.map_err(|_| invalid())?;
-    if !valid_v1_thread_id(&thread) || !input.is_valid() {
-        return Err(invalid());
-    }
-    let (broker, record) = listed_thread(&state, &owner, &credential, &thread).await?;
-    if record.delegated {
-        return Err(Error(
-            StatusCode::CONFLICT,
-            "v1_thread_delegated",
-            "This chat runs on V2; write in its V2 conversation",
-        ));
-    }
-    let attachments = state
-        .v1_uploads
-        .resolve(&record.id, &input.attachment_ids)
-        .await
-        .ok_or(Error(
-            StatusCode::CONFLICT,
-            "v1_upload_expired",
-            "An attached file expired; attach it again",
-        ))?;
-    match sidebar_v1::send_input(&broker, &record, &input, &attachments).await {
-        Ok(receipt) if receipt.is_valid() => Ok((
-            if receipt.duplicate {
-                StatusCode::OK
-            } else {
-                StatusCode::ACCEPTED
-            },
-            Json(receipt),
-        )
-            .into_response()),
-        Ok(_) | Err(sidebar_v1::InputFailure::Unknown) => Err(Error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "v1_receipt_unknown",
-            "V1 did not confirm; retry sends the same message once",
-        )),
-        Err(sidebar_v1::InputFailure::NotFound) => Err(not_listed()),
-        Err(sidebar_v1::InputFailure::KeyConflict) => Err(Error(
-            StatusCode::CONFLICT,
-            "idempotency_conflict",
-            "Message key already used for a different message",
-        )),
-        Err(sidebar_v1::InputFailure::Refused(_)) => Err(Error(
-            StatusCode::CONFLICT,
-            "v1_refused",
-            "V1 refused this message",
-        )),
-    }
 }
 
 #[cfg(test)]

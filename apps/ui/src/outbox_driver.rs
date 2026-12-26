@@ -6,7 +6,7 @@ use crate::{beta_bridge, ledger_controller::LedgerRequests, transport};
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
     ConversationId, ExecutionWindowAdmission, ExecutionWindowQueued, ExecutionWindowState,
-    ExecutionWindowStatus, Receipt, V1ThreadInput, V1ThreadInputReceipt,
+    ExecutionWindowStatus, Receipt,
 };
 use orkestr_v2_ui::{
     beta_inputs::SavedInput,
@@ -175,18 +175,14 @@ async fn attempt(
     let Some(item) = outbox.peek().head(&target, now).cloned() else {
         return Ok(());
     };
-    let outcome = match &target {
-        Target::Native(id) => native_step(&item, id, csrf).await,
-        Target::V1(thread) => v1_step(&item, thread, csrf).await,
-    };
+    let Target::Native(id) = &target;
+    let outcome = native_step(&item, id, csrf).await;
     if !current() {
         return Ok(());
     }
     let outcome = outcome?;
-    if let Target::Native(thread) = &target {
-        if item.receipt.is_none() && matches!(outcome, Outcome::Saved(_) | Outcome::Sent { .. }) {
-            ledger_requests.owner_message_admitted(thread);
-        }
+    if item.receipt.is_none() && matches!(outcome, Outcome::Saved(_) | Outcome::Sent { .. }) {
+        ledger_requests.owner_message_admitted(id);
     }
     let now = now_ms().await;
     outbox.write().apply(&item.key, outcome, now);
@@ -327,33 +323,4 @@ async fn native_step(item: &Item, id: &str, csrf: &str) -> Result<Outcome, Expir
         ),
         _ => Outcome::Transient("Saved. Work not confirmed yet; retrying.".into()),
     })
-}
-
-async fn v1_step(item: &Item, thread: &str, csrf: &str) -> Result<Outcome, Expired> {
-    let input = V1ThreadInput {
-        client_message_id: item.key.clone(),
-        text: item.text.clone(),
-        attachment_ids: item.attachment_ids.clone(),
-    };
-    if !input.is_valid() {
-        return Ok(Outcome::Refused("Message could not be prepared.".into()));
-    }
-    let path = format!("/api/v2/v1-threads/{thread}/messages");
-    Ok(
-        match transport::request::<V1ThreadInputReceipt>("POST", &path, json!(input), csrf, "")
-            .await
-        {
-            Ok(receipt) if receipt.is_valid() && receipt.thread_id == thread => Outcome::Sent {
-                message_id: Some(receipt.message_id),
-                notice: if receipt.duplicate {
-                    "Already delivered to V1.".into()
-                } else {
-                    "Sent to V1.".into()
-                },
-            },
-            Ok(_) => Outcome::Transient("V1 receipt could not be verified; retrying.".into()),
-            Err(error) if error.status == 401 => return Err(Expired),
-            Err(error) => outbox::intake_outcome(error.status, &error.message),
-        },
-    )
 }

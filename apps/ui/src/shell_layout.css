@@ -66,7 +66,6 @@
 .avatar-wrap { position: relative; flex: none; display: inline-grid; }
 .channel-icon { position: absolute; right: -3px; bottom: -3px; width: 1.15rem; height: 1.15rem; display: grid; place-items: center; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); font-size: .5rem; font-weight: 800; letter-spacing: -.02em; line-height: 1; }
 .channel-icon[data-channel=whatsapp] { background: var(--accent); color: var(--accent-contrast); }
-.channel-icon[data-channel=v1] { background: var(--avatar-v1); color: #fff; }
 .conversation-choice[aria-current=page] .channel-icon { box-shadow: 0 0 0 2px var(--accent-soft); }
 .conversation-row:not([data-depth="0"]) .channel-icon { width: 1rem; height: 1rem; }
 .work-state { flex: none; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .68rem; font-weight: 600; line-height: 1.55; padding: 0 .45rem; border-radius: 1rem; border: 1px solid transparent; }

@@ -1,61 +1,6 @@
 use super::*;
 use crate::conversation_resources_http::tests::{case, send};
-use crate::sidebar_v1::{export_receipts, receipts};
 use orkestr_v2_application::IntakeStore;
-use serde_json::json;
-#[path = "message_times_refresh_tests.rs"]
-mod refresh;
-
-#[test]
-fn receipts_are_only_what_v1_recorded() {
-    use MessageReceiptKind as K;
-    let t = |s: &str| crate::live_map::timestamp_ms(s);
-    // A V2 reply exported to V1 and sent by V1's WhatsApp relay.
-    let exported = json!({"role": "assistant", "connector": "whatsapp", "deliveryState": "delivered",
-        "deliveredAt": "2026-01-02T15:42:10.000Z", "whatsappMessageIds": ["synthetic"],
-        "remoteBackend": "rust-v2", "remoteMessageId": "evt-1",
-        "remoteMirrorAck": {"outcome": "delivered", "acknowledgedAt": "2026-01-02T15:42:20.000Z"}});
-    assert_eq!(
-        receipts(&exported),
-        vec![
-            MessageReceipt {
-                kind: K::HandedToV1,
-                at_ms: t("2026-01-02T15:42:20.000Z")
-            },
-            MessageReceipt {
-                kind: K::SentToWhatsapp,
-                at_ms: t("2026-01-02T15:42:10.000Z")
-            },
-        ]
-    );
-    // Suppressed (NO_REPLY), in-app delivery, failures and pending sends.
-    let suppressed = json!({"role": "assistant", "remoteMirrorAck": {"outcome": "suppressed", "acknowledgedAt": "2026-01-02T15:00:00Z"}});
-    assert_eq!(receipts(&suppressed)[0].kind, K::SuppressedByV1);
-    let in_app = json!({"role": "assistant", "deliveryState": "delivered"});
-    assert_eq!(
-        receipts(&in_app),
-        vec![MessageReceipt {
-            kind: K::DeliveredInApp,
-            at_ms: None
-        }],
-        "no time is invented"
-    );
-    let pending = json!({"role": "assistant", "deliveryState": "pending_delivery"});
-    assert_eq!(
-        receipts(&pending),
-        vec![MessageReceipt {
-            kind: K::Pending,
-            at_ms: None
-        }]
-    );
-    // Inbound owner messages and unknown states carry no receipts.
-    assert!(receipts(&json!({"role": "user", "deliveryState": "delivered", "deliveredAt": "2026-01-02T15:00:00Z"})).is_empty());
-    assert!(receipts(&json!({"role": "assistant", "deliveryState": "mystery"})).is_empty());
-    let page = json!({"messages": [exported, {"role": "assistant", "deliveryState": "delivered", "remoteMessageId": "local-only"}]});
-    let map = export_receipts(&page);
-    assert_eq!(map.len(), 1, "only exported V2 replies are keyed");
-    assert_eq!(map["evt-1"].len(), 2);
-}
 
 #[tokio::test]
 async fn times_page_lists_inputs_with_durable_times() {

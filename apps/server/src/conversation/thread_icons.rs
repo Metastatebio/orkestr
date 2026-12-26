@@ -177,8 +177,7 @@ async fn icon(
             "No icon for this thread",
         )
     };
-    // Any thread of the V1 registry the owner's sidebar knows: listed V1
-    // chats and the V1 sources of imported conversations.
+    // Any thread of the V1 registry that one of the owner's conversations stands for.
     let broker = state.desktop_broker.clone().ok_or_else(not_found)?;
     let threads = state
         .sidebar_v1
@@ -197,10 +196,7 @@ async fn icon(
         .v1_thread_linked(&credential, &owner, &record.id)
         .await
         .map_err(|_| unauthorized())?;
-    let listed = crate::sidebar_v1::listed(&threads, &|_| false)
-        .iter()
-        .any(|t| t.id == record.id);
-    if !imported && !listed {
+    if !imported && record.delegated_conversation().is_none() {
         return Err(not_found());
     }
     let cache = (CACHE_CONTROL, "private, max-age=3600");
@@ -312,7 +308,6 @@ mod tests {
     #[tokio::test]
     async fn served_for_known_threads_original_first_then_v1_design() {
         use crate::conversation_resources_http::tests::case;
-        use crate::sidebar_http::tests::{fake_v1_with_inputs, V1_TOKEN};
         let mut case = case().await;
         let auth = case.auth();
         let (status, _, _) = raw_get(
@@ -322,9 +317,12 @@ mod tests {
         )
         .await;
         assert_eq!(status, 404, "no V1 registry, no icon");
-        let url = fake_v1_with_inputs(Default::default(), Default::default()).await;
-        case.state.desktop_broker = Some(Arc::new(
-            crate::desktop_broker::Broker::new(&url, V1_TOKEN.into()).unwrap(),
+        case.state.desktop_broker = Some(crate::desktop_broker::Broker::saved(
+            serde_json::json!({"threads": [
+                {"id": "group-coordinated", "binding": {"connector": "whatsapp", "chatId": "000@g.us",
+                    "remoteThreadId": case.conversation.to_string()}},
+                {"id": "unlinked", "binding": {"connector": "whatsapp", "chatId": "001@g.us"}},
+            ]}),
         ));
         let (status, kind, body) = raw_get(
             &case.state,
@@ -359,7 +357,7 @@ mod tests {
             (status, kind.as_str(), body.as_slice()),
             (200, "image/jpeg", &b"synthetic-jpeg"[..])
         );
-        for unknown in ["unbound", "no-such-thread", "task-group-quiet-1"] {
+        for unknown in ["unlinked", "no-such-thread"] {
             let (status, _, _) = raw_get(
                 &case.state,
                 &format!("/api/v2/thread-icons/{unknown}"),

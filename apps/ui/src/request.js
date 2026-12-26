@@ -6,8 +6,8 @@ const route = /^\/api\/v2\/(?:setup|browser\/session|projects|conversations\/[0-
 const manage = /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/(?:settings|archive|fast\/settings|execution|messages\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/revisions|provider-handoffs(?:\/[A-Za-z0-9._:-]{1,128})?|timers|desktops(?:\/[a-z0-9_.-]{1,128}\/open)?|desktop-binding|message-times\?after=[0-9]{1,18}&limit=200|posts\?limit=50)$/;
 // Editing reads one current timer on demand; writes retain their separate bridge.
 const timerDetail = input.method === 'GET' && /^\/api\/v2\/timers\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(input.path);
-// Sidebar observation, read marks, linked V1 history and input, old V1 deep links.
-const sidebar = /^\/api\/v2\/(?:sidebar(?:\/read|\?include_hidden=true)?|v1-threads\/[A-Za-z0-9._:-]{1,200}\/(?:messages(?:\?before=[0-9]{1,18})?|uploads)|v1-links\/thr_[A-Za-z0-9_-]{22}\?instance=ins_[A-Za-z0-9_-]{22}|whatsapp-chats)$/;
+// Sidebar observation, read marks, old V1 deep links.
+const sidebar = /^\/api\/v2\/(?:sidebar(?:\/read|\?include_hidden=true)?|v1-links\/thr_[A-Za-z0-9_-]{22}\?instance=ins_[A-Za-z0-9_-]{22}|whatsapp-chats)$/;
 const sidebarGoals = input.method === 'GET' && input.path === '/api/v2/sidebar?include_hidden=true&include_goals=true';
 // Remembered devices: the owner's list, and one device by its id (revoke).
 const security = /^\/api\/v2\/browser\/(?:security|password|(?:service-credentials|devices)(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)$/;

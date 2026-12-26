@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use orkestr_v2_contracts::{SidebarEntry, SidebarPage, SidebarSource, SidebarV1Status};
+use orkestr_v2_contracts::{SidebarEntry, SidebarPage, SidebarSource};
 use orkestr_v2_ui::{
     conversation_directory::{ConversationSummary, Creation},
     route::Tab,
@@ -38,15 +38,12 @@ pub(crate) struct SidebarSelection {
 impl SidebarSelection {
     pub(crate) fn for_view(
         conversation: &str,
-        linked: Option<&SidebarEntry>,
         tab: Tab,
         bookmarked_conversation: Option<&str>,
     ) -> Self {
         Self {
-            key: linked.map_or_else(|| format!("v2:{conversation}"), |entry| entry.key.clone()),
-            preserve_unread: linked.is_none()
-                && tab == Tab::History
-                && bookmarked_conversation == Some(conversation),
+            key: format!("v2:{conversation}"),
+            preserve_unread: tab == Tab::History && bookmarked_conversation == Some(conversation),
         }
     }
 
@@ -79,12 +76,8 @@ fn unassigned_input_bookmark_preserves_unread_on_the_selected_row() {
         hidden: false,
     };
     let rows = [entry];
-    let bookmark = SidebarSelection::for_view(
-        "synthetic-thread",
-        None,
-        Tab::History,
-        Some("synthetic-thread"),
-    );
+    let bookmark =
+        SidebarSelection::for_view("synthetic-thread", Tab::History, Some("synthetic-thread"));
     assert_eq!(bookmark.key, rows[0].key);
     assert!(bookmark.read_mark(&rows).is_none());
     for (tab, source) in [
@@ -92,12 +85,12 @@ fn unassigned_input_bookmark_preserves_unread_on_the_selected_row() {
         (Tab::History, None),
         (Tab::History, Some("different-thread")),
     ] {
-        let ordinary = SidebarSelection::for_view("synthetic-thread", None, tab, source);
+        let ordinary = SidebarSelection::for_view("synthetic-thread", tab, source);
         assert_eq!(ordinary.read_mark(&rows).unwrap().read_marker, 42);
     }
 }
 
-/// Messaging-style list of native conversations and linked V1 chats, newest
+/// Messaging-style list of conversations, newest
 /// activity first, sub-chats grouped under their parent. Selecting a row is
 /// navigation only; it never admits work.
 #[component]
@@ -238,11 +231,6 @@ pub(crate) fn ConversationSidebar(
     });
     let observed = page.read().as_ref().map_or(0, |p| p.observed_at_ms);
     let now = observed.max(clock() - skew());
-    let v1_note = page.read().as_ref().and_then(|p| match p.v1_status {
-        SidebarV1Status::Unavailable => Some("V1 chats are unavailable right now."),
-        SidebarV1Status::MapOnly => Some("V1 chats from the live map only."),
-        _ => None,
-    });
     let query = filter().trim().to_lowercase();
     let hidden_count = page.read().as_ref().map_or(0, |p| p.hidden_count);
     let selected = active.key;
@@ -374,7 +362,6 @@ pub(crate) fn ConversationSidebar(
                 if show_system() { "Hide system threads ({hidden_count})" } else { "Show system threads ({hidden_count})" }
             }
         }
-        if let Some(note) = v1_note { p { class:"sidebar-note", "{note}" } }
         p {role:"status", class:"sidebar-notice", "{notice}"}
     }}
 }
@@ -395,7 +382,7 @@ fn SidebarRow(
     let entry = row.entry.clone();
     let time = sidebar::relative_time(now, row.group_activity_ms);
     let work = sidebar::work_state(&row, status.as_ref());
-    let channel = sidebar::channel(&entry);
+    let whatsapp = sidebar::whatsapp_label(&entry);
     let unread = sidebar::unread_label(if selected && !preserve_unread {
         row.hidden_unread
     } else {
@@ -412,18 +399,17 @@ fn SidebarRow(
         };
         format!("{who}{}", p.text)
     });
-    let v1 = entry.source == SidebarSource::V1;
     let key = entry.key.clone();
     rsx! {
-        div { class: "conversation-row", "data-depth": "{row.depth}", "data-source": if v1 { "v1" } else { "v2" },
+        div { class: "conversation-row", "data-depth": "{row.depth}",
             "data-unread": if unread.is_some() { "true" } else { "false" },
             "data-system": if entry.hidden { "true" } else { "false" },
             button { class: "conversation-choice", r#type: "button", "aria-current": if selected { "page" } else { "false" },
                 onclick: { let entry = entry.clone(); move |_| onselect.call(entry.clone()) },
                 span { class: "avatar-wrap",
                     Avatar { name: entry.name.clone(), thread: entry.v1_thread_id.clone() }
-                    if let Some(channel) = channel.clone() {
-                        ChannelIcon { channel }
+                    if let Some(label) = whatsapp.clone() {
+                        WhatsAppIcon { label }
                     }
                 }
                 span { class: "choice-body",
@@ -439,7 +425,7 @@ fn SidebarRow(
                         if let Some(text) = preview.clone() {
                             span { class: "choice-preview", "{text}" }
                         } else if work.is_none() {
-                            span { class: "choice-preview choice-empty", if v1 { "Linked V1 chat" } else { "No messages yet" } }
+                            span { class: "choice-preview choice-empty", "No messages yet" }
                         }
                         if let Some(count) = unread.clone() { span { class: "unread-badge", "aria-label": "{count} unread", "{count}" } }
                         if needs_you > 0 {
@@ -459,30 +445,19 @@ fn SidebarRow(
     }
 }
 
-/// The row's channel as a small mark on its avatar, labelled for screen
-/// readers and the tooltip.
+/// WhatsApp as a small mark on the row's avatar, labelled for screen readers and the tooltip.
 #[component]
-fn ChannelIcon(channel: sidebar::Channel) -> Element {
-    let kind = match channel.kind {
-        sidebar::ChannelKind::WhatsApp => "whatsapp",
-        sidebar::ChannelKind::V1 => "v1",
-    };
+fn WhatsAppIcon(label: String) -> Element {
     rsx! {
-        span { class: "channel-icon", "data-channel": "{kind}", role: "img", "aria-label": "{channel.label}", title: "{channel.label}",
-            match channel.kind {
-                sidebar::ChannelKind::WhatsApp => rsx! {
-                    svg { "aria-hidden": "true", view_box: "0 0 16 16", width: "10", height: "10",
-                        path { d: "M8 1.6a6.2 6.2 0 0 0-5.4 9.3L1.7 14.4l3.6-.9A6.2 6.2 0 1 0 8 1.6z", fill: "currentColor" }
-                    }
-                },
-                sidebar::ChannelKind::V1 => rsx! { span { "aria-hidden": "true", "V1" } },
+        span { class: "channel-icon", "data-channel": "whatsapp", role: "img", "aria-label": "{label}", title: "{label}",
+            svg { "aria-hidden": "true", view_box: "0 0 16 16", width: "10", height: "10",
+                path { d: "M8 1.6a6.2 6.2 0 0 0-5.4 9.3L1.7 14.4l3.6-.9A6.2 6.2 0 1 0 8 1.6z", fill: "currentColor" }
             }
         }
     }
 }
 
-/// The chat's Orkestr icon from the V1 app (served by the V2 server for any
-/// chat with a V1 thread, including imported ones); initials otherwise.
+/// The Orkestr icon of a chat that came from V1; initials otherwise.
 #[component]
 pub fn Avatar(name: String, thread: Option<String>) -> Element {
     let mut failed = use_signal(|| None::<String>);

@@ -71,22 +71,18 @@ pub fn Workspace(
     let mut tab = use_signal(|| initial_tab(initial.as_ref()));
     let mut host_charts = use_signal(|| matches!(initial, Some(Route::Host { charts: true, .. })));
     let host_range = use_signal(|| initial_host_range(initial.as_ref()));
-    // Sidebar rows of the last poll, to open a V1 chat named by the URL at once.
+    // Sidebar rows of the last poll.
     let mut rows_seen = use_signal(Vec::<SidebarEntry>::new);
     let mut sidebar = use_signal(|| false);
     let mut reload = use_signal(|| 0_u64);
     let model_refresh = use_signal(|| 0_u32);
-    // A linked V1 chat is shown read-only instead of a native conversation.
-    let mut linked = use_signal(|| None::<SidebarEntry>);
     let mut live = use_signal(|| None::<SidebarEntry>);
-    // An old V1 deep link: a migrated thread opens its conversation, a V1 one
-    // its linked entry once the sidebar lists it.
+    // An old V1 deep link opens the conversation its thread moved to.
     let mut v1_link = use_context::<Signal<Option<crate::V1Link>>>();
     use_effect(move || {
         let requested = open_metrics();
         if requested != *seen_metrics.peek() {
             seen_metrics.set(requested);
-            linked.set(None);
             execution.write().select(&current.peek(), "");
             host_charts.set(false);
             tab.set(Tab::Host);
@@ -101,14 +97,13 @@ pub fn Workspace(
         let requested = open_desks();
         if requested != *seen_desks.peek() {
             seen_desks.set(requested);
-            linked.set(None);
             execution.write().select(&current.peek(), "");
             tab.set(Tab::VirtualDesks);
         }
     });
     let mut shown_global = global_views.shown;
     use_effect(move || {
-        let open = Some(tab()).filter(|t| t.is_global() && linked().is_none());
+        let open = Some(tab()).filter(|t| t.is_global());
         if *shown_global.peek() != open {
             shown_global.set(open);
         }
@@ -121,18 +116,10 @@ pub fn Workspace(
             collapsed.set(value);
         }
     });
-    let mut wanted = use_signal(|| match &initial {
-        Some(Route::V1Thread { thread }) => Some(thread.clone()),
-        _ => None,
-    });
     // The header's Settings button opens Orkestr settings (ORK-789), and
     // Orkestr settings opens Credentials (ORK-826) and Sites (ORK-834); the
-    // header's Apps button opens Apps, which opens Sites too. Each also drops
-    // a V1 chat the URL named but the list has not shown yet, so that chat
-    // cannot replace the page when it appears.
+    // header's Apps button opens Apps, which opens Sites too.
     let mut open_page = move |page: Tab| {
-        wanted.set(None);
-        linked.set(None);
         execution.write().select(&current.peek(), "");
         tab.set(page);
     };
@@ -156,7 +143,6 @@ pub fn Workspace(
     use_effect(move || {
         let Some(target) = jump_to() else { return };
         if tab() != Tab::Chat
-            || linked().is_some()
             || current() != target
             || ledger.requests.count(&target, (ledger.clock)()) == 0
         {
@@ -172,9 +158,6 @@ pub fn Workspace(
             ledger_route,
             host_charts,
             host_range,
-            linked,
-            wanted,
-            rows_seen,
             execution,
             reload,
             question_focus,
@@ -201,16 +184,13 @@ pub fn Workspace(
             return;
         }
         match result {
-            Ok(target) if target.is_valid() => match target {
-                V1LinkTarget::Conversation { conversation_id } => {
-                    let id = conversation_id.to_string();
-                    linked.set(None);
-                    execution.write().select(&id, "");
-                    current.set(id);
-                    reload += 1;
-                }
-                V1LinkTarget::V1Thread { thread_id } => wanted.set(Some(thread_id)),
-            },
+            Ok(target) if target.is_valid() => {
+                let V1LinkTarget::Conversation { conversation_id } = target;
+                let id = conversation_id.to_string();
+                execution.write().select(&id, "");
+                current.set(id);
+                reload += 1;
+            }
             Err(error) if error.status == 401 => {
                 onexpired.call(());
                 return;
@@ -224,17 +204,15 @@ pub fn Workspace(
     });
     let sidebar_selection = use_memo(move || {
         let id = current();
-        let linked = linked();
         let bookmark = input_focus();
         crate::conversation_sidebar::SidebarSelection::for_view(
             &id,
-            linked.as_ref(),
             tab(),
             bookmark.as_ref().map(|(source, _)| source.as_str()),
         )
     });
     let header = live();
-    let global = linked().is_none() && tab().is_global();
+    let global = tab().is_global();
     let list_shown = !collapsed();
     let activity = header
         .as_ref()
@@ -252,15 +230,7 @@ pub fn Workspace(
                 selection: sidebar_selection, global_view: global, csrf: csrf.clone(), session_scope, onexpired,
                 onloaded: move |rows: Vec<SidebarEntry>| {
                     rows_seen.set(rows.clone());
-                    let pending = wanted.peek().clone();
-                    if let Some(thread) = pending {
-                        wanted.set(None);
-                        if let Some(row) = rows.iter().find(|row| row.key == format!("v1:{thread}")) {
-                            tab.set(Tab::Chat);
-                            linked.set(Some(row.clone()));
-                        }
-                    }
-                    let key = match linked.peek().as_ref() { Some(entry) => entry.key.clone(), None => format!("v2:{}", current.peek()) };
+                    let key = format!("v2:{}", current.peek());
                     let row = rows.into_iter().find(|row| row.key == key);
                     if let Some(row) = &row { title.set(row.name.clone()); }
                     live.set(row);
@@ -270,12 +240,7 @@ pub fn Workspace(
                     tab.set(Tab::Chat);
                     title.set(row.name.clone());
                     live.set(Some(row.clone()));
-                    if row.read_only {
-                        linked.set(Some(row));
-                        return;
-                    }
                     let Some(id) = row.conversation_id.as_ref().map(ToString::to_string) else { return };
-                    linked.set(None);
                     // Fence a late control response before the new keyed reader mounts.
                     execution.write().select(&id, "");
                     current.set(id);
@@ -328,9 +293,7 @@ pub fn Workspace(
                             h2 { "{title}" }
                             if let Some(label) = activity.clone() {
                                 p { class: "heading-activity", role: "status", "{label}" }
-                            } else if let Some(entry) = header.as_ref().filter(|e| e.read_only) {
-                                p { class: "heading-meta", if entry.coordinator { "On V1 · coordinator attached" } else { "On V1 · read-only" } }
-                            } else if linked().is_none() {
+                            } else {
                                 crate::model_settings_view::HeadingModels { key: "{models_key}", conversation: current(), session_scope, refresh: model_refresh,
                                     onopen: move |_| {
                                         execution.write().select(&current(), "");
@@ -338,34 +301,28 @@ pub fn Workspace(
                                     }
                                 }
                             }
-                            if linked().is_none() {
-                                crate::ledger_strip::NeedsYouPill { thread: current(), onopen: move |_| {
-                                    question_focus.set(None);
-                                    if !tab().shows_chat() {
-                                        execution.write().select(&current(), "");
-                                    }
-                                    tab.set(Tab::Chat);
-                                } }
-                            }
-                        }
-                        if linked().is_none() {
-                            crate::sites_view::HeaderSiteLink { sites, conversation: current(), onall: move |_| open_page(Tab::Sites) }
-                            ConversationNav { tab: tab(), onpick: move |name: Tab| {
-                                if tab() == name { return; }
-                                // Chat and Files are one mounted chat (the Files
-                                // panel opens over or beside it, ORK-809): its run
-                                // poll and connected folder stay as they are.
-                                if !(name.shows_chat() && tab().shows_chat()) {
+                            crate::ledger_strip::NeedsYouPill { thread: current(), onopen: move |_| {
+                                question_focus.set(None);
+                                if !tab().shows_chat() {
                                     execution.write().select(&current(), "");
                                 }
-                                tab.set(name);
+                                tab.set(Tab::Chat);
                             } }
                         }
+                        crate::sites_view::HeaderSiteLink { sites, conversation: current(), onall: move |_| open_page(Tab::Sites) }
+                        ConversationNav { tab: tab(), onpick: move |name: Tab| {
+                            if tab() == name { return; }
+                            // Chat and Files are one mounted chat (the Files
+                            // panel opens over or beside it, ORK-809): its run
+                            // poll and connected folder stay as they are.
+                            if !(name.shows_chat() && tab().shows_chat()) {
+                                execution.write().select(&current(), "");
+                            }
+                            tab.set(name);
+                        } }
                     }
                 }
-                if let Some(entry) = linked() {
-                    crate::v1_thread_view::V1ThreadView { key: "{entry.key}-{session_scope.read().generation()}", entry, csrf: csrf.clone(), session_scope, drafts, onexpired }
-                } else if tab().shows_chat() {
+                if tab().shows_chat() {
                     SelectedConversation {
                         key: "{current()}-{session_scope.read().generation()}-{reload}",
                         id: current(), csrf, session_scope, execution, drafts, files_open: tab() == Tab::Files,
@@ -391,7 +348,6 @@ pub fn Workspace(
                         } else if tab() == Tab::Projects {
                             crate::projects_view::Projects { key: "{session_scope.read().generation()}", csrf, session_scope, onexpired,
                                 onopen: move |(id, name): (String, String)| {
-                                    linked.set(None);
                                     execution.write().select(&id, "");
                                     current.set(id);
                                                     title.set(name);

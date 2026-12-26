@@ -22,13 +22,13 @@ export function conversationFragment(id) {
  return `#conversation/${selected}`;
 }
 
-// Views that are not a conversation (host dashboard, linked V1 chat) or a
+// Views that are not a conversation (host dashboard) or a
 // tab of the same conversation keep their fragment when the default
 // conversation is (re)selected.
 export function keepsFragment(hash, id) {
  if (typeof hash !== 'string') return false;
  if (hash === '#settings' || hash === '#virtual-desks' || hash === '#sites' || hash === '#apps') return true;
  if (/^#ledger(?:\/(?:overview|all|threads|alerts|goals|coverage))?(?:\?.*)?$/.test(hash)) return true;
- if (/^#host(?:[/?]|$)/.test(hash) || /^#v1\//.test(hash)) return true;
+ if (/^#host(?:[/?]|$)/.test(hash)) return true;
  return id !== null && selectedConversation(hash) === selectedConversation(`#conversation/${id}`) && hash.length > `#conversation/${id}`.length;
 }

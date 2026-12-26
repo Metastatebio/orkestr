@@ -2,7 +2,7 @@
 import { liveAnswerApi } from './headless-live-answer.mjs';
 import { agentAttachmentApi, markedPayload } from './headless-agent-attachments.mjs';
 import { workspaceFilesApi } from './headless-workspace-files-mock.mjs';
-import { A, B, C, LIMITS, V1_GROUP, body, json, missing, names, uuid } from './headless-workspace-fixtures.mjs';
+import { A, B, C, LIMITS, FORMATTED, WORKER, body, json, missing, names, uuid } from './headless-workspace-fixtures.mjs';
 
 async function intake(state, req, res, id) {
   if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf', message: 'CSRF required' });
@@ -109,7 +109,8 @@ export async function conversationApi(state, req, res, url) {
   if (rest === '/accepted-results' && req.method === 'GET') {
     const after = Number(q.get('after_sequence') ?? 0), limit = Number(q.get('limit') ?? 20);
     const all = id === C ? Array.from({ length: state.silentReplies ? 28 : 25 }, (_, i) => ({ run_id: uuid(7001 + i), completion_event_id: uuid(7101 + i),
-      acceptance_event_id: uuid(7201 + i), acceptance_sequence: i + 1, payload_id: uuid(7301 + i), payload_removed: false, auto_accepted: true })) : [];
+      acceptance_event_id: uuid(7201 + i), acceptance_sequence: i + 1, payload_id: uuid(7301 + i), payload_removed: false, auto_accepted: true })) : id === WORKER ? [{ run_id: uuid(7501), completion_event_id: uuid(7502), acceptance_event_id: uuid(7503),
+      acceptance_sequence: 3, payload_id: uuid(7504), payload_removed: false, auto_accepted: true }] : [];
     const rows = all.filter(r => r.acceptance_sequence > after).slice(0, limit);
     const more = all.some(r => r.acceptance_sequence > (rows.at(-1)?.acceptance_sequence ?? after));
     return json(res, 200, { conversation_id: id, results: rows, next_after_sequence: more ? rows.at(-1).acceptance_sequence : null });
@@ -120,6 +121,8 @@ export async function conversationApi(state, req, res, url) {
     state.payloadBusy -= 1;
     return json(res, 503, { code: 'store_unavailable', message: 'Payload unavailable', request_id: 'synthetic', retryable: true });
   }
+  if (answer?.[1] === uuid(7504) && req.method === 'GET' && id === WORKER)
+    return json(res, 200, { payload_id: uuid(7504), conversation_id: id, run_id: uuid(7501), text: FORMATTED.markdown });
   if (answer && req.method === 'GET' && id === C) {
     const payload = answerPayload(state, answer[1]);
     if (payload) return json(res, 200, payload);
@@ -128,7 +131,7 @@ export async function conversationApi(state, req, res, url) {
     const ids = (q.get('ids') ?? '').split(',');
     if (ids.length < 1 || ids.length > 50 || ids.some(p => !/^[0-9a-f-]{36}$/.test(p)) || new Set(ids).size !== ids.length)
       return json(res, 400, { code: 'invalid_id', message: 'Invalid payload identity', request_id: 'synthetic', retryable: false });
-    const payloads = id === C ? ids.map(p => markedPayload(state, id, p) ?? answerPayload(state, p)).filter(Boolean) : [];
+    const payloads = id === WORKER ? [{ payload_id: uuid(7504), conversation_id: id, run_id: uuid(7501), text: FORMATTED.markdown }] : id === C ? ids.map(p => markedPayload(state, id, p) ?? answerPayload(state, p)).filter(Boolean) : [];
     return json(res, 200, { conversation_id: id, payloads });
   }
   if (rest === '/events') {

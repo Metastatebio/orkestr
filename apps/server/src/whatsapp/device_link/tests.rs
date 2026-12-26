@@ -7,6 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::UnixListener,
+    sync::Mutex,
 };
 use tower::ServiceExt;
 

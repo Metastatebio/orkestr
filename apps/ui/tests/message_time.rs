@@ -60,10 +60,9 @@ fn receipts_are_labelled_without_inventing_delivery() {
     assert_eq!(receipt_mark(&[]), "");
     assert_eq!(receipt_mark(&[r(MessageReceiptKind::Pending)]), "");
     assert_eq!(receipt_mark(&[r(MessageReceiptKind::SentToWhatsapp)]), "✓");
-    assert_eq!(receipt_mark(&[r(MessageReceiptKind::SuppressedByV1)]), "");
     assert_eq!(
         receipt_mark(&[
-            r(MessageReceiptKind::HandedToV1),
+            r(MessageReceiptKind::SentToWhatsapp),
             r(MessageReceiptKind::Failed)
         ]),
         "!"
@@ -71,10 +70,6 @@ fn receipts_are_labelled_without_inventing_delivery() {
     assert_eq!(
         receipt_label(&r(MessageReceiptKind::SentToWhatsapp)),
         "✓ Sent to WhatsApp"
-    );
-    assert_eq!(
-        receipt_label(&r(MessageReceiptKind::SuppressedByV1)),
-        "Not sent (no reply)"
     );
 }
 

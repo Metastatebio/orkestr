@@ -3,8 +3,7 @@
 Native V2 conversation Attach, dropped files, pasted images and Paste text use a resumable
 ciphertext protocol. The limit is **1,000,000,000 plaintext bytes per file**,
 with at most eight files selected together. This is not a memory setting or an
-outbound WhatsApp allowance. Linked V1 uploads retain their legacy 16 MiB per-message
-limit, displayed separately in that chat's composer. The separate Thread files
+outbound WhatsApp allowance. The separate Thread files
 copy/archive panel retains its published transfer limits. The Python WhatsApp adapter's 16 MiB import
 path is not on this native browser path and is deliberately not raised.
 

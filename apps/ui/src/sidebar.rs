@@ -2,7 +2,7 @@
 //! live activity labels. Pure functions over the server's observation; a
 //! row never admits work.
 use crate::conversation_status::{RowStatus, Tone};
-use orkestr_v2_contracts::{SidebarActivity, SidebarEntry, SidebarPage, SidebarSource};
+use orkestr_v2_contracts::{SidebarActivity, SidebarEntry, SidebarPage};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One visible row: an entry, its nesting depth and its group summary.
@@ -180,8 +180,7 @@ pub fn rows(entries: &[SidebarEntry], expanded: &BTreeSet<String>, selected: &st
 
 /// Only the native sidebar reports coordinator work through the activity flags.
 pub fn entry_activity(entry: &SidebarEntry) -> Option<String> {
-    if entry.source == SidebarSource::V2
-        && entry.coordinator
+    if entry.coordinator
         && entry.activity.deep
         && !entry.activity.fast
         && entry.activity.workers == 0
@@ -299,46 +298,15 @@ pub fn work_state(row: &Row, status: Option<&RowStatus>) -> Option<WorkState> {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChannelKind {
-    WhatsApp,
-    V1,
-}
-
-/// A row's channel, shown as a small icon instead of text badges. The
-/// label carries what the badges said, for screen readers and the tooltip.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Channel {
-    pub kind: ChannelKind,
-    pub label: String,
-}
-
-pub fn channel(entry: &SidebarEntry) -> Option<Channel> {
-    let v1 = entry.source == SidebarSource::V1;
-    let mut parts = Vec::new();
-    if let Some(group) = &entry.whatsapp {
-        parts.push(if *group == entry.name {
-            "WhatsApp group".to_string()
-        } else {
-            format!("WhatsApp group: {group}")
-        });
-    }
-    if v1 {
-        parts.push("on V1".into());
+/// The label of a row's small WhatsApp icon, for screen readers and the tooltip.
+pub fn whatsapp_label(entry: &SidebarEntry) -> Option<String> {
+    let group = entry.whatsapp.as_ref()?;
+    let mut label = "WhatsApp group".to_string();
+    if *group != entry.name {
+        label = format!("{label}: {group}");
     }
     if entry.coordinator {
-        parts.push("coordinator attached".into());
+        label.push_str(" · coordinator attached");
     }
-    let kind = if entry.whatsapp.is_some() {
-        ChannelKind::WhatsApp
-    } else if v1 {
-        ChannelKind::V1
-    } else {
-        return None;
-    };
-    let mut label = parts.join(" · ");
-    if let Some(first) = label.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    Some(Channel { kind, label })
+    Some(label)
 }

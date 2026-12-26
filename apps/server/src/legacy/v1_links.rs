@@ -1,11 +1,7 @@
-//! Deep links of the older runtime in the Rust UI: a redirecting page route and an
-//! owner-authenticated lookup that maps the public reference to a conversation or linked entry.
+//! Deep links of the older runtime (`/instance/ins_.../thread/thr_...`) in the Rust UI: a
+//! redirecting page route and an owner-authenticated lookup of the conversation behind the
+//! public reference.
 //! Retires: W4-07 (older-runtime deep links)
-
-// Deep links of the older runtime (`/instance/ins_.../thread/thr_...`) in the Rust UI. The
-// page route only redirects to a UI fragment; the owner-authenticated lookup maps the public
-// reference to the conversation of a migrated thread, or to the linked entry of a thread that is
-// still on the older runtime. Nothing else resolves.
 
 use crate::archived_history_http::owner_credential;
 use crate::sidebar_v1;
@@ -46,8 +42,7 @@ pub(crate) struct LinkQuery {
     instance: Option<String>,
 }
 
-/// Where a V1 deep link opens: the conversation of a migrated (imported)
-/// thread first, otherwise the linked V1 entry when the sidebar lists it.
+/// Where a V1 deep link opens: the conversation its thread was imported into.
 pub(crate) fn target(
     threads: &[sidebar_v1::V1Thread],
     conversations: &HashMap<String, ConversationId>,
@@ -62,16 +57,10 @@ pub(crate) fn target(
             return None;
         }
     }
-    if let Some(conversation_id) = conversations.get(&thread.id) {
-        return Some(V1LinkTarget::Conversation {
-            conversation_id: conversation_id.clone(),
-        });
-    }
-    sidebar_v1::listed(threads, &|id| conversations.contains_key(id))
-        .into_iter()
-        .any(|t| t.id == thread.id)
-        .then(|| V1LinkTarget::V1Thread {
-            thread_id: thread.id.clone(),
+    conversations
+        .get(&thread.id)
+        .map(|id| V1LinkTarget::Conversation {
+            conversation_id: id.clone(),
         })
 }
 

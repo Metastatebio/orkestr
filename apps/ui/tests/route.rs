@@ -48,9 +48,6 @@ fn every_view_round_trips_through_its_fragment() {
         Route::Sites,
         Route::Apps,
         Route::Ledger,
-        Route::V1Thread {
-            thread: "group-coordinated".into(),
-        },
         Route::Host {
             charts: false,
             range: HostMetricsRange::Hour1,
@@ -167,8 +164,7 @@ fn unknown_or_hostile_fragments_are_ignored() {
         &format!("#conversation/{ID}/request/{ID}?answer=yes"),
         "#settings/other",
         "/settings",
-        "#v1/../x",
-        "#v1/a b",
+        "#v1/group-a",
         "#host/details?range=2h",
         "#host/other",
         "#v1-link/ins_x/thr_y",

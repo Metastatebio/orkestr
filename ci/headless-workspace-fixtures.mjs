@@ -5,8 +5,12 @@ import { pushMockState } from './headless-push-mock.mjs';
 export const A = '00000000-0000-4000-8000-00000000000a';
 export const B = '00000000-0000-4000-8000-00000000000b';
 export const C = '00000000-0000-4000-8000-00000000000c';
+// A WhatsApp chat and its sub-chat, both moved from V1.
+export const GROUP = '00000000-0000-4000-8000-00000000000d';
+export const WORKER = '00000000-0000-4000-8000-00000000000e';
 export const LIMITS = { duration_ms: 900000, attempts: 32, bytes: 67108864, cleanup_ms: 30000, cleanup_attempts: 4, cleanup_bytes: 1048576 };
-export const names = { [A]: 'Assistant', [B]: 'Research notes', [C]: 'Queued errands' };
+export const names = { [A]: 'Assistant', [B]: 'Research notes', [C]: 'Queued errands',
+  [GROUP]: 'Synthetic group', [WORKER]: 'Synthetic group / Worker 1' };
 export const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 // Synthetic formatted messages: agent Markdown, WhatsApp-style emphasis, the
@@ -31,7 +35,9 @@ export function createState() {
       phase: null, state: 'done', source_kind: null, created_at: '2026-01-01T00:00:00Z', updated_at: null,
       text: i === 49 ? FORMATTED.escaped : `Imported synthetic message ${i + 1}`, attachments: [] },
   }));
-  const messages = { [A]: [{ message_id: uuid(101), sequence: 1, actor_kind: 'owner', text: 'Native synthetic message' }], [B]: [], [C]: [] };
+  const messages = { [A]: [{ message_id: uuid(101), sequence: 1, actor_kind: 'owner', text: 'Native synthetic message' }], [B]: [], [C]: [], [GROUP]: [],
+    [WORKER]: [{ message_id: uuid(111), sequence: 1, actor_kind: 'owner', text: FORMATTED.reply },
+      { message_id: uuid(112), sequence: 2, actor_kind: 'participant', text: FORMATTED.whatsapp }] };
   const window = {
     [A]: null,
     [B]: { window_id: uuid(201), conversation_id: B, generation: 1, state: 'active', input_message_id: uuid(202), input_event_id: uuid(203),
@@ -42,8 +48,7 @@ export function createState() {
     input_request_key: 'synthetic-input', state: 'queued', position: 2, queued_at_ms: 2000, window_id: null, withdrawal: null }] };
   // windowMode: 'accept' admits; 'uncertain' answers 503 after the request is seen.
   return { ...deviceState(), ...pushMockState(), archived, messages, window, queued, trackers: {}, requests: [], intake: {}, intakePosts: [], intakeLoseNext: false, windowPosts: [], windowMode: 'accept', windowDelayMs: 0, marks: [],
-    // v1Posts: every POST seen; v1Inputs: admitted once per key. The first post's answer is lost (504).
-    v1Posts: [], v1Inputs: [], v1LoseFirst: true, v1Polls: 0, uploads: [],
+    uploads: [],
     // ORK-786: a conversation's execution status as the test sets it
     // ({phase, run_id, revision, capabilities, ...}), or 'unavailable' (503).
     execution: {},
@@ -136,63 +141,27 @@ export function liveMap() {
       workers: id === B ? [{ run_id: uuid(205), session_id: uuid(206), parent_run_id: uuid(204), state: 'running', recovery: 'current_incarnation' }] : [] })) };
 }
 
-// Synthetic sidebar: native conversations plus a linked V1 group (with a
-// coordinator attached) and its worker sub-chat, newest activity first.
-export const V1_GROUP = 'synthetic-group';
-export const V1_WORKER = 'worker-synthetic-group-0001';
 // Synthetic V1 public references of old deep links.
 export const V1_INSTANCE_REF = 'ins_AAAAAAAAAAAAAAAAAAAAAA';
-export const V1_LINKS = { group: 'thr_AAAAAAAAAAAAAAAAAAAAAQ', migrated: 'thr_AAAAAAAAAAAAAAAAAAAAAg', unknown: 'thr_AAAAAAAAAAAAAAAAAAAAAw' };
+export const V1_LINKS = { migrated: 'thr_AAAAAAAAAAAAAAAAAAAAAg', unknown: 'thr_AAAAAAAAAAAAAAAAAAAAAw' };
+// Synthetic sidebar, newest activity first.
 export function sidebar(state) {
   const now = Date.now();
-  const entry = (key, name, at, extra = {}) => ({ key, source: key.startsWith('v1:') ? 'v1' : 'v2', name,
-    conversation_id: key.startsWith('v2:') ? key.slice(3) : null, v1_thread_id: key.startsWith('v1:') ? key.slice(3) : null,
+  const entry = (key, name, at, extra = {}) => ({ key, source: 'v2', name, conversation_id: key.slice(3), v1_thread_id: null,
     parent_key: null, last_activity_ms: at, preview: null, unread: 0, activity: { fast: false, deep: false, workers: 0 },
-    read_only: key.startsWith('v1:'), coordinator: false, read_marker: 0, ...extra });
+    read_only: false, coordinator: false, read_marker: 0, ...extra });
   const marked = key => state.marks.some(m => m.key === key);
   if (state.sidebarEntries) return { schema_version: 1, observed_at_ms: now, v1_status: 'ready', truncated: false,
     entries: state.sidebarEntries(entry, now) };
   return { schema_version: 1, observed_at_ms: now, v1_status: 'ready', truncated: false, entries: [
-    entry(`v1:${V1_WORKER}`, 'Synthetic group / Worker 1', now - 60000, { parent_key: `v1:${V1_GROUP}`, read_marker: 4,
+    entry(`v2:${WORKER}`, names[WORKER], now - 60000, { parent_key: `v2:${GROUP}`, read_marker: 3, v1_thread_id: 'worker-synthetic-group-0001',
       preview: { author: 'assistant', text: 'Synthetic worker progress' } }),
     entry(`v2:${B}`, names[B], now - 120000, { activity: { fast: false, deep: true, workers: 1 }, read_marker: 3,
       preview: { author: 'owner', text: 'Synthetic research question' } }),
-    entry(`v1:${V1_GROUP}`, 'Synthetic group', now - 3 * 3600000, { coordinator: true, read_marker: 12,
-      preview: { author: 'assistant', text: 'Synthetic coordinator reply' }, unread: marked(`v1:${V1_GROUP}`) ? 0 : 1 }),
+    entry(`v2:${GROUP}`, names[GROUP], now - 3 * 3600000, { coordinator: true, whatsapp: names[GROUP], v1_thread_id: 'synthetic-group',
+      preview: { author: 'assistant', text: 'Synthetic coordinator reply' }, unread: marked(`v2:${GROUP}`) ? 0 : 1 }),
     entry(`v2:${A}`, names[A], now - 26 * 3600000, { read_marker: state.messages[A].length,
       preview: { author: 'assistant', text: 'Synthetic assistant answer' }, unread: marked(`v2:${A}`) ? 0 : 2 }),
     entry(`v2:${C}`, names[C], now - 9 * 86400000, { unread: marked(`v2:${C}`) ? 0 : 3, read_marker: 0, preview: { author: 'assistant', text: 'Synthetic errand reply' } }),
   ] };
-}
-
-export function v1History(state, thread) {
-  const messages = thread === V1_GROUP ? [
-    { message_id: 'v1-m10', author: 'owner', text: 'Synthetic owner question on V1', created_at_ms: Date.now() - 4 * 3600000, phase: null, cursor: 10 },
-    { message_id: 'v1-m11', author: 'participant', text: 'Synthetic member note', created_at_ms: Date.now() - 3.5 * 3600000, phase: null, cursor: 11 },
-    { message_id: 'v1-m12', author: 'assistant', text: 'Synthetic coordinator reply', created_at_ms: Date.parse('2025-07-01T14:42:05Z'), phase: 'final_answer', cursor: 12,
-      receipts: [{ kind: 'sent_to_whatsapp', at_ms: Date.parse('2025-07-01T14:42:09Z') }] },
-  ] : thread === V1_WORKER ? [
-    { message_id: 'v1-w1', author: 'owner', text: FORMATTED.reply, created_at_ms: Date.now() - 3 * 3600000, phase: null, cursor: 1 },
-    { message_id: 'v1-w2', author: 'participant', text: FORMATTED.whatsapp, created_at_ms: Date.now() - 2 * 3600000, phase: null, cursor: 2 },
-    { message_id: 'v1-w3', author: 'assistant', text: FORMATTED.markdown, created_at_ms: Date.now() - 3600000, phase: 'final_answer', cursor: 3 },
-  ] : [];
-  if (state.silentReplies && thread === V1_WORKER) messages.push(
-    { message_id: 'v1-silent-owner', author: 'owner', text: 'NO_REPLY', phase: null, cursor: 4 },
-    { message_id: 'v1-silent-assistant', author: 'assistant', text: '  NO_REPLY\n', phase: 'final_answer', cursor: 5 },
-    { message_id: 'v1-marker-example', author: 'assistant', text: 'Why does NO_REPLY appear?', phase: 'final_answer', cursor: 6 },
-  );
-  // After owner input from the app: V1 works for two polls, then the
-  // coordinator's reply appears.
-  const inputs = state.v1Inputs.filter(x => x.thread === thread);
-  inputs.forEach((x, i) => messages.push({ message_id: `v1-input-${i}`, author: 'owner', text: x.text, created_at_ms: Date.now() - 1000, phase: null, cursor: 20 + 2 * i }));
-  let working = false;
-  if (inputs.length) {
-    state.v1Polls += 1;
-    working = state.v1Polls <= 2;
-    if (!working) messages.push({ message_id: 'v1-coordinator', author: 'assistant', text: 'Synthetic coordinator answer', created_at_ms: Date.now(), phase: 'final_answer', cursor: 21, coordinator: true });
-  }
-  messages.sort((a, b) => a.cursor - b.cursor);
-  return { thread_id: thread, name: thread === V1_GROUP ? 'Synthetic group' : 'Synthetic group / Worker 1',
-    coordinator: thread === V1_GROUP, messages, before_cursor: null, latest_cursor: messages.at(-1)?.cursor ?? 0,
-    writable: true, working };
 }

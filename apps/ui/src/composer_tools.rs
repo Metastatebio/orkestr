@@ -4,7 +4,6 @@ use orkestr_v2_ui::composer_attachments::{self, Attached};
 use orkestr_v2_ui::upload_progress::UploadProgress;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{cell::Cell, rc::Rc};
 
 /// Enter sends, Shift+Enter inserts a newline, never while an IME composes
 /// (see `composer_keys.mjs`). Installs once on the textarea with `id`.
@@ -25,33 +24,8 @@ pub fn EnterSend(id: String) -> Element {
     rsx! {}
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum AttachTarget {
-    /// Native conversation id.
-    Native(String),
-    /// Linked V1 thread id.
-    V1(String),
-}
-impl AttachTarget {
-    fn limit_hint(&self) -> &'static str {
-        match self {
-            Self::Native(_) => "Up to 1 GB per file.",
-            Self::V1(_) => "This linked chat accepts up to 16 MiB per message.",
-        }
-    }
-
-    fn path(&self) -> String {
-        match self {
-            Self::Native(id) => format!("/api/v2/conversations/{id}/message-attachments"),
-            Self::V1(thread) => format!("/api/v2/v1-threads/{thread}/uploads"),
-        }
-    }
-}
-
 #[derive(Deserialize)]
 struct Picked {
-    #[serde(default)]
-    files: Vec<Value>,
     #[serde(default)]
     receipts: Vec<MessageAttachmentReceipt>,
     error: Option<String>,
@@ -60,21 +34,16 @@ struct Picked {
 
 fn helper(call: &str) -> String {
     let source = include_str!("attach_files.mjs").replace("export ", "");
-    format!("{source}\nconst describeFiles=describe;\n{call}")
+    format!("{source}\n{call}")
 }
 
-fn file_helper(call: &str, target: &AttachTarget, csrf: &str) -> String {
-    match target {
-        AttachTarget::V1(_) => helper(call),
-        AttachTarget::Native(conversation) => {
-            let source = include_str!("attach_files.mjs").replace("export ", "");
-            let assets = include_str!("asset_base.mjs").replace("export ", "");
-            let context = json!({"conversation":conversation,"csrf":csrf});
-            // Open the picker before loading the uploader. Optional browser
-            // facilities must not prevent the owner selecting a file.
-            format!("{source}\n{assets}\nconst describeFiles=async files=>{{try{{const module=await import(uiAssetUrl('encrypted_upload.js')); return await module.nativeDescribe({context},{{progress:value=>dioxus.send({{progress:value}})}})(files);}}catch{{return {{error:'Encrypted uploads are unavailable. Reload the page and try again.'}};}}}};\n{call}")
-        }
-    }
+fn file_helper(call: &str, conversation: &str, csrf: &str) -> String {
+    let source = include_str!("attach_files.mjs").replace("export ", "");
+    let assets = include_str!("asset_base.mjs").replace("export ", "");
+    let context = json!({"conversation":conversation,"csrf":csrf});
+    // Open the picker before loading the uploader. Optional browser
+    // facilities must not prevent the owner selecting a file.
+    format!("{source}\n{assets}\nconst describeFiles=async files=>{{try{{const module=await import(uiAssetUrl('encrypted_upload.js')); return await module.nativeDescribe({context},{{progress:value=>dioxus.send({{progress:value}})}})(files);}}catch{{return {{error:'Encrypted uploads are unavailable. Reload the page and try again.'}};}}}};\n{call}")
 }
 
 /// Runs `call` against the loaded encrypted uploader (`encrypted_composer.mjs`).
@@ -97,16 +66,11 @@ fn discard_script(conversation: &str, csrf: &str, upload_id: &str) -> String {
 /// Upload ids the owner cancelled in this composer, newest last.
 const CANCELLED_KEPT: usize = 16;
 
-fn paste_helper(target: &AttachTarget, csrf: &str, input: &str) -> String {
-    match target {
-        AttachTarget::V1(_) => helper("return {files:[pastedText(await dioxus.recv())]};"),
-        AttachTarget::Native(conversation) => {
-            let assets = include_str!("asset_base.mjs").replace("export ", "");
-            let context = json!({"conversation":conversation,"csrf":csrf});
-            let input = json!(input);
-            format!("{assets}\nconst module=await import(uiAssetUrl('encrypted_upload.js')); dioxus.send(await module.nativePaste({context},document.getElementById({input}),{{progress:value=>dioxus.send({{progress:value}})}}));return null;")
-        }
-    }
+fn paste_helper(conversation: &str, csrf: &str, input: &str) -> String {
+    let assets = include_str!("asset_base.mjs").replace("export ", "");
+    let context = json!({"conversation":conversation,"csrf":csrf});
+    let input = json!(input);
+    format!("{assets}\nconst module=await import(uiAssetUrl('encrypted_upload.js')); dioxus.send(await module.nativePaste({context},document.getElementById({input}),{{progress:value=>dioxus.send({{progress:value}})}}));return null;")
 }
 
 async fn pick_with_progress(
@@ -220,7 +184,7 @@ fn PasteAttach(id: String, onpaste: EventHandler<String>) -> Element {
 /// upload at once; the composer sends them with the next message.
 #[component]
 pub fn AttachTools(
-    target: AttachTarget,
+    conversation: String,
     csrf: String,
     attached: Signal<Vec<Attached>>,
     disabled: bool,
@@ -233,17 +197,14 @@ pub fn AttachTools(
     let mut mounted = use_signal(|| true);
     use_drop(move || mounted.set(false));
     let mut cancelled = use_signal(Vec::<String>::new);
-    // Remove (an attached, unsent file): a native upload is also discarded on
-    // the server. A linked V1 chat keeps its upload; the chip just leaves.
+    // Remove (an attached, unsent file): the upload is also discarded on the server.
     let discard = {
-        let (target, csrf) = (target.clone(), csrf.clone());
+        let (conversation, csrf) = (conversation.clone(), csrf.clone());
         use_callback(move |upload_id: String| {
-            if let AttachTarget::Native(conversation) = &target {
-                let script = discard_script(conversation, &csrf, &upload_id);
-                spawn(async move {
-                    let _ = document::eval(&script).await;
-                });
-            }
+            let script = discard_script(&conversation, &csrf, &upload_id);
+            spawn(async move {
+                let _ = document::eval(&script).await;
+            });
         })
     };
     // Cancel (a file still uploading): its bar goes at once and its receipt
@@ -262,89 +223,28 @@ pub fn AttachTools(
             let _ = document::eval(&script).await;
         });
     });
-    let upload = {
-        let target = target.clone();
-        let csrf = csrf.clone();
-        move |files: Vec<Value>| {
-            let (target, csrf) = (target.clone(), csrf.clone());
-            spawn(async move {
-                busy.set(true);
-                progress.set(None);
-                status.set("Uploading…".into());
-                let result = async {
-                    let key = crate::transport::key().await?;
-                    crate::transport::request::<MessageAttachmentReceipt>(
-                        "POST",
-                        &target.path(),
-                        json!({"request_key": key, "files": files}),
-                        &csrf,
-                        "",
-                    )
-                    .await
-                }
-                .await;
-                if !mounted() {
-                    return;
-                }
-                busy.set(false);
-                match result {
-                    Ok(receipt) if receipt.is_valid() => {
-                        attached
-                            .write()
-                            .extend(composer_attachments::from_receipt(receipt));
-                        status.set(String::new());
-                    }
-                    Ok(_) => status.set("Upload reply could not be verified.".into()),
-                    Err(error) => status.set(format!("Not attached: {}", error.message)),
-                }
-            });
-        }
-    };
-    let pick_upload = upload.clone();
-    let pick_target = target.clone();
+    let pick_conversation = conversation.clone();
     let pick_csrf = csrf.clone();
-    let limit_hint = target.limit_hint();
     // Files dropped onto the conversation or images pasted into the composer
     // upload like Attach. The listener lives as long as this component.
-    let tools_id = format!(
-        "attach-tools-{}",
-        target
-            .path()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect::<String>()
-    );
-    let gate = use_hook(|| Rc::new(Cell::new(false)));
+    let tools_id = format!("attach-tools-{conversation}");
     let paste_id = format!("paste-text-{tools_id}");
-    gate.set(disabled);
     // The Paste text box's text becomes one `.txt` attachment (the same
     // pasted-text path and limits as before). On success the box is cleared
     // and closed and the chip shows; a failure keeps the text for a retry.
     // Nothing is sent until the owner presses Send.
     let attach_text = {
-        let (upload, target, csrf, input) = (
-            upload.clone(),
-            target.clone(),
-            csrf.clone(),
-            paste_id.clone(),
-        );
+        let (conversation, csrf, input) = (conversation.clone(), csrf.clone(), paste_id.clone());
         move || {
             if busy() || pasted.peek().trim().is_empty() {
                 return;
             }
-            let (upload, target, csrf, input) =
-                (upload.clone(), target.clone(), csrf.clone(), input.clone());
+            let (conversation, csrf, input) = (conversation.clone(), csrf.clone(), input.clone());
             busy.set(true);
             status.set("Uploading…".into());
             spawn(async move {
-                let script = paste_helper(&target, &csrf, &input);
-                let result = if matches!(target, AttachTarget::V1(_)) {
-                    let eval = document::eval(&script);
-                    let _ = eval.send(json!(pasted()));
-                    eval.join::<Picked>().await.map_err(|_| ())
-                } else {
-                    pick_with_progress(&script, progress, mounted).await
-                };
+                let script = paste_helper(&conversation, &csrf, &input);
+                let result = pick_with_progress(&script, progress, mounted).await;
                 if !mounted() {
                     return;
                 }
@@ -365,14 +265,9 @@ pub fn AttachTools(
                         error: Some(error), ..
                     }) => status.set(error),
                     // Cancelled: keep the text for another try.
-                    Ok(Picked {
-                        files, receipts, ..
-                    }) if files.is_empty() && receipts.is_empty() => status.set(String::new()),
-                    Ok(Picked { files, .. }) => {
+                    Ok(picked) if picked.receipts.is_empty() => status.set(String::new()),
+                    Ok(_) => {
                         status.set(String::new());
-                        if !files.is_empty() {
-                            upload(files);
-                        }
                         pasted.set(String::new());
                         pasting.set(false);
                     }
@@ -391,21 +286,13 @@ pub fn AttachTools(
     });
     {
         let id = tools_id.clone();
-        let gate = gate.clone();
-        let upload = upload.clone();
-        let target = target.clone();
+        let conversation = conversation.clone();
         let csrf = csrf.clone();
         use_future(move || {
-            let (id, gate, upload, target, csrf) = (
-                id.clone(),
-                gate.clone(),
-                upload.clone(),
-                target.clone(),
-                csrf.clone(),
-            );
+            let (id, conversation, csrf) = (id.clone(), conversation.clone(), csrf.clone());
             async move {
                 let mut eval = document::eval(&file_helper(
-                    "return await watchDrops(document, await dioxus.recv(), dioxus, describeFiles);",&target,&csrf,
+                    "return await watchDrops(document, await dioxus.recv(), dioxus, describeFiles);",&conversation,&csrf,
                 ));
                 if eval.send(json!(id)).is_err() {
                     return;
@@ -423,9 +310,7 @@ pub fn AttachTools(
                         }
                         continue;
                     }
-                    if !picked.receipts.is_empty()
-                        || (picked.error.is_none() && picked.files.is_empty())
-                    {
+                    if !picked.receipts.is_empty() || picked.error.is_none() {
                         busy.set(false);
                         progress.set(None);
                         status.set(String::new());
@@ -435,15 +320,8 @@ pub fn AttachTools(
                         status.set("Upload reply could not be verified.".into());
                         continue;
                     }
-                    match picked {
-                        Picked {
-                            error: Some(error), ..
-                        } => status.set(format!("Not attached: {error}")),
-                        Picked { files, .. } if files.is_empty() => {}
-                        _ if gate.get() || busy() => status.set(
-                            "Not attached: wait for the current send or upload to finish.".into(),
-                        ),
-                        Picked { files, .. } => upload(files),
+                    if let Some(error) = picked.error {
+                        status.set(format!("Not attached: {error}"));
                     }
                 }
             }
@@ -453,18 +331,16 @@ pub fn AttachTools(
         div { class: "composer-tools", id: "{tools_id}",
             button { r#type: "button", class: "tool-button", disabled: disabled || busy(), "aria-label": "Attach a file or image",
                 onclick: move |_| {
-                    let upload = pick_upload.clone();
-                    let target=pick_target.clone();let csrf=pick_csrf.clone();
+                    let conversation=pick_conversation.clone();let csrf=pick_csrf.clone();
                     spawn(async move {
                         busy.set(true);progress.set(None);status.set("Choose files to attach…".into());
-                        let script=file_helper("dioxus.send(await pick(document, describeFiles));return null;",&target,&csrf);
+                        let script=file_helper("dioxus.send(await pick(document, describeFiles));return null;",&conversation,&csrf);
                         let picked = pick_with_progress(&script,progress,mounted).await;
                         if !mounted() {return;}
                         busy.set(false);status.set(String::new());
                         if let Ok(picked)=&picked {if !accept_receipts(picked.receipts.clone(),attached,cancelled,discard){progress.set(None);status.set("Upload reply could not be verified.".into());return;}}
                         match picked {
                             Ok(Picked { error: Some(error), .. }) => status.set(error),
-                            Ok(Picked { files, .. }) if !files.is_empty() => upload(files),
                             Ok(_) => {progress.set(None);}
                             Err(_) => status.set("Files could not be read.".into()),
                         }
@@ -486,7 +362,7 @@ pub fn AttachTools(
                 }
             }
             span { class: "drop-hint", "aria-hidden": "true", "or drop files here" }
-            span { class: "attachment-limit", "{limit_hint}" }
+            span { class: "attachment-limit", "Up to 1 GB per file." }
             {upload_bar(progress(), busy(), &cancelled.read(), cancel)}
             if !status().is_empty() { span { class: "tool-status", role: "status", "{status}" } }
         }
