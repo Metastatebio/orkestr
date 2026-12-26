@@ -28,6 +28,16 @@ impl Store {
     }
 }
 
+/// A result Core's own host-tool broker handed back: its service credential, its
+/// reserved key, and the operation Core recorded for it in this conversation. A
+/// source fence is no such proof, an owner's Task Ledger answer carries one too.
+const HOST_RESULT: &str = "EXISTS(SELECT 1 FROM service_credentials k JOIN managed_operations h
+  ON h.id=substr(m.request_key,23,36) AND h.owner_id=m.owner_id
+  AND h.conversation_id=m.conversation_id AND h.operation='root_request_submit'
+ WHERE k.id=s.service_credential_id AND k.owner_id=m.owner_id
+  AND k.label GLOB 'orkestr-service/root-source/*' AND a.author='v1_agent'
+  AND m.request_key GLOB 'automatic-host-result-*')";
+
 /// The proof of one submission, in the caller's transaction. Core forms it when
 /// it accepts the submission too, so one it could not prove later is refused at
 /// once, as the answer to that call (`consume_managed_operation`).
@@ -63,12 +73,11 @@ pub(crate) async fn root_intake_proof(
     {
         return Err(StoreError::Conflict);
     }
-    // Automatic results that joined the run's head are dispatch context,
-    // outside the Root submission: held ones have earlier inbox sequences,
-    // grouped ones (`continuation_groups`, up to 32) carry a source fence.
-    // The head and every message a person sent stay in the proof. A turn
-    // never takes more than DEEP_GROUP_MAX_INPUTS of those.
-    let inputs = sqlx::query("SELECT i.message_id,i.event_id,i.sequence,m.request_key,m.text,m.payload_digest,a.author,s.session_kind,s.service_credential_id FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id AND m.owner_id=? AND m.conversation_id=i.conversation_id JOIN events e ON e.id=i.event_id AND e.message_id=m.id AND e.owner_id=m.owner_id AND e.conversation_id=m.conversation_id AND e.kind='message_accepted' LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE i.conversation_id=? AND i.admitted_run_id=? AND i.state='consumed' AND i.sequence>=? AND (i.message_id=? OR NOT EXISTS(SELECT 1 FROM source_admission_fences f WHERE f.message_id=i.message_id)) ORDER BY i.sequence LIMIT ?")
+    // Host results that joined the run's head are dispatch context, outside
+    // the Root submission: held ones have earlier inbox sequences, grouped
+    // ones (`continuation_groups`, up to 32) are recognised by their origin.
+    // The head and every other input stay in the proof, named.
+    let inputs = sqlx::query(&format!("SELECT i.message_id,i.event_id,i.sequence,m.request_key,m.text,m.payload_digest,a.author,s.session_kind,s.service_credential_id FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id AND m.owner_id=? AND m.conversation_id=i.conversation_id JOIN events e ON e.id=i.event_id AND e.message_id=m.id AND e.owner_id=m.owner_id AND e.conversation_id=m.conversation_id AND e.kind='message_accepted' LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE i.conversation_id=? AND i.admitted_run_id=? AND i.state='consumed' AND i.sequence>=? AND (i.message_id=? OR NOT {HOST_RESULT}) ORDER BY i.sequence LIMIT ?"))
             .bind(owner.to_string()).bind(conversation.to_string()).bind(source.run_id.clone()).bind(row.get::<i64, _>("scope_sequence"))
             .bind(row.get::<String, _>("message_id")).bind(DEEP_GROUP_MAX_INPUTS as i64 + 1)
             .fetch_all(&mut *tx).await.map_err(db)?;
