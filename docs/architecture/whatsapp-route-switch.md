@@ -1,21 +1,31 @@
-# Core WhatsApp route switch
+# Core WhatsApp route
 
-One physical WhatsApp account serves every bound chat. Either Legacy (the
-Python adapter and the V1 sender) or Core (the
-[Web leaf](../../transports/whatsapp-web/README.md) behind the Core listener)
-owns the account and all its bindings.
+Core owns a physical WhatsApp account and all its bound chats. The
+[Web leaf](../../transports/whatsapp-web/README.md) behind the Core listener
+carries it. Core takes an account once, and there is no way back to an earlier
+sender: a failed release is answered with the previous Core release.
 
-## Selector
+## Route file
 
 `ORKESTR_V2_WHATSAPP_ROUTE` names a private JSON file that Core reads once at
-startup. The selector is active only when this variable is set.
+startup. WhatsApp is on only when this variable is set.
 
 ```json
-{"format":"orkestr-whatsapp-route-v1","mode":"legacy",
+{"format":"orkestr-whatsapp-route-v1","mode":"core",
  "manifest":"/abs/route-manifest.json",
+ "handover":{"cut_generation":7,"manifest_scope_sha256":"…",
+   "bindings":{"<binding>":{"legacy_thread":"…","legacy_outbox":0}}},
  "listener":{"socket":"/abs/leaf.sock","certificate_chain":"/abs/core.pem",
    "private_key":"/abs/core.key","client_ca":"/abs/leaf-ca.pem"}}
 ```
+
+`mode` must be `core`. Any other value or an unknown field is refused with
+`config_invalid`: WhatsApp stays off and the account stays as it is.
+
+`handover` names every manifest binding with the public thread and the last
+export sequence of the sender that served it before Core. Core opens the
+account's export cut from it, and every start compares the stored cut with it.
+A chat created later joins the open cut without being named here.
 
 The manifest lists every enabled binding of the account, with its chat, chat
 kind, Core conversation, pending limit, attachment grant and reviewed sender
@@ -25,34 +35,40 @@ manifest is private host data. The
 [route switch Store module](../../crates/store-sqlite/src/whatsapp/switch.rs)
 defines its schema.
 
-- **Core startup.** Enroll the manifest in one transaction. Replays preserve
-  matching rows. A differing row refuses enrollment unless it qualifies for
-  leaf pin rotation. Enrollment disables the transport under a Legacy owner,
-  including an already enabled row. Check configured chat rules are readable
-  as Core. Retire the previous process's sender grant
-  and bind the listener. Then move ownership to Core, enroll the manifest's
-  egress policies in the same transaction (below) and drain held inputs.
-- **Legacy startup.** Read the selector's mode and reverse every
-  Core-owned account in one transaction, retiring previous sender grants first.
-  This step runs before Core reads the manifest and works without listener
-  configuration or certificates. Core then enrolls the manifest if readable.
-  An enrollment alert after a successful reversal leaves Legacy in charge.
+At startup Core enrolls the manifest in one transaction. Replays preserve
+matching rows. A differing row refuses enrollment unless it qualifies for leaf
+pin rotation. Core checks that configured chat rules are readable, retires the
+previous process's sender grant and binds the listener. Then it takes the
+account or, when it already owns it, compares the open cut with the handover.
+The manifest's egress policies are enrolled in the same transaction (below).
+At the end Core drains held inputs.
 
-Core retries a Store unavailable error up to three times, with waits of 1, 2
-and 4 seconds. It logs the switch and enrollment results on this line:
+To test a route file before a start, run the new server binary next to the
+running one. The check reads the database and the file and writes neither:
 
-```text
-whatsapp_route owner=… bindings=… created=… unchanged=… drained=… manifest=… listener=on|off cancelled_sends=… unsettled_ingress=…
+```sh
+orkestr-v2-server --check-whatsapp-route /abs/core.sqlite3 /abs/route.json
 ```
 
-The switch receipt counts cancelled sends and unsettled ingress at the time
-ownership moved. `unsettled_ingress` counts reserved and held events before
-any drain. A reversal without successful enrollment logs `manifest=none` and
-zero enrollment counts. A refusal emits `ALERT whatsapp_route_refused
+It prints `whatsapp_route_check ok bindings=<n>`, or fails with the code a
+start would refuse. It does not test the listener, the certificates or the
+egress policies, and it reports an account Core does not own yet as
+`owner_not_core`.
+
+Core retries a Store unavailable error up to three times, with waits of 1, 2
+and 4 seconds. It logs the result on this line:
+
+```text
+whatsapp_route owner=core bindings=… created=… unchanged=… drained=… manifest=… listener=on unsettled_ingress=…
+```
+
+`unsettled_ingress` counts reserved and held events when Core took the
+account, before any drain. A refusal emits `ALERT whatsapp_route_refused
 reason=<code>`. Codes include `config_invalid`, `manifest_invalid`,
-`manifest_conflict`, `listener_failed`, `legacy_in_flight`,
-`bindings_incomplete`, `peer_connected`, `attempts_in_flight`,
-`concurrent_switch`, `disabled` and `store_unavailable`. A drain error emits
+`manifest_conflict`, `handover_invalid`, `handover_changed`,
+`handover_conflict`, `listener_failed`, `legacy_in_flight`,
+`bindings_incomplete`, `peer_connected`, `concurrent_switch`, `disabled` and
+`store_unavailable`. A drain error emits
 `ALERT whatsapp_route_drain_failed binding=<id8>` and the listener stays up.
 A failure to list bindings emits the same alert with `binding=unknown`.
 
@@ -65,28 +81,24 @@ reviewed adapter selector (`ManifestEgressPolicy` in the
 All of its fields are required; optional values are `null`. The field
 contributes to the manifest digest only when present.
 
-Core enrolls the policies in the transaction that gives it the account, never
-under a Legacy owner. The switch point is the conversation's latest message
-sequence and the current time; observers adopt nothing at or before it, so
-nothing Legacy answered is answered again.
+Core enrolls the policies in the transaction that gives it the account. The
+switch point is the conversation's latest message sequence and the current
+time; observers adopt nothing at or before it, so nothing the earlier sender
+answered is answered again.
 
 - A binding without a policy for its generation gets revision 1, or the next
   revision after an earlier generation's.
-- A new Legacy-to-Core move with a stored policy enrolls the reviewed policy
-  again under the next revision with a fresh switch point.
+- A move to Core with a stored policy is refused (`policy_conflict`): its
+  switch point is old, and Core takes an account only once.
 - A restart while Core owns the account keeps the stored policy. A policy
   enrollment wrote that differs from the manifest is kept and alerted as
   drift, never overwritten.
 - **An owner's own edit wins.** An edit through the console
   (`update_whatsapp_egress_policy`) stores a different reviewed digest than
   enrollment, which is how Core tells them apart. A restart keeps the edit
-  and counts it as `owner_edited`, not as drift. A re-cut keeps the owner's
-  settings, advances only the switch point and the revision, and alerts
-  `whatsapp_egress_policy_manifest_overridden` for a binding whose manifest
-  policy differs. Core keeps no record of the manifest policy an edit
-  replaced (that needs a column), so a manifest change under an owner edit is
-  reported at the next re-cut and not at every restart. A changed manifest
-  also changes the handover fence, which refuses the binding's carried sends.
+  and counts it as `owner_edited`, not as drift. Core keeps no record of the
+  manifest policy an edit replaced (that needs a column). A changed manifest
+  changes the handover fence, which refuses the binding's carried sends.
 - **The manifest must agree with itself.** Core cannot read the leaf's
   membership at the switch, so `validate` refuses a policy that contradicts
   its binding: `has_listed_participants=false` with a `member` alias or
@@ -97,34 +109,22 @@ nothing Legacy answered is answered again.
   whole move back with `whatsapp_route_refused reason=policy_conflict` (or
   `policy_invalid`), not `concurrent_switch`.
 
-The line `whatsapp_egress policies created=… restarted=… kept=…
-owner_edited=… drifted=… overridden=… missing=…` follows the route line. Each
-missing, differing or overridden binding emits
-`ALERT whatsapp_egress_policy_missing|drifted|manifest_overridden
-binding=<id8>`. The egress runtime refuses to send for a manifest binding
+The line `whatsapp_egress policies created=… kept=… owner_edited=… drifted=…
+missing=…` follows the route line. Each missing or differing binding emits
+`ALERT whatsapp_egress_policy_missing|drifted binding=<id8>`. The egress runtime refuses to send for a manifest binding
 without a policy.
 
 ## Fences and recovery
 
-- **Legacy owner.** The transport is disabled and the Legacy automatic-reply
-  reservation path is open.
-- **Core owner.** The transport is enabled under a fresh epoch. Legacy
+- **Core owner.** The transport is enabled under a fresh epoch. The older
   automatic-reply reservations are fenced for the account.
 - **Per input.** Each input keeps the path that reserved its reply first,
   including a Core input whose send is later cancelled.
-- **Switch to Core.** The Store waits for any Legacy reservation that can
+- **Taking the account.** The Store waits for any older reservation that can
   still write bytes. Every enabled binding needs an owner alias and matching
   egress binding.
-- **Switch to Legacy.** The Store requires the sender peer to retire and
-  in-flight attempts to settle or become `terminal_unknown`. It marks
-  `queued` and `retry_wait` sends `refused`, so a later cut leaves them
-  cancelled. A send with a prior attempt gets `failure` evidence with
-  outcome `not_attempted` and observation `{"reason":"route_reversed"}`.
-  The switch receipt counts all cancellations, including sends without an
-  attempt to link to evidence. Reserved and held ingress events stay in Core
-  custody and replay under their original identities after the next cut.
-- Concurrent switch attempts serialize on the Store writer. Exactly one
-  performs a move. The others return `Unchanged` or `Conflict`.
+- Concurrent attempts serialize on the Store writer. Exactly one
+  takes the account. The others return `Unchanged` or `Conflict`.
 - **Lost ACKs.** A `terminal_unknown` send holds later sends in the same
   binding for 60 seconds after its last update. A send the leaf took but
   nobody confirmed, for example one WhatsApp keeps as pending, becomes
@@ -189,11 +189,7 @@ envelopes through the same link's non-blocking outbox (see the
 A chat created while Core owns the account enrolls its single binding with
 the same rows and checks as a manifest (`Store::enroll_whatsapp_binding`).
 Every enabled binding therefore stays routable, and the manifest replay at the
-next start leaves the binding alone. The binding has no adapter route. A reversal parks the chat's WhatsApp
-transport while preserving its conversation, binding and ingress evidence. The
-host handback records parked chats before starting Legacy and seeds their leaf
-recovery cursors on the next cut. See [policy and delivery proof](whatsapp-rollback-delivery.md)
-for the remaining schema work.
+next start leaves the binding alone.
 
 CA certificates are valid for 10 years. Leaf client certificates and Core
 server certificates are valid for 397 days. Rotate 30 days before expiry:
@@ -209,17 +205,17 @@ server certificates are valid for 397 days. Rotate 30 days before expiry:
    certificate and receives a fresh session. The rotation manifest can be
    replayed after the replacement has been enrolled.
 
-A reversal uses the Legacy selector without any working certificate. The
-optional rotation field contributes to the manifest digest only when present.
+The optional rotation field contributes to the manifest digest only when
+present.
 
-## Rehearsal
+## Tests
 
-The Store rehearsal uses a synthetic Store with 76 bindings. It covers atomic
-enrollment, concurrent switches, ingress replay, the Legacy reservation
-hold, certificate rotation, cancellation at reversal, and a lost ACK that
-releases later replies before it settles. The listener rehearsal cuts to
-Core, reverses and repeats the cut over mutual TLS. Text and a staged document
-replay with identical receipts.
+The Store tests use a synthetic Store with 76 bindings. They cover atomic
+enrollment, concurrent attempts, ingress replay, the older reservation hold,
+certificate rotation, a lost ACK that releases later replies before it
+settles, and a start with older sealed cuts and a chat added later. The
+listener tests take the account and restart over mutual TLS. Text and a staged
+document replay with identical receipts.
 
 ```sh
 cargo test -p orkestr-v2-store-sqlite --lib whatsapp::switch

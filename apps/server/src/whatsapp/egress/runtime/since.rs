@@ -4,8 +4,8 @@
 //! Answers to messages admitted earlier were missed by older releases and are
 //! not sent later, all at once. The record is written when Core first has a
 //! granted route under a cut, never by a start that fails before that, and
-//! read at every later start under the same cut. Another cut gets a new time,
-//! and the record is removed once Core no longer owns the route. Anything but
+//! read at every later start under the same cut. Another cut gets a new time.
+//! Anything but
 //! one complete record in a regular file is an error: the caller then sends
 //! no such answer, and Core does not replace the file.
 use rustix::fs::OFlags;
@@ -79,25 +79,6 @@ fn read_or_record_with(
     recorded
 }
 
-/// Forget the records when Legacy takes the route back.
-pub(crate) fn clear(home: &Path) -> Result<()> {
-    if !home.is_absolute() {
-        return Ok(());
-    }
-    let removed = [FILE, NOTES].map(|file| match std::fs::remove_file(home.join(file)) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-        removed => removed.map(|()| true),
-    });
-    let mut any = false;
-    for removed in removed {
-        any |= removed?;
-    }
-    if any {
-        std::fs::File::open(home)?.sync_all()?;
-    }
-    Ok(())
-}
-
 fn read(path: &Path) -> Result<(i64, i64)> {
     let damaged = || Error::from(ErrorKind::InvalidData);
     // Without NONBLOCK, opening a FIFO would wait for a writer.
@@ -132,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_time_of_a_cut_stays_until_the_next_cut_or_legacy() {
+    fn the_first_time_of_a_cut_stays_until_the_next_cut() {
         let home = home();
         let (first, later) = (1_798_000_000_000, 1_799_000_000_000);
         assert_eq!(read_or_record(&home, FILE, 7, first).unwrap(), first);
@@ -146,17 +127,9 @@ mod tests {
             later + 1
         );
         assert_eq!(read_or_record(&home, FILE, 8, later + 1).unwrap(), later);
-        clear(&home).unwrap();
-        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
-        clear(&home).unwrap();
-        assert_eq!(
-            read_or_record(&home, FILE, 8, later + 2).unwrap(),
-            later + 2
-        );
         std::fs::remove_dir_all(&home).unwrap();
         assert!(read_or_record(&home, FILE, 7, 1).is_err());
         assert!(read_or_record(Path::new(""), FILE, 7, 1).is_err());
-        clear(Path::new("")).unwrap();
     }
 
     #[test]

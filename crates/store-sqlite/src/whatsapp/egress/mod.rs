@@ -8,7 +8,6 @@ mod dispatch;
 mod evidence;
 mod hold_receipts;
 mod host_results;
-mod inventory;
 mod ledger;
 mod local_origins;
 mod plan;
@@ -30,21 +29,14 @@ pub use answer_state::{AnswerState, StatusState, STATUS_LINES};
 pub use attachment::AttachmentClaim;
 pub(crate) use coverage::{
     append_core_chat_in, handover_cut_matches_in, no_cut_in, open_cut_in, open_cut_member_in,
-    open_handover_cut_in, seal_latest_cut_in, unchanged_handback_in,
+    open_handover_cut_in,
 };
-pub use coverage::{
-    ExportContext, OpenCut, SealStatus, CORE_PRODUCER, LEGACY_OUTBOX, LEGACY_REDISCOVERY,
-};
+pub use coverage::{ExportContext, OpenCut, CORE_PRODUCER, LEGACY_OUTBOX, LEGACY_REDISCOVERY};
 pub use dispatch::DispatchCandidate;
 pub use evidence::{AckCorrelation, CorrelatedOutcome, DeliveryState, ProviderAck};
 pub(crate) use hold_receipts::release_stop_hold;
 pub use hold_receipts::NativeHoldInterval;
 pub use host_results::{AnswersSince, HostResult, HOST_RESULT_ANSWER};
-pub use inventory::{
-    seal_whatsapp_reversal_in, seal_with_reason_in, ExportDisposition, ExportReceipt,
-    ProducerCoverage, ProducerFence, ReversalInventory, ReversalPolicy, SealRefusal,
-    SealedReversal,
-};
 pub use ledger::{parse_effect, EgressRecord, IngressInput, MAX_EFFECTS, MAX_LEDGER_PAGE};
 pub(crate) use local_origins::record_local_origin;
 pub use local_origins::LocalInput;
@@ -56,10 +48,7 @@ pub use policy::{
     enroll_whatsapp_egress_policy_in, EgressPolicy, EgressPresentation, EgressSettings,
     LeafMembership, PolicyUpdate,
 };
-pub(crate) use policy::{
-    restart_whatsapp_egress_policy_in, reviewed_policy_digest, whatsapp_egress_policy_in,
-    StoredPolicy,
-};
+pub(crate) use policy::{reviewed_policy_digest, whatsapp_egress_policy_in, StoredPolicy};
 pub use presentation::{ChatPresentation, PresentationEdit, PresentationRefusal};
 pub use queue::{FileCustody, ReplyPart};
 pub use recovery::{RecoveryAttempt, RecoveryEvidence, RecoveryRun, EXPIRED_RETIREMENT};

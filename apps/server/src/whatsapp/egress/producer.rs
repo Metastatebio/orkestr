@@ -161,9 +161,8 @@ async fn groups(
     Ok(groups)
 }
 
-/// Kinds the restarted Legacy adapter would materialize again through its own
-/// cursor: timers, posts, web mirrors and thread asks. They are planned as
-/// `legacy_rediscovery` exports so the seal can suppress the adapter's copy.
+/// Timers, posts, web mirrors and thread asks: planned as `legacy_rediscovery`
+/// exports with the source message's sequence as their cursor.
 fn rediscoverable(kind: &Kind) -> bool {
     matches!(kind.family, Family::Mirror)
         || matches!(
@@ -177,8 +176,7 @@ fn work_notice(kind: &Kind) -> bool {
 }
 
 /// The single reply-path choke point: every group of an output is committed
-/// as one export plan of the account's open cut, in one transaction, so the
-/// reversal inventory is complete by construction. A binding without an open
+/// as one export plan of the account's open cut, in one transaction. A binding without an open
 /// cut membership takes the plain reply path, which the store's `unmanaged()`
 /// check refuses once the binding has a policy or an open cut.
 pub(crate) async fn queue_groups(

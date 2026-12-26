@@ -8,9 +8,9 @@ use crate::whatsapp::listener::tests::{call, Pki};
 use crate::whatsapp::route::{EgressOptions, WhatsAppRoute, ROUTE_FORMAT};
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_store_sqlite::whatsapp_egress::{
-    ExportBody, ExportDisposition, ExportGroup, ExportKey, ExportSource, ReplyPart,
-    ReversalInventory, SendScope,
+    ExportBody, ExportGroup, ExportKey, ExportSource, ReplyPart, SendScope,
 };
+use orkestr_v2_store_sqlite::whatsapp_switch::RouteManifest;
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 use std::time::Duration;
@@ -100,27 +100,34 @@ impl Harness {
         }
         std::fs::write(pki.path("manifest.json"), manifest.to_string()).unwrap();
         let harness = Self { pki, store, token };
-        harness.select("core");
+        harness.select();
         harness
     }
 
-    fn select(&self, mode: &str) {
-        self.select_outbox(mode, 0, 0);
+    /// Enroll the manifest without starting Core's route, so nothing is sent.
+    async fn enroll(&self) {
+        let manifest = std::fs::read(self.pki.path("manifest.json")).unwrap();
+        let manifest: RouteManifest = serde_json::from_slice(&manifest).unwrap();
+        self.store.enroll_whatsapp_route(&manifest).await.unwrap();
     }
 
-    /// The route file with the Legacy outbox at the cut and at the handback.
-    fn select_outbox(&self, mode: &str, at_cut: i64, at_handback: i64) {
+    /// Another process or an operator took the account from Core.
+    async fn lose_the_account(&self) {
+        sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy' WHERE account_id=?")
+            .bind(ACCOUNT)
+            .execute(&mut self.db().await)
+            .await
+            .unwrap();
+    }
+
+    fn select(&self) {
         let config = json!({
             "format": ROUTE_FORMAT,
-            "mode": mode,
-            "handback": (mode == "legacy").then(|| json!({
-                "cut_generation": CUT,
-                "bindings": {BINDING: {"legacy_outbox": at_handback}},
-            })),
+            "mode": "core",
             "handover": {
                 "cut_generation": CUT,
                 "manifest_scope_sha256": "5".repeat(64),
-                "bindings": {BINDING: {"legacy_thread": "fixture-thread", "legacy_outbox": at_cut}},
+                "bindings": {BINDING: {"legacy_thread": "fixture-thread", "legacy_outbox": 0}},
             },
             "manifest": self.pki.path("manifest.json"),
             "listener": {
@@ -617,32 +624,6 @@ async fn a_manifest_binding_without_policy_refuses_to_send() {
 }
 
 #[tokio::test]
-async fn the_legacy_layout_starts_no_egress() {
-    let h = Harness::new().await;
-    h.select("legacy");
-    let route = h.start().await;
-    assert!(!route.listening());
-    assert!(route.egress().is_none());
-    let supervisors: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM production_supervisors WHERE namespace='orkestr:whatsapp-egress'",
-    )
-    .fetch_one(&mut h.db().await)
-    .await
-    .unwrap();
-    assert_eq!(supervisors, 0);
-    assert_eq!(
-        h.store
-            .whatsapp_route_report(ACCOUNT)
-            .await
-            .unwrap()
-            .owner
-            .as_deref(),
-        Some("legacy")
-    );
-    route.shutdown().await;
-}
-
-#[tokio::test]
 async fn a_changed_manifest_refuses_the_queued_send_at_restart() {
     let h = Harness::new().await;
     let route = h.start().await;
@@ -695,155 +676,6 @@ async fn produce(authority: &EgressAuthority, kind: &str, text: &str) -> (Uuid, 
     .await
     .unwrap();
     (export_id, ids)
-}
-
-async fn sealed(h: &Harness) -> Option<ReversalInventory> {
-    let mut db = h.db().await;
-    let json: Option<String> = sqlx::query_scalar(
-        "SELECT inventory_json FROM whatsapp_reversal_inventories WHERE account_id=?",
-    )
-    .bind(ACCOUNT)
-    .fetch_optional(&mut db)
-    .await
-    .unwrap();
-    json.map(|json| serde_json::from_str(&json).unwrap())
-}
-
-fn disposition(inventory: &ReversalInventory, export_id: Uuid) -> ExportDisposition {
-    let matches: Vec<_> = inventory
-        .receipts
-        .iter()
-        .filter(|receipt| {
-            receipt
-                .source
-                .key
-                .export_id
-                .ends_with(&export_id.to_string())
-        })
-        .collect();
-    assert_eq!(matches.len(), 1, "one receipt per export: {inventory:?}");
-    matches[0].disposition.clone()
-}
-
-/// Core to Legacy: delivered output is a `sent` receipt (Legacy skips it), a
-/// rediscoverable output still queued at the reversal is handed back `unsent`
-/// (Legacy sends it exactly once), and a repeated Legacy start returns the
-/// same seal with no new send.
-#[tokio::test]
-async fn rollback_rehearsal_loses_and_duplicates_nothing() {
-    let h = Harness::new().await;
-    let route = h.start().await;
-    let authority = wait_authority(&route).await;
-    let (post, post_ids) = produce(&authority, "post_coordinator", "delivered post").await;
-    let (reply, reply_ids) = produce(&authority, "reply_final", "delivered reply").await;
-    let (mut leaf, _) = h.connect().await;
-    let send = next_send(&mut leaf).await;
-    assert_eq!(send["send_id"].as_str(), Some(post_ids[0].as_str()));
-    report(&mut leaf, accepted(&send, "true_fixture_P1")).await;
-    let send = next_send(&mut leaf).await;
-    assert_eq!(send["send_id"].as_str(), Some(reply_ids[0].as_str()));
-    report(&mut leaf, accepted(&send, "true_fixture_P2")).await;
-    until(&h, "accepted", 2).await;
-    drop(leaf);
-    // Queued with no sender: neither delivered nor refused by policy.
-    let (pending, _) = produce(&authority, "post_operator", "queued post").await;
-    route.shutdown().await;
-
-    h.select("legacy");
-    let legacy = h.start().await;
-    assert!(!legacy.listening());
-    let inventory = sealed(&h).await.expect("sealed");
-    assert_eq!(inventory.receipts.len(), 3);
-    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, post) else {
-        panic!("delivered post must be sent");
-    };
-    assert_eq!(provider_ids, vec!["true_fixture_P1".to_owned()]);
-    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, reply) else {
-        panic!("delivered reply must be sent");
-    };
-    assert_eq!(provider_ids, vec!["true_fixture_P2".to_owned()]);
-    assert_eq!(
-        disposition(&inventory, pending),
-        ExportDisposition::Unsent {
-            adoption_ref: format!("rediscover:whatsapp-egress:post_operator:{pending}")
-        }
-    );
-    // Every send is in exactly one receipt; none is doubled.
-    assert_eq!(h.sends().await.values().sum::<i64>(), 3);
-    legacy.shutdown().await;
-
-    // Legacy restarts: the same seal, no new send.
-    let digest = |inventory: &ReversalInventory| serde_json::to_string(inventory).unwrap();
-    let before = digest(&inventory);
-    let again = h.start().await;
-    assert_eq!(digest(&sealed(&h).await.unwrap()), before);
-    assert_eq!(h.sends().await.values().sum::<i64>(), 3);
-    again.shutdown().await;
-}
-
-/// Core-only output that was still queued has no Legacy payload to resend:
-/// the seal refuses instead of settling it silently, and Legacy stays down.
-#[tokio::test]
-async fn queued_core_only_output_blocks_the_seal_instead_of_being_lost() {
-    let h = Harness::new().await;
-    let route = h.start().await;
-    let authority = wait_authority(&route).await;
-    let _ = produce(&authority, "reply_final", "never sent").await;
-    route.shutdown().await;
-    h.select("legacy");
-    let legacy = h.start().await;
-    assert!(sealed(&h).await.is_none());
-    let queued_refused: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM whatsapp_sends WHERE state='refused'")
-            .fetch_one(&mut h.db().await)
-            .await
-            .unwrap();
-    assert_eq!(queued_refused, 1);
-    legacy.shutdown().await;
-}
-
-/// Legacy to Core: the Legacy outbox at the cut is part of the seal. Output
-/// Core delivered after the cut is a `sent` receipt (Legacy's rediscovery
-/// copy is suppressed), and a Legacy outbox that moved while Core owned the
-/// account refuses the seal (that would be a duplicate or a loss).
-#[tokio::test]
-async fn cut_rehearsal_keeps_the_legacy_outbox_and_refuses_a_moved_one() {
-    let h = Harness::new().await;
-    h.select_outbox("core", 3, 3);
-    let route = h.start().await;
-    let authority = wait_authority(&route).await;
-    let (post, post_ids) = produce(&authority, "post_coordinator", "after the cut").await;
-    let (mut leaf, _) = h.connect().await;
-    let send = next_send(&mut leaf).await;
-    assert_eq!(send["send_id"].as_str(), Some(post_ids[0].as_str()));
-    report(&mut leaf, accepted(&send, "true_fixture_C1")).await;
-    until(&h, "accepted", 1).await;
-    drop(leaf);
-    route.shutdown().await;
-
-    // Legacy sent one more export while Core owned the account.
-    h.select_outbox("legacy", 3, 4);
-    let legacy = h.start().await;
-    assert!(sealed(&h).await.is_none());
-    legacy.shutdown().await;
-
-    // The unchanged outbox seals: the post is `sent`, the outbox is covered.
-    h.select_outbox("legacy", 3, 3);
-    let legacy = h.start().await;
-    let inventory = sealed(&h).await.expect("sealed");
-    let ExportDisposition::Sent { provider_ids, .. } = disposition(&inventory, post) else {
-        panic!("delivered post must be sent");
-    };
-    assert_eq!(provider_ids, vec!["true_fixture_C1".to_owned()]);
-    assert_eq!(inventory.receipts.len(), 1);
-    let outbox = inventory
-        .coverage
-        .iter()
-        .find(|window| window.producer == "legacy_outbox")
-        .expect("outbox window");
-    assert_eq!(outbox.through, 3);
-    assert_eq!(h.sends().await.values().sum::<i64>(), 1);
-    legacy.shutdown().await;
 }
 
 #[tokio::test]
@@ -1269,16 +1101,15 @@ async fn an_uppercase_owner_id_in_the_manifest_registers_the_default_policy() {
     route.shutdown().await;
 }
 
-/// The production cut from a Legacy enrollment: the route selector enrolls
-/// the manifest under Legacy, then restarts with the Core route and the
-/// handover. Coordinator posts and a Deep run's answer to a WhatsApp input
+/// The production cut: the manifest is enrolled first, then Core starts with
+/// its route file and takes the account. Coordinator posts and a Deep run's answer to a WhatsApp input
 /// admitted at Core ingress must each become a `whatsapp_sends` row with no
 /// test code queueing them, and the Core route must read as open. The
 /// binding's reviewed policy has the reply prefix and the debug footer on:
 /// every send carries the prefix, the writer line (with the post's label) and
 /// the quota and queue lines, as the Legacy relay rendered them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
+async fn a_cut_turns_a_post_and_a_run_reply_into_sends() {
     use orkestr_v2_application::runtime::{
         DispatchClaimResult, NativeSessionConfirmation, ProductionSupervisorConfig,
         ProductionTakeover, ProviderEvent, ProviderEventInput, ProviderKind, RuntimeStore,
@@ -1291,21 +1122,16 @@ async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
     };
 
     let h = Harness::with_manifest_policy(true).await;
-    // Enrollment under Legacy, as the re-enrollment train runs it.
-    h.select("legacy");
-    let route = h.start().await;
-    assert!(route.egress().is_none());
-    route.shutdown().await;
+    h.enroll().await;
     assert!(
         h.store
             .whatsapp_egress_policy(&scope())
             .await
             .map_or(true, |policy| policy.revision == 0),
-        "Legacy enrollment writes no egress policy"
+        "enrollment alone writes no egress policy"
     );
 
-    // The cut: the same manifest, restarted with the Core route and handover.
-    h.select("core");
+    // The cut: the same manifest under the Core route and handover.
     let route = h.start().await;
     let authority = wait_authority(&route).await;
     let producer = authority.producer(BINDING).expect("bound route");
@@ -1532,11 +1358,7 @@ async fn a_cut_from_legacy_turns_a_post_and_a_run_reply_into_sends() {
     assert_footer(&text, "🤖 codex · Agent · msg:*final*");
 
     // A route Core no longer owns is named, not silently skipped.
-    sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy' WHERE account_id=?")
-        .bind(ACCOUNT)
-        .execute(&mut h.db().await)
-        .await
-        .unwrap();
+    h.lose_the_account().await;
     assert_eq!(
         authority
             .store()

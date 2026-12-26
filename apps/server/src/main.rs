@@ -25,6 +25,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     }
+    if let [mode, database, route] = arguments.as_slice() {
+        if mode == "--check-whatsapp-route" {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let bindings = runtime.block_on(orkestr_v2_server::whatsapp_route::check(
+                std::path::Path::new(database),
+                std::path::Path::new(route),
+            ))?;
+            println!("whatsapp_route_check ok bindings={bindings}");
+            return Ok(());
+        }
+    }
     if arguments == ["--recover-owner-password"] {
         #[cfg(target_os = "linux")]
         {

@@ -295,8 +295,8 @@ R-J uses migration **0145** for every W3 schema change. It applies after
   `production_held_input_releases` records a Stop release in the writer
   transaction that returns the input to the queue. The latest hold or
   preceding Deep turn supplies the queue-age boundary.
-- Export cuts, plans, parts and sealed inventories retain whole-output
-  custody for a handback.
+- Every send belongs to a plan of the account's open export cut. Sealed
+  inventories of earlier cuts are kept and read, but no longer written.
 
 ## Sender obligations (W3-06)
 

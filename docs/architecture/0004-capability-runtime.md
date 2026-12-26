@@ -83,7 +83,7 @@ in one release for all eligible chats.
   timer recovery, hook replay without duplicate effects, and an alert on
   exhausted delivery. Verify health and last run in both read surfaces.
 - In the cut rehearsal, exercise the same synthetic inputs across both routes
-  and check effect uniqueness before and after route reversal. Accept the live
+  and check effect uniqueness before and after the cut. Accept the live
   release with one check in the dedicated test chat.
 
 ## Registry lifecycle authority

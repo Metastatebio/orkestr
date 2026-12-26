@@ -420,15 +420,12 @@ pub(super) async fn deep(h: &Harness) -> Deep<'_> {
     .await
 }
 
-/// A binding that was enrolled under Legacy and cut over to Core, with one
-/// answered question.
+/// A binding Core took over after one answered question.
 async fn cut(h: &Harness) -> (WhatsAppRoute, Deep<'_>, RunId) {
-    h.select("legacy");
-    h.start().await.shutdown().await;
+    h.enroll().await;
     let deep = deep(h).await;
     deep.ask().await;
     let run = deep.answer("Question answered.").await;
-    h.select("core");
     let route = h.start().await;
     wait_authority(&route).await;
     (route, deep, run)
@@ -440,18 +437,14 @@ async fn cut(h: &Harness) -> (WhatsAppRoute, Deep<'_>, RunId) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_host_result_answer_is_sent_once_and_nothing_old_is() {
     let h = Harness::with_manifest_policy(true).await;
-    h.select("legacy");
-    let route = h.start().await;
+    h.enroll().await;
     let deep = deep(&h).await;
     deep.ask().await;
     let mut run = deep.answer("Question answered.").await;
     deep.result(&run).await;
     run = deep.answer("Answer before the cut.").await;
-    assert!(route.egress().is_none(), "Core sends nothing under Legacy");
-    route.shutdown().await;
     assert!(!h.pki.path(since::FILE).exists());
 
-    h.select("core");
     let route = h.start().await;
     wait_authority(&route).await;
     deep.result(&run).await;
@@ -833,48 +826,6 @@ async fn an_answer_behind_many_joined_or_silent_ones_arrives_at_once() {
     }
     assert_eq!(count(&texts, "NO_REPLY"), 0, "{texts:?}");
     route.shutdown().await;
-}
-
-/// Back to Legacy: the sent answer is sealed as sent, the queued one as
-/// suppressed, and the seal is complete.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_handback_seals_host_result_answers_without_leaving_one_pending() {
-    let h = Harness::with_manifest_policy(true).await;
-    let (route, deep, mut run) = cut(&h).await;
-    let (mut leaf, _) = h.connect().await;
-    deep.result(&run).await;
-    run = deep.answer("Sent task answer.").await;
-    let send = next_send(&mut leaf).await;
-    report(&mut leaf, accepted(&send, "true_fixture_H1")).await;
-    until(&h, "accepted", 1).await;
-    drop(leaf);
-    deep.result(&run).await;
-    deep.answer("Queued task answer.").await;
-    wait_send_text(&h, "Queued task answer.").await;
-    route.shutdown().await;
-
-    assert!(h.pki.path(since::FILE).exists());
-    h.select("legacy");
-    let legacy = h.start().await;
-    assert!(
-        !h.pki.path(since::FILE).exists(),
-        "the next cut records its own start"
-    );
-    let inventory = sealed(&h).await.expect("sealed");
-    assert_eq!(inventory.receipts.len(), 2);
-    let mut dispositions: Vec<_> = inventory.receipts.iter().map(|r| &r.disposition).collect();
-    dispositions.sort_by_key(|d| matches!(d, ExportDisposition::Silent { .. }));
-    assert!(
-        matches!(dispositions[0], ExportDisposition::Sent { provider_ids, .. }
-            if provider_ids == &["true_fixture_H1"]),
-        "{dispositions:?}"
-    );
-    assert!(
-        matches!(dispositions[1], ExportDisposition::Silent { cause, .. }
-            if cause == "core_only_answer"),
-        "{dispositions:?}"
-    );
-    legacy.shutdown().await;
 }
 
 /// An authority without a granted route serves nothing and records no start;

@@ -412,8 +412,7 @@ impl Controller {
         self.queue.forget(machine);
     }
 
-    /// The lent session while Core owns its account, else the browser's. The
-    /// route is read each time: a handback can commit while this process runs.
+    /// The lent session while Core owns its account, else the browser's.
     pub(super) async fn dispatch_credential(&self) -> Option<String> {
         if let Some((machine, account)) = self.queue.loan() {
             if self.owns_whatsapp(&account).await {
@@ -435,8 +434,8 @@ impl Controller {
             .unwrap_or(false)
     }
 
-    /// Checked before each write of a pass: the route may have been handed back,
-    /// or the loan replaced, since the pass began. A browser session was never
+    /// Checked before each write of a pass: the loan may have been replaced
+    /// since the pass began. A browser session was never
     /// lent and is left to Core.
     pub(super) async fn still_lent(&self, credential: &str) -> bool {
         match self.queue.loan() {

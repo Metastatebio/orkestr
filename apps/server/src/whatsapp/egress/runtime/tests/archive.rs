@@ -96,7 +96,7 @@ async fn an_archived_chat_loses_its_route_and_a_start_keeps_the_others() {
 }
 
 /// An archived chat of the manifest that never got a link: the others start,
-/// also on a restart and with the reversal's handback.
+/// also on a restart.
 #[tokio::test]
 async fn a_start_skips_an_archived_chat_without_a_link() {
     let h = Harness::new().await;
