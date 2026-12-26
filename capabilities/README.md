@@ -113,7 +113,7 @@ v1 sets these rules for each operation:
 
 ## Desk and attachment capabilities (ORK-921 W1-07)
 
-Six packages carry the generic payload of six Host source rows. The row to
+Five packages carry the generic payload of five Host source rows. The row to
 package map, with source and product SHA-256 per file, is
 [source-maps/w1-07.json](source-maps/w1-07.json). A file with transform
 `identity` is byte-identical to its Host source. `label-scrub` means only

@@ -1,9 +1,9 @@
 # Capability shadow enrollment and receipt contract
 
-The [source map](shadow-enrollment.json) accounts for all 35 Host rows from the
+The [source map](shadow-enrollment.json) accounts for all 18 Host rows from the
 agent and workspace, desk and attachment, and monitoring waves. A single Host
-row can map to several capabilities. The map pins 21 manifests in Product
-source and 15 proposed manifests in [draft #43](https://github.com/Metastatebio/orkestr/pull/43).
+row can map to several capabilities. The map pins 7 manifests in Product
+source and 7 proposed manifests in [draft #43](https://github.com/Metastatebio/orkestr/pull/43).
 The catalog's `review_pending_source_commit` identifies the exact tree for
 verifying the proposed manifest hashes.
 Three rows require a separate authority or ownership decision and two are retired.
