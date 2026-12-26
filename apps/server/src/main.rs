@@ -324,7 +324,9 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Deep turns without chat rules (web-created conversations) learn the
     // reply attachment command and never link host paths (ORK-794).
-    if let Some(rules) = state.deep_house_rules() {
+    if let Some(mut rules) = state.deep_house_rules() {
+        let index = store.file_index_path();
+        rules.file_index = index.and_then(|path| path.to_str().map(str::to_owned));
         orkestr_runtime::execution::house_rules::set(rules);
     }
     if let Some(path) = std::env::var_os(orkestr_v2_server::restricted_http::CONFIG_ENV) {
@@ -485,6 +487,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let restricted = restricted_state.start_restricted();
     // Task Ledger (ORK-888): binds the owner's own replies to ledger requests.
     let ledger_binding = orkestr_v2_server::ledger_binding_task::start(store.clone());
+    let file_index = tokio::spawn(store.clone().keep_file_index());
     // ORK-902: release the queue holds of the update's cut, before this
     // process serves anything, so the dispatcher finds their intents queued
     // (or parked for the cut turn's resume).
@@ -530,6 +533,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         route.shutdown().await;
     }
     registry_sweep.abort();
+    file_index.abort();
     #[cfg(target_os = "linux")]
     if let Some(discovery) = discovery {
         discovery.abort();

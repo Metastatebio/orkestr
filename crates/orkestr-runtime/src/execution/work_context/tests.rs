@@ -29,6 +29,7 @@ fn rules() -> DeepHouseRules {
         grant_dir: "/srv/synthetic/grants".into(),
         local_files_tool: None,
         ledger_tool: Some("/opt/synthetic/ledger.py".into()),
+        file_index: None,
     }
 }
 

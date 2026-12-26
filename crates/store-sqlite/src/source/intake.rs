@@ -294,7 +294,7 @@ pub(crate) async fn admit_in_transaction(
         return Err(StoreError::Invalid);
     }
     crate::source::validation::message(&input.client_message_id, &input.text)?;
-    insert_input(tx, owner, conversation, input, false).await
+    insert_input(tx, owner, conversation, input).await
 }
 
 async fn admit_delegated_in_transaction(
@@ -302,7 +302,6 @@ async fn admit_delegated_in_transaction(
     owner: &OwnerId,
     conversation: &ConversationId,
     input: &MessageInput,
-    defer_delivery: bool,
 ) -> Result<Admission> {
     crate::source::validation::request_key(&input.client_message_id)?;
     if !input.client_message_id.starts_with("mcp:")
@@ -311,7 +310,7 @@ async fn admit_delegated_in_transaction(
     {
         return Err(StoreError::Invalid);
     }
-    insert_input(tx, owner, conversation, input, defer_delivery).await
+    insert_input(tx, owner, conversation, input).await
 }
 
 async fn insert_input(
@@ -319,7 +318,6 @@ async fn insert_input(
     owner: &OwnerId,
     conversation: &ConversationId,
     input: &MessageInput,
-    defer_delivery: bool,
 ) -> Result<Admission> {
     let exists: i64 =
         sqlx::query_scalar("SELECT count(*) FROM conversations WHERE id=? AND owner_id=?")
@@ -377,9 +375,7 @@ async fn insert_input(
         status: AcceptanceStatus::Accepted,
         disposition: None,
     };
-    if !defer_delivery {
-        queue_admitted_input(tx, conversation, &receipt).await?;
-    }
+    queue_admitted_input(tx, conversation, &receipt).await?;
     if !input.client_message_id.starts_with("mcp:")
         && !input
             .client_message_id
@@ -400,7 +396,7 @@ async fn insert_input(
     })
 }
 
-pub(crate) async fn queue_admitted_input(
+async fn queue_admitted_input(
     tx: &mut sqlx::SqliteConnection,
     conversation: &ConversationId,
     receipt: &Receipt,
