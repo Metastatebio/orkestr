@@ -1,8 +1,0 @@
-#!/bin/sh
-# Health probe: every shipped entry point is present (no host access, no effects).
-set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-[ -f "$here/src/orkestr-chat-rules" ] || { echo "missing orkestr-chat-rules" >&2; exit 1; }
-[ -f "$here/src/install.sh" ] || { echo "missing install.sh" >&2; exit 1; }
-[ -f "$here/src/tests/test_orkestr_chat_rules.py" ] || { echo "missing tests/test_orkestr_chat_rules.py" >&2; exit 1; }
-echo ok

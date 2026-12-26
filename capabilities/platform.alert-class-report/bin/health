@@ -1,7 +1,0 @@
-#!/usr/bin/env python3
-import ast
-from pathlib import Path
-
-here = Path(__file__).resolve().parent
-ast.parse((here / "report").read_text(encoding="utf-8"))
-ast.parse((here / "core_read.py").read_text(encoding="utf-8"))

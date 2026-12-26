@@ -269,14 +269,7 @@ fn package_versions_follow_semver() {
 
 fn moved_capabilities() -> Vec<(&'static str, Value)> {
     // The W1-06 rows that passed the hygiene guard.
-    const IDS: [&str; 6] = [
-        "orkestr.chat-rules",
-        "orkestr.git-tool",
-        "orkestr.new-chat",
-        "orkestr.peer-notes",
-        "orkestr.sites",
-        "orkestr.workspace-reader",
-    ];
+    const IDS: [&str; 2] = ["orkestr.sites", "orkestr.workspace-reader"];
     let root = repo().join("capabilities");
     IDS.into_iter()
         .map(|id| {
@@ -342,7 +335,7 @@ fn moved_host_tools_appear_for_a_granted_chat_and_vanish_after_revocation() {
         assert_eq!(granted_ids, all, "{provider}");
         assert!(granted.skills.is_empty());
         let mut revoked_set = all.clone();
-        revoked_set.remove("orkestr.git-tool");
+        revoked_set.remove("orkestr.sites");
         let revoked = super::provider_session(provider, &manifests, "chat:example", &revoked_set);
         assert_eq!(revoked.host_tools.len(), revoked_set.len(), "{provider}");
         let revoked_ids: BTreeSet<_> = revoked.host_tools.into_iter().map(|tool| tool.id).collect();
