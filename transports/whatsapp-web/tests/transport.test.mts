@@ -260,6 +260,35 @@ test('a full binding retries in order while a reserved replay and another chat c
   }
 });
 
+test('a quoted message is named by its ID, whatever sender and recipient the library gives it', async () => {
+  const quoted = (fromMe: boolean, remote: string, overrides: object): ProviderMessage =>
+    message({ fromMe, id: { fromMe, remote, id: 'q', _serialized: `${fromMe}_${remote}_q` }, ...overrides });
+  const nobody = undefined as unknown as string;
+  const resolved = (id: string) => ({ state: 'resolved', provider_message_id: id });
+  const cases: [() => Promise<ProviderMessage | undefined>, object][] = [
+    [async () => quoted(true, scope.chat_id, { from: ownId, to: nobody }), resolved(`true_${scope.chat_id}_q`)],
+    [async () => quoted(true, scope.chat_id, { from: ownId, to: scope.chat_id }), resolved(`true_${scope.chat_id}_q`)],
+    [async () => quoted(false, scope.chat_id, { from: '456@lid', to: nobody }), resolved(`false_${scope.chat_id}_q`)],
+    [async () => quoted(true, '900-901@g.us', { from: ownId, to: scope.chat_id }), { state: 'unavailable' }],
+    [async () => undefined, { state: 'unavailable' }],
+    [async () => { throw new Error('synthetic_failure'); }, { state: 'unavailable' }],
+  ];
+  for (const [getQuotedMessage, quote] of cases) {
+    const fixture = await setup();
+    await ready(fixture);
+    try {
+      fixture.provider.emit('message_create', message({ hasQuotedMsg: true, getQuotedMessage }));
+      await setImmediate();
+      await setImmediate();
+      const report = fixture.core.reports.find(r => r.kind === 'inbound_event');
+      assert(report?.kind === 'inbound_event' && report.change.type === 'message');
+      assert.deepEqual(report.change.quote, quote);
+    } finally {
+      await fixture.transport.close();
+    }
+  }
+});
+
 test('closing the session cancels an outstanding Core backpressure timer', async () => {
   const fixture = await setup();
   const { core, provider, transport } = fixture;
