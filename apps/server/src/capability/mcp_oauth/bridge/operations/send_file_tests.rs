@@ -6,23 +6,24 @@ use orkestr_v2_store_sqlite::{
     attachment_files::ExportDir,
     mcp_oauth::{FilePermission, Grant},
 };
+use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 use std::path::PathBuf;
 use tower::ServiceExt as _;
 
 const ZIP: &[u8] = b"PK\x05\x06synthetic archive";
 
-struct Chat {
+pub(in super::super) struct Chat {
     app: Router,
-    state: AppState,
+    pub(in super::super) state: AppState,
     token: String,
-    grant: Grant,
-    home: PathBuf,
-    db: SqliteConnection,
+    pub(in super::super) grant: Grant,
+    pub(in super::super) home: PathBuf,
+    pub(in super::super) db: SqliteConnection,
     _dir: Box<dyn std::any::Any>,
 }
 
-async fn chat() -> Chat {
+pub(in super::super) async fn chat() -> Chat {
     chat_at(None).await
 }
 
@@ -64,12 +65,16 @@ async fn chat_at(origin: Option<&str>) -> Chat {
 
 impl Chat {
     /// The tool's answer and whether it is an error.
-    async fn call(&self, mut input: Value) -> (Value, bool) {
+    pub(in super::super) async fn call(&self, input: Value) -> (Value, bool) {
+        self.tool("send_file_to_thread", input).await
+    }
+
+    pub(in super::super) async fn tool(&self, name: &str, mut input: Value) -> (Value, bool) {
         if input["thread_id"].is_null() {
             input["thread_id"] = "thread-fixture".into();
         }
         let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-            "name":"send_file_to_thread","arguments":input,
+            "name":name,"arguments":input,
             "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}});
         let request = Request::post(PATH)
             .header("host", "localhost")
@@ -77,7 +82,7 @@ impl Chat {
             .header("authorization", format!("Bearer {}", self.token))
             .header("mcp-protocol-version", "2026-07-28")
             .header("mcp-method", "tools/call")
-            .header("mcp-name", "send_file_to_thread")
+            .header("mcp-name", name)
             .body(Body::from(body.to_string()))
             .unwrap();
         let (status, answer) = self.send(request).await;
@@ -91,14 +96,14 @@ impl Chat {
         )
     }
 
-    async fn send(&self, request: Request<Body>) -> (u16, String) {
+    pub(in super::super) async fn send(&self, request: Request<Body>) -> (u16, String) {
         let response = self.app.clone().oneshot(request).await.unwrap();
         let status = response.status().as_u16();
         let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
     }
 
-    async fn put(&self, link: &str, name: &str, bytes: &[u8]) -> (u16, Value) {
+    pub(in super::super) async fn put(&self, link: &str, name: &str, bytes: &[u8]) -> (u16, Value) {
         self.put_body(link, name, Body::from(bytes.to_vec())).await
     }
 
@@ -212,7 +217,7 @@ async fn an_upload_link_takes_one_file_and_wakes_the_chat() {
     let (status, spent) = chat.put(&link, "other.zip", ZIP).await;
     assert_eq!(
         (status, &spent["error"]),
-        (410, &json!("upload_link_used_or_expired"))
+        (410, &json!("link_used_or_expired"))
     );
     let (again, error) = chat.call(ask).await;
     assert!(!error);
