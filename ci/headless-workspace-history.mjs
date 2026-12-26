@@ -76,7 +76,7 @@ export function historyScenarios({ page, state, origin, text, waitText, clickTex
       // Agent Markdown, WhatsApp emphasis and the reply context render as
       // elements; markup in message text stays text.
       await page.goto(`${origin}/#conversation/${WORKER}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => document.querySelectorAll('.chat-messages > li').length === 3, { timeout: 20000 });
+      await page.waitForFunction(() => document.querySelectorAll('.chat-messages > li').length === 3 && document.querySelector('.chat-messages .rich-text h4'), { timeout: 20000 });
       const view = await page.evaluate(() => {
         const scope = document.querySelector('.chat-messages');
         const texts = sel => [...scope.querySelectorAll(sel)].map(n => n.textContent);

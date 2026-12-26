@@ -3,7 +3,7 @@ use super::*;
 use crate::intake::{admit_with_request_source_in, IntakeRoute};
 use crate::message_revisions::{revise_in, MessageRevisionError};
 use crate::production_runtime::retired_inputs::{retire_if_unstarted, InputRetirement};
-use crate::whatsapp::chat_rules::{self, ChatRules};
+use crate::whatsapp::chat_rules::{self, ChatRules, RuleLine};
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     HoldReason, IngressDisposition, RefusalReason,
@@ -103,14 +103,24 @@ pub(super) async fn commit_input(
     .await?;
     // Compose once at admission. A committed replay returns the receipt and
     // both Fast and Deep see the same version even if the file is edited in between.
-    let line = rules
+    // Without a readable file the message waits; a command needs no rules.
+    let line = match rules
         .line_for_binding(
             tx,
             binding_id,
             &owner.to_string(),
             &conversation.to_string(),
         )
-        .await?;
+        .await?
+    {
+        RuleLine::Line(line) => Some(line),
+        RuleLine::Unreadable if command.is_none() => {
+            return Ok(IngressDisposition::Held {
+                reason: HoldReason::IntakeHeld,
+            })
+        }
+        RuleLine::Unset | RuleLine::Unreadable => None,
+    };
     let notes = format!("{lost}{files}");
     let compose = |text: &str| {
         let label = &item.author_label;
