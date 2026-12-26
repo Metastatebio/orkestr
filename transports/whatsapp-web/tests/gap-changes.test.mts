@@ -103,6 +103,7 @@ test('gap edits, deletions of recent IDs and edited replays are reported once an
 });
 
 test('a late pending edit is reported even behind a newer edit watermark', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: cut + 10_000 });
   const { stateDirectory, options } = await fixture(t, {
     after_ms: cut, boundary_ids: [], pending_ids: ['older'],
   });

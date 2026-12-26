@@ -17,6 +17,8 @@ use sqlx::SqliteConnection;
 
 /// The longest input `source::validation::message` accepts.
 const MESSAGE_BYTES: usize = 32 * 1024;
+/// Characters of the quoted message shown to the agent: enough to recognise a request.
+const QUOTE_CHARS: usize = 300;
 
 mod membership;
 mod python_word;
@@ -345,7 +347,7 @@ async fn resolve_quote(
              JOIN messages m ON m.id=e.message_id
              WHERE e.binding_id=? AND e.provider_message_id=? AND e.kind='message' AND e.state='admitted'",
         ).bind(binding_id).bind(provider_message_id.as_str())
-            .fetch_optional(tx).await.map_err(db)?;
+            .fetch_optional(&mut *tx).await.map_err(db)?;
         if let Some((message_id, author, text)) = found {
             return Ok(Some(ReplyTo {
                 message_id: Some(message_id),
@@ -358,6 +360,33 @@ async fn resolve_quote(
                     .take(ReplyTo::TEXT_MAX)
                     .collect(),
                 is_own_reply: false,
+                unavailable: false,
+            }));
+        }
+        // A message Core sent to this chat itself, by the ID WhatsApp gave it.
+        // No message ID: the quote is context and points at no request.
+        let sent: Option<String> = sqlx::query_scalar(
+            "SELECT coalesce(nullif(trim(json_extract(s.action_json,'$.text')),''),
+                             json_extract(s.action_json,'$.attachment.filename'))
+             FROM whatsapp_ingress_bindings b
+             JOIN whatsapp_send_attempts a ON a.account_id=b.account_id AND a.chat_id=b.chat_id
+             JOIN whatsapp_sends s ON s.send_id=a.send_id
+               AND s.owner_id=b.owner_id AND s.conversation_id=b.conversation_id
+             WHERE b.binding_id=? AND a.provider_message_id=?",
+        )
+        .bind(binding_id)
+        .bind(provider_message_id.as_str())
+        .fetch_optional(tx)
+        .await
+        .map_err(db)?
+        .flatten();
+        if let Some(text) = sent {
+            return Ok(Some(ReplyTo {
+                message_id: None,
+                author: Some("orkestr".into()),
+                sent_at: None,
+                text: text.chars().take(ReplyTo::TEXT_MAX).collect(),
+                is_own_reply: true,
                 unavailable: false,
             }));
         }
@@ -385,19 +414,20 @@ fn render(
         rendered.push_str(&author_prefix(label));
     }
     if let Some(reply) = reply {
-        if let (false, Some(message_id)) = (reply.unavailable, &reply.message_id) {
-            let from = reply
-                .author
-                .as_deref()
-                .unwrap_or("participant")
-                .replace(['[', ']'], "");
-            rendered.push_str(&format!(
-                "[Replying to {from}: \"{}\"] [quoted message id: {message_id}]\n\n",
-                reply.header_snippet()
-            ));
+        if reply.unavailable {
+            rendered.push_str("[Replying to an unavailable message]");
         } else {
-            rendered.push_str("[Replying to an unavailable message]\n\n");
+            let from = match (reply.is_own_reply, reply.author.as_deref()) {
+                (true, _) => "Orkestr message".into(),
+                (false, author) => author.unwrap_or("participant").replace(['[', ']'], ""),
+            };
+            let quoted = reply.excerpt(QUOTE_CHARS);
+            rendered.push_str(&format!("[Replying to {from}: \"{quoted}\"]"));
+            if let Some(message_id) = &reply.message_id {
+                rendered.push_str(&format!(" [quoted message id: {message_id}]"));
+            }
         }
+        rendered.push_str("\n\n");
     }
     rendered.push_str(text);
     rendered.push_str(files);
