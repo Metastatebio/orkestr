@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { countChanges, editTime, writeGapReport, writePrivateFile, type GapChange, type GapChangeCounts } from './gap-changes.mjs';
 import type { ProviderMessage } from './provider.mjs';
 import { chatKind, type ReplaySession, type SessionObserver } from './transport.mjs';
-import { record, wireId } from './wire.mjs';
+import { record, sha256, wireId } from './wire.mjs';
 
 export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
 export const CUT_CURSOR_FORMAT = 'orkestr-whatsapp-cut-cursor-v1';
@@ -46,6 +46,11 @@ export interface RecoveryPass {
 function providerTime(message: ProviderMessage) {
   const seconds = message.timestamp;
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds * 1000 : undefined;
+}
+
+/** Names a chat or message in the log without its WhatsApp ID, which can hold a phone number. */
+function reference(id: string) {
+  return sha256(id).slice(0, 12);
 }
 
 function chatOf(message: ProviderMessage) {
@@ -259,9 +264,21 @@ export class InboundRecovery implements SessionObserver {
       const fetched = new Set(messages.map(message => message.id?._serialized));
       for (const id of cursor.pending) {
         if (fetched.has(id) || !session.fetchById || session.signal.aborted) continue;
-        const message = await session.fetchById(id).catch(() => undefined);
+        let message: ProviderMessage | null | undefined;
+        try {
+          message = await session.fetchById(id);
+        } catch {
+          // The lookup itself failed. The ID stays for the next ready session.
+          if (!session.signal.aborted) pass.failed += 1;
+          continue;
+        }
         if (message?.id?._serialized === id && chatOf(message) === chat) messages.push(message);
-        else if (!session.signal.aborted) pass.failed += 1;
+        else if (!session.signal.aborted) {
+          // WhatsApp no longer holds this message. Say so once: a kept ID would hide later failures in `failed`.
+          pass.failed += 1;
+          cursor.pending.delete(id);
+          this.options.log(`ALERT whatsapp_leaf recovery_message_gone chat=${reference(chat)} message=${reference(id)}`);
+        }
       }
       const seen = new Set<string>();
       const window = messages

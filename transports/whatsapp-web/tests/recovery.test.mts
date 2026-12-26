@@ -240,7 +240,37 @@ test('a failed history read is retried once, and a missing pending message is no
   const pass = await recovery.lastPass;
   assert.deepEqual([calls, pass?.chats, pass?.failed], [2, 1, 1]);
   assert.deepEqual(fake.replayed, ['gap']);
+  assert(lines.every(line => !line.includes('recovery_history_unread')));
+});
+
+test('a pending message WhatsApp no longer holds is named once and forgotten, a failed lookup is kept', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  await chmod(stateDirectory, 0o700);
+  const lines: string[] = [];
+  const options = { accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 5, log: (line: string) => lines.push(line) };
+  const pending = async () => JSON.parse(await readFile(join(stateDirectory, RECOVERY_STATE_FILE), 'utf8')).chats[group].pending_ids;
+  const pass = async (fetchById: NonNullable<ReplaySession['fetchById']>) => {
+    const recovery = await InboundRecovery.open(options);
+    const fake = session(new Map([[group, []]]), new Set());
+    fake.replay.fetchById = fetchById;
+    recovery.ready(fake.replay);
+    await recovery.flush();
+    return (await recovery.lastPass)?.failed;
+  };
+  const first = await InboundRecovery.open(options);
+  await first.bound(group, message('first', T));
+  first.inbound(group, message('gone', T - 1), Promise.resolve(false));
+  await first.flush();
+
+  assert.equal(await pass(async () => { throw new Error('synthetic_failure'); }), 1);
+  assert.deepEqual(await pending(), ['gone']);
   assert(lines.every(line => !line.startsWith('ALERT')));
+  assert.equal(await pass(async () => undefined), 1);
+  assert.equal(await pending(), undefined);
+  assert.equal(await pass(async () => undefined), 0);
+  const alerts = lines.filter(line => line.startsWith('ALERT'));
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0]!, /^ALERT whatsapp_leaf recovery_message_gone chat=[0-9a-f]{12} message=[0-9a-f]{12}$/);
 });
 
 test('retries wait until every other chat is done and hold only their own live messages', async t => {
