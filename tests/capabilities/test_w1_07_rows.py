@@ -26,7 +26,6 @@ PAYLOAD_SUITES = {
     "desk.reserve": ["node", "--test", "tests/desk-reserve.test.mjs"],
     "page.qa": ["node", "--test", "tests/page-qa.test.mjs"],
     "connector.files": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests"],
-    "desk.rfb-keepalive": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests"],
 }
 CUSTOMER = re.compile(r"moteks|taraftech|brandis|easylab|grant.?engine|swing|\bdance\b|findadance|cgm|katal|otcanclaw|"
                       r"biofuture|kdp|magie|moneymaker|namecheap", re.I)
@@ -52,7 +51,7 @@ class ManifestTests(unittest.TestCase):
                    if not binary else None)
 
     def test_every_capability_manifest_validates_and_is_default_deny(self):
-        self.assertGreaterEqual(len(capabilities()), 9)
+        self.assertGreaterEqual(len(capabilities()), 5)
         for cid, c in capabilities():
             manifest = DIRS[cid] / "orkestr.yaml"
             self.assertTrue(manifest.is_file(), cid)

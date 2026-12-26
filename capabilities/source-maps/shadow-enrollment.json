@@ -64,15 +64,6 @@
         }
       }
     },
-    "desktop-control": {
-      "packages": {
-        "desk.rfb-keepalive": {
-          "manifest": "capabilities/desk.rfb-keepalive/orkestr.yaml",
-          "sha256": "abf9e3c9993029bad47df8e292efca4ebf839f43a13fa793ab096a008336da2e",
-          "status": "in_source"
-        }
-      }
-    },
     "local-files": {
       "packages": {
         "orkestr.local-files": {
