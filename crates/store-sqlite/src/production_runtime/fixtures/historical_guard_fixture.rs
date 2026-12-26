@@ -29,6 +29,40 @@ const ADMISSION_GUARDS: [(&str, &str); 5] = [
     ),
 ];
 
+/// Admission also asks whether the chat is archived, in tables of 58 and 67.
+const ARCHIVE_GUARDS: [(&str, &str); 2] = [
+    (
+        "whatsapp_chat_provisions",
+        "CREATE TABLE whatsapp_chat_provisions (owner_id TEXT CHECK(0), conversation_id TEXT, archived INTEGER)",
+    ),
+    (
+        "sidebar_hidden_entries",
+        "CREATE TABLE sidebar_hidden_entries (owner_id TEXT CHECK(0), entry_key TEXT, reason TEXT)",
+    ),
+];
+
+/// Admit into a schema before 58 with empty archive tables around the call.
+pub(super) async fn with_archive_guards<T>(
+    store: &Store,
+    admit: impl std::future::Future<Output = T>,
+) -> T {
+    for (_, create) in ARCHIVE_GUARDS {
+        sqlx::query(create).execute(&store.pool).await.unwrap();
+    }
+    let result = admit.await;
+    for (guard, _) in ARCHIVE_GUARDS {
+        sqlx::query(&format!("DROP TABLE {guard}"))
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    result
+}
+
+fn guards() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ADMISSION_GUARDS.into_iter().chain(ARCHIVE_GUARDS)
+}
+
 pub(super) struct HistoricalGuardFixture {
     schema: Vec<(String, String, String, Option<String>)>,
     migrations: Vec<(i64, String, String, i64, String, i64)>,
@@ -62,7 +96,7 @@ impl HistoricalGuardFixture {
             .iter()
             .all(|(_, name, _, _)| name != "execution_windows"
                 && name != "execution_window_inputs"
-                && !ADMISSION_GUARDS.iter().any(|(guard, _)| name == guard)));
+                && !guards().any(|(guard, _)| name == guard)));
         // CHECK(0) forbids every insert: no window/credential authority can exist.
         sqlx::query("CREATE TABLE execution_windows (credential_hash TEXT CHECK(0))")
             .execute(&store.pool)
@@ -74,13 +108,13 @@ impl HistoricalGuardFixture {
         .execute(&store.pool)
         .await
         .unwrap();
-        for (_, create) in ADMISSION_GUARDS {
+        for (_, create) in guards() {
             sqlx::query(create).execute(&store.pool).await.unwrap();
         }
         Self { schema, migrations }
     }
     pub(super) async fn remove(self, store: &Store) {
-        for (guard, _) in ADMISSION_GUARDS {
+        for (guard, _) in guards() {
             let rows: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {guard}"))
                 .fetch_one(&store.pool)
                 .await

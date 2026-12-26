@@ -40,7 +40,7 @@ export async function chatModelSettings({ page, state, origin }) {
   const advanced = `${settings} > details`;
   assert.deepEqual(await page.$$eval(`${settings} > *`, children => children.map(el =>
     el.getAttribute('aria-label') ?? el.querySelector('summary')?.textContent ?? el.textContent)), [
-    'Chat settings', 'Thread settings', 'Stop', 'Background work settings', 'Advanced',
+    'Chat settings', 'Thread settings', 'Stop', 'Archive', 'Background work settings', 'Advanced',
   ]);
   assert.equal(await page.$eval(advanced, el => el.open), false);
   assert.equal(await page.$(`${settings} #settings-provider, ${settings} #desktop-thread`), null);
@@ -70,6 +70,7 @@ export async function chatModelSettings({ page, state, origin }) {
   await page.waitForSelector(`${advanced}:not([open])`);
   assert.doesNotMatch(await page.$eval(settings, section => section.innerText), /Custom model/);
 
+  await archiveChat(page, state);
   state.catalogUnavailable = true;
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('.settings-form')?.textContent.includes('Codex catalog unavailable'));
@@ -79,4 +80,69 @@ export async function chatModelSettings({ page, state, origin }) {
   state.catalogUnavailable = false;
   state.taskCenter = taskCenter;
   state.settings = prior;
+}
+
+// One confirmation names the chat; a refusal leaves the chat as it is, and a
+// double click sends one request.
+async function archiveChat(page, state) {
+  const section = '.chat-archive';
+  const waitText = part => page.waitForFunction((selector, part) =>
+    document.querySelector(selector)?.innerText.includes(part), {}, section, part);
+  const click = (label, times = 1) => page.evaluate((selector, label, times) => {
+    const button = [...document.querySelectorAll(`${selector} button`)].find(b => b.textContent === label);
+    for (let i = 0; i < times; i += 1) button.click();
+  }, section, label, times);
+  const { archive } = state;
+  archive.posts.length = 0;
+  await waitText('Archive chat');
+  await click('Archive chat');
+  await waitText("can't be undone in the app");
+  assert.match(await page.$eval(section, el => el.innerText), /Archive “Assistant”\? WhatsApp and timers stop/);
+  await click('Cancel');
+  await waitText('Archive chat');
+  assert.equal(archive.posts.length, 0, 'nothing is sent before the confirmation');
+
+  archive.refuse = true;
+  await click('Archive chat');
+  await waitText('Archive now');
+  await click('Archive now');
+  await waitText('Synthetic archive refusal');
+  await waitText('Archive chat');
+  assert.equal(archive.posts.length, 1);
+  archive.refuse = false;
+
+  // The answer is lost after Core archived the chat: the page asks again.
+  archive.loseAnswer = true;
+  await click('Archive chat');
+  await waitText('Archive now');
+  await click('Archive now');
+  await waitText('This chat is archived.');
+  assert.equal(archive.posts.length, 2);
+  archive.loseAnswer = false;
+  archive.ids.clear();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitText('Archive chat');
+
+  let release;
+  archive.gate = new Promise(resolve => { release = resolve; });
+  await click('Archive chat');
+  await waitText('Archive now');
+  await click('Archive now', 2);
+  await waitText('Archiving…');
+  assert.deepEqual(await page.$$eval(`${section} button`, buttons => buttons.map(b => b.disabled)), [true, true]);
+  release();
+  await waitText('This chat is archived.');
+  assert.deepEqual(archive.posts, [A, A, A], 'a double click sends one request');
+  assert.equal(await page.$(`${section} button`), null, 'the app has no way back');
+  // The archived chat stays readable; nothing new starts in it.
+  const { origin } = new URL(page.url());
+  await page.goto(`${origin}/#conversation/${A}`);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.chat-archived', { visible: true });
+  assert.equal(await page.$('#composer'), null, 'an archived chat has no composer');
+  archive.ids.clear();
+  archive.gate = undefined;
+  await page.goto(`${origin}/#conversation/${A}/settings`);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#settings-model', { visible: true });
 }

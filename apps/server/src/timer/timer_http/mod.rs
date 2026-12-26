@@ -62,6 +62,11 @@ fn error(e: HistoryError) -> Error {
             "timer_conflict",
             "Timer revision, generation, Stop boundary or replay conflicts",
         ),
+        HistoryError::Archived => Error(
+            StatusCode::CONFLICT,
+            "conversation_archived",
+            "This chat is archived. Its timers stay stopped.",
+        ),
         HistoryError::Unavailable => Error(
             StatusCode::SERVICE_UNAVAILABLE,
             "timer_unavailable",

@@ -9,6 +9,8 @@ pub enum HistoryError {
     Unauthorized,
     NotFound,
     Conflict,
+    /// The timer's conversation is archived.
+    Archived,
     Unavailable,
 }
 pub type Result<T> = std::result::Result<T, HistoryError>;

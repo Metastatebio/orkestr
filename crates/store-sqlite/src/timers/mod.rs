@@ -18,6 +18,8 @@ mod instruction_update;
 pub mod outcome;
 pub mod policy;
 mod policy_pause;
+pub(crate) use policy::FOREVER_MS;
+pub(crate) use policy_pause::pause_conversation_in;
 mod replacement;
 mod schedule;
 mod target;

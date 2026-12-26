@@ -35,7 +35,7 @@ use super::{
     plan::{cut_in, decode, sealed, CutBinding, Plan},
     *,
 };
-use crate::whatsapp::switch::{Handback, Handover};
+use crate::whatsapp::switch::{linked_handback_in, Handback, Handover};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const LEGACY_OUTBOX: &str = "legacy_outbox";
@@ -423,6 +423,13 @@ async fn windows(
     cohort: &[CutBinding],
     handback: &Handback,
 ) -> std::result::Result<(Vec<ProducerFence>, Vec<ProducerCoverage>), SealRefusal> {
+    let members = cohort
+        .iter()
+        .map(|row| row.cohort.route.binding_id.as_str())
+        .collect();
+    let handback = &linked_handback_in(tx, handback, &members)
+        .await
+        .map_err(|_| "store_unavailable")?;
     if handback.cut_generation != generation
         || handback.bindings.len() != cohort.iter().filter(|row| !core_chat(row)).count()
         || !handback.valid()

@@ -15,6 +15,7 @@ pub fn Timers(
     session_scope: Signal<SessionScope>,
     onexpired: EventHandler<()>,
 ) -> Element {
+    let archived = crate::chat_settings_view::use_archived(&conversation, session_scope);
     let mut entered = use_signal(String::new);
     let mut selected = use_signal(String::new);
     let owner = session_scope.read().generation();
@@ -128,7 +129,9 @@ pub fn Timers(
         section { class: "timers-screen", "aria-label":"Schedules", h2 { "Schedules" }
             if let Some(listing) = timers() {
                 div { class: "timer-chatbar",
-                    if chat_paused {
+                    if archived() {
+                        p { role: "status", "This chat is archived. Its timers stay stopped." }
+                    } else if chat_paused {
                         p { role: "status", "Timers in this chat are paused{pause_phrase(chat_pause, chat_local.as_deref())}." }
                         button { r#type: "button", disabled: busy(), onclick: move |_| write.call(("POST", resume_chat_path.clone(), pause_body(None), "Timers in this chat resumed.")), "Resume all" }
                     } else {
@@ -169,7 +172,7 @@ pub fn Timers(
             if let Some(initial) = editor() {
                 crate::timer_editor_view::TimerEditor { key: "{initial.editing.as_ref().map_or(String::new(), |e| e.namespace.clone())}", conversation: conversation.clone(), csrf: csrf.clone(), initial, session_scope, onexpired,
                     ondone: move |saved: bool| { editor.set(None); if saved { status.set("Saved.".into()); reload += 1; } } }
-            } else {
+            } else if !archived() {
                 button { r#type: "button", class: "timer-new", onclick: move |_| editor.set(Some(RuleForm::default())), "New timer" }
             }
             details { class: "timer-advanced", summary { "Advanced: open a saved timer by its ID" }

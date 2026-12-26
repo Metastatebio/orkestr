@@ -5,7 +5,7 @@
 //! An account owned by the adapter has its transport disabled, which fences
 //! leaf sessions. The switch moves the account with a compare-and-swap on the
 //! sender owner. Each move advances the epoch and fences earlier leaf sessions.
-use crate::conversation::archive::archived_links_in;
+use crate::conversation::archive::{archived_in, archived_links_in};
 use crate::{db, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod archived;
 mod binding;
 mod handover;
 pub(super) mod owner;
@@ -24,6 +25,7 @@ pub use policies::{ManifestEgressPolicy, PolicyEnrollment};
 #[cfg(test)]
 mod tests;
 
+pub(crate) use archived::linked_handback_in;
 #[cfg(test)]
 pub(crate) use handover::fixture_handover;
 pub use handover::{Handback, HandbackBinding, Handover, HandoverBinding};
@@ -136,6 +138,8 @@ pub struct EnrollReceipt {
     pub created: usize,
     pub unchanged: usize,
     pub aliases_created: usize,
+    /// Archived chats without a binding; they get none.
+    pub skipped: Vec<String>,
 }
 
 /// A refusal leaves every row unchanged. `Conflict` errors mean another writer
@@ -323,7 +327,8 @@ impl RouteManifest {
 }
 
 impl Store {
-    /// Enroll every binding of the manifest at once. A replay of the same rows
+    /// Enroll every binding of the manifest at once, except those of archived
+    /// chats that have none yet. A replay of the same rows
     /// preserves enrolled bindings. A leaf pin change requires an explicit
     /// rotation. An account owned by Legacy has its transport disabled.
     pub async fn enroll_whatsapp_route(&self, manifest: &RouteManifest) -> Result<EnrollReceipt> {
@@ -352,7 +357,11 @@ impl Store {
         .await
         .map_err(db)?;
         let (mut created, mut unchanged, mut aliases_created) = (0, 0, 0);
+        let skipped = archived::skipped_in(&mut tx, manifest, &owner).await?;
         for binding in &manifest.bindings {
+            if skipped.contains(&binding.binding_id) {
+                continue;
+            }
             if enroll_binding(&mut tx, account, &owner, binding).await? {
                 created += 1;
             } else {
@@ -368,6 +377,7 @@ impl Store {
             created,
             unchanged,
             aliases_created,
+            skipped: skipped.into_iter().collect(),
         })
     }
 
@@ -540,7 +550,7 @@ async fn enroll_binding(
     .await
     .map_err(db)?;
     if let Some(row) = existing {
-        // An archived chat's link is off until the owner takes the chat back.
+        // Archiving the chat switched its link off.
         let on = row.get::<&str, _>("state") == "enabled"
             || archived_links_in(&mut *tx, account)
                 .await
@@ -559,6 +569,12 @@ async fn enroll_binding(
         } else {
             Err(StoreError::Conflict)
         };
+    }
+    if archived_in(&mut *tx, owner, &binding.conversation_id)
+        .await
+        .map_err(db)?
+    {
+        return Err(StoreError::Archived);
     }
     let inserted = sqlx::query(
         "INSERT INTO whatsapp_ingress_bindings

@@ -13,6 +13,8 @@ pub enum StoreError {
     SourceSuperseded,
     NotFound,
     AlreadySetup,
+    /// The conversation is archived and takes nothing new.
+    Archived,
     Unavailable,
 }
 pub type Result<T> = std::result::Result<T, StoreError>;

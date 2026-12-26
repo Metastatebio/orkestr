@@ -50,6 +50,7 @@ fn history(error: HistoryError) -> ViewError {
         HistoryError::Unauthorized => ViewError::status(401, "unauthorized"),
         HistoryError::Invalid => ViewError::status(400, "invalid_timer"),
         HistoryError::Conflict => ViewError::status(409, "timer_conflict"),
+        HistoryError::Archived => ViewError::status(409, "conversation_archived"),
         HistoryError::Unavailable => ViewError::status(503, "timer_unavailable"),
     }
 }
