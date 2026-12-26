@@ -16,8 +16,11 @@ use std::collections::BTreeMap;
 use std::sync::RwLock;
 
 /// Built-in map; operator configuration may replace or disable entries.
-pub const DEFAULT_FALLBACKS: &[(&str, &str)] =
-    &[("gpt-6.1-sol", "gpt-6-sol"), ("gpt-6-luna", "gpt-6-sol")];
+pub const DEFAULT_FALLBACKS: &[(&str, &str)] = &[
+    ("gpt-6.2-sol", "gpt-6-sol"),
+    ("gpt-6.1-sol", "gpt-6-sol"),
+    ("gpt-6-luna", "gpt-6-sol"),
+];
 
 /// Stable prefix of the one structured log line per capacity decision.
 pub const LOG_PREFIX: &str = "orkestr_capacity_fallback";
@@ -223,6 +226,7 @@ mod tests {
     fn default_maps_sol_and_luna_for_deep_and_fast_only() {
         let policy = CapacityFallback::default();
         for role in [Role::Deep, Role::Fast] {
+            assert_eq!(policy.fallback_for(role, "gpt-6.2-sol"), Some("gpt-6-sol"));
             assert_eq!(policy.fallback_for(role, "gpt-6.1-sol"), Some("gpt-6-sol"));
             assert_eq!(policy.fallback_for(role, "gpt-6-luna"), Some("gpt-6-sol"));
             assert_eq!(policy.fallback_for(role, "gpt-6-sol"), None);

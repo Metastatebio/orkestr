@@ -6,7 +6,7 @@ use orkestr_v2_contracts::{ConversationProvider, TurnLaunch};
 use std::sync::RwLock;
 
 /// Built-in default; the operator's `codex_default_model` replaces it.
-pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.1-sol";
+pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.2-sol";
 
 static CONFIGURED: RwLock<Option<String>> = RwLock::new(None);
 

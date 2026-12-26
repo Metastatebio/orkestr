@@ -252,7 +252,7 @@ async fn capacity_before_any_tool_call_retries_once_on_the_fallback_and_records_
     assert_eq!(turns[0]["text"], INPUT);
     assert_eq!(turns[1]["model"], "gpt-6-sol");
     let retried = turns[1]["text"].as_str().unwrap();
-    assert!(retried.starts_with("[Orkestr retry on gpt-6-sol: gpt-6.1-sol was at capacity"));
+    assert!(retried.starts_with("[Orkestr retry on gpt-6-sol: gpt-6.2-sol was at capacity"));
     assert!(retried.ends_with(&format!("\n\n{INPUT}")));
     assert_ne!(turns[0]["message"], turns[1]["message"]);
     let payload = status.progress.as_ref().unwrap().payload_id.clone();

@@ -32,7 +32,7 @@ impl HandoffForm {
     pub fn select(&mut self, provider: ConversationProvider) {
         self.provider = provider;
         self.model = match provider {
-            ConversationProvider::Codex => "gpt-6.1-sol",
+            ConversationProvider::Codex => "gpt-6.2-sol",
             ConversationProvider::Claude => "opus",
         }
         .into();
