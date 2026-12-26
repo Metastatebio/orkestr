@@ -665,13 +665,35 @@ async fn an_attempt_reserved_but_never_written_retries_under_a_new_attempt() {
     );
     drop(pending);
     // It waits to retry instead of staying in flight on the live connection.
+    // Core counts whole seconds, so its own first wait can be over at once:
+    // the test sets the due time itself.
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let set_due = "UPDATE whatsapp_sends SET retry_at_ms=? WHERE send_id=? AND state='retry_wait'";
+    let later = sqlx::query(set_due)
+        .bind(i64::MAX)
+        .bind(&ids[0])
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(later.rows_affected(), 1);
     assert!(matches!(
         transport
             .send(&ids[0], |_| panic!("written before the retry was due"))
             .await,
         Err(RuntimeStoreError::Fenced)
     ));
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let due = sqlx::query(set_due)
+        .bind(0)
+        .bind(&ids[0])
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(due.rows_affected(), 1);
+    db.close().await.unwrap();
     let mut writes = Vec::new();
     let send = send_whatsapp(&transport, &ids[0], &mut writes).await;
     assert_ne!(send["attempt_id"], json!(first_attempt));
