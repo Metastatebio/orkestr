@@ -4,6 +4,9 @@ use super::*;
 // Give the interrupted chat seven days from its cut to pick up pending results.
 const TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
+/// CROSS JOIN: from the few held inputs to their messages. SQLite otherwise
+/// pairs every host result of the chat with every held input, which took
+/// seconds under the write lock at each Deep start.
 pub(super) fn held_results() -> String {
     format!(
         "FROM production_held_inputs h
@@ -13,7 +16,7 @@ pub(super) fn held_results() -> String {
          JOIN events cut_event ON cut_event.id=b.event_id
          JOIN session_bindings binding ON binding.id=cut.session_id
          JOIN reasoning_inbox i ON i.event_id=h.event_id AND i.conversation_id=h.conversation_id
-         JOIN messages m ON m.id=i.message_id AND m.owner_id=b.owner_id AND m.conversation_id=i.conversation_id
+         CROSS JOIN messages m ON m.id=i.message_id AND m.owner_id=b.owner_id AND m.conversation_id=i.conversation_id
          {HOST_AUTHOR_JOINS}
          LEFT JOIN conversation_settings settings ON settings.conversation_id=b.conversation_id AND settings.owner_id=b.owner_id
          WHERE h.reason='stop_boundary' AND {} AND {UNADMITTED} AND ({HOST_RESULT})",

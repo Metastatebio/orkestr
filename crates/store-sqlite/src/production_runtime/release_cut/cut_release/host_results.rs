@@ -33,15 +33,8 @@ const HOST_AUTHOR_JOINS: &str = "
 const UNADMITTED: &str = "i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL";
 const WAITING: &str = "i.state='queued' AND i.claimant_session_id IS NULL";
 
-pub(in crate::production_runtime) async fn attach(
-    tx: &mut SqliteConnection,
-    run: &SqliteRow,
-    mut text: String,
-) -> Result<String> {
-    let owner = run.get::<&str, _>("owner_id");
-    let conversation = run.get::<&str, _>("conversation_id");
-    let limit = super::super::continuation_groups::CONTINUATION_GROUP_MAX_INPUTS;
-    let sql = format!(
+fn held_for_turn() -> String {
+    format!(
         "SELECT i.event_id,i.sequence,i.state,m.id AS message_id,{OPERATION} AS operation,
             CASE WHEN length(CAST(m.text AS BLOB))<=?7 THEN m.text END AS body
          {}
@@ -52,7 +45,18 @@ pub(in crate::production_runtime) async fn attach(
          ORDER BY h.scope_sequence LIMIT ?9",
         retirement::held_results(),
         retirement::reason_sql(),
-    );
+    )
+}
+
+pub(in crate::production_runtime) async fn attach(
+    tx: &mut SqliteConnection,
+    run: &SqliteRow,
+    mut text: String,
+) -> Result<String> {
+    let owner = run.get::<&str, _>("owner_id");
+    let conversation = run.get::<&str, _>("conversation_id");
+    let limit = super::super::continuation_groups::CONTINUATION_GROUP_MAX_INPUTS;
+    let sql = held_for_turn();
     let mut after = 0;
     let mut attached = 0;
     while attached < limit {
@@ -203,4 +207,18 @@ async fn clear_hold_and_intent(tx: &mut SqliteConnection, event: &str) -> Result
         .await
         .map_err(db)?;
     Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn held_results_are_found_from_the_held_inputs() {
+    crate::query_plan_tests::assert_indexed(
+        &held_for_turn(),
+        9,
+        &[
+            "h USING INDEX sqlite_autoindex_production_held_inputs_2 (conversation_id=?",
+            "m USING INDEX sqlite_autoindex_messages_1 (id=?)",
+        ],
+    )
+    .await;
 }
