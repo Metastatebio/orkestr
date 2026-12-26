@@ -166,11 +166,16 @@ impl ReplyTo {
     /// The one-line excerpt interpolated into a textual reply header.
     /// Keep the header's quote and bracket delimiters outside the excerpt.
     pub fn header_snippet(&self) -> String {
+        self.excerpt(Self::SNIPPET_MAX)
+    }
+
+    /// `header_snippet` with at most `max` characters.
+    pub fn excerpt(&self, max: usize) -> String {
         let collapsed = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut chars = collapsed.chars();
         let mut snippet: String = chars
             .by_ref()
-            .take(Self::SNIPPET_MAX)
+            .take(max)
             .map(|ch| match ch {
                 '"' => '\'',
                 '[' => '(',
