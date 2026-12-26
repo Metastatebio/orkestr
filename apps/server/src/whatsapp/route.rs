@@ -216,13 +216,6 @@ async fn retry_store<T, F: Future<Output = StoreResult<T>>>(
 
 async fn enroll(store: &Store, manifest: &RouteManifest) -> Result<EnrollReceipt, &'static str> {
     manifest.validate().map_err(store_reason)?;
-    if !store
-        .check_whatsapp_route_rules(manifest)
-        .await
-        .map_err(store_reason)?
-    {
-        return Err("instructions_unreadable");
-    }
     let receipt = retry_store(|| store.enroll_whatsapp_route(manifest))
         .await
         .map_err(store_reason)?;

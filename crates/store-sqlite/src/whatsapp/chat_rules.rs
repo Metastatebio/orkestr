@@ -7,6 +7,17 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
+mod watch;
+
+/// The rule line of a chat for one turn.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RuleLine {
+    /// The chat has no rules file.
+    Unset,
+    Unreadable,
+    Line(String),
+}
+
 #[derive(Default)]
 pub(crate) struct ChatRules {
     manifest: RwLock<Option<BTreeMap<String, ReviewedBinding>>>,
@@ -30,19 +41,6 @@ pub(super) fn valid_path(path: &str) -> bool {
 }
 
 impl Store {
-    /// Check readability as Core, in the same service sandbox used at intake.
-    /// A changed file remains live and is checked again when it is used.
-    pub async fn check_whatsapp_route_rules(&self, manifest: &RouteManifest) -> Result<bool> {
-        let paths: Vec<_> = manifest
-            .bindings
-            .iter()
-            .filter_map(|b| b.instructions_path.clone())
-            .collect();
-        tokio::task::spawn_blocking(move || paths.iter().all(|path| open_rules(path).is_some()))
-            .await
-            .map_err(db)
-    }
-
     /// Call from trusted startup after enrolling the reviewed manifest and
     /// before granting the route to Core. All supervisor handles share it.
     pub fn configure_whatsapp_route_rules(&self, manifest: &RouteManifest) -> Result<()> {
@@ -101,7 +99,7 @@ impl ChatRules {
     }
 
     /// A manifest entry is authoritative even when its optional path is unset.
-    pub(super) async fn line_for_binding(
+    async fn path_for_binding(
         &self,
         tx: &mut SqliteConnection,
         binding: &str,
@@ -140,15 +138,26 @@ impl ChatRules {
             }
             _ => None,
         };
-        let Some(path) = path else { return Ok(None) };
+        Ok(path)
+    }
+
+    pub(super) async fn line_for_binding(
+        &self,
+        tx: &mut SqliteConnection,
+        binding: &str,
+        owner: &str,
+        conversation: &str,
+    ) -> Result<RuleLine> {
+        let Some(path) = self
+            .path_for_binding(tx, binding, owner, conversation)
+            .await?
+        else {
+            return Ok(RuleLine::Unset);
+        };
         let line = tokio::task::spawn_blocking(move || read_line(&path))
             .await
             .map_err(db)?;
-        if line.is_none() {
-            let short: String = binding.chars().take(8).collect();
-            eprintln!("ALERT whatsapp_chat_rules_unavailable binding={short}");
-        }
-        Ok(line)
+        Ok(line.map_or(RuleLine::Unreadable, RuleLine::Line))
     }
 
     /// Return whether this is a Core-routed conversation and, for an input
@@ -178,11 +187,15 @@ impl ChatRules {
         .map_err(db)?;
         match bindings.as_slice() {
             [] => Ok((false, None)),
-            [(binding, false)] => Ok((
-                true,
-                self.line_for_binding(tx, binding, owner, conversation)
-                    .await?,
-            )),
+            // Without a readable file the turn runs without its rules; the
+            // watch reports the file.
+            [(binding, false)] => match self
+                .line_for_binding(tx, binding, owner, conversation)
+                .await?
+            {
+                RuleLine::Line(line) => Ok((true, Some(line))),
+                RuleLine::Unset | RuleLine::Unreadable => Ok((true, None)),
+            },
             [(_, true)] => Ok((true, None)),
             _ => Err(StoreError::Conflict),
         }
@@ -360,12 +373,15 @@ mod tests {
             .line_for_binding(&mut tx, &provision, &owner, &conversation)
             .await
             .unwrap();
-        assert_eq!(line, read_line(rules.to_str().unwrap()));
+        assert_eq!(
+            line,
+            RuleLine::Line(read_line(rules.to_str().unwrap()).unwrap())
+        );
         let unmatched = store
             .whatsapp_chat_rules
             .line_for_binding(&mut tx, "another-binding", &owner, &conversation)
             .await
             .unwrap();
-        assert!(unmatched.is_none());
+        assert_eq!(unmatched, RuleLine::Unset);
     }
 }
