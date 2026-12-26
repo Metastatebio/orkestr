@@ -78,17 +78,16 @@ async fn populated_schema44_copy_first_upgrade_preserves_every_old_row_and_has_n
         .unwrap()
         .unwrap()
         .0;
-    store
-        .admit(
-            &owner,
-            &conversation,
-            &MessageInput {
-                client_message_id: Uuid::new_v4().to_string(),
-                text: "Historical owner input is not permission to execute a command".into(),
-            },
-        )
-        .await
-        .unwrap();
+    let input = MessageInput {
+        client_message_id: Uuid::new_v4().to_string(),
+        text: "Historical owner input is not permission to execute a command".into(),
+    };
+    crate::production_runtime::historical_guard_fixture::with_archive_guards(
+        &store,
+        store.admit(&owner, &conversation, &input),
+    )
+    .await
+    .unwrap();
     let tables:Vec<String>=sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name!='_sqlx_migrations' ORDER BY name").fetch_all(&store.pool).await.unwrap();
     let before = rows(&store, &tables).await;
     store.close().await;
