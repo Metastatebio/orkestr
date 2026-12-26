@@ -20,8 +20,11 @@ struct Linked {
     owner_id: String,
     conversation_id: String,
     name: String,
+    /// Every link of the conversation reaches the owner alone. A post in it can
+    /// go out through any of them.
     owner_only: bool,
-    /// The message at the front, if it waits for a retry.
+    /// The message at the front, if it waits for a retry: for the rules, or
+    /// for a full queue once they are back.
     waiting: Option<String>,
 }
 
@@ -30,12 +33,18 @@ async fn linked(tx: &mut SqliteConnection) -> Result<Vec<Linked>> {
         "SELECT b.binding_id,b.owner_id,b.conversation_id,
                 coalesce((SELECT name FROM conversation_directory d
                   WHERE d.owner_id=b.owner_id AND d.conversation_id=b.conversation_id),'') AS name,
-                coalesce((SELECT p.owner_only_verified=1 AND p.has_listed_participants=0
-                  FROM whatsapp_egress_policies p WHERE p.binding_id=b.binding_id
-                    AND p.binding_generation=b.grant_generation),0)
-                AND NOT EXISTS(SELECT 1 FROM whatsapp_ingress_aliases m
-                  WHERE m.binding_id=b.binding_id AND m.active=1 AND m.role='member') AS owner_only,
-                (SELECT CASE WHEN e.state='held' AND e.reason='intake_held' THEN e.event_id END
+                NOT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings l
+                  WHERE l.owner_id=b.owner_id AND l.conversation_id=b.conversation_id
+                    AND l.state<>'revoked'
+                    AND (NOT EXISTS(SELECT 1 FROM whatsapp_egress_policies p
+                           WHERE p.binding_id=l.binding_id AND p.binding_generation=l.grant_generation
+                             AND p.owner_only_verified=1 AND p.has_listed_participants=0)
+                         OR EXISTS(SELECT 1 FROM whatsapp_ingress_aliases m
+                           WHERE m.binding_id=l.binding_id AND m.active=1 AND m.role='member')))
+                AS owner_only,
+                (SELECT CASE WHEN e.state='held'
+                    AND substr(e.reason,1,instr(e.reason||':',':')-1) IN ('intake_held','queue_busy')
+                    THEN e.event_id END
                   FROM whatsapp_ingress_events e
                   WHERE e.binding_id=b.binding_id AND e.sequence>b.settled_through
                   ORDER BY e.sequence LIMIT 1) AS waiting

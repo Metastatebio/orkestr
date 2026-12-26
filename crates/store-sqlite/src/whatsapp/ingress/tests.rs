@@ -1196,6 +1196,88 @@ mod review_regressions {
             .unwrap();
         assert_eq!(bodies, [edit_body]);
     }
+
+    /// The queue is full when the rules come back: later checks take the
+    /// waiting messages as soon as there is room.
+    #[tokio::test]
+    async fn messages_that_waited_for_rules_also_outlast_a_full_queue() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let path = dir.db();
+        let (store, owner, conversation, session) = setup(&path).await;
+        sqlx::query(
+            "INSERT INTO whatsapp_sender_accounts(account_id,epoch,owner_kind,state)
+             VALUES('account-a',0,'core','inactive')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let rules = path.with_file_name("rules.md");
+        let manifest = serde_json::from_value(serde_json::json!({
+            "format": "orkestr-whatsapp-route-manifest-v1", "account_id": "account-a",
+            "peer_id": "a".repeat(64), "owner_id": owner.to_string(),
+            "bindings": [{"binding_id": group().binding_id, "chat_id": group().chat_id,
+                "chat_kind": "group", "conversation_id": conversation.to_string(), "pending_limit": 2,
+                "attachments_enabled": true, "instructions_path": rules,
+                "aliases": [{"sender_id":"owner","participant_id":"owner","role":"owner","label":"Owner"}]}]
+        })).unwrap();
+        store.configure_whatsapp_route_rules(&manifest).unwrap();
+        std::fs::write(&rules, b"abc").unwrap();
+        for index in 0..MAX_QUEUED_WINDOW_REQUESTS + 2 {
+            if index == MAX_QUEUED_WINDOW_REQUESTS {
+                std::fs::remove_file(&rules).unwrap();
+            }
+            let id = format!("message-{index}");
+            let source = fixture_input(&id, &id, "owner", EventKind::Message);
+            let sequence = reserve(&store, &session, &source).await.sequence;
+            let request = completion(&source, sequence, message(&id));
+            complete(&store, &session, &request).await.unwrap();
+        }
+        let waiting = || async {
+            store.watch_whatsapp_chat_rules().await.unwrap();
+            sqlx::query_scalar::<_, String>(
+                "SELECT reason FROM whatsapp_ingress_events WHERE state='held' ORDER BY sequence",
+            )
+            .fetch_all(&store.pool)
+            .await
+            .unwrap()
+        };
+        assert_eq!(waiting().await, ["intake_held", "earlier_input"]);
+        std::fs::write(&rules, b"abc").unwrap();
+        for _ in 0..2 {
+            assert_eq!(waiting().await, ["queue_busy", "earlier_input"]);
+        }
+        let firing: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM operator_alerts WHERE state='firing')")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert!(!firing);
+        // An earlier failed download leaves its count behind the reason.
+        sqlx::query(
+            "UPDATE whatsapp_ingress_events SET reason='queue_busy:1' WHERE reason='queue_busy'",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        for (freed, left) in [("message-0", vec!["queue_busy"]), ("message-1", vec![])] {
+            sqlx::query(
+                "UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable'
+                 WHERE message_id=(SELECT message_id FROM whatsapp_ingress_events WHERE event_id=?)",
+            )
+            .bind(freed)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+            assert_eq!(waiting().await, left);
+        }
+        let last: Vec<String> =
+            sqlx::query_scalar("SELECT text FROM messages ORDER BY sequence DESC LIMIT 2")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        assert!(last[0].ends_with("message-257") && last[1].ends_with("message-256"));
+        assert!(last.iter().all(|text| text.starts_with("[Chat rules v")));
+    }
 }
 
 mod commands;

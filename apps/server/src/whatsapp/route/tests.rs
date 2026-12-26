@@ -619,7 +619,8 @@ async fn a_policy_the_store_refuses_keeps_the_move_rolled_back() {
 
 /// Three linked chats: 0 is read by the owner only, 1 has listed participants,
 /// 2 has another owner-only policy. `unreadable` names those without a file.
-async fn unreadable_rules(unreadable: &[usize]) {
+/// `linked_twice`: a shared group is linked to chat 0's conversation as well.
+async fn unreadable_rules(unreadable: &[usize], linked_twice: bool) {
     let f = Fixture::new().await;
     let db = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new().filename(f.pki.path("core.sqlite3")),
@@ -673,6 +674,18 @@ async fn unreadable_rules(unreadable: &[usize]) {
 
     let started = f.start().await;
     assert!(started.listening());
+    if linked_twice {
+        sqlx::query(
+            "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,
+                 conversation_id,state,pending_limit,attachments_enabled,read_receipts_enabled)
+             SELECT 'shared',account_id,'fixture-shared@g.us',chat_kind,owner_id,conversation_id,
+                 state,pending_limit,attachments_enabled,read_receipts_enabled
+             FROM whatsapp_ingress_bindings WHERE binding_id='binding-0'",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+    }
     let mut leaf = f
         .pki
         .connect(&f.pki.path("leaf.sock"), Some("leaf"))
@@ -756,7 +769,7 @@ async fn unreadable_rules(unreadable: &[usize]) {
     assert_eq!(firing().await, names);
     let mut told: Vec<_> = unreadable
         .iter()
-        .filter(|chat| **chat != 1)
+        .filter(|chat| **chat != 1 && !linked_twice)
         .map(|chat| chats[*chat]["conversation_id"].as_str().unwrap().to_owned())
         .collect();
     let mut got = posts().await;
@@ -788,15 +801,20 @@ async fn unreadable_rules(unreadable: &[usize]) {
 
 #[tokio::test]
 async fn one_unreadable_rules_file_holds_only_its_chat() {
-    unreadable_rules(&[0]).await;
+    unreadable_rules(&[0], false).await;
+}
+
+#[tokio::test]
+async fn a_conversation_with_a_shared_link_too_gets_no_notice() {
+    unreadable_rules(&[0], true).await;
 }
 
 #[tokio::test]
 async fn a_shared_chat_gets_no_notice_about_its_rules() {
-    unreadable_rules(&[1]).await;
+    unreadable_rules(&[1], false).await;
 }
 
 #[tokio::test]
 async fn all_rules_files_unreadable_still_starts_the_route() {
-    unreadable_rules(&[0, 1, 2]).await;
+    unreadable_rules(&[0, 1, 2], false).await;
 }
