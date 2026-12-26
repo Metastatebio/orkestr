@@ -7,7 +7,7 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "tsc && node patch-library.mjs",
-    "test": "node --test dist/transports/whatsapp-web/tests/*.test.mjs",
+    "test": "node --test --test-timeout=120000 dist/transports/whatsapp-web/tests/*.test.mjs",
     "start": "node dist/transports/whatsapp-web/src/main.mjs"
   },
   "engines": { "node": ">=22.23.1 <23" },
