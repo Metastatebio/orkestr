@@ -605,7 +605,7 @@ export class WhatsAppTransport implements ReplaySession {
     }
     const [media, quote] = await Promise.all([
       mediaKind ? this.#inboundMedia(scope, eventId, message, mediaKind, type === 'edit', route.media_limits, fail) : undefined,
-      type === 'message' && message.hasQuotedMsg ? this.#quote(message, chatId) : undefined,
+      type === 'message' && message.hasQuotedMsg ? this.#quote(message) : undefined,
     ]);
     if (this.#session.signal.aborted) return false;
     const files = {
@@ -701,10 +701,11 @@ export class WhatsAppTransport implements ReplaySession {
     return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits, settled };
   }
 
-  async #quote(message: ProviderMessage, chat: string): Promise<Quote> {
+  async #quote(message: ProviderMessage): Promise<Quote> {
     try {
       const quote = await timed(() => message.getQuotedMessage(), this.#session.signal, this.timeoutMs);
-      if (quote && (quote.fromMe ? quote.to : quote.from) === chat && wireId(quote.id._serialized)) {
+      // The library rebuilds a quoted message from the reply. Its ID names the chat; `from` and `to` can be a member or missing.
+      if (quote && quote.id.remote === message.id.remote && wireId(quote.id._serialized)) {
         return { state: 'resolved', provider_message_id: quote.id._serialized };
       }
     } catch { /* The contract carries an unavailable quote without guessing the ID. */ }
