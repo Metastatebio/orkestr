@@ -14,7 +14,7 @@ import { sitesApi } from './headless-sites-mock.mjs';
 import { capabilitiesApi } from './headless-capabilities-mock.mjs';
 import { appLinksApi } from './headless-apps-mock.mjs';
 import {
-  A, B, C, HOST_STEPS, LIMITS, names, uuid, createState, hostSummary, hostConsumers, hostDisks, hostHistory, json,
+  A, B, C, GROUP, WORKER, HOST_STEPS, LIMITS, names, uuid, createState, hostSummary, hostConsumers, hostDisks, hostHistory, json,
   missing, body, liveMap, V1_INSTANCE_REF, V1_LINKS, sidebar,
 } from './headless-workspace-fixtures.mjs';
 import { taskCenterApi } from './headless-task-center-mock.mjs';
