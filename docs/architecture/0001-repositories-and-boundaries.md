@@ -15,17 +15,13 @@ source.
 
 ## Decision
 
-- The new public `Metastatebio/orkestr` is the product repository. Move the
-  pre-existing private repository of that name aside before creating it. Seed
-  the new repository with the full history of `main`, the release tags and
-  the `integration`, `prod` and `main` branches. Port open work that is still
-  needed. Verify an off-host bundle of all original refs and archive
-  `otcan/orkestr` read-only after the train and host switch repositories.
-- Private `Metastatebio/orkestr-v1-legacy` holds exactly the live V1 server and
-  connector code, including committed versions of the changes required to
-  reproduce the live build. Direct V1 maintenance there. Retire that runtime
-  as its remaining functions are replaced.
-- `orkestr-personal` holds infrastructure as code and host configuration,
+- The public `Metastatebio/orkestr` is the product repository. It keeps the full
+  history of `main`, the release tags and the `integration`, `prod` and `main`
+  branches. The repository used before it is archived read-only.
+- A separate private repository holds the first version's server and connector
+  code while parts of it still run. Direct maintenance of the first version
+  there. Retire that runtime as its remaining functions are replaced.
+- Another private repository holds infrastructure as code and host configuration,
   including inventory and `release.lock`. Generic capability code belongs
   in the product. Customer code and its deployment belong in customer
   repositories. Owner-specific implementations and overlays stay private.
