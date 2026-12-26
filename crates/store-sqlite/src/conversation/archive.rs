@@ -139,11 +139,7 @@ impl Store {
         for (count, sql) in changed.iter_mut().zip([
             "UPDATE whatsapp_ingress_bindings SET state='paused'
              WHERE owner_id=? AND conversation_id=? AND state='enabled'",
-            "UPDATE whatsapp_sends SET state='refused',retry_at_ms=NULL,
-             updated_ms=max(updated_ms,unixepoch()*1000)
-             WHERE state IN ('queued','retry_wait') AND binding_id IN
-               (SELECT binding_id FROM whatsapp_ingress_bindings
-                WHERE owner_id=? AND conversation_id=?)",
+            REFUSE_WAITING,
         ]) {
             *count = sqlx::query(sql)
                 .bind(&owner_id)
@@ -178,35 +174,63 @@ impl Store {
     }
 }
 
+/// The first state list is the one of the `whatsapp_send_pending` index.
+const REFUSE_WAITING: &str = "UPDATE whatsapp_sends SET state='refused',retry_at_ms=NULL,
+     updated_ms=max(updated_ms,unixepoch()*1000)
+     WHERE state IN ('queued','in_flight','retry_wait','terminal_unknown')
+       AND state IN ('queued','retry_wait') AND binding_id IN
+       (SELECT binding_id FROM whatsapp_ingress_bindings
+        WHERE owner_id=? AND conversation_id=?)";
+
+/// The chat's replies with a waiting part, then all parts of only those. The
+/// state list of `w` is the one of the `whatsapp_send_pending` index, so the
+/// chat's sent history is never read.
+const PARTLY_SENT: &str = "WITH reply AS MATERIALIZED (
+       SELECT DISTINCT i.state='enabled' AS linked,w.account_id,m.plan_id,
+              CASE WHEN m.plan_id IS NULL THEN w.automatic_reply_input_id END AS input_id
+       FROM whatsapp_ingress_bindings i
+       CROSS JOIN whatsapp_sends w ON w.binding_id=i.binding_id
+       LEFT JOIN whatsapp_export_parts m ON m.send_id=w.send_id
+       WHERE i.owner_id=?1 AND i.conversation_id=?2
+         AND w.state IN ('queued','in_flight','retry_wait','terminal_unknown')
+         AND w.state<>'terminal_unknown'),
+     part AS (
+       SELECT r.*,s.state,s.updated_ms FROM reply r
+       CROSS JOIN whatsapp_export_parts m ON m.plan_id=r.plan_id
+       CROSS JOIN whatsapp_sends s ON s.send_id=m.send_id
+       UNION ALL
+       SELECT r.*,s.state,s.updated_ms FROM reply r
+       CROSS JOIN whatsapp_sends s ON s.automatic_reply_input_id=r.input_id),
+     partly AS (
+       SELECT linked,account_id,max(updated_ms) AS moved_ms FROM part
+       GROUP BY linked,account_id,plan_id,input_id
+       HAVING sum(state IN ('in_flight','accepted','delivered','read','terminal_unknown'))>0
+          AND sum(state IN ('queued','in_flight','retry_wait','accepted','delivered','read',
+                            'terminal_unknown'))>1)
+     SELECT min(linked),
+            max((SELECT session_active FROM whatsapp_transport_accounts t
+                 WHERE t.account_id=partly.account_id)),
+            unixepoch()*1000-max(moved_ms)
+     FROM partly HAVING count(*)>0";
+
 /// Why a partly sent reply of the chat cannot be cut off now. Refusing its
 /// other parts would leave an export no reversal can seal, and that blocks the
-/// next cut of the whole account. A reply without a sent part can be refused,
-/// and a link that is already off sends nothing to wait for.
+/// next cut of the whole account. A reply without a sent part can be refused.
+/// Every link of the chat counts: one that is off holds its waiting parts.
 async fn partly_sent(
     tx: &mut SqliteConnection,
     owner: &str,
     conversation: &str,
 ) -> sqlx::Result<Option<&'static str>> {
-    let row: Option<(bool, i64)> = sqlx::query_as(
-        "WITH part AS (
-             SELECT coalesce(m.plan_id,s.automatic_reply_input_id) AS reply,s.*
-             FROM whatsapp_sends s JOIN whatsapp_ingress_bindings i USING(binding_id)
-             LEFT JOIN whatsapp_export_parts m USING(send_id)
-             WHERE i.owner_id=?1 AND i.conversation_id=?2 AND i.state='enabled')
-         SELECT max((SELECT session_active FROM whatsapp_transport_accounts t
-                     WHERE t.account_id=w.account_id)),
-                unixepoch()*1000-max((SELECT max(p.updated_ms) FROM part p WHERE p.reply=w.reply))
-         FROM part w WHERE w.state IN ('queued','in_flight','retry_wait')
-           AND EXISTS(SELECT 1 FROM part p WHERE p.reply=w.reply AND p.send_id<>w.send_id
-             AND p.state IN ('in_flight','accepted','delivered','read','terminal_unknown'))
-         HAVING count(*)>0",
-    )
-    .bind(owner)
-    .bind(conversation)
-    .fetch_optional(tx)
-    .await?;
-    Ok(row.map(|(connected, still_ms)| {
-        if !connected {
+    let row: Option<(bool, bool, i64)> = sqlx::query_as(PARTLY_SENT)
+        .bind(owner)
+        .bind(conversation)
+        .fetch_optional(tx)
+        .await?;
+    Ok(row.map(|(linked, connected, still_ms)| {
+        if !linked {
+            REPLY_HELD
+        } else if !connected {
             REPLY_DISCONNECTED
         } else if still_ms > HELD_AFTER_MS {
             REPLY_HELD

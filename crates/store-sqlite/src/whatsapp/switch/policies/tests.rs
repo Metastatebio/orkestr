@@ -602,3 +602,70 @@ async fn a_core_start_accepts_an_archived_chat_but_no_other_paused_link() {
         Err(StoreError::Conflict)
     ));
 }
+
+/// One archived chat without a binding must not hold up the account: the start
+/// skips it, on every start, and so do the reversal and the next cut.
+#[tokio::test]
+async fn a_core_start_skips_an_archived_chat_without_a_binding() {
+    let f = Fixture::new().await;
+    sqlx::query(
+        "INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,
+             v1_thread_id,remote_thread_id,stage,archived,created_at_ms,updated_at_ms)
+         VALUES(?,?,?,'Fixture','fixture-thread',?,6,1,1,1)",
+    )
+    .bind(f.owner.to_string())
+    .bind(Uuid::new_v4().to_string())
+    .bind(f.conversations[0].to_string())
+    .bind(Uuid::new_v4().to_string())
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    // As the host writes it: every chat of the manifest.
+    let handover = fixture_handover(&f.manifest, 1);
+    for start in 0..2 {
+        let receipt = f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
+        assert_eq!(receipt.skipped, ["fixture-binding-0"]);
+        assert_eq!(receipt.created + receipt.unchanged, 2);
+        let (outcome, policies) = f
+            .store
+            .switch_whatsapp_route_with_cut(&f.manifest, &handover)
+            .await
+            .unwrap();
+        assert_eq!(
+            matches!(outcome, SwitchOutcome::Switched { .. }),
+            start == 0,
+            "{outcome:?}"
+        );
+        assert!(!matches!(outcome, SwitchOutcome::Refused { .. }));
+        assert_eq!(
+            (policies.created, policies.kept),
+            if start == 0 { (1, 0) } else { (0, 1) }
+        );
+        assert_eq!(policies.missing, ["fixture-binding-2"]);
+    }
+    let on: Vec<String> = f
+        .store
+        .whatsapp_route_bindings(ACCOUNT)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, binding)| binding)
+        .collect();
+    assert_eq!(on, ["fixture-binding-1", "fixture-binding-2"]);
+    assert!(matches!(
+        f.store
+            .switch_all_whatsapp_routes_to_legacy(Some(&handover.unchanged_handback()))
+            .await
+            .unwrap(),
+        ReversalOutcome::Reversed { seals, .. } if matches!(
+            seals.as_slice(),
+            [(_, crate::whatsapp::egress::SealStatus::Sealed { .. })]
+        )
+    ));
+    let (outcome, _) = f
+        .store
+        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 2))
+        .await
+        .unwrap();
+    assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
+}

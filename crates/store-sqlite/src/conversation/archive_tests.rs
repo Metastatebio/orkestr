@@ -272,3 +272,78 @@ async fn strangers_are_refused() {
         Err(ResourceError::NotFound)
     );
 }
+
+/// Archiving reads only the chat's waiting parts and their replies: the store
+/// has one writer, and a pass over the sent history held it for seconds.
+#[tokio::test]
+async fn archiving_does_not_read_the_send_history() {
+    use sqlx::Row;
+    let chat = Chat::new().await;
+    let seed = chat.case.queue("reply", "synthetic").await.unwrap();
+    let mut db = chat.case.store.pool.acquire().await.unwrap();
+    sqlx::raw_sql("PRAGMA foreign_keys=OFF")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    // 20,000 sent and 1,000 waiting replies of one part each.
+    for sql in [
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<21000)
+         INSERT INTO whatsapp_sends(send_id,binding_id,binding_generation,permission_revision,
+             automatic_reply_input_id,owner_id,conversation_id,account_id,chat_id,chat_kind,
+             source_effect_id,part_index,sequence,action_json,action_sha256,state,created_ms,updated_ms)
+         SELECT 'send-'||i,binding_id,binding_generation,permission_revision,'input-'||i,owner_id,
+             conversation_id,account_id,chat_id,chat_kind,'effect-'||i,0,1000+i,action_json,
+             action_sha256,CASE WHEN i<=20000 THEN 'accepted' ELSE 'queued' END,1,1
+         FROM n JOIN whatsapp_sends WHERE send_id=?",
+        "INSERT INTO whatsapp_export_parts(plan_id,ordinal,send_id,account_id,chat_id)
+         SELECT 'plan-'||send_id,0,send_id,account_id,chat_id FROM whatsapp_sends WHERE send_id<>?",
+    ] {
+        sqlx::query(sql)
+            .bind(&seed[0])
+            .execute(&mut *db)
+            .await
+            .unwrap();
+    }
+    sqlx::raw_sql("PRAGMA foreign_keys=ON")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    let (owner, id) = (chat.owner.to_string(), chat.conversation.to_string());
+    for (sql, pending) in [(PARTLY_SENT, "w"), (REFUSE_WAITING, "whatsapp_sends")] {
+        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .bind(&owner)
+            .bind(&id)
+            .fetch_all(&mut *db)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get("detail"))
+            .collect();
+        // The one table read as a whole has a row per linked chat; `reply`,
+        // `part` and `partly` hold only replies that wait.
+        for step in plan.iter().filter(|step| step.starts_with("SCAN ")) {
+            assert!(
+                [
+                    "SCAN i",
+                    "SCAN r",
+                    "SCAN part",
+                    "SCAN partly",
+                    "SCAN whatsapp_ingress_bindings"
+                ]
+                .contains(&step.as_str()),
+                "{plan:?}"
+            );
+        }
+        let search = format!("SEARCH {pending} USING INDEX whatsapp_send_pending (binding_id=?)");
+        assert!(plan.contains(&search), "{plan:?}");
+    }
+    let started = std::time::Instant::now();
+    assert_eq!(partly_sent(&mut db, &owner, &id).await.unwrap(), None);
+    let checked = started.elapsed();
+    drop(db);
+    let started = std::time::Instant::now();
+    assert!(chat.archive().await.unwrap().archived);
+    println!("check {checked:?}, archive {:?}", started.elapsed());
+    // Far above what it takes, far below the pass over the history.
+    assert!(checked < std::time::Duration::from_secs(1), "{checked:?}");
+}

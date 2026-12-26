@@ -158,11 +158,14 @@ change of the whole account. The answer says why it waits:
   rest goes out and the chat can be archived;
 - `archive_whatsapp_disconnected`: they go out once WhatsApp is connected;
 - `archive_sending_held`: nothing moved for five minutes although WhatsApp is
-  connected. The operator has to find what holds the chat's sending.
+  connected, or the chat's link was already off. The operator has to find what
+  holds the chat's sending.
 
 Repeating the request changes nothing. The state is the chat's hidden entry
 with one of two exact reasons that only archiving writes. A Core start accepts a
-switched-off link only with the one that says archiving switched it off.
+switched-off link only with the one that says archiving switched it off. It
+skips an archived chat of the route manifest that has no link yet, with a log
+line, and starts the others.
 `PUT /api/v2/sidebar/visibility` can neither write such a reason nor change the
 entry of an archived chat.
 
@@ -174,7 +177,9 @@ the link, makes the next Core start refuse WhatsApp for all chats.
 
 - One release back is safe: that release already starts with archived chats. It
   still accepts new posts to them; they stay in Core and nothing goes to
-  WhatsApp.
+  WhatsApp. Exception: that release does not know skipped chats and refuses
+  WhatsApp for all chats if the current cut was opened without one. Take the
+  chat out of the manifest and the handover first.
 - Don't go back two releases while a chat of the WhatsApp route is archived.
   There is no tested way to bring it back yet; fix forward instead. An archived
   chat that is not in the route manifest does not block the start.

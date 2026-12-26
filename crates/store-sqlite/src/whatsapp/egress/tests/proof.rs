@@ -1022,7 +1022,7 @@ async fn archiving_waits_for_a_partly_sent_reply_and_the_export_seals() {
     use crate::archive_conflicts::*;
     use crate::conversation_resources::ResourceError;
     use orkestr_v2_contracts::{ConversationId, OwnerId};
-    for mode in ["queued", "sent", "at the leaf", "unconfirmed"] {
+    for mode in ["queued", "sent", "link off", "at the leaf", "unconfirmed"] {
         let case = Case::new().await;
         open_cut(&case).await;
         let second = case
@@ -1084,6 +1084,19 @@ async fn archiving_waits_for_a_partly_sent_reply_and_the_export_seals() {
                 assert_eq!(archive().await, refused(REPLY_HELD));
                 finish_part(&case, &ids[1], "provider-second").await;
             }
+            // Somebody else had switched the link off in the middle of a reply.
+            "link off" => {
+                finish_part(&case, &ids[0], "provider-first").await;
+                run("UPDATE whatsapp_ingress_bindings SET state='paused'")
+                    .await
+                    .unwrap();
+                assert_eq!(archive().await, refused(REPLY_HELD));
+                assert_eq!(case.state(&ids[1]).await, "queued");
+                run("UPDATE whatsapp_ingress_bindings SET state='enabled'")
+                    .await
+                    .unwrap();
+                finish_part(&case, &ids[1], "provider-second").await;
+            }
             _ => {
                 let pending = case.begin(&ids[0], None).await.unwrap();
                 case.send(pending, &mut Vec::new()).await.unwrap();
@@ -1110,7 +1123,7 @@ async fn archiving_waits_for_a_partly_sent_reply_and_the_export_seals() {
         let disposition = &sealed.inventory.receipts[0].disposition;
         assert!(
             match mode {
-                "sent" => matches!(disposition, ExportDisposition::Sent { .. }),
+                "sent" | "link off" => matches!(disposition, ExportDisposition::Sent { .. }),
                 _ => matches!(disposition, ExportDisposition::Unsent { .. }),
             },
             "{mode}: {disposition:?}"
