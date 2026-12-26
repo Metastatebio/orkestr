@@ -49,7 +49,8 @@ saved is in no list. The bytes come one of three ways:
 
 - ChatGPT fills the `file` parameter (`openai/fileParams`). Core fetches its
   `download_url` over HTTPS on port 443 from the hosts in `file_hosts`, by
-  default `files.openai.com` and `*.oaiusercontent.com`, from public addresses
+  default `files.openai.com`, `*.oaiusercontent.com` and
+  `*.blob.core.windows.net` (a list in the config replaces these), from public addresses
   only and without redirects. A refused host is logged by name.
 - `content_base64` with `file_name` carries up to 64 KiB in the call.
 - Without a file the answer holds an upload link, `/mcp/files/#<secret>`. It
