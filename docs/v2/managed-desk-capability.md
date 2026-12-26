@@ -93,23 +93,3 @@ dynamic-tool profile's limits above remain unchanged. Sessions must not be trans
 or silently lose their native identity. Protected Root-request submission also
 requires a typed agent-summary capability; writable intake or sudo fallback is
 not an acceptable replacement. No owner approval/review path is changed here.
-
-Run the source-stamped server with the root-only disposable harness:
-
-```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_desk_http.py \
-  /path/to/source-built/server --report /private/fresh-desk.json
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_desk_http.py \
-  /path/to/source-built/server --fault-anchor --report /private/anchor-fault.json
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/identity_split_desk_http.py \
-  /path/to/source-built/server --stop-helper --report /private/helper-stop.json
-```
-
-The fault case waits for a real helper, detached child and grandchild, kills the
-exact original anchor, and checks global original-child reap, no successful
-native tool result, unknown operation/window fences and failed semantic
-recovery. The Stop case sends an authenticated owner HTTP Stop during the actual
-Root helper, requires its cancellation/reap before native interrupt completion,
-and verifies no tool success was delivered. Fixtures require zero remaining
-children. These harnesses never
-activate a service or touch operational sessions.
