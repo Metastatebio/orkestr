@@ -36,6 +36,12 @@ These are the owner's chats that still run on V1:
   desktop broker), the server reads `GET /api/threads/summary?includeRetired=1`.
   That response is about 2.5 MB, read with an 8 MiB cap and a 5 s timeout. The
   server caches it for 15 s and serves a stale copy for up to 2 minutes.
+- **After V1 is off.** `v1-registry.json` next to that file holds
+  `{"saved_registry":{"threads":[...]}}`, private like it. Read at start, it
+  replaces the V1 client: chat names, icons and old links stay, nothing
+  connects to V1, and every other V1 read or write is unavailable. An
+  unusable file means an empty list, a missing one keeps the V1 client. Core
+  starts in every case and logs one `ALERT orkestr-v2-server v1_registry_…`.
 - **Listed.** Threads bound to an enabled WhatsApp chat, plus their sub-threads
   whose parent chain reaches such a thread.
 - **Not listed.** Retired threads, task agents, and threads already imported

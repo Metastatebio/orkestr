@@ -115,6 +115,8 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
   }
   const launch = {
     executablePath: profile.chromeExecutable, headless: true, signal, args: chromeArgs(),
+    // Any local user could control the account through a debugging port.
+    pipe: true,
   } satisfies LaunchOptions;
   const client = new whatsapp.Client({
     authStrategy: new ExistingProfileAuth(profile, signal),

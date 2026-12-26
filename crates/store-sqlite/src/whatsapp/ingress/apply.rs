@@ -247,6 +247,9 @@ async fn apply_revision(
         expected_revision: None,
         part: false,
     };
+    if unchanged(tx, &target, &item.author_label, &request).await? {
+        return refuse(RefusalReason::MutationTarget);
+    }
     let result = revise_in(
         tx,
         owner,
@@ -278,6 +281,43 @@ async fn apply_revision(
         Err(MessageRevisionError::Unavailable) => Err(StoreError::Unavailable),
         Err(_) => refuse(RefusalReason::MutationTarget),
     }
+}
+
+/// Whether the first edit of `target` says what the message says already. Its
+/// stored text is the composed one, which `revise_in` cannot compare; every
+/// later edit is compared there with the one before it.
+async fn unchanged(
+    tx: &mut SqliteConnection,
+    target: &str,
+    label: &str,
+    edit: &MessageRevisionRequest,
+) -> Result<bool> {
+    let Some(text) = &edit.text else {
+        return Ok(false);
+    };
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT text FROM messages m WHERE id=?
+         AND NOT EXISTS(SELECT 1 FROM message_revisions r WHERE r.target_message_id=m.id)",
+    )
+    .bind(target)
+    .fetch_optional(tx)
+    .await
+    .map_err(db)?;
+    Ok(stored.is_some_and(|stored| says(&stored, label, text)))
+}
+
+/// Whether the owner's composed input `stored` (`render`) carries exactly `text`.
+pub(super) fn says(stored: &str, label: &str, text: &str) -> bool {
+    let Some((_, body)) = stored.split_once(&header(label)) else {
+        return false;
+    };
+    let plain = body.strip_prefix(&author_prefix(label)).unwrap_or(body);
+    [body, plain].into_iter().any(|body| {
+        let quoted = body.starts_with("[Replying to ");
+        let own = body.split_once("]\n\n").filter(|_| quoted);
+        let own = own.map_or(body, |(_, own)| own);
+        media::without_notes(own).trim() == text.trim()
+    })
 }
 
 async fn resolve_quote(

@@ -2,8 +2,11 @@
 use super::super::ledger_fixture::{Cut, LedgerCase};
 use super::*;
 use crate::source_context::ReleasedContinuation;
-use orkestr_v2_application::IntakeStore;
-use orkestr_v2_contracts::{InputAuthor, MessageRequest, RunId};
+use orkestr_v2_application::{runtime::RuntimeStore, IntakeStore};
+use orkestr_v2_contracts::{
+    AgentTimerControl, AgentTimerOperation, InputAuthor, MessageRequest, RunId,
+};
+use std::time::Duration;
 
 fn release_key(run: Uuid) -> String {
     format!("release-0123456789ab-{run}")
@@ -28,6 +31,11 @@ async fn candidates(case: &LedgerCase) -> Vec<String> {
 
 async fn go(case: &LedgerCase, run: Uuid) -> CutTurn {
     case.store().continue_cut_turn(&grant(run)).await.unwrap()
+}
+
+/// Whether nothing is left to continue, whatever its record says.
+async fn over(case: &LedgerCase, run: Uuid) -> bool {
+    case.store().cut_turn_over(&RunId(run)).await.unwrap()
 }
 
 /// A running turn of a due timer occurrence: its message and run.
@@ -192,10 +200,12 @@ async fn a_newer_turn_or_another_provider_generation_ends_the_right_to_continue(
         case.store().continue_cut_turn(&other).await.unwrap(),
         CutTurn::Over
     );
+    assert!(!over(&case, run).await);
     case.message(&c, "newer", "Says newer", None, true).await;
     case.start_turn(&c, "turn-2").await;
     assert!(!state(&case, &c, input).await.cut);
     assert_eq!(go(&case, run).await, CutTurn::Over);
+    assert!(over(&case, run).await);
     case.finish().await;
 }
 
@@ -211,7 +221,9 @@ async fn a_note_whose_continuation_is_cut_as_well_continues_again() {
         case.start_turn(&c, turn).await;
         let (run, _) = case.running_run(&c).await;
         case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        assert!(!over(&case, run).await);
         assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+        assert!(over(&case, run).await);
         assert_eq!(go(&case, run).await, CutTurn::Over);
     }
     assert_eq!(state(&case, &c, note).await.runs.len(), 3);
@@ -322,6 +334,127 @@ async fn a_continuation_of_a_timer_turned_off_never_starts() {
             }
             case.finish().await;
         }
+    }
+}
+
+/// The owner turns the timer off when the continuation has been admitted as a
+/// run: it is not dispatched, and one that runs already loses its lease.
+#[tokio::test]
+async fn a_timer_turned_off_stops_the_continuation_that_was_admitted_or_runs() {
+    let off = "UPDATE dormant_timers SET state='disabled',next_due_ms=NULL,generation=generation+1";
+    for running in [false, true] {
+        let case = LedgerCase::new().await;
+        let (c, _, run) = timer_turn(&case).await;
+        case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+        let handle = case.provider_supervisor();
+        if running {
+            let dispatch = case.dispatch_next(&c, "turn-2").await;
+            let mut renewal = handle.authorize_running_renewal(&dispatch).await.unwrap();
+            case.observe_turn_started(&c).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            handle.heartbeat_supervisor().await.unwrap();
+            handle.renew_running(&mut renewal).await.unwrap();
+            let pool = &case.store().pool;
+            sqlx::query(off).execute(pool).await.unwrap();
+            let refused = handle.renew_running(&mut renewal).await;
+            assert!(matches!(refused, Err(RuntimeStoreError::Fenced)));
+        } else {
+            let deep = handle.ensure_role_bindings(case.owner(), &c).await;
+            let deep = deep.unwrap().deep;
+            let lease = Duration::from_secs(60);
+            let claim = handle
+                .claim_next(case.owner(), &c, &deep.session_id, lease)
+                .await
+                .unwrap()
+                .unwrap();
+            let admitted = handle
+                .admit_run(&claim, &deep.session_id, deep.generation, "run-2")
+                .await
+                .unwrap();
+            let pool = &case.store().pool;
+            sqlx::query(off).execute(pool).await.unwrap();
+            let refused = handle.claim_provider_dispatch(&admitted, "reserve-2").await;
+            assert!(matches!(refused, Err(RuntimeStoreError::Fenced)));
+        }
+        case.finish().await;
+    }
+}
+
+/// Every renewal asks whether a hold is the turn's own cancel: by keys, never
+/// by reading the history of the chat.
+#[tokio::test]
+async fn the_check_of_a_running_turn_reads_no_history() {
+    let case = LedgerCase::new().await;
+    for sql in [
+        OWN_CANCEL_SQL.clone(),
+        format!(
+            "SELECT 1 FROM (SELECT ?1 AS message_id) own WHERE {}",
+            revoked_firing(&first_message("own"))
+        ),
+    ] {
+        let plan: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .bind("x")
+                .fetch_all(&case.store().pool)
+                .await
+                .unwrap();
+        let steps: Vec<String> = plan.into_iter().map(|(.., step)| step).collect();
+        let receipt = steps.iter().find(|step| step.starts_with("SEARCH own "));
+        let by_key = "(owner_id=? AND scope=? AND command_id=?)";
+        assert!(
+            receipt.is_some_and(|step| step.ends_with(by_key)),
+            "{steps:?}"
+        );
+        assert!(!steps.iter().any(|step| step.starts_with("SCAN i")
+            || step.starts_with("SCAN t")
+            || step.starts_with("SCAN c")));
+    }
+    case.finish().await;
+}
+
+/// "Done, stop checking": a timer turn that cancelled its own timer still goes
+/// on after a release cut it, and may cancel it only then as well.
+#[tokio::test]
+async fn a_turn_that_cancelled_its_own_timer_continues_after_a_cut() {
+    for cancelled_first in [true, false] {
+        let case = LedgerCase::new().await;
+        let (c, _, run) = timer_turn(&case).await;
+        let timer: String = sqlx::query_scalar("SELECT namespace FROM dormant_timer_inputs")
+            .fetch_one(&case.store().pool)
+            .await
+            .unwrap();
+        let grant = case
+            .store()
+            .issue_agent_timer_grant(case.token(), case.owner(), &c)
+            .await
+            .unwrap()
+            .grant;
+        let cancel = || async {
+            let request = AgentTimerControl {
+                request_key: "done".into(),
+                operation: AgentTimerOperation::Cancel,
+                until_ms: None,
+            };
+            case.store()
+                .control_agent_timer(&grant, &c, timer.parse().unwrap(), &request)
+                .await
+                .unwrap()
+        };
+        if cancelled_first {
+            assert!(cancel().await.changed);
+        }
+        case.stop_turn(&c, &release_key(run), Cut::Guarded).await;
+        assert!(matches!(go(&case, run).await, CutTurn::Continued(_)));
+        case.start_turn(&c, "turn-2").await;
+        if !cancelled_first {
+            assert!(cancel().await.changed);
+            // The continuation itself is cut: it goes on once more.
+            let (second, _) = case.running_run(&c).await;
+            case.stop_turn(&c, &release_key(second), Cut::Guarded).await;
+            assert!(matches!(go(&case, second).await, CutTurn::Continued(_)));
+        }
+        case.finish().await;
     }
 }
 

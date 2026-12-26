@@ -147,3 +147,67 @@ async fn old_v1_links_redirect_and_resolve_for_the_owner() {
     assert_eq!(status, 401);
     case.finish().await;
 }
+
+/// With the older runtime off, its saved registry keeps names, icons and links without a connection.
+#[tokio::test]
+async fn a_saved_registry_answers_without_the_older_runtime() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut case = case().await;
+    let auth = case.auth();
+    let folder = std::env::temp_dir().join(format!("saved-registry-{}", Uuid::new_v4()));
+    std::fs::create_dir(&folder).unwrap();
+    let put = |name: &str, body: Value| {
+        let file = folder.join(name);
+        std::fs::write(&file, body.to_string()).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        file
+    };
+    let v1 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", v1.local_addr().unwrap());
+    let config = put(
+        "desktop_broker.json",
+        json!({"v1_url": url, "bearer_token": "synthetic-token-0123456789"}),
+    );
+    let asks_v1 = |broker: desktop_broker::Broker| {
+        let v1 = &v1;
+        async move {
+            tokio::select! {
+                _ = v1.accept() => true,
+                _ = broker.read("/api/threads/summary", 1024) => false,
+            }
+        }
+    };
+    let load = || desktop_broker::Broker::load(&config).unwrap_or_else(|e| panic!("{e}"));
+    // Without a saved list Core reads V1 as before.
+    assert!(asks_v1(load()).await);
+    // With one it never does, whatever state the file is in, and it always starts.
+    let saved = put("v1-registry.json", json!({"saved_registry": {}}));
+    assert!(!asks_v1(load()).await);
+    std::fs::write(&saved, "{damaged").unwrap();
+    assert!(!asks_v1(load()).await);
+    put("v1-registry.json", json!({"saved_registry": registry()}));
+    std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (_, empty) = load().read("/api/threads/summary", 1024).await.unwrap();
+    assert_eq!(empty, json!({"threads": []}));
+    std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::remove_file(&config).unwrap();
+    assert!(!asks_v1(load()).await);
+    let broker = load();
+    std::fs::remove_dir_all(&folder).unwrap();
+    // Everything but the registry itself is gone.
+    assert!(broker.read("/api/threads/x/messages", 1024).await.is_err());
+    assert!(broker
+        .write("POST", "/api/threads/summary", json!({}), 1024)
+        .await
+        .is_err());
+    case.state.desktop_broker = Some(Arc::new(broker));
+
+    let link = format!("/api/v2/v1-links/{GROUP_REF}?instance={INSTANCE}");
+    let (status, found) = send(&case.state, "GET", &link, &[&auth], "").await;
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(found["thread_id"], "synthetic-group");
+    let (status, page) = send(&case.state, "GET", "/api/v2/sidebar", &[&auth], "").await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["v1_status"], "ready", "no V1 notice in the app");
+    case.finish().await;
+}

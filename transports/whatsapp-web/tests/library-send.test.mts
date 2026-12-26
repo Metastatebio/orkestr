@@ -153,3 +153,37 @@ test('in Chrome, a model field that cannot be copied loses no sent message, from
     await browser.close();
   }
 });
+
+test('a start leaves the light login page by dropping only the cookie that chose it', async t => {
+  const full = 'https://web.whatsapp.com/';
+  const { ChromeLauncher } = library('puppeteer') as { ChromeLauncher: { prototype: { launch(): Promise<unknown> } } };
+  for (const [visits, last] of [
+    [[full], full], [['login/', 'login/?x=1', full], full], [Array(12).fill('login/'), 'login/'],
+  ] as const) {
+    const pages = visits.map(path => path === full ? full : full + path);
+    let loads = 0;
+    const deleted: string[] = [];
+    const page = {
+      goto: async () => { loads += 1; },
+      url: () => pages[loads - 1]!,
+      setUserAgent: async () => {},
+    };
+    const launch = t.mock.method(ChromeLauncher.prototype, 'launch', async () => ({
+      pages: async () => [page],
+      cookies: async () => [{ name: 'wa_ul' }, { name: 'wa_lang_pref' }],
+      deleteCookie: async (...cookies: { name: string }[]) => { deleted.push(...cookies.map(cookie => cookie.name)); },
+    }));
+    const client = new whatsapp.Client({ webVersionCache: { type: 'none' } }) as unknown as {
+      initialize(): Promise<void>; inject(): Promise<void>; initWebVersionCache(): Promise<void>; _registerFramenavigatedHandler(): void;
+    };
+    const started: string[] = [];
+    client.initWebVersionCache = async () => {};
+    client._registerFramenavigatedHandler = () => {};
+    client.inject = async () => { started.push(page.url()); };
+    await client.initialize();
+    launch.mock.restore();
+    assert.deepEqual(started, [last === full ? full : full + last]);
+    assert.equal(loads, last === full ? visits.length : 10);
+    assert.deepEqual(deleted, Array(loads - 1).fill('wa_ul'));
+  }
+});

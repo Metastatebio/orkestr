@@ -449,6 +449,16 @@ pub(super) fn split_lost(text: &str) -> (&str, &str) {
     (text, "")
 }
 
+/// A composed text up to its file notes (`lost_note`, `notes`).
+pub(super) fn without_notes(text: &str) -> &str {
+    let files = format!("\n\n[{WHATSAPP_FILES} ");
+    let end = [LOST, files.as_str()]
+        .iter()
+        .filter_map(|note| text.find(note))
+        .min();
+    &text[..end.unwrap_or(text.len())]
+}
+
 /// The files of a message as the agent reads them, each after a blank line.
 pub(super) async fn notes(
     tx: &mut SqliteConnection,
