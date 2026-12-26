@@ -50,7 +50,7 @@ all timers of the chat; per-timer pause is `POST /api/v2/timers/{ns}/pause`.
 
 ## Silent unless changed
 
-The delivery adapter reports every timer run's final answer to
+The delivery path reports every timer run's final answer to
 `POST /api/v2/conversations/{id}/timer-outcomes {claim_id, text}` before sending
 anything. The server answers `deliver: true|false` and records the outcome
 (`timer_outcomes`, idempotent per claim):
@@ -70,11 +70,11 @@ the last result and the number of silent runs since the last delivered result.
 
 When `digest.minutes` are configured, the supervisor creates one `timer_digests`
 row at each local slot that has collected runs (nothing is created for an empty
-slot, and a slot never produces two digests). The adapter picks pending digests
-up with `GET /api/v2/conversations/{id}/timer-digests`, exports each as an
+slot, and a slot never produces two digests). Core sends the pending digests
+of WhatsApp chats itself. Another client picks them up with `GET /api/v2/conversations/{id}/timer-digests`, exports each as an
 ordinary reply (a pseudo timer input answered by the digest text) and
 acknowledges it with `POST .../timer-digests/{digest}/delivered`. Digests of
-conversations without the adapter stay pending and are listed (recent five) in
+conversations without WhatsApp stay pending and are listed (recent five) in
 the timer list response.
 
 ## Event triggers
@@ -86,8 +86,8 @@ admits one run per timer with pending events, under the same grant and fences
 as a clock run: events during a pause or on a skip date are dropped, bursts
 coalesce into one run, and `min_interval_s` spaces runs (events wait, they are
 not lost). The run's instruction gets a trailing `[Trigger: new inbound ...]`
-line. The WhatsApp adapter reports each inbound message (`source: message`,
-event key = the public message id). Gmail push and Instagram hooks use the same
+line. Nothing reports inbound WhatsApp messages today (`source: message`, event
+key = the public message id). Gmail push and Instagram hooks use the same
 endpoint with `source: email` / `other`; wiring those producers is separate.
 
 ## Creating and editing
@@ -119,9 +119,8 @@ from the owner's input.
 
 - Server: migration `0063`; no new configuration. Restart with the existing
   `ORKESTR_V2_TIMER_CONFIG` supervisor.
-- Adapter (`compat/v1_runtime`): redeploy from the same commit to get silent
-  runs, digests and message triggers. An adapter without the new routes keeps
-  the old behaviour; a server without them is tolerated by the new adapter.
+- WhatsApp: nothing to deploy. Core itself applies silent runs and sends the
+  digests.
 - Rollback: the new tables are additive. An older binary must not open a schema
   63 database (same rule as every migration); disable calendar timers and
   restore the pre-deploy rollback directory instead.
