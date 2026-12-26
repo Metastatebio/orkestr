@@ -110,7 +110,7 @@ async fn old_v1_links_redirect_and_resolve_for_the_owner() {
     let (status, _) = send(&case.state, "GET", &path(GROUP_REF), &[&auth], "").await;
     assert_eq!(status, 404);
     import(&case, "synthetic-migrated").await;
-    case.state.desktop_broker = Some(desktop_broker::Broker::saved(registry()));
+    case.state.v1_threads = sidebar_v1::saved(registry());
     let (status, found) = send(&case.state, "GET", &path(MIGRATED_REF), &[&auth], "").await;
     assert_eq!(status, 200, "{found}");
     assert_eq!(
@@ -126,9 +126,9 @@ async fn old_v1_links_redirect_and_resolve_for_the_owner() {
     case.finish().await;
 }
 
-/// With the older runtime off, its saved registry keeps names, icons and links without a connection.
+/// The saved registry keeps names, icons and links. An unusable one never stops Core.
 #[tokio::test]
-async fn a_saved_registry_answers_without_the_older_runtime() {
+async fn the_saved_registry_is_a_private_file_and_never_stops_the_start() {
     use std::os::unix::fs::PermissionsExt;
     let mut case = case().await;
     let auth = case.auth();
@@ -140,42 +140,21 @@ async fn a_saved_registry_answers_without_the_older_runtime() {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         file
     };
-    let v1 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", v1.local_addr().unwrap());
-    let config = put(
-        "desktop_broker.json",
-        json!({"v1_url": url, "bearer_token": "synthetic-token-0123456789"}),
-    );
-    let asks_v1 = |broker: desktop_broker::Broker| {
-        let v1 = &v1;
-        async move {
-            tokio::select! {
-                _ = v1.accept() => true,
-                _ = broker.read("/api/threads/summary", 1024) => false,
-            }
-        }
-    };
-    let load = || desktop_broker::Broker::load(&config).unwrap_or_else(|e| panic!("{e}"));
-    // Without a saved list Core reads V1 as before.
-    assert!(asks_v1(load()).await);
-    // With one it never does, whatever state the file is in, and it always starts.
+    let config = folder.join("desktop_broker.json");
+    let count = || sidebar_v1::load(&config).len();
+    assert_eq!(count(), 0, "missing");
     let saved = put("v1-registry.json", json!({"saved_registry": {}}));
-    assert!(!asks_v1(load()).await);
+    assert_eq!(count(), 0, "no list");
     std::fs::write(&saved, "{damaged").unwrap();
-    assert!(!asks_v1(load()).await);
+    assert_eq!(count(), 0, "damaged");
     put("v1-registry.json", json!({"saved_registry": registry()}));
     std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let (_, empty) = load().read("/api/threads/summary", 1024).await.unwrap();
-    assert_eq!(empty, json!({"threads": []}));
+    assert_eq!(count(), 0, "readable by others");
     std::fs::set_permissions(&saved, std::fs::Permissions::from_mode(0o600)).unwrap();
-    std::fs::remove_file(&config).unwrap();
-    assert!(!asks_v1(load()).await);
-    let broker = load();
+    assert!(count() > 0);
+    case.state = case.state.clone().with_saved_v1_threads(&config);
     std::fs::remove_dir_all(&folder).unwrap();
-    // Everything but the registry itself is gone.
-    assert!(broker.read("/api/threads/x/messages", 1024).await.is_err());
     import(&case, "synthetic-migrated").await;
-    case.state.desktop_broker = Some(Arc::new(broker));
 
     let link = format!("/api/v2/v1-links/{MIGRATED_REF}?instance={INSTANCE}");
     let (status, found) = send(&case.state, "GET", &link, &[&auth], "").await;

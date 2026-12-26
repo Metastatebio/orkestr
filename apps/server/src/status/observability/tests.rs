@@ -94,27 +94,6 @@ fn request_ids_from_clients_are_kept_only_when_plain() {
 }
 
 #[test]
-fn upstream_routes_never_carry_ids_or_queries() {
-    use crate::desktop_broker::route_template;
-    assert_eq!(
-        route_template("GET", "/api/threads/summary?includeRetired=1"),
-        "GET /api/threads/summary"
-    );
-    assert_eq!(
-        route_template("GET", "/api/threads/c43c0156abc/messages?limit=3&before=9"),
-        "GET /api/threads/{id}/messages"
-    );
-    assert_eq!(
-        route_template("POST", "/api/desktops/office-pc/acquire"),
-        "POST /api/desktops/{id}/acquire"
-    );
-    assert_eq!(
-        route_template("POST", "/api/browsers/office-pc/stop"),
-        "POST /api/browsers/{id}/stop"
-    );
-}
-
-#[test]
 fn windowed_percentiles_errors_and_prometheus_text() {
     let metrics = Metrics::default();
     for ms in 1..=100u64 {

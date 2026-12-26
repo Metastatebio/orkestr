@@ -34,9 +34,10 @@ toward unread or the preview.
 
 `v1-registry.json` next to `ORKESTR_V2_DESKTOP_BROKER_CONFIG` holds
 `{"saved_registry":{"threads":[...]}}`, private like that file. Chat names,
-icons, WhatsApp group names, parents and old links come from it; nothing
-connects to V1. An unusable file means an empty list. Core starts in every
-case and logs one `ALERT orkestr-v2-server v1_registry_…`.
+icons, WhatsApp group names, parents and old links come from it; it
+is read once, when Core starts. A missing or unusable file means an empty
+list: Core still starts and logs one
+`ALERT orkestr-v2-server v1_registry_unusable`.
 
 ## Old V1 deep links
 

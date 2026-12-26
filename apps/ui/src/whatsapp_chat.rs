@@ -60,7 +60,7 @@ pub fn status(provision: &WhatsAppChatProvision) -> String {
     match provision.stage {
         WhatsAppChatStage::Ready => "Ready: the WhatsApp group talks to this chat.".into(),
         WhatsAppChatStage::RelayPending => {
-            "WhatsApp group created and connected to this chat. Group messages start once the operator registers the group with the relay.".into()
+            "WhatsApp group created and connected to this chat.".into()
         }
         other => format!("In progress: {}.", stage(other)),
     }
@@ -70,10 +70,10 @@ pub fn stage(stage: WhatsAppChatStage) -> &'static str {
     match stage {
         WhatsAppChatStage::Conversation => "conversation created",
         WhatsAppChatStage::Settings => "settings saved",
-        WhatsAppChatStage::V1Thread => "V1 thread created",
+        WhatsAppChatStage::V1Thread => "settings saved",
         WhatsAppChatStage::Group => "WhatsApp group created",
-        WhatsAppChatStage::AdapterBinding => "connected to V2",
-        WhatsAppChatStage::RelayPending => "delegated to V2",
+        WhatsAppChatStage::AdapterBinding => "connected to the group",
+        WhatsAppChatStage::RelayPending => "connected to the group",
         WhatsAppChatStage::Ready => "ready",
     }
 }

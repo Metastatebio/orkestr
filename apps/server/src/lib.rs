@@ -43,7 +43,7 @@ use deploy::{
 };
 pub use deploy::{build_identity, cut_release, deploy_drain};
 use desktop::{
-    browser, browser_devices, desktop_broker, desktop_host, desktop_http, desktop_inventory_http,
+    browser, browser_devices, desktop_host, desktop_http, desktop_inventory_http,
     desktop_open_http, desktop_owner_actions_http, desktop_page, desktop_proxy_http,
     desktop_reservation_http, desktop_sharing_http,
 };
@@ -135,10 +135,10 @@ pub struct AppState {
     provider_sign_in: Option<Arc<dyn provider_sign_in_http::Port>>,
     timers: timer_http::DurableOwnerController,
     live_map: Option<Arc<std::path::PathBuf>>,
-    desktop_broker: Option<Arc<desktop_broker::Broker>>,
     /// The host's desk service: desks, ports, start and stop.
     desktop_host: Arc<desktop_host::DesktopHost>,
-    sidebar_v1: sidebar_v1::V1Cache,
+    /// The saved thread registry of the older runtime.
+    v1_threads: Arc<Vec<sidebar_v1::V1Thread>>,
     attachment_export: Option<Arc<message_attachments::ExportDir>>,
     attachment_ingest: Option<Arc<encrypted_upload_ingest::Ingest>>,
     v1_chat_icons: Option<Arc<std::path::PathBuf>>,
@@ -366,13 +366,10 @@ impl AppState {
     pub fn codex_quota_identity(&self) -> Option<(uuid::Uuid, uuid::Uuid)> {
         self.provider_quota.as_ref()?.codex_identity()
     }
-    /// Trusted startup only: the private client configuration of the older runtime.
-    pub fn with_desktop_broker_file(
-        mut self,
-        path: &std::path::Path,
-    ) -> Result<Self, &'static str> {
-        self.desktop_broker = Some(Arc::new(desktop_broker::Broker::load(path)?));
-        Ok(self)
+    /// Trusted startup only: the saved thread registry next to this file.
+    pub fn with_saved_v1_threads(mut self, config: &std::path::Path) -> Self {
+        self.v1_threads = Arc::new(sidebar_v1::load(config));
+        self
     }
     /// Trusted startup only: the host desk service's socket.
     pub fn with_desktop_host(mut self, socket: std::path::PathBuf) -> Self {
@@ -380,7 +377,7 @@ impl AppState {
         self
     }
     /// Trusted startup only: the private "New WhatsApp chat" configuration
-    /// (owner numbers, accounts, adapter URL and token).
+    /// (owner numbers, rules and grants).
     pub fn with_whatsapp_chats_file(
         mut self,
         path: &std::path::Path,
@@ -499,9 +496,8 @@ impl AppState {
             provider_quota: None,
             provider_sign_in: None,
             live_map: None,
-            desktop_broker: None,
             desktop_host: Arc::new(desktop_host::DesktopHost::new(desktop_host::SOCKET.into())),
-            sidebar_v1: sidebar_v1::V1Cache::default(),
+            v1_threads: Default::default(),
             attachment_export: None,
             attachment_ingest: None,
             v1_chat_icons: None,

@@ -178,13 +178,8 @@ async fn icon(
         )
     };
     // Any thread of the V1 registry that one of the owner's conversations stands for.
-    let broker = state.desktop_broker.clone().ok_or_else(not_found)?;
-    let threads = state
-        .sidebar_v1
-        .registry(&broker)
-        .await
-        .ok_or_else(not_found)?;
-    let record = threads
+    let record = state
+        .v1_threads
         .iter()
         .find(|t| t.id == thread)
         .cloned()
@@ -317,13 +312,11 @@ mod tests {
         )
         .await;
         assert_eq!(status, 404, "no V1 registry, no icon");
-        case.state.desktop_broker = Some(crate::desktop_broker::Broker::saved(
-            serde_json::json!({"threads": [
+        case.state.v1_threads = crate::sidebar_v1::saved(serde_json::json!({"threads": [
                 {"id": "group-coordinated", "binding": {"connector": "whatsapp", "chatId": "000@g.us",
                     "remoteThreadId": case.conversation.to_string()}},
                 {"id": "unlinked", "binding": {"connector": "whatsapp", "chatId": "001@g.us"}},
-            ]}),
-        ));
+        ]}));
         let (status, kind, body) = raw_get(
             &case.state,
             "/api/v2/thread-icons/group-coordinated",

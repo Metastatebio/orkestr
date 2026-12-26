@@ -262,7 +262,7 @@ async fn sidebar_reads_with_and_without_the_registry_and_keeps_marks() {
     assert_eq!(page["v1_status"], "ready");
     assert_eq!(page["entries"][0]["source"], "v2");
     assert_eq!(page["entries"][0]["read_only"], false);
-    case.state.desktop_broker = Some(desktop_broker::Broker::saved(registry()));
+    case.state.v1_threads = sidebar_v1::saved(registry());
     let (status, page) = send(&case.state, "GET", "/api/v2/sidebar", &[&auth], "").await;
     assert_eq!(status, 200, "{page}");
     assert_eq!(page["entries"].as_array().unwrap().len(), 1, "no V1 thread");

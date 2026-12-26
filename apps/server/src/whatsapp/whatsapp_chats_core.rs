@@ -1,28 +1,21 @@
-//! "New WhatsApp chat" while Core owns the account's WhatsApp route.
-//!
-//! The request, its idempotency and the response codes are those of
-//! `whatsapp_chats_http`. Core takes the place of the thread, relay and
-//! adapter: the WhatsApp Web leaf creates the group (`create_group`,
-//! idempotent per request id) and Core enrolls the chat's binding itself. The
-//! stored stage integers keep their order and mean, on this route:
+//! "New WhatsApp chat": the WhatsApp Web leaf creates the group (`create_group`, idempotent
+//! per request id) and Core enrolls the chat's binding. The stored stage integers keep their
+//! order from the time of the older runtime:
 //!
 //! | Stage | Here |
 //! | --- | --- |
 //! | 0 `conversation` | the conversation keyed by the request id |
 //! | 1 `settings` | provider, model and effort |
-//! | 2 `v1_thread` | the provision belongs to the Core route; nothing is created |
+//! | 2 `v1_thread` | nothing is created |
 //! | 3 `group` | the leaf reported the group of this request |
 //! | 4 `adapter_binding` | agent-timer grant, rules file and the Core binding (ingress binding, owner aliases, egress binding) |
-//! | 5 `relay_pending` | passed over: no relay registration |
+//! | 5 `relay_pending` | passed over |
 //! | 6 `ready` | the binding is enrolled and the group is known |
 //!
-//! A provision of this route stores the Core binding id as
-//! `remote_thread_id` and `whatsapp-core:<binding id>` as `v1_thread_id`. No
-//! thread id of the older runtime contains `:`, so the two never collide and
-//! the sidebar finds no older thread for it. Its owner aliases are the
-//! configured principals with participant `owner` and label `Owner`, and no
-//! member aliases: the adapter template's empty `participants` with
-//! `owner_only_verified: false`.
+//! A provision stores the Core binding id as `remote_thread_id` and
+//! `whatsapp-core:<binding id>` as `v1_thread_id`. No thread id of the older runtime contains
+//! `:`, so the two never collide. Its owner aliases are the configured principals with
+//! participant `owner` and label `Owner`, and no member aliases.
 use super::{failure, invalid, request_key, unconfigured};
 use crate::archived_history_http::owner_credential;
 use crate::whatsapp::leaf_link::{LeafLinks, LinkError};
@@ -79,7 +72,7 @@ pub(crate) async fn route(state: &AppState) -> Result<Option<CoreRoute>, Error> 
     )
 }
 
-/// Whether the provision was begun on the Core route.
+/// Whether the provision was begun by Core, not by the retired adapter route.
 pub(crate) fn is_core(provision: &WhatsAppChatProvision) -> bool {
     provision
         .v1_thread_id
@@ -87,8 +80,7 @@ pub(crate) fn is_core(provision: &WhatsAppChatProvision) -> bool {
         .is_some_and(|binding| binding == provision.remote_thread_id)
 }
 
-/// The Core binding of a new chat: the manifest entry the route switch
-/// would write for its adapter binding document.
+/// The Core binding of a new chat.
 pub(crate) fn binding(
     config: &WhatsAppChats,
     conversation: &str,
@@ -205,8 +197,7 @@ async fn bind_egress(state: &AppState, binding: &ManifestBinding) -> Result<(), 
         .map_err(|_| StageError("whatsapp_egress_bind_failed"))
 }
 
-/// Create or continue on the Core route. Answers like the adapter route:
-/// `201` once the chat is ready, otherwise `202` with the failed stage's code.
+/// Create or continue. Answers `201` once the chat is ready, otherwise `202` with the failed stage's code.
 pub(super) async fn create(
     state: AppState,
     owner: OwnerId,
@@ -344,8 +335,9 @@ pub(super) async fn create(
             &chat_id,
         );
         if provision.stage < S::AdapterBinding {
-            // The agent timer grant before the rules that name it, exactly as
-            // on the adapter route: issued once, kept on a retry.
+            // The agent timer grant before the rules that name it, issued
+            // once, kept on a retry. The new group holds only the owner's numbers:
+            // owner-only timer caps, unless the owner already chose a cap.
             if let Some(path) = chats::timer_grant_path(&config, &conversation) {
                 use crate::conversation_grants::{install, Grant, Revoked};
                 let refused = |_| (S::Group, StageError("agent_timer_grant_failed"));

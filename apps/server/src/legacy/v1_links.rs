@@ -80,7 +80,6 @@ pub(crate) async fn resolve(
     {
         return Err(not_found());
     }
-    let broker = state.desktop_broker.clone().ok_or_else(not_found)?;
     let list = state
         .store
         .sidebar_conversations(&credential, &owner)
@@ -104,14 +103,14 @@ pub(crate) async fn resolve(
             Some((source, c.conversation_id.clone()))
         })
         .collect();
-    let threads = state.sidebar_v1.registry(&broker).await.ok_or(Error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "v1_unavailable",
-        "V1 is not reachable",
-    ))?;
-    let found = target(&threads, &conversations, &thread, query.instance.as_deref())
-        .filter(V1LinkTarget::is_valid)
-        .ok_or_else(not_found)?;
+    let found = target(
+        &state.v1_threads,
+        &conversations,
+        &thread,
+        query.instance.as_deref(),
+    )
+    .filter(V1LinkTarget::is_valid)
+    .ok_or_else(not_found)?;
     Ok(Json(found).into_response())
 }
 

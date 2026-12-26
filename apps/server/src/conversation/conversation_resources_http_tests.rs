@@ -256,7 +256,16 @@ pub(crate) async fn send(
     socket.read_to_end(&mut response).await.unwrap();
     let _ = stop.send(());
     server.await.unwrap();
-    crate::desktop_broker::parse_response(&response).unwrap()
+    let split = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = std::str::from_utf8(&response[..split]).unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let body = &response[split + 4..];
+    let value = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(body).unwrap()
+    };
+    (status, value)
 }
 
 #[tokio::test]
