@@ -370,11 +370,32 @@ pub(super) async fn update_policy_in(
 }
 
 pub(super) async fn binding_in(tx: &mut SqliteConnection, route: &SendScope) -> Result<SqliteRow> {
+    binding_with(tx, route, "enabled").await
+}
+
+/// The binding of a new cut or of its seal: as [`binding_in`], or paused because its chat is
+/// archived. Nothing is sent for a paused one.
+pub(super) async fn cut_binding_in(
+    tx: &mut SqliteConnection,
+    route: &SendScope,
+) -> Result<SqliteRow> {
+    let archived = crate::conversation::archive::archived_links_in(&mut *tx, &route.account_id)
+        .await
+        .map_err(db)?
+        .contains(&route.binding_id);
+    binding_with(tx, route, if archived { "paused" } else { "enabled" }).await
+}
+
+async fn binding_with(
+    tx: &mut SqliteConnection,
+    route: &SendScope,
+    state: &str,
+) -> Result<SqliteRow> {
     sqlx::query(
         "SELECT b.* FROM whatsapp_egress_bindings b
          JOIN whatsapp_ingress_bindings i USING(binding_id)
          WHERE b.binding_id=? AND b.account_id=? AND b.chat_id=? AND b.chat_kind=?
-           AND b.enabled=1 AND i.state='enabled' AND i.grant_generation=b.generation
+           AND b.enabled=1 AND i.state=? AND i.grant_generation=b.generation
            AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
                =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)",
     )
@@ -382,6 +403,7 @@ pub(super) async fn binding_in(tx: &mut SqliteConnection, route: &SendScope) -> 
     .bind(&route.account_id)
     .bind(&route.chat_id)
     .bind(&route.chat_kind)
+    .bind(state)
     .fetch_optional(tx)
     .await
     .map_err(db)?

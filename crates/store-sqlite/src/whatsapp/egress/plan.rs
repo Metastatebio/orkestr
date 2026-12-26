@@ -1,5 +1,5 @@
 use super::{
-    policy::{binding_in, policy_in},
+    policy::{binding_in, cut_binding_in, policy_in},
     *,
 };
 use crate::production_runtime::retired_inputs::close_cut_input;
@@ -78,7 +78,7 @@ pub async fn open_whatsapp_export_cut_in(
         {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        let binding = binding_in(tx, &row.route).await?;
+        let binding = cut_binding_in(tx, &row.route).await?;
         // Never start the cohort after an unaccounted send. Older plans are
         // ignorable only when their own generation was sealed.
         let unaccounted: bool = sqlx::query_scalar(

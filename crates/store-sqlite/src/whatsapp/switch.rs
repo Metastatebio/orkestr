@@ -5,6 +5,7 @@
 //! An account owned by the adapter has its transport disabled, which fences
 //! leaf sessions. The switch moves the account with a compare-and-swap on the
 //! sender owner. Each move advances the epoch and fences earlier leaf sessions.
+use crate::conversation::archive::archived_links_in;
 use crate::{db, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::{Deserialize, Serialize};
@@ -539,12 +540,18 @@ async fn enroll_binding(
     .await
     .map_err(db)?;
     if let Some(row) = existing {
+        // An archived chat's link is off until the owner takes the chat back.
+        let on = row.get::<&str, _>("state") == "enabled"
+            || archived_links_in(&mut *tx, account)
+                .await
+                .map_err(db)?
+                .contains(&binding.binding_id);
         let same = row.get::<&str, _>("account_id") == account
             && row.get::<&str, _>("chat_id") == binding.chat_id
             && row.get::<&str, _>("chat_kind") == binding.chat_kind.as_str()
             && row.get::<&str, _>("owner_id") == owner
             && row.get::<&str, _>("conversation_id") == binding.conversation_id
-            && row.get::<&str, _>("state") == "enabled"
+            && on
             && row.get::<i64, _>("pending_limit") == i64::from(binding.pending_limit)
             && row.get::<bool, _>("attachments_enabled") == binding.attachments_enabled;
         return if same {

@@ -418,9 +418,15 @@ async fn apply_core(
             StoreError::Conflict => "peer_connected",
             _ => "store_unavailable",
         })?;
+    // An archived chat has no route until the owner takes it back.
+    let archived = store
+        .archived_whatsapp_links(account)
+        .await
+        .map_err(|_| "store_unavailable")?;
     let bindings = manifest
         .bindings
         .iter()
+        .filter(|binding| !archived.contains(&binding.binding_id))
         .filter_map(|binding| {
             let conversation = binding.conversation_id.parse().ok()?;
             Some((
@@ -490,6 +496,9 @@ async fn apply_core(
     // created after the cut belong to it.
     if let Ok(members) = store.whatsapp_export_cut_members(account).await {
         for (binding, conversation) in members {
+            if archived.contains(&binding) {
+                continue;
+            }
             if let Ok(id) = conversation.parse() {
                 let _ = egress
                     .add_binding(&binding, orkestr_v2_contracts::ConversationId(id))

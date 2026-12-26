@@ -17,6 +17,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
+mod archive;
 mod cut_notice;
 mod host_results;
 mod intake_dispatch;
