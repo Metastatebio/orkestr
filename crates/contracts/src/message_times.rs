@@ -1,31 +1,8 @@
-//! When messages happened and what real transports confirmed about them.
-//! Times come from durable rows; a receipt exists only when a transport recorded one.
-//! Nothing is inferred.
+//! When messages happened. Times come from durable rows.
 //! Retires: W4-07
 use serde::{Deserialize, Serialize};
 
 pub const MESSAGE_TIMES_PAGE_MAX: u32 = 200;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MessageReceiptKind {
-    /// WhatsApp took the message.
-    SentToWhatsapp,
-    /// Delivered in the app (no WhatsApp send recorded).
-    DeliveredInApp,
-    /// The sender is still waiting to deliver (`pending_delivery`, `awaiting_ack`, …).
-    Pending,
-    /// The transport recorded a failed delivery.
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MessageReceipt {
-    pub kind: MessageReceiptKind,
-    /// When the transport recorded it; `None` when it gave no time.
-    pub at_ms: Option<i64>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,13 +14,10 @@ pub enum MessageTimeKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MessageTime {
     pub sequence: i64,
     pub kind: MessageTimeKind,
     pub at_ms: i64,
-    #[serde(default)]
-    pub receipts: Vec<MessageReceipt>,
 }
 
 /// `GET /api/v2/conversations/{id}/message-times?after=<sequence>&limit=<n>`.
@@ -59,9 +33,6 @@ impl MessageTimesPage {
     pub fn is_valid(&self) -> bool {
         self.times.len() <= MESSAGE_TIMES_PAGE_MAX as usize
             && self.times.windows(2).all(|w| w[0].sequence < w[1].sequence)
-            && self
-                .times
-                .iter()
-                .all(|t| t.sequence > 0 && t.at_ms > 0 && t.receipts.len() <= 8)
+            && self.times.iter().all(|t| t.sequence > 0 && t.at_ms > 0)
     }
 }
