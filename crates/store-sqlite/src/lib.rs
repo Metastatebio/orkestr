@@ -81,7 +81,7 @@ pub use conversation_export::{
     ConversationExportReceipt,
 };
 pub mod history_import;
-pub use history_import::{history_source_digest, HistoryError};
+pub use history_import::HistoryError;
 pub mod ledger;
 #[path = "message/message_revisions.rs"]
 mod message_revisions;

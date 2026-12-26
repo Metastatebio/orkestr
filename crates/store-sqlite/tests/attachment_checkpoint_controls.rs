@@ -5,9 +5,9 @@ use orkestr_v2_store_sqlite::{ProductionCheckpoint, Store};
 use uuid::Uuid;
 
 #[tokio::test]
-async fn history_probe_requires_current_exact_owner_and_fresh_marker_without_conversation() {
+async fn attachment_probe_requires_current_exact_owner_and_fresh_marker_without_conversation() {
     let root = std::path::PathBuf::from(std::env::var_os("ORKESTR_V2_HOME").unwrap())
-        .join(format!("history-checkpoint-{}", Uuid::new_v4()));
+        .join(format!("attachment-checkpoint-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let db = root.join("core.sqlite3");
     let store = Store::open(&db).await.unwrap();
@@ -24,22 +24,22 @@ async fn history_probe_requires_current_exact_owner_and_fresh_marker_without_con
     let token = format!("browser:{}", "ab".repeat(32));
     store.save_session(&token, &owner).await.unwrap();
     for stage in [
-        ProductionCheckpoint::HistoryImportBeforeCommit,
-        ProductionCheckpoint::HistoryImportAfterCommit,
-        ProductionCheckpoint::HistoryRollbackBeforeCommit,
-        ProductionCheckpoint::HistoryRollbackAfterCommit,
+        ProductionCheckpoint::AttachmentImportBeforeCommit,
+        ProductionCheckpoint::AttachmentImportAfterCommit,
+        ProductionCheckpoint::AttachmentRemoveBeforeCommit,
+        ProductionCheckpoint::AttachmentRemoveAfterCommit,
     ] {
         let mut handle = Store::open(&db).await.unwrap();
         let marker = root.join(Uuid::new_v4().to_string());
         assert!(matches!(
             handle
-                .production_arm_history_checkpoint("invalid", &owner, stage, marker.clone())
+                .production_arm_attachment_checkpoint("invalid", &owner, stage, marker.clone())
                 .await,
             Err(RuntimeStoreError::Unauthorized)
         ));
         assert!(matches!(
             handle
-                .production_arm_history_checkpoint(
+                .production_arm_attachment_checkpoint(
                     &token,
                     &OwnerId(Uuid::new_v4()),
                     stage,
@@ -49,13 +49,13 @@ async fn history_probe_requires_current_exact_owner_and_fresh_marker_without_con
             Err(RuntimeStoreError::Unauthorized)
         ));
         handle
-            .production_arm_history_checkpoint(&token, &owner, stage, marker.clone())
+            .production_arm_attachment_checkpoint(&token, &owner, stage, marker.clone())
             .await
             .unwrap();
         assert!(!marker.exists());
         assert!(matches!(
             handle
-                .production_arm_history_checkpoint(&token, &owner, stage, marker)
+                .production_arm_attachment_checkpoint(&token, &owner, stage, marker)
                 .await,
             Err(RuntimeStoreError::InvalidInput)
         ));
@@ -66,10 +66,10 @@ async fn history_probe_requires_current_exact_owner_and_fresh_marker_without_con
     std::fs::write(&marker, b"preserve").unwrap();
     assert!(matches!(
         handle
-            .production_arm_history_checkpoint(
+            .production_arm_attachment_checkpoint(
                 &token,
                 &owner,
-                ProductionCheckpoint::HistoryImportBeforeCommit,
+                ProductionCheckpoint::AttachmentImportBeforeCommit,
                 marker.clone()
             )
             .await,
@@ -78,7 +78,7 @@ async fn history_probe_requires_current_exact_owner_and_fresh_marker_without_con
     assert_eq!(std::fs::read(&marker).unwrap(), b"preserve");
     assert!(matches!(
         handle
-            .production_arm_history_checkpoint(
+            .production_arm_attachment_checkpoint(
                 &token,
                 &owner,
                 ProductionCheckpoint::ConsumeBeforeCommit,
@@ -90,10 +90,10 @@ async fn history_probe_requires_current_exact_owner_and_fresh_marker_without_con
     store.revoke_session(&token).await.unwrap();
     assert!(matches!(
         handle
-            .production_arm_history_checkpoint(
+            .production_arm_attachment_checkpoint(
                 &token,
                 &owner,
-                ProductionCheckpoint::HistoryImportBeforeCommit,
+                ProductionCheckpoint::AttachmentImportBeforeCommit,
                 root.join("revoked")
             )
             .await,

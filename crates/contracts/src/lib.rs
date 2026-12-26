@@ -401,16 +401,16 @@ pub struct Message {
     /// `web` (the web composer's bare UUID), `api` (any other owner-API key),
     /// or the system path (`timer`, `steering`, `thread_ask`). A coordinator
     /// retirement is `coordinator_attached` and stays in this chat. Absent in
-    /// exports and history imports, so their canonical bytes are unchanged.
+    /// exports, so their canonical bytes are unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     /// Edit and removal state. `text` above is always the immutable original.
-    /// Absent in exports and history imports, like `origin`.
+    /// Absent in exports, like `origin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revisions: Option<MessageRevisionState>,
     /// The earlier attempt this re-admitted input replaces (ORK-780). A list
     /// that shows the earlier attempt drops it; one message stays. Absent in
-    /// exports and history imports, like `origin`.
+    /// exports, like `origin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_of: Option<MessageId>,
 }
@@ -487,8 +487,6 @@ pub use provider_payload::*;
 mod execution_acceptance;
 pub use execution_acceptance::*;
 
-mod history;
-pub use history::*;
 
 mod steering;
 pub use steering::*;

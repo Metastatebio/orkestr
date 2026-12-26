@@ -26,7 +26,7 @@ async fn attachment_process_child() {
             "remove-after" => ProductionCheckpoint::AttachmentRemoveAfterCommit,
             _ => panic!("invalid stage"),
         };
-        s.production_arm_history_checkpoint("synthetic-token", owner, stage, dir.join("marker"))
+        s.production_arm_attachment_checkpoint("synthetic-token", owner, stage, dir.join("marker"))
             .await
             .unwrap();
     }
