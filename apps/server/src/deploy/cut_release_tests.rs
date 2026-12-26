@@ -207,7 +207,7 @@ async fn a_recorded_cut_turn_is_taken_on_until_its_deadline() {
     let now = crate::deploy_drain::now_ms() + 1000;
     let source = "a".repeat(40);
     let path = dir.join(format!("{run}.json"));
-    let record = serde_json::json!({
+    let mut record = serde_json::json!({
         "format": "orkestr-release-interruption-v1", "conversation_id": conversation, "run_id": run,
         "release_source": source, "interrupted_at_ms": now - 2000, "provider_generation": 3,
         "expires_at_ms": now + HOUR,
@@ -242,6 +242,41 @@ async fn a_recorded_cut_turn_is_taken_on_until_its_deadline() {
     assert_eq!(releases.pass(&store, now + RESUME_WAIT_MS).await, 1);
     assert!(!held_back(&chat));
     assert_eq!(releases.turns_open(), (0, 1), "given up, not just settled");
+
+    // A later start finds the record expired. That is a lost turn only as long
+    // as nothing went on in its session (alert e4adf634, 2026-12-25).
+    record["expires_at_ms"] = serde_json::json!(now - 1);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::write(&path, record.to_string()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o440)).unwrap();
+    for (continued, given_up) in [(false, 2), (true, 2)] {
+        if continued {
+            let mut db = sqlx::SqliteConnection::connect_with(
+                &sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(root.join("core.sqlite3"))
+                    .foreign_keys(false)
+                    .pragma("ignore_check_constraints", "ON"),
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO production_runs(id,context_id,incarnation_id,owner_id,conversation_id,session_id,
+                   native_session_id,provider_kind,binding_generation,message_id,event_id,scope_sequence,claim_generation,
+                   request_key,input_digest,lease_generation,dispatch_fence,lease_deadline_ms,attempt,state,dispatch_state)
+                 VALUES('later','','',?1,?2,'','','codex',1,'later','later',9,1,'later','',1,2,0,1,'succeeded','')",
+            )
+            .bind(owner.to_string())
+            .bind(conversation.to_string())
+            .execute(&mut db)
+            .await
+            .unwrap();
+            db.close().await.unwrap();
+        }
+        releases
+            .accept_turns(&store, Some(&records), &[], (None, now), now)
+            .await;
+        assert_eq!(releases.turns_open(), (0, given_up), "{continued}");
+    }
     store.close().await;
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -333,6 +333,25 @@ impl Store {
         Ok(CutTurn::Continued(receipt.message_id))
     }
 
+    /// Whether nothing is left to continue of the cut turn `run`: it was
+    /// continued, a later turn has its session, or the owner stopped it.
+    pub async fn cut_turn_over(&self, run: &orkestr_v2_contracts::RunId) -> Result<bool> {
+        if self.authority.is_some() {
+            return Err(RuntimeStoreError::Unauthorized);
+        }
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        let Some(row) = sqlx::query(&turns_sql())
+            .bind(run.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?
+        else {
+            return Ok(true);
+        };
+        Ok(over(&mut tx, &run.to_string()).await?
+            || (row.get("recovery") && self.recovery_decided(&mut tx, &row).await?))
+    }
+
     /// Whether the WhatsApp recovery has decided about the cut turn in `row` since it ended: it
     /// sent the message again, or closed it without a continuation.
     async fn recovery_decided(

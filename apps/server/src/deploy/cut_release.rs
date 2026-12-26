@@ -324,7 +324,12 @@ impl CutReleases {
             };
             // None: the record has expired.
             let grant = records.grant(&ConversationId(conversation), &RunId(run), now_ms);
-            if grant.is_none() && now_ms - cut.cut_ms < SLACK_MS {
+            // An expired record is no lost turn when the turn already went on,
+            // under this process or an earlier one.
+            if grant.is_none()
+                && now_ms - cut.cut_ms < SLACK_MS
+                && !store.cut_turn_over(&RunId(run)).await.unwrap_or(false)
+            {
                 eprintln!(
                     "ALERT orkestr-v2-server cut_turn_not_continued run={run} last=record_expired"
                 );
