@@ -11,7 +11,7 @@ SUBCOMMAND --help`). Every change prints its command id first, on stderr.
 TASK_ID, REQUEST_ID and MESSAGE_ID are the UUIDs `snapshot` prints.
 
 Command IDs hash the subcommand and arguments; goal commands use a fresh id.
-After a lost response rerun the SAME command with its printed --command-id.
+A busy Core (503) is asked twice more. After a lost response rerun the SAME command with its printed --command-id.
 
 Exit status: 0 applied (also when the task is held) or already recorded;
 2 not applied (stale, conflict or rejected in the receipt); 1 error (bad
@@ -27,6 +27,7 @@ import os
 from pathlib import Path
 import stat
 import sys
+import time
 from urllib import error, parse, request
 import uuid
 
@@ -44,7 +45,7 @@ WORK = load_sibling('ledger_work')
 DISPOSITION = load_sibling('ledger_disposition')
 
 GRANT_HEADER = 'X-Orkestr-Agent-Timer-Grant'
-ERROR_EXIT, NOT_APPLIED_EXIT = 1, 2
+ERROR_EXIT, NOT_APPLIED_EXIT, RETRY_PAUSES = 1, 2, (2, 5)
 EVIDENCE_KINDS = ('artifact', 'receipt', 'test', 'config', 'decision', 'link')
 REQUEST_KINDS = ('information', 'choice', 'approval', 'review', 'access', 'direction')
 # RequestOpen's `kind` collides with the command's serde tag; the wire name lives here.
@@ -216,7 +217,15 @@ class Client:
             raise LedgerError(0, 'invalid_response') from None
 
     def command(self, command_id, command):
-        return self.call('POST', '/commands', {'command_id': command_id, 'command': command})
+        body = {'command_id': command_id, 'command': command}
+        for pause in RETRY_PAUSES:  # Core was busy; the id makes a repeat safe
+            try:
+                return self.call('POST', '/commands', body)
+            except LedgerError as failure:
+                if failure.status != 503:
+                    raise
+            time.sleep(pause)
+        return self.call('POST', '/commands', body)
 
 
 def build_command(args):
