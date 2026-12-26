@@ -270,6 +270,30 @@ class RootCallerTests(unittest.TestCase):
         changed=json.loads(json.dumps(cap));changed['evidence']['source']['conversation_id']='99999999-9999-4999-8999-999999999999'
         with self.assertRaisesRegex(Refused,'managed_evidence_changed'):consume(ingress,changed)
 
+    def test_a_claim_core_refuses_is_answered_at_once_with_the_reason(self):
+        from codex_service.contract import decode
+        from codex_service.managed_control import consume,dispatch
+        ingress,peer,cap=self.pending_request();sent=[];peer.reply=sent.append
+        self.manager.managed=ingress;self.manager.ledger.status=lambda _:{}
+        cancel={'version':1,'operation':'managed_cancel','request_id':'managed:'+peer.request,
+            'owner_id':peer.source['owner_id'],'conversation_id':peer.source['conversation_id'],
+            'window_id':'77777777-7777-4777-8777-777777777777','generation':1,'operation_id':peer.request,
+            'refusal':'managed_submit_inputs_unproven'}
+        self.assertEqual(decode(canonical(cancel)),cancel)
+        for bad in ('','Free text',None,'x'*65):
+            with self.assertRaises(Refused):decode(canonical({**cancel,'refusal':bad}))
+        with self.assertRaises(Refused):decode(canonical({**cancel,'operation':'managed_poll'}))
+        receipt=dispatch(self.manager,{**cancel,'window_id':'synthetic-window'},None)['managed_operation']
+        self.assertEqual((receipt['state'],receipt['consumed']),('cancelled',False))
+        ingress.tick()
+        self.assertEqual(ingress.peers,[]);self.assertEqual(len(sent),1);answer=sent[0]['result']
+        self.assertEqual((sent[0]['state'],answer['kind'],answer['reason']),
+            ('cancelled','managed_refusal','managed_submit_inputs_unproven'))
+        self.assertIn('Nothing was executed',answer['message'])
+        # Nothing reached the execution policy, and nothing can apply the claim later.
+        with self.assertRaisesRegex(Refused,'managed_consumption_conflict'):consume(ingress,cap)
+        self.assertFalse((self.directory/'root-request-submissions').exists())
+
     def test_publication_receipt_failure_preserves_unknown_claim_and_cannot_republish(self):
         from codex_service import managed_control
         ingress,peer,cap=self.pending_request();original=managed_control.atomic

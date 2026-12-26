@@ -105,29 +105,6 @@
    },
    "host_root": "ops/desk-reserve"
   },
-  "desktop-control": {
-   "capabilities": {
-    "desk.rfb-keepalive": {
-     "dir": "capabilities/desk.rfb-keepalive",
-     "files": {
-      "rfb_keepalive.py": {
-       "host": "deployments/desktop-control/rfb_keepalive.py",
-       "host_sha256": "1f3fc7928490b1d315fa24225c03a10f611f23b4748d3ccc65aaccbc632b7428",
-       "product_sha256": "1f3fc7928490b1d315fa24225c03a10f611f23b4748d3ccc65aaccbc632b7428",
-       "transform": "identity"
-      },
-      "tests/test_rfb_keepalive.py": {
-       "host": "deployments/desktop-control/tests/test_rfb_keepalive.py",
-       "host_sha256": "cb6818c834511db1fa6cb87c4e08d78e46dbc986ac47324c397fd05469409ab5",
-       "product_sha256": "cb6818c834511db1fa6cb87c4e08d78e46dbc986ac47324c397fd05469409ab5",
-       "transform": "identity"
-      }
-     },
-     "kind": "hook"
-    }
-   },
-   "host_root": "deployments/desktop-control"
-  },
   "page-qa": {
    "capabilities": {
     "page.qa": {
