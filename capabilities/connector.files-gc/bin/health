@@ -1,4 +1,0 @@
-#!/bin/sh
-# Health: the watched entry point of the sibling package is present and executable.
-root="${ORKESTR_CAPABILITY_ROOT:-$(dirname "$0")/../..}"
-test -x "$root/connector.files/ocf" || test -f "$root/connector.files/ocf"

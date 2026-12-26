@@ -2,50 +2,9 @@
   "format": "orkestr-capability-shadow-enrollment-v1",
   "review_pending_source_commit": "159acb198daa9fdc18ccd2eea6a1a9700de8fc24",
   "rows": {
-    "chat-file": {
-      "packages": {
-        "orkestr.chat-file": {
-          "manifest": "capabilities/orkestr.chat-file/orkestr.yaml",
-          "sha256": "1221a15a9d220ece3de37e4eb8e99d490ee31dc7871a5dfae7d1da4bb17999e6",
-          "status": "review_pending"
-        }
-      }
-    },
-    "chat-rules": {
-      "packages": {
-        "orkestr.chat-rules": {
-          "manifest": "capabilities/orkestr.chat-rules/orkestr.yaml",
-          "sha256": "741750c9d70f5dc5a88f2087dd01b8a0d271b1b695b9d573e37adcc24880c911",
-          "status": "in_source"
-        }
-      }
-    },
-    "chat-session-health": {
-      "packages": {
-        "platform.chat-fresh-session": {
-          "manifest": "capabilities/platform.chat-fresh-session/orkestr.yaml",
-          "sha256": "6f00ec5ad94a1cdcfa758805bb0d1b151174955745c2d49122a9ab9045c051f7",
-          "status": "review_pending"
-        },
-        "platform.chat-session-health": {
-          "manifest": "capabilities/platform.chat-session-health/orkestr.yaml",
-          "sha256": "5eeb09b57015871348c7c229bfc7f6b380660386bf7dda4c3d6f7fce5bcfff4d",
-          "status": "review_pending"
-        }
-      }
-    },
     "codex-coordinator": {
       "disposition": "retired",
       "packages": {}
-    },
-    "codex-login-watch": {
-      "packages": {
-        "platform.codex-login-watch": {
-          "manifest": "capabilities/platform.codex-login-watch/orkestr.yaml",
-          "sha256": "9ab4dc6bf5c50590cb5c9fe7211f3a36d3bb02e513df2270138fe20cf39dd25b",
-          "status": "in_source"
-        }
-      }
     },
     "connector-files": {
       "packages": {
@@ -53,38 +12,6 @@
           "manifest": "capabilities/connector.files/orkestr.yaml",
           "sha256": "5d85e740bd6a964b32cf1e5aeb47727a1f7c13a72158c373b899944c2177ba66",
           "status": "in_source"
-        },
-        "connector.files-gc": {
-          "manifest": "capabilities/connector.files-gc/orkestr.yaml",
-          "sha256": "e9dc217bbc663fd76ba3fb690d970d761d096bc6247f3e0aa9d38de41a09c0b8",
-          "status": "in_source"
-        }
-      }
-    },
-    "coordinator": {
-      "packages": {
-        "platform.coordinator-mirror-replies": {
-          "manifest": "capabilities/platform.coordinator-mirror-replies/orkestr.yaml",
-          "sha256": "a2caa406ef8fcddcc5911bee96cea43973467a7a3032b1b0c54f57b01d93fbec",
-          "status": "in_source"
-        }
-      }
-    },
-    "coordinator-tools": {
-      "packages": {
-        "orkestr.coordinator-tools": {
-          "manifest": "capabilities/orkestr.coordinator-tools/orkestr.yaml",
-          "sha256": "2be89809994d77ad2eb466fd62cffa3c4170aab8fa53b9f4c6a16fc9bfae5c4e",
-          "status": "review_pending"
-        }
-      }
-    },
-    "deadline-continuation": {
-      "packages": {
-        "platform.deadline-continuation": {
-          "manifest": "capabilities/platform.deadline-continuation/orkestr.yaml",
-          "sha256": "bea2a8c08b4b5102094771becc65cc558b34fd19a6339cc76133a6d1e82cbe6c",
-          "status": "review_pending"
         }
       }
     },
@@ -146,33 +73,6 @@
         }
       }
     },
-    "diagnostics": {
-      "packages": {
-        "platform.manager-stall-sampler": {
-          "manifest": "capabilities/platform.manager-stall-sampler/orkestr.yaml",
-          "sha256": "dfc54094cfdaf0d4c2630679a27813cae4a3588d7a513291b11a979cae54280f",
-          "status": "in_source"
-        }
-      }
-    },
-    "git-tool": {
-      "packages": {
-        "orkestr.git-tool": {
-          "manifest": "capabilities/orkestr.git-tool/orkestr.yaml",
-          "sha256": "b0d779e224d2aea2e0cdca43f87eddae7de96fffb8f22929b175929482b94d36",
-          "status": "in_source"
-        }
-      }
-    },
-    "linkedin-connect-claim": {
-      "packages": {
-        "linkedin.connect-claim": {
-          "manifest": "capabilities/linkedin.connect-claim/orkestr.yaml",
-          "sha256": "58ad925e3f3ead13dd0ca7b4869d81344925da69c9b4c0c28862bd6bc466833a",
-          "status": "in_source"
-        }
-      }
-    },
     "local-files": {
       "packages": {
         "orkestr.local-files": {
@@ -182,47 +82,11 @@
         }
       }
     },
-    "model-switch": {
-      "packages": {
-        "orkestr.model-switch": {
-          "manifest": "capabilities/orkestr.model-switch/orkestr.yaml",
-          "sha256": "31a1060676e16b73fa2b0f4c1f811c268da58e2cf6ebd287ea3dbdbfca093f0c",
-          "status": "review_pending"
-        }
-      }
-    },
-    "native-assets": {
-      "packages": {
-        "release.native-assets": {
-          "manifest": "capabilities/release.native-assets/orkestr.yaml",
-          "sha256": "ea6f65d186eb09a748aa071b5f3b56681174974cfe663fa0b8363aed6521f709",
-          "status": "in_source"
-        }
-      }
-    },
-    "new-chat": {
-      "packages": {
-        "orkestr.new-chat": {
-          "manifest": "capabilities/orkestr.new-chat/orkestr.yaml",
-          "sha256": "c6e95e9f3bba89a753cfd55cdcff8dc10effa213e47ed0f009ef37bedab71575",
-          "status": "in_source"
-        }
-      }
-    },
     "orkestr-app-links": {
       "packages": {
         "orkestr.app-links": {
           "manifest": "capabilities/orkestr.app-links/orkestr.yaml",
           "sha256": "19c712ef76d6bf22dfd2d1ea027282cfb0507577ebc4b43a812a3efd5fe4f9ee",
-          "status": "review_pending"
-        }
-      }
-    },
-    "orkestr-facts": {
-      "packages": {
-        "orkestr.facts": {
-          "manifest": "capabilities/orkestr.facts/orkestr.yaml",
-          "sha256": "adab1ca53e056c592acdb5f3418e54f8a8afc83ad7f431cb6a3c65b36bd3d0c6",
           "status": "review_pending"
         }
       }
@@ -238,20 +102,10 @@
     },
     "owner-alerts-20261110": {
       "packages": {
-        "platform.alert-class-report": {
-          "manifest": "capabilities/platform.alert-class-report/orkestr.yaml",
-          "sha256": "d23273b60390a148f86f6d52d23817bf2a1fb874bad72b3f33f9df313eaed03f",
-          "status": "review_pending"
-        },
         "platform.owner-notify": {
           "manifest": "capabilities/platform.owner-notify/orkestr.yaml",
           "sha256": "0a2dba6d95347f58b00c54b931b288b44bc3d2687c0afa84f15f83424aa0746a",
           "status": "review_pending"
-        },
-        "platform.service-control-watch": {
-          "manifest": "capabilities/platform.service-control-watch/orkestr.yaml",
-          "sha256": "e38c990f4d52c4946bf6902ef6eb4193d56215482a82893013cd402bc0eded39",
-          "status": "in_source"
         }
       }
     },
@@ -264,27 +118,9 @@
         }
       }
     },
-    "peer-notes": {
-      "packages": {
-        "orkestr.peer-notes": {
-          "manifest": "capabilities/orkestr.peer-notes/orkestr.yaml",
-          "sha256": "d0ae71c03f19a28fd8ea9cac175619ceea1aa978ce52e3ec12a8a676e586217e",
-          "status": "in_source"
-        }
-      }
-    },
     "supervision/desk-form": {
       "disposition": "customer_overlay",
       "packages": {}
-    },
-    "timer-change-trigger": {
-      "packages": {
-        "platform.timer-change-trigger": {
-          "manifest": "capabilities/platform.timer-change-trigger/orkestr.yaml",
-          "sha256": "a46d7a3cb8fe8d1f1b19cf42c5c0b3e83259cf488af0ff8d0fb47b034dc23a08",
-          "status": "in_source"
-        }
-      }
     },
     "timer-stall-watch": {
       "packages": {

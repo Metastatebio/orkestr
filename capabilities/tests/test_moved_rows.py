@@ -22,8 +22,6 @@ PRIVATE_WORD_HASHES = {
     'e9a1bccc373da3df8ac38be5bb3b7ee651b41e09aff050e6b770dc5c2f9c1567',
 }
 UUID = re.compile(r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b')
-# A random namespace constant that defines peer-note ids; not an identifier of any chat or person.
-UUID_ALLOWED = {'6f1f4c1e-7c55-4d0e-9a51-2b2f3f0c9e11'}
 EMAIL = re.compile(r'[A-Za-z0-9._%+-]+@(?!example\.|github\.com|[0-9]+\.service)[A-Za-z0-9-]+\.[A-Za-z]{2,}')
 WORD = re.compile(r'[a-z0-9äöüß]+')
 PLACEHOLDER = re.compile(r'@@[A-Z0-9_]+@@')
@@ -52,8 +50,8 @@ def walk(base):
 class MovedRows(unittest.TestCase):
     def test_moved_rows_present_with_source_identity(self):
         found = rows()
-        self.assertEqual(len(found), 6)
-        self.assertEqual(len({prov['row'] for _, prov in found}), 6)
+        self.assertEqual(len(found), 2)
+        self.assertEqual(len({prov['row'] for _, prov in found}), 2)
         for name, prov in found:
             self.assertEqual(prov['capability'], name)
             self.assertRegex(prov['source_commit'], r'^[0-9a-f]{40}$')
@@ -105,7 +103,7 @@ class MovedRows(unittest.TestCase):
                 self.assertEqual(EMAIL.findall(text), [], path)
                 for uuid in UUID.findall(text):
                     distinct = len(set(uuid.replace('-', '')))
-                    self.assertTrue(distinct <= 6 or uuid in UUID_ALLOWED, '%s: %s' % (path, uuid[:8]))
+                    self.assertLessEqual(distinct, 6, '%s: %s' % (path, uuid[:8]))
 
     def test_manifest_permissions_match_reviewed_provenance(self):
         for name, prov in rows():
