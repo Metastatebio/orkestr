@@ -2,7 +2,7 @@
 //! live activity labels. Pure functions over the server's observation; a
 //! row never admits work.
 use crate::conversation_status::{RowStatus, Tone};
-use orkestr_v2_contracts::{SidebarActivity, SidebarEntry, SidebarPage};
+use orkestr_v2_contracts::{ConversationId, SidebarActivity, SidebarEntry, SidebarPage};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One visible row: an entry, its nesting depth and its group summary.
@@ -296,6 +296,13 @@ pub fn work_state(row: &Row, status: Option<&RowStatus>) -> Option<WorkState> {
         label: s.label.clone(),
         tone: s.tone,
     })
+}
+
+/// The chat whose Orkestr icon a row shows: WhatsApp chats and imports.
+pub fn icon(entry: &SidebarEntry) -> Option<ConversationId> {
+    (entry.whatsapp.is_some() || entry.v1_thread_id.is_some())
+        .then(|| entry.conversation_id.clone())
+        .flatten()
 }
 
 /// The label of a row's small WhatsApp icon, for screen readers and the tooltip.

@@ -1,7 +1,7 @@
 use orkestr_v2_contracts::*;
 use orkestr_v2_ui::conversation_status::{RowStatus, Tone};
 use orkestr_v2_ui::sidebar::{
-    activity_label, relative_time, rows, shown, unread_label, whatsapp_label, work_state, Row,
+    activity_label, icon, relative_time, rows, shown, unread_label, whatsapp_label, work_state, Row,
     WorkState,
 };
 use std::collections::BTreeSet;
@@ -204,7 +204,10 @@ fn the_channel_is_one_small_icon_with_the_badge_text_as_its_label() {
         "other chats need no icon"
     );
     let mut whatsapp = entry(A, None, None, 0);
+    whatsapp.conversation_id = Some(ConversationId(A[3..].parse().unwrap()));
+    assert_eq!(icon(&whatsapp), None);
     whatsapp.whatsapp = Some("Synthetic family".into());
+    assert_eq!(icon(&whatsapp), whatsapp.conversation_id);
     assert_eq!(
         whatsapp_label(&whatsapp).unwrap(),
         "WhatsApp group: Synthetic family"

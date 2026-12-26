@@ -14,8 +14,8 @@ Bearer or browser cookie), returns the whole list. The UI polls it every
 | `unread` | accepted replies after `max(read mark, owner's latest message)` |
 | `activity` | durable rows: an open window (opening/active/retiring), a running Fast role (`typing…`), a running Deep role or an opening window (`thinking…`), running Worker runs |
 | `coordinator` | the working coordinator is in this chat |
-| `parent_key` | the parent from durable lineage, else the saved V1 registry |
-| `whatsapp` | the WhatsApp group name from the saved V1 registry |
+| `parent_key` | the parent from durable lineage |
+| `whatsapp` | the chat's name, when Core has an enabled link to a WhatsApp group for it |
 
 `source`, `read_only` and `v1_status` always hold the same value. They stay
 for app pages that are still open from before.
@@ -33,9 +33,8 @@ toward unread or the preview.
 ## Saved V1 registry
 
 `v1-registry.json` next to `ORKESTR_V2_DESKTOP_BROKER_CONFIG` holds
-`{"saved_registry":{"threads":[...]}}`, private like that file. Chat names,
-icons, WhatsApp group names, parents and old links come from it; it
-is read once, when Core starts. A missing or unusable file means an empty
+`{"saved_registry":{"threads":[...]}}`, private like that file. Only old V1
+links come from it. It is read once, when Core starts. A missing or unusable file means an empty
 list: Core still starts and logs one
 `ALERT orkestr-v2-server v1_registry_unusable`.
 
@@ -147,8 +146,7 @@ source_parent_thread_id}`.
   every applied import. The bundle registry now keeps `threadKind` next to
   `parentThreadId`. Task agents never get a parent.
 
-Until lineage is recorded, the sidebar fills the parent from the saved V1
-registry.
+Without recorded lineage a chat stays at the top level.
 
 ## Sub-chat toggle placement
 
@@ -161,22 +159,11 @@ and only real sub-chats are indented, with a guide line.
 
 ## Chat icons
 
-Chats show their Orkestr icon from the V1 app: "ORKESTR" over the chat name,
-or "W<n>" for worker sub-threads, on the green WhatsApp-style disc.
-`GET /api/v2/thread-icons/{thread}` (owner cookie or Bearer) serves it for
-the V1 thread of an imported conversation. Other chats keep their initials.
-
-- **V1's saved picture.** When the operator makes V1's saved icon directory
-  readable (`ORKESTR_V2_V1_CHAT_ICONS_DIR=<V1 home>/whatsapp-bridge/outbound-media/chat-icons`),
-  the server serves V1's own JPG. The file is found through V1's association:
-  `<name>-<sha1(chatId:title)[..10]>.jpg`, where the title is the binding
-  display name.
-- **Drawn icon.** Otherwise, and for chats V1 never saved a picture for, the
-  server draws the same SVG with V1's algorithm. Long lines are squeezed
-  into the canvas when V1's narrow font is unavailable.
-- **Label.** As in the V1 web UI, the binding display name labels a chat
-  (or its chat id, if there is no display name), and a worker uses its
-  thread name.
+WhatsApp chats and chats imported from V1 show their Orkestr icon: "ORKESTR"
+over the chat name, or "W<n>" for worker sub-chats, on the green
+WhatsApp-style disc. `GET /api/v2/thread-icons/{conversation}` (owner cookie or
+Bearer) draws it as SVG from the chat's name. Long lines are squeezed into the
+canvas when the narrow font is unavailable. Other chats keep their initials.
 
 ## Composer: Enter, Attach and Paste text
 

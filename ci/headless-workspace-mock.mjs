@@ -245,9 +245,9 @@ async function api(state, req, res, url) {
     return json(res, 404, { code: 'not_found', message: 'Link not found' });
   }
   // Chat icons (synthetic SVG here).
-  const icon = /^\/api\/v2\/thread-icons\/([A-Za-z0-9._:-]+)$/.exec(path);
+  const icon = /^\/api\/v2\/thread-icons\/([0-9a-f-]{36})$/.exec(path);
   if (icon && req.method === 'GET') {
-    if (!['synthetic-group', 'worker-synthetic-group-0001'].includes(icon[1])) return missing(res);
+    if (![GROUP, WORKER].includes(icon[1])) return missing(res);
     res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'private, max-age=3600' });
     return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#061006"/><text x="32" y="38" fill="#25d366" font-size="12" text-anchor="middle">ORKESTR</text></svg>');
   }

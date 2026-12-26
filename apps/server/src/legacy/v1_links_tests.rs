@@ -126,7 +126,7 @@ async fn old_v1_links_redirect_and_resolve_for_the_owner() {
     case.finish().await;
 }
 
-/// The saved registry keeps names, icons and links. An unusable one never stops Core.
+/// The saved registry keeps old links. An unusable one never stops Core.
 #[tokio::test]
 async fn the_saved_registry_is_a_private_file_and_never_stops_the_start() {
     use std::os::unix::fs::PermissionsExt;
@@ -162,6 +162,7 @@ async fn the_saved_registry_is_a_private_file_and_never_stops_the_start() {
     assert_eq!(found["kind"], "conversation");
     let (status, page) = send(&case.state, "GET", "/api/v2/sidebar", &[&auth], "").await;
     assert_eq!(status, 200, "{page}");
-    assert_eq!(page["entries"][0]["whatsapp"], "Synthetic group");
+    // The sidebar takes the mark and the name from Core alone.
+    assert_eq!(page["entries"][0].get("whatsapp"), None);
     case.finish().await;
 }

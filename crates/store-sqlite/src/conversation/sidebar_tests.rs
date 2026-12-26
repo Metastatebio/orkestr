@@ -2,8 +2,6 @@ use super::*;
 use crate::conversation_resources::tests_settings::Case;
 use orkestr_v2_application::IntakeStore;
 use orkestr_v2_contracts::*;
-#[path = "sidebar_link_tests.rs"]
-mod link;
 
 fn archived(thread: &str, texts: &[(&str, &str, &str)]) -> ArchivedImportRequest {
     ArchivedImportRequest {
@@ -304,37 +302,63 @@ async fn message_times_list_inputs_and_replies_with_their_event_times() {
     case.finish().await;
 }
 
+/// The WhatsApp mark is Core's own enabled group link; the name is the chat's.
 #[tokio::test]
-async fn v1_links_name_each_conversations_linked_thread() {
+async fn an_enabled_group_link_marks_the_chat_and_its_name_is_an_owner_read() {
     let case = Case::new().await;
     let linked = case.conversation("synthetic-linked").await;
     let plain = case.conversation("synthetic-plain").await;
-    case.store
-        .import_archived_history(
-            &case.token,
-            &case.owner,
-            &linked,
-            &archived(
-                "synthetic-group",
-                &[("user", "Synthetic start", "2026-01-01T00:00:00.000Z")],
-            ),
-        )
+    sqlx::query("INSERT INTO whatsapp_transport_accounts(account_id,peer_id) VALUES('synthetic','synthetic-peer')")
+        .execute(&case.store.pool)
         .await
         .unwrap();
-    let links = case
-        .store
-        .conversation_v1_links(&case.token, &case.owner)
-        .await
-        .unwrap();
-    let link = |id: &ConversationId| links.iter().find(|(c, _)| c == id).unwrap().1.clone();
-    assert_eq!(link(&linked).as_deref(), Some("synthetic-group"));
-    assert_eq!(link(&plain), None);
+    sqlx::query(
+        "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,state,pending_limit)
+         VALUES('synthetic-link','synthetic','000@g.us','group',?,?,'enabled',1)",
+    )
+    .bind(case.owner.to_string())
+    .bind(linked.to_string())
+    .execute(&case.store.pool)
+    .await
+    .unwrap();
+    for (state, marked) in [("enabled", true), ("paused", false), ("revoked", false)] {
+        sqlx::query("UPDATE whatsapp_ingress_bindings SET state=?")
+            .bind(state)
+            .execute(&case.store.pool)
+            .await
+            .unwrap();
+        let list = case
+            .store
+            .sidebar_conversations(&case.token, &case.owner)
+            .await
+            .unwrap();
+        assert_eq!(find(&list, &linked).whatsapp, marked, "{state}");
+        assert!(!find(&list, &plain).whatsapp);
+    }
+    let name = |token: &'static str, owner: OwnerId, chat: ConversationId| {
+        let store = case.store.clone();
+        let token = if token.is_empty() {
+            case.token.clone()
+        } else {
+            token.into()
+        };
+        async move { store.sidebar_name(&token, &owner, &chat).await }
+    };
     assert_eq!(
-        case.store
-            .conversation_v1_links("wrong-credential", &case.owner)
-            .await,
-        Err(ResourceError::Unauthorized)
+        name("", case.owner.clone(), linked.clone()).await,
+        Ok(Some("synthetic-linked".into()))
     );
+    let unknown = ConversationId(uuid::Uuid::new_v4());
+    assert_eq!(name("", case.owner.clone(), unknown).await, Ok(None));
+    for (token, owner) in [
+        ("wrong", case.owner.clone()),
+        ("", OwnerId(uuid::Uuid::new_v4())),
+    ] {
+        assert_eq!(
+            name(token, owner, linked.clone()).await,
+            Err(ResourceError::Unauthorized)
+        );
+    }
     case.finish().await;
 }
 

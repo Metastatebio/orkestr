@@ -9,8 +9,6 @@ use orkestr_v2_contracts::{
     ConversationId, ConversationLineage, OwnerId, SidebarAuthor, SidebarKey, SIDEBAR_MAX_ENTRIES,
 };
 use sqlx::{Row, Sqlite, Transaction};
-#[path = "sidebar_link.rs"]
-mod link;
 
 type Result<T> = std::result::Result<T, ResourceError>;
 
@@ -30,6 +28,8 @@ pub struct SidebarConversation {
     /// the V1 group thread created for it by "New WhatsApp chat".
     pub source_thread_id: Option<String>,
     pub lineage: Option<ConversationLineage>,
+    /// Core has an enabled link to a WhatsApp group for it.
+    pub whatsapp: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,8 @@ const LIST: &str = "SELECT d.conversation_id,d.name,c.sequence,
      coalesce((SELECT max(o.sequence) FROM messages o WHERE o.conversation_id=d.conversation_id AND o.owner_id=d.owner_id),0))) AS unread,
  l.source_instance AS lineage_instance,l.source_thread_id AS lineage_thread,l.source_parent_thread_id AS lineage_parent,
  coalesce(source.source_thread_id,(SELECT p.v1_thread_id FROM whatsapp_chat_provisions p WHERE p.owner_id=d.owner_id AND p.conversation_id=d.conversation_id)) AS source_thread_id,
+ EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b WHERE b.conversation_id=d.conversation_id AND b.owner_id=d.owner_id
+   AND b.chat_kind='group' AND b.state='enabled') AS whatsapp,
  e.kind AS preview_kind,m.text AS owner_text,
  (SELECT p.text FROM production_acceptances a CROSS JOIN production_payloads p ON p.run_id=a.run_id AND p.owner_id=a.owner_id AND trim(p.text,char(32,9,10,13))<>'NO_REPLY'
    CROSS JOIN production_observations o ON o.event_id=p.event_id AND o.kind='progress'
@@ -172,6 +174,7 @@ impl Store {
                 preview,
                 source_thread_id: row.get("source_thread_id"),
                 lineage,
+                whatsapp: row.get("whatsapp"),
             });
         }
         let hidden_sql = format!(
@@ -192,6 +195,26 @@ impl Store {
             truncated,
             hidden,
         })
+    }
+
+    /// The name of one directory conversation of the owner: a keyed read.
+    pub async fn sidebar_name(
+        &self,
+        credential: &str,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+    ) -> Result<Option<String>> {
+        let mut tx = self.sidebar_scope(credential, owner, false).await?;
+        let name = sqlx::query_scalar(
+            "SELECT name FROM conversation_directory WHERE owner_id=? AND conversation_id=?",
+        )
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(name)
     }
 
     /// Hides a sidebar entry (a system chat) or shows it again. A native key
@@ -415,45 +438,6 @@ impl Store {
                 .collect(),
             more,
         ))
-    }
-}
-
-/// The V1 thread each directory conversation is linked to, in the sidebar's
-/// precedence (lineage, first archived source, provisioned WhatsApp thread).
-const V1_LINKS: &str = "SELECT d.conversation_id,coalesce(l.source_thread_id,
-  (SELECT s.source_thread_id FROM archived_history_sources s WHERE s.conversation_id=d.conversation_id AND s.owner_id=d.owner_id
-   ORDER BY s.row_sequence LIMIT 1),
-  (SELECT p.v1_thread_id FROM whatsapp_chat_provisions p WHERE p.owner_id=d.owner_id AND p.conversation_id=d.conversation_id)) AS thread
- FROM conversation_directory d
- LEFT JOIN conversation_lineage l ON l.owner_id=d.owner_id AND l.conversation_id=d.conversation_id
- WHERE d.owner_id=? ORDER BY d.row_sequence LIMIT ?";
-
-impl Store {
-    /// Every directory conversation of the owner (the sidebar's bound) with
-    /// the V1 thread it is linked to, if any. No previews or activity: a
-    /// cheap read for views that only need the V1 link.
-    pub async fn conversation_v1_links(
-        &self,
-        credential: &str,
-        owner: &OwnerId,
-    ) -> Result<Vec<(ConversationId, Option<String>)>> {
-        let mut tx = self.sidebar_scope(credential, owner, false).await?;
-        let rows = sqlx::query(V1_LINKS)
-            .bind(owner.to_string())
-            .bind(SIDEBAR_MAX_ENTRIES as i64)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(unavailable)?;
-        tx.commit().await.map_err(unavailable)?;
-        rows.iter()
-            .map(|row| {
-                let id: String = row.get("conversation_id");
-                Ok((
-                    ConversationId(id.parse().map_err(unavailable)?),
-                    row.get("thread"),
-                ))
-            })
-            .collect()
     }
 }
 
