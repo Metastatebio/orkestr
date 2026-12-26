@@ -33,7 +33,7 @@ The original source run's completion cannot satisfy the continuation. A requeued
 or unconsumed input may have no current run projection; that absence does not
 prove no prior effects and is not replay permission.
 
-The operator's receipt reader can reconcile a claimed/unknown handoff
+`scripts/sre/source_handoff_receipts.py` can reconcile a claimed/unknown handoff
 from this trusted Core port and ingest bounded, immutable attributed reports.
 A report's claimed run ID never selects the Core result. Provider/native/binding
 changes and disagreement with Core's canonical payload are visible as unverified
