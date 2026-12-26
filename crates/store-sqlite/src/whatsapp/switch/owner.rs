@@ -4,6 +4,7 @@
 //! re-checks the stored cut against the handover.
 use super::archived::{skipped_in, without};
 use super::policies::{enroll_manifest_policies_in, EnrollFailure, PolicyEnrollment};
+use super::{enroll_aliases, enroll_binding, enroll_egress, pin_change};
 use super::{epoch_after, scalar, wire_id, Handover, RouteManifest, SwitchOutcome};
 use crate::whatsapp::egress::{
     handover_cut_matches_in, no_cut_in, open_handover_cut_in, retire_sender, SendScope, SenderPeer,
@@ -119,7 +120,9 @@ impl Store {
 
 /// What a Core start with this manifest and handover would refuse, read
 /// without writing anything. `None`: Core owns the account, its open cut is
-/// the handover's and every binding is stored as the manifest names it.
+/// the handover's, and the leaf pin, every binding and every policy pass the
+/// checks of a start. SQLite may still create `-wal` and `-shm` beside a
+/// closed database: call it as Core's user while Core runs.
 pub async fn check_whatsapp_route(
     database: &std::path::Path,
     manifest: &RouteManifest,
@@ -145,31 +148,36 @@ pub async fn check_whatsapp_route(
     }
     let skipped = skipped_in(&mut tx, manifest, &owner).await?;
     let (manifest, handover) = without(manifest, handover, &skipped);
+    if let Err(error) = replay(&mut tx, &manifest, &owner).await {
+        return match error {
+            StoreError::Conflict | StoreError::NotFound => Ok(Some("manifest_conflict")),
+            error => Err(error),
+        };
+    }
     if !handover_cut_matches_in(&mut tx, account, &handover)
         .await
         .map_err(runtime)?
     {
         return Ok(Some("handover_changed"));
     }
-    for binding in &manifest.bindings {
-        let stored: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings WHERE binding_id=? AND account_id=?
-               AND chat_id=? AND chat_kind=? AND owner_id=? AND conversation_id=?)",
-        )
-        .bind(&binding.binding_id)
-        .bind(account)
-        .bind(&binding.chat_id)
-        .bind(binding.chat_kind.as_str())
-        .bind(&owner)
-        .bind(&binding.conversation_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db)?;
-        if !stored {
-            return Ok(Some("manifest_conflict"));
-        }
+    match enroll_manifest_policies_in(&mut tx, &manifest, false).await {
+        Ok(_) => Ok(None),
+        Err(EnrollFailure::Refused(reason)) => Ok(Some(reason)),
+        Err(EnrollFailure::Store(error)) => Err(error),
     }
-    Ok(None)
+}
+
+/// Enrollment's own steps on the read-only connection. Rows that match write
+/// nothing; a row that would have to be written ends in `Unavailable`.
+async fn replay(tx: &mut SqliteConnection, manifest: &RouteManifest, owner: &str) -> Result<()> {
+    let account = manifest.account_id.as_str();
+    pin_change(tx, manifest).await?;
+    for binding in &manifest.bindings {
+        enroll_binding(tx, account, owner, binding).await?;
+        enroll_aliases(tx, binding).await?;
+        enroll_egress(tx, account, owner, binding).await?;
+    }
+    Ok(())
 }
 
 pub(in crate::whatsapp) async fn retire_stale_sender(

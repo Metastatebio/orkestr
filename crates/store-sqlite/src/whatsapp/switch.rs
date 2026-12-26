@@ -471,18 +471,36 @@ impl Store {
     }
 }
 
-async fn enroll_transport(tx: &mut SqliteConnection, manifest: &RouteManifest) -> Result<()> {
-    let account = manifest.account_id.as_str();
+/// What enrolling the manifest's leaf pin has to write.
+enum PinChange {
+    None,
+    Rotate { epoch: String },
+    Create,
+}
+
+async fn pin_change(tx: &mut SqliteConnection, manifest: &RouteManifest) -> Result<PinChange> {
     let transport: Option<(String, String)> = sqlx::query_as(
         "SELECT peer_id,session_epoch FROM whatsapp_transport_accounts WHERE account_id=?",
     )
-    .bind(account)
+    .bind(&manifest.account_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(db)?;
     match transport {
-        Some((peer, _)) if peer == manifest.peer_id => {}
+        Some((peer, _)) if peer == manifest.peer_id => Ok(PinChange::None),
         Some((peer, epoch)) if manifest.peer_rotation_from.as_ref() == Some(&peer) => {
+            Ok(PinChange::Rotate { epoch })
+        }
+        None if manifest.peer_rotation_from.is_none() => Ok(PinChange::Create),
+        _ => Err(StoreError::Conflict),
+    }
+}
+
+async fn enroll_transport(tx: &mut SqliteConnection, manifest: &RouteManifest) -> Result<()> {
+    let account = manifest.account_id.as_str();
+    match pin_change(tx, manifest).await? {
+        PinChange::None => {}
+        PinChange::Rotate { epoch } => {
             let renewed = epoch_after(&epoch)?;
             owner::retire_stale_sender(tx, account).await?;
             sqlx::query(
@@ -496,9 +514,7 @@ async fn enroll_transport(tx: &mut SqliteConnection, manifest: &RouteManifest) -
             .await
             .map_err(unique_conflict)?;
         }
-        Some(_) => return Err(StoreError::Conflict),
-        None if manifest.peer_rotation_from.is_some() => return Err(StoreError::Conflict),
-        None => {
+        PinChange::Create => {
             sqlx::query(
                 "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled) VALUES(?,?,0)",
             )

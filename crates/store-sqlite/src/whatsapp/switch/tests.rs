@@ -1220,7 +1220,33 @@ async fn a_start_and_its_check_accept_older_sealed_cuts_and_a_chat_added_later()
             .unwrap(),
         Some("manifest_conflict")
     );
-    assert_eq!(f.report().await.owner.as_deref(), Some("core"));
+    // The leaf's pin and every other enrolled row count, as in a start.
+    let mut other_pin = manifest.clone();
+    other_pin.peer_id = "9".repeat(64);
+    let mut other_label = manifest.clone();
+    other_label.bindings[3].aliases[2].label = "Somebody else".into();
+    for stale in [&other_pin, &other_label] {
+        assert_eq!(
+            check_whatsapp_route(&f.path, stale, &handover)
+                .await
+                .unwrap(),
+            Some("manifest_conflict")
+        );
+        assert!(matches!(
+            f.store.enroll_whatsapp_route(stale).await,
+            Err(StoreError::Conflict)
+        ));
+    }
+    let before = f.report().await;
+    other_pin.peer_rotation_from = Some(manifest.peer_id.clone());
+    assert_eq!(
+        check_whatsapp_route(&f.path, &other_pin, &handover)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(f.report().await, before);
+    assert_eq!(before.owner.as_deref(), Some("core"));
 }
 
 fn policy_template() -> ManifestEgressPolicy {

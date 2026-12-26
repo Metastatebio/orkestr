@@ -20,7 +20,8 @@ startup. WhatsApp is on only when this variable is set.
 ```
 
 `mode` must be `core`. Any other value or an unknown field is refused with
-`config_invalid`: WhatsApp stays off and the account stays as it is.
+`config_invalid`: WhatsApp stays off and the account stays as it is. Only
+`"handback": null`, which earlier releases wrote, is ignored.
 
 `handover` names every manifest binding with the public thread and the last
 export sequence of the sender that served it before Core. Core opens the
@@ -44,16 +45,24 @@ The manifest's egress policies are enrolled in the same transaction (below).
 At the end Core drains held inputs.
 
 To test a route file before a start, run the new server binary next to the
-running one. The check reads the database and the file and writes neither:
+running one. Run it as Core's user, with a read-only view of the data
+directory, **while Core runs**:
 
 ```sh
-orkestr-v2-server --check-whatsapp-route /abs/core.sqlite3 /abs/route.json
+systemd-run --pipe --wait --collect -p User=<core user> -p ProtectSystem=strict \
+  -p ReadOnlyPaths=<data directory> \
+  /abs/orkestr-v2-server --check-whatsapp-route /abs/core.sqlite3 /abs/route.json
 ```
 
+Never run it as root on a closed live database. SQLite would create
+root-owned `-wal` and `-shm` files beside it, and Core could not start.
+
 It prints `whatsapp_route_check ok bindings=<n>`, or fails with the code a
-start would refuse. It does not test the listener, the certificates or the
-egress policies, and it reports an account Core does not own yet as
-`owner_not_core`.
+start would refuse. It runs the start's own checks of the route file, the
+leaf pin, the manifest rows, the export cut, the egress policies, the key and
+the certificates. It does not bind the socket, and it reports an account Core
+does not own yet as `owner_not_core`. A manifest that adds a row, such as a new
+sender, ends in `store_unavailable`, because the check cannot write it.
 
 Core retries a Store unavailable error up to three times, with waits of 1, 2
 and 4 seconds. It logs the result on this line:

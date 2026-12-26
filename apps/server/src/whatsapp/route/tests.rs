@@ -346,11 +346,42 @@ async fn a_route_file_without_core_mode_is_refused_and_core_keeps_the_account() 
         route.shutdown().await;
     }
 
-    std::fs::write(&f.route, core).unwrap();
-    let route = f.start().await;
-    assert!(route.listening());
-    route.shutdown().await;
+    // An earlier release wrote the same field as null.
+    let mut with_null: Value = serde_json::from_slice(&core).unwrap();
+    with_null["handback"] = Value::Null;
+    for accepted in [with_null.to_string().into_bytes(), core] {
+        std::fs::write(&f.route, accepted).unwrap();
+        assert_eq!(check(&database, &f.route).await, Ok(1));
+        let route = f.start().await;
+        assert!(route.listening());
+        route.shutdown().await;
+    }
 }
+
+async fn refused(f: &Fixture, step: &str) {
+    let checked = check(&f.pki.path("core.sqlite3"), &f.route).await;
+    assert_eq!(checked, Err("listener_failed"), "{step}");
+    assert!(!f.start().await.listening(), "{step}");
+}
+
+#[tokio::test]
+async fn the_check_refuses_a_key_or_certificate_the_listener_cannot_use() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new().await;
+    f.start().await.shutdown().await;
+    for name in ["core.key", "core.pem", "leaf-ca.pem"] {
+        let (path, away) = (f.pki.path(name), f.pki.path("away"));
+        std::fs::rename(&path, &away).unwrap();
+        refused(&f, name).await;
+        std::fs::rename(&away, &path).unwrap();
+    }
+    let key = f.pki.path("core.key");
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+    refused(&f, "key others can read").await;
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(check(&f.pki.path("core.sqlite3"), &f.route).await, Ok(1));
+}
+
 async fn unknown_attempt(f: &Fixture, age_ms: i64) -> sqlx::SqlitePool {
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     let db = SqlitePoolOptions::new()

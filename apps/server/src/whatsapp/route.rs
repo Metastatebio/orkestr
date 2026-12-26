@@ -240,6 +240,10 @@ struct Route {
 
 fn read_route(path: &Path) -> Result<Route, &'static str> {
     let mut config: RouteConfig = read_json(path).ok_or("config_invalid")?;
+    // Earlier releases wrote this field as null when there was no way back.
+    config
+        .extra
+        .retain(|name, value| name != "handback" || !value.is_null());
     if config.format.as_ref().and_then(Value::as_str) != Some(ROUTE_FORMAT)
         || config.mode.as_ref().and_then(Value::as_str) != Some("core")
         || !config.extra.is_empty()
@@ -275,7 +279,8 @@ fn read_route(path: &Path) -> Result<Route, &'static str> {
 }
 
 /// Whether Core would start with this route file on this database, without
-/// writing to either: `Ok` holds the number of bindings.
+/// writing to either: `Ok` holds the number of bindings. It reads the TLS
+/// files too, so it must run as Core's user.
 pub async fn check(database: &Path, path: &Path) -> Result<usize, &'static str> {
     let route = read_route(path)?;
     let refusal = orkestr_v2_store_sqlite::whatsapp_switch::check_whatsapp_route(
@@ -285,7 +290,11 @@ pub async fn check(database: &Path, path: &Path) -> Result<usize, &'static str> 
     )
     .await
     .map_err(|_| "store_unavailable")?;
-    refusal.map_or(Ok(route.manifest.bindings.len()), Err)
+    if let Some(reason) = refusal {
+        return Err(reason);
+    }
+    route.listener.check().map_err(|_| "listener_failed")?;
+    Ok(route.manifest.bindings.len())
 }
 
 /// `apply_with`, also returning the egress state Core shares with the

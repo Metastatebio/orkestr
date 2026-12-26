@@ -52,6 +52,11 @@ impl ListenerConfig {
         .all(|path| path.is_absolute())
     }
 
+    /// Everything `bind` reads, before it touches the socket.
+    pub(crate) fn check(&self) -> io::Result<()> {
+        self.server_config().map(|_| ())
+    }
+
     fn server_config(&self) -> io::Result<rustls::ServerConfig> {
         let key_meta = std::fs::metadata(&self.private_key)?;
         // Refuse a key that another local user could read.
