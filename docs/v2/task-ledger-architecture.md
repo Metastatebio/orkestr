@@ -9,7 +9,7 @@ records. The types are in `crates/contracts/src/ledger/`, the storage in
 
 | Record | Meaning | States |
 | --- | --- | --- |
-| Goal | What a chat is meant to achieve. Up to 32 per chat; goal 1 is the main goal. | active, paused, done, unknown |
+| Goal | What a chat is meant to achieve. Up to 32 per chat; goal 1 is the main goal. | active, paused, done, failed, unknown |
 | Task | One concrete outcome. It can take several runs. | planned, active, completed, cancelled; separately enabled or paused |
 | Request | A question or decision someone must answer, shown as `R-n`. | open, response received, satisfied, declined, cancelled, superseded, expired |
 | Dependency | A condition a task waits for: a time, another task's outcome, or a fact. | |
@@ -24,8 +24,8 @@ A wait for another system is a dependency, not a request to a person.
 1. Reading or delivering a message never closes a task or request.
 2. A successful run does not complete a task. Completion needs its own evidence.
 3. An answer is stored before Orkestr says it was recorded.
-4. A repeated command or answer has no second effect. Every command has an ID, and
-   the same ID returns the first receipt.
+4. A repeated command has no second effect. The same sender, command ID and content
+   return the first receipt. The same ID with other content is refused.
 5. Pause, Stop and permissions are checked again when a run starts.
 6. An agent's text is a report. Receipts from Core decide the state.
 7. An approval covers one exact action and nothing else.
@@ -33,8 +33,9 @@ A wait for another system is a dependency, not a request to a person.
 
 ## Who may change what
 
-- **Owner.** Everything, in the web app. Goals and tasks also in WhatsApp; see
-  [goals and tasks in WhatsApp](../whatsapp-goals-tasks.md).
+- **Owner.** Goals, tasks, answers and limits, in the web app. Goals and tasks also in
+  WhatsApp; see [goals and tasks in WhatsApp](../whatsapp-goals-tasks.md). Some
+  commands are only for agents, such as the report at the end of a turn.
 - **Agent.** Records of its own chat, with the grant of the current run. It can
   update progress, blockers, the next step and evidence of a goal. It cannot change
   a goal's agreed objective; it can only propose a change, which the owner decides.
@@ -52,9 +53,10 @@ is over, or a dependency is satisfied.
 
 - Such a run has the same standing rights as the chat's timers. It is never an owner
   message and never counts as an approval.
-- Default limits per chat: 6 per hour, 24 per day, and 3 in a row. Then the owner is
-  asked for direction. The owner can change them up to 12, 48 and 5; 0 switches
-  automatic runs off.
+- Default limits per chat: 6 per hour, 24 per day, and 3 in a row. The owner can
+  change them up to 12, 48 and 5; 0 switches automatic runs off.
+- At the hourly or daily limit the run waits for a free place. At the limit for runs
+  in a row Core asks the owner for direction; a continuous goal is held instead.
 - A wait can be at most 90 days ahead. Dependencies cannot form a loop.
 - Before the run starts, Core checks the task, the last Stop, the limits, pauses,
   enrollment and open direction requests again, in one transaction.
@@ -65,7 +67,7 @@ is over, or a dependency is satisfied.
 The owner can let one standing task of a goal continue by itself. After each pass the
 agent records a result. Two passes in a row without verified progress end that path;
 Core then takes the next allowed action, or asks the owner once if it needs a
-decision. More than 8 follow-ups in an hour or 24 in a day park the task until the
+decision. After 8 follow-ups in an hour or 24 in a day the next one is held until the
 owner writes **continue**. The number of runs the owner allowed for a goal is a
 lifetime limit, and restarts do not reset it.
 
