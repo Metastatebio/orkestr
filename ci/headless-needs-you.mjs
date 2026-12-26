@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {visibleClick} from './headless-request-answer-layout.mjs';
 import { A, B, C } from './headless-workspace-mock.mjs';
 import { uuid } from './headless-workspace-fixtures.mjs';
-import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
+import { createLive, pushChanged, pushChangedAndWait } from './headless-live-channel-mock.mjs';
 import { operatorAlerts } from './headless-operator-alerts.mjs';
 
 const APPROVAL_DIGEST = 'd'.repeat(64);
@@ -234,6 +234,7 @@ export async function needsYouTablet({ page, state, origin }) {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const badge = count => page.waitForFunction(n => document.querySelector('.global-needs-you .ledger-count')?.textContent === String(n), {}, count);
   const watch = () => page.waitForFunction(url => globalThis.orkestrLive?.current(url), { timeout: 10000 }, path);
+  const push = (step, verify) => pushChangedAndWait(state, path, `needs-you-live-and-truncated (${step})`, verify);
   state.browserGlobal = undefined;
   state.ledgerLimit = 2;
   state.ledgerItems = [
@@ -269,11 +270,14 @@ export async function needsYouTablet({ page, state, origin }) {
     `orkestr.v2.needsYouHidden.viewer.${A}`);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await badge(2);
-  await watch();
   await page.waitForSelector('#composer');
   assert.equal(await page.$('#needs-you-here'), null, 'the generic storage key restores Hide');
   state.ledgerItems.push(request(4, A, 'Assistant', 'information', 'What is the fourth title?'));
-  pushChanged(state, path);
+  const updated = reads();
+  await push('snapshot update', async () => {
+    for (let attempt = 0; attempt < 100 && reads() === updated; attempt++) await sleep(50);
+    assert.ok(reads() > updated, 'changed event refreshes the truncated snapshot');
+  });
   await badge(2);
   await page.click('.global-needs-you');
   await page.waitForFunction(() => location.hash === '#ledger');
@@ -308,16 +312,13 @@ export async function needsYouTablet({ page, state, origin }) {
   await page.waitForSelector('.scoped-request-links .task-center-more[aria-disabled=false]');
   await page.click('.scoped-request-links .task-center-more[aria-disabled=false]');
   await page.waitForSelector(exactLink);
-  await watch();
   state.ledgerOffline = true;
-  pushChanged(state, path);
-  await page.waitForSelector('.global-needs-you .ledger-update-error', { visible: true });
+  await push('outage', () => page.waitForSelector('.global-needs-you .ledger-update-error', { visible: true }));
   await page.waitForFunction(() => document.querySelector('.current-work')?.textContent.includes('Current questions are unavailable.'));
   assert.equal(await page.$('.current-work > .current-work-questions'), null, 'a failed global snapshot is not a current question');
   await page.waitForSelector(exactLink);
   assert.equal(state.ledgerLimit, 2, 'scoped navigation survives a failed global preview');
   state.ledgerOffline = false;
-  pushChanged(state, path);
-  await page.waitForSelector('.global-needs-you .ledger-update-error', { hidden: true });
+  await push('recovery', () => page.waitForSelector('.global-needs-you .ledger-update-error', { hidden: true }));
   delete state.ledgerLimit;
 }
