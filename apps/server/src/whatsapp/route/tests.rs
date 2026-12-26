@@ -302,24 +302,15 @@ async fn route_refusals_leave_the_account_and_socket_untouched() {
 }
 
 #[tokio::test]
-async fn missing_rules_prevent_cut_without_blocking_legacy_reversal() {
+async fn missing_rules_block_neither_the_cut_nor_the_reversal() {
     let f = Fixture::new().await;
     let path = f.pki.path("manifest.json");
     let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     manifest["bindings"][0]["instructions_path"] = json!(f.pki.path("private-rules.md"));
     std::fs::write(&path, manifest.to_string()).unwrap();
-    assert!(matches!(
-        apply(&f.store, &f.route).await,
-        Err("instructions_unreadable")
-    ));
-    assert_eq!(f.owner().await, None);
-
-    let rules = f.pki.path("private-rules.md");
-    std::fs::write(&rules, b"synthetic rules").unwrap();
     let route = f.start().await;
     assert!(route.listening());
     route.shutdown().await;
-    std::fs::remove_file(rules).unwrap();
     f.select("legacy");
     let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
     assert!(listener.is_none());
@@ -624,4 +615,188 @@ async fn a_policy_the_store_refuses_keeps_the_move_rolled_back() {
     assert!(!route.listening());
     assert_eq!(f.owner().await.as_deref(), Some("legacy"));
     route.shutdown().await;
+}
+
+/// Three linked chats: 0 is read by the owner only, 1 has listed participants,
+/// 2 has another owner-only policy. `unreadable` names those without a file.
+async fn unreadable_rules(unreadable: &[usize]) {
+    let f = Fixture::new().await;
+    let db = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(f.pki.path("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let (owner, _) = f
+        .store
+        .credentials("synthetic-owner")
+        .await
+        .unwrap()
+        .unwrap();
+    let path = f.pki.path("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut route: Value = serde_json::from_slice(&std::fs::read(&f.route).unwrap()).unwrap();
+    let mut chats = Vec::new();
+    for chat in 0..3 {
+        let mut binding = manifest["bindings"][0].clone();
+        if chat > 0 {
+            let id = uuid::Uuid::new_v4().to_string();
+            sqlx::query("INSERT INTO conversations(id,owner_id,standalone) VALUES(?,?,1)")
+                .bind(&id)
+                .bind(owner.to_string())
+                .execute(&db)
+                .await
+                .unwrap();
+            binding["conversation_id"] = json!(id);
+        }
+        let id = format!("binding-{chat}");
+        binding["binding_id"] = json!(id);
+        binding["chat_id"] = json!(format!("fixture-{chat}@g.us"));
+        binding["instructions_path"] = json!(f.pki.path(&format!("rules-{chat}.md")));
+        let mut policy = manifest["default_egress_policy"].clone();
+        policy["owner_only_verified"] = json!(chat != 1);
+        policy["has_listed_participants"] = json!(chat == 1);
+        binding["egress_policy"] = policy;
+        if !unreadable.contains(&chat) {
+            std::fs::write(f.pki.path(&format!("rules-{chat}.md")), b"rules").unwrap();
+        }
+        route["handover"]["bindings"][&id] =
+            json!({"legacy_thread": format!("fixture-thread-{chat}"), "legacy_outbox": 0});
+        chats.push(binding);
+    }
+    route["handover"]["bindings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("fixture-binding");
+    manifest["bindings"] = json!(chats);
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    std::fs::write(&f.route, route.to_string()).unwrap();
+
+    let started = f.start().await;
+    assert!(started.listening());
+    let mut leaf = f
+        .pki
+        .connect(&f.pki.path("leaf.sock"), Some("leaf"))
+        .await
+        .unwrap();
+    let grant = call(
+        &mut leaf,
+        "grant_session",
+        json!({"account_id": ACCOUNT}),
+        &[],
+    )
+    .await
+    .unwrap();
+    let epoch = grant["value"]["session_epoch"].clone();
+    for (n, word) in ["/help", "first", "second"].iter().enumerate() {
+        for chat in 0..3 {
+            let event = format!("event-{chat}-{n}");
+            let mut seen = observation(&epoch, &event, "chat", Value::Null);
+            seen["chat_id"] = json!(format!("fixture-{chat}@g.us"));
+            let reserved = call(&mut leaf, "observe_inbound", seen, &[]).await.unwrap();
+            let done = completion(
+                &epoch,
+                &reserved["value"]["scope"],
+                &event,
+                &reserved["value"]["sequence"],
+                json!({"type":"message","text":word,"attachments":[]}),
+            );
+            let done = call(&mut leaf, "complete_inbound", done, &[])
+                .await
+                .unwrap();
+            // A command needs no rules while nothing waits ahead of it.
+            let held = n > 0 && unreadable.contains(&chat);
+            assert_eq!(
+                done["value"]["disposition"]["state"],
+                if held { "held" } else { "admitted" },
+                "{chat} {word}: {done}"
+            );
+        }
+    }
+    let words = |chat: usize| {
+        let conversation = chats[chat]["conversation_id"].as_str().unwrap().to_owned();
+        let db = db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT text FROM messages WHERE conversation_id=? ORDER BY sequence",
+            )
+            .bind(conversation)
+            .fetch_all(&db)
+            .await
+            .unwrap()
+        }
+    };
+    let firing = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT name FROM operator_alerts WHERE source='whatsapp:chat-rules'
+             AND state='firing' AND action_item=1 ORDER BY name",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap()
+    };
+    let posts = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT conversation_id FROM conversation_posts
+             WHERE request_key LIKE 'chat-rules-waiting:%' ORDER BY rowid",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap()
+    };
+    // Every pass and every start finds the same outage once.
+    for _ in 0..2 {
+        f.store.watch_whatsapp_chat_rules().await.unwrap();
+    }
+    drop(leaf);
+    started.shutdown().await;
+    let started = f.start().await;
+    assert!(started.listening());
+    f.store.watch_whatsapp_chat_rules().await.unwrap();
+    let names: Vec<_> = unreadable.iter().map(|n| format!("binding-{n}")).collect();
+    assert_eq!(firing().await, names);
+    let mut told: Vec<_> = unreadable
+        .iter()
+        .filter(|chat| **chat != 1)
+        .map(|chat| chats[*chat]["conversation_id"].as_str().unwrap().to_owned())
+        .collect();
+    let mut got = posts().await;
+    told.sort();
+    got.sort();
+    assert_eq!(got, told, "the owner's own chats, once each");
+    for chat in unreadable {
+        assert_eq!(words(*chat).await.len(), 1);
+    }
+
+    // The file is back: without a restart the messages go on in order.
+    for chat in unreadable {
+        std::fs::write(f.pki.path(&format!("rules-{chat}.md")), b"rules").unwrap();
+    }
+    f.store.watch_whatsapp_chat_rules().await.unwrap();
+    assert!(firing().await.is_empty());
+    for chat in 0..3 {
+        let words = words(chat).await;
+        assert_eq!(words.len(), 3, "{words:?}");
+        for (text, end) in words[1..].iter().zip(["first", "second"]) {
+            assert!(
+                text.starts_with("[Chat rules v") && text.ends_with(end),
+                "{text}"
+            );
+        }
+    }
+    started.shutdown().await;
+}
+
+#[tokio::test]
+async fn one_unreadable_rules_file_holds_only_its_chat() {
+    unreadable_rules(&[0]).await;
+}
+
+#[tokio::test]
+async fn a_shared_chat_gets_no_notice_about_its_rules() {
+    unreadable_rules(&[1]).await;
+}
+
+#[tokio::test]
+async fn all_rules_files_unreadable_still_starts_the_route() {
+    unreadable_rules(&[0, 1, 2]).await;
 }
