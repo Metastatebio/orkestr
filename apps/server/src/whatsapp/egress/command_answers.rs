@@ -576,7 +576,7 @@ mod tests {
 
     fn settings(footer: bool) -> RelaySettings {
         RelaySettings {
-            reply_prefix: "otcanclaw:".into(),
+            reply_prefix: "assistant:".into(),
             limit: relay::DEFAULT_REPLY_CHARS,
             append_debug_footer: footer,
             footer_suppressed: false,
@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(
             output.parts[0],
             format!(
-                "otcanclaw: {}{SWITCH_FOOTER}\n\n{}",
+                "assistant: {}{SWITCH_FOOTER}\n\n{}",
                 commands::whatsapp_help(),
                 footer.block(None)
             )
@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(
             bare.parts,
             vec![format!(
-                "otcanclaw: {}{SWITCH_FOOTER}",
+                "assistant: {}{SWITCH_FOOTER}",
                 commands::whatsapp_help()
             )]
         );
