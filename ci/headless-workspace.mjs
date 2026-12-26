@@ -167,7 +167,6 @@ try {
   console.log(`PASS: configured workspace rendering (${names.join(', ')}, notifications opt-in, remembered devices) at desktop and phone widths; synthetic API only, no provider qualification`);
 } catch (error) {
   const view = await page?.evaluate(() => ({ hash: location.hash, heading: document.querySelector('.heading-title')?.textContent,
-    tabs: [...document.querySelectorAll('.v1-tabs button')].map(n => ({ text: n.textContent, current: n.getAttribute('aria-current') })),
     body: document.body.innerText.slice(-4500) })).catch(() => null);
   await screenshot('failure', stage.replace(/[^a-z0-9-]/gi, '-')).catch(() => {});
   console.error(JSON.stringify({ stage, error: error.message, requests: state.requests.slice(-25), pageErrors: errors, view }));

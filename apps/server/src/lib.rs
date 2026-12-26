@@ -54,7 +54,7 @@ use http::{
 };
 use ledger::ledger_http;
 pub use ledger::{ledger_binding_task, ledger_observer};
-use legacy::{v1_links, v1_manage_http, v1_workers_http};
+use legacy::v1_links;
 #[cfg(test)]
 use message::message_receipt_test_support;
 use message::{
@@ -151,8 +151,6 @@ pub struct AppState {
     whatsapp_chats: Option<Arc<whatsapp_chats::WhatsAppChats>>,
     /// The Core WhatsApp route's account and leaf sessions, when configured.
     whatsapp_leaf: Option<whatsapp::leaf_link::LeafHandle>,
-    /// Linked V1 timers created per owner request (idempotent create).
-    v1_timers: v1_manage_http::CreatedTimers,
     /// Whether this installation can run a conversation's turns on Claude.
     claude_turns: bool,
     /// Restricted-thread broker task and its endpoints (private configuration).
@@ -523,7 +521,6 @@ impl AppState {
             sites: Default::default(),
             app_links: Default::default(),
             workspace_reader: None,
-            v1_timers: Default::default(),
             claude_turns: false,
             restricted: None,
             deploy_drain,
@@ -920,8 +917,6 @@ pub fn router_with_google_catalog(
         .merge(agent_attachments_http::router())
         .merge(timer_capabilities_http::router())
         .merge(v1_links::router())
-        .merge(v1_manage_http::router())
-        .merge(v1_workers_http::router())
         .merge(whatsapp_chats_http::router())
         .merge(whatsapp::device_link::router())
         .merge(whatsapp::presentation_http::router())

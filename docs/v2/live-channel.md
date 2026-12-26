@@ -45,7 +45,7 @@ poll. Accepted routes (everything else is answered with `refused`):
 - `/api/v2/conversations/{id}` (snapshot pages) and its `execution`,
   `fast/execution`, `intelligence`, `worker-tasks`, `workers`,
   `held-inputs`, `posts`, `message-times`, `window`, `window/queue`,
-  `v1-workers`, `updates` and `accepted-results` reads.
+  `updates` and `accepted-results` reads.
 
 At most 32 paths per channel, each at most 2,048 bytes.
 

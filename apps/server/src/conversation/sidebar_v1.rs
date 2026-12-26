@@ -632,16 +632,6 @@ impl V1Cache {
             .collect()
     }
 
-    /// Previews already cached for these threads. Never reads V1.
-    pub(crate) fn cached_previews<'a>(
-        &self,
-        ids: impl Iterator<Item = &'a str>,
-    ) -> HashMap<String, SidebarPreview> {
-        let state = self.lock();
-        ids.filter_map(|id| Some((id.to_owned(), state.previews.get(id)?.preview.clone()?)))
-            .collect()
-    }
-
     pub(crate) async fn history(
         &self,
         broker: &Broker,

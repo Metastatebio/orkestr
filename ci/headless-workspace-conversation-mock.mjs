@@ -154,19 +154,6 @@ export async function conversationApi(state, req, res, url) {
   if (rest === '/posts' && req.method === 'GET') return json(res, 200, { conversation_id: id, posts: id === C && state.silentReplies ? [
     { id: uuid(7401), conversation_id: id, request_key: 'synthetic-post', author: 'coordinator', label: 'Coordinator', provider: null, model: null,
       text: 'Synthetic post after a suppressed reply', after_sequence: 26, created_ms: 1000, delivered_ms: 2000 }] : [] });
-  // V1 workers of the linked V1 thread (Research notes only): one working
-  // worker, one nested idle worker and one retired worker.
-  if (rest === '/v1-workers' && req.method === 'GET') {
-    const now = Date.now();
-    const worker = (n, parent, depth, state, extra = {}) => ({ thread_id: `worker-${V1_GROUP}-000${n}`, name: `Synthetic V1 worker ${n}`,
-      parent_thread_id: parent, depth, state, last_activity_ms: now - n * 60000, preview: null, openable: state !== 'retired', conversation_id: null, ...extra });
-    return json(res, 200, { schema_version: 1, observed_at_ms: now, conversation_id: id, v1_thread_id: id === B ? V1_GROUP : null,
-      v1_status: 'ready', retired: id === B ? 1 : 0, truncated: false, workers: id !== B ? [] : [
-        worker(1, V1_GROUP, 1, 'working', { preview: { author: 'assistant', text: 'Synthetic V1 worker progress' } }),
-        worker(2, `worker-${V1_GROUP}-0001`, 2, 'idle'),
-        worker(3, V1_GROUP, 1, 'retired'),
-      ] });
-  }
   if (rest === '/execution' && req.method === 'GET') {
     const set = state.execution?.[id];
     if (set === 'unavailable') return json(res, 503, { code: 'synthetic_unavailable', message: 'Synthetic status unavailable.' });

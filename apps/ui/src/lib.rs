@@ -23,8 +23,6 @@ pub mod stop;
 pub mod tracker_setup;
 pub mod tracker_table;
 pub mod v1_input;
-pub mod v1_manage;
-pub mod v1_workers;
 pub mod whatsapp_chat;
 pub mod workers;
 pub use reconcile::{newest_page, reconcile};

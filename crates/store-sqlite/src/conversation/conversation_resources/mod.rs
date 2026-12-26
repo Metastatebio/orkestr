@@ -1,7 +1,6 @@
-//! Owner-scoped conversation resources: settings, brokered desktop leases and worker
-//! links. None of these rows admit input, start execution or create effects; they are
+//! Owner-scoped conversation resources: settings and brokered desktop leases. None of these rows admit input, start execution or create effects; they are
 //! preferences, fences and lineage.
-//! Retires: W4-07 (lease and worker-link tables)
+//! Retires: W4-07 (lease tables)
 pub mod codex_default;
 mod desktop_inventory;
 pub(crate) mod desktop_reservations;
@@ -11,7 +10,6 @@ pub(crate) mod desktops;
 mod desktops_core;
 pub(crate) mod fast_settings;
 pub(crate) mod goal_footer;
-mod legacy_workers;
 pub(crate) mod settings;
 #[cfg(test)]
 mod tests_desktop_reservations;
@@ -25,8 +23,6 @@ mod tests_desktops_core;
 mod tests_fast_settings;
 #[cfg(test)]
 pub(crate) mod tests_settings;
-#[cfg(test)]
-mod tests_workers;
 
 pub use desktops::{DesktopCaller, DesktopFence, NewLease, PreparedAcquire};
 

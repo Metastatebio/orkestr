@@ -28,7 +28,7 @@ const VOLATILE: [&str; 3] = ["observed_at_ms", "queue_age_ms", "generated_at_ms"
 const BADGE_SAMPLES: [&str; 1] = ["resources"];
 
 /// Read-only routes under `/api/v2/conversations/{id}` a channel may watch.
-const CONVERSATION_ROUTES: [&str; 14] = [
+const CONVERSATION_ROUTES: [&str; 13] = [
     "",
     "/execution",
     "/fast/execution",
@@ -40,7 +40,6 @@ const CONVERSATION_ROUTES: [&str; 14] = [
     "/message-times",
     "/window",
     "/window/queue",
-    "/v1-workers",
     "/updates",
     "/accepted-results",
 ];
@@ -62,8 +61,6 @@ const GLOBAL_ROUTES: [(&str, Duration); 10] = [
 ];
 /// Re-read period of every other watchable route.
 const DEFAULT_FLOOR: Duration = Duration::from_secs(30);
-/// Conversation routes that read V1 state.
-const V1_FLOOR: Duration = Duration::from_secs(10);
 
 fn uuid(segment: &str) -> bool {
     segment.len() == 36 && uuid::Uuid::parse_str(segment).is_ok_and(|id| !id.is_nil())
@@ -100,14 +97,7 @@ pub(crate) fn floor(path: &str) -> Option<Duration> {
     }
     let rest = route.strip_prefix("/api/v2/conversations/")?;
     let (id, suffix) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    if !uuid(id) || !CONVERSATION_ROUTES.contains(&suffix) {
-        return None;
-    }
-    Some(if suffix == "/v1-workers" {
-        V1_FLOOR
-    } else {
-        DEFAULT_FLOOR
-    })
+    (uuid(id) && CONVERSATION_ROUTES.contains(&suffix)).then_some(DEFAULT_FLOOR)
 }
 
 /// Whether an already validated watch is the conversation snapshot itself.
@@ -262,10 +252,6 @@ mod tests {
         ] {
             assert!(floor(&path).is_none(), "{path}");
         }
-        assert_eq!(
-            floor(&format!("/api/v2/conversations/{id}/v1-workers")),
-            Some(V1_FLOOR)
-        );
     }
 
     #[test]

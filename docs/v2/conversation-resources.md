@@ -232,29 +232,3 @@ Migration 0104 is additive and changes no existing row. A server built before
 it refuses a store that has it, because the preflight requires an exact
 migration prefix. A rollback is therefore a release that keeps the migration
 and reverts the checks, never an older binary on the migrated store.
-
-## V1 worker sub-threads
-
-When a parent thread moves to V2, its V1 workers (`threadKind: worker`,
-`parentThreadId` = parent) become links under the parent's conversation:
-
-| V1 worker | V2 |
-| --- | --- |
-| retired | `archived`: history imported as archived history (`source_thread_id` = worker id) |
-| active (default) | `finish_in_v1`: keeps running in V1; when a later snapshot shows it retired it becomes `archived` |
-| active, chosen | `recreate_in_v2`: retired in V1 by the operator, then continued as a V2 Worker task under the parent run and linked (`link_task`) |
-
-Worktree ownership has exactly one writer: `v1`, `v2` or `none`.
-`release_v1_worktree` requires the worker retired in a fresh V1 snapshot;
-`claim_v2_worktree` requires `none`, a recorded path, no `finish_in_v1`
-disposition and no other V2 claim on the same path (unique index). Rollback is
-`release_v2_worktree` then `return_v1_worktree`. A V1 restore of a worker whose
-worktree V2 claimed (or whose V2 task is linked) is refused at registration.
-Every change is revision-guarded and recorded in an append-only audit table.
-
-API: `GET/POST /api/v2/conversations/{id}/legacy-workers` (register a V1
-snapshot; per-worker `inserted|updated|unchanged|conflict`; identity changes
-are conflicts) and `POST …/legacy-workers/transition`.
-
-The 32-tasks-per-parent-run limit of V2 Worker tasks means only the workers
-that must continue are recreated; the rest finish in V1 or stay archived.
