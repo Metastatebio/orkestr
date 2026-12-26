@@ -43,7 +43,7 @@ pub fn media_limits() -> MediaLimits {
 
 /// The stored type: without parameters (`audio/ogg; codecs=opus`), and generic
 /// when the sender's type is malformed.
-fn media_type(raw: &str) -> String {
+pub(crate) fn media_type(raw: &str) -> String {
     let base = raw.split(';').next().unwrap_or_default().trim();
     let token = |part: &str| {
         !part.is_empty()
@@ -133,7 +133,13 @@ impl Store {
         let (owner, conversation) = binding(&mut conn, session.account_id, scope)
             .await?
             .destination()?;
-        let mut request = import_request(&owner, &conversation, &reference, bytes);
+        let mut request = import_request(
+            &owner,
+            &conversation,
+            &reference,
+            bytes,
+            "wa-ingress-stage:",
+        );
         let target_id = request.target_manifest.references[0].reference_id;
         let mut valid =
             validate_import(&request, &owner, &conversation).map_err(attachment_error)?;
@@ -241,11 +247,13 @@ impl Store {
     }
 }
 
-fn import_request(
+/// One file as an import; `key` starts its request key.
+pub(crate) fn import_request(
     owner: &OwnerId,
     conversation: &ConversationId,
     reference: &AttachmentReference,
     bytes: Vec<u8>,
+    key: &str,
 ) -> AttachmentImportRequest {
     let source = AttachmentManifest {
         schema_version: 1,
@@ -268,7 +276,7 @@ fn import_request(
         ..source.clone()
     };
     AttachmentImportRequest {
-        request_key: format!("wa-ingress-stage:{}", target_manifest.manifest_id),
+        request_key: format!("{key}{}", target_manifest.manifest_id),
         target_manifest,
         mapping: vec![mapping],
         source: AttachmentBundle {

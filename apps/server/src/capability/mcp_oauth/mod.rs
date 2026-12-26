@@ -68,6 +68,8 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
                 matches!(
                     path.as_str(),
                     bridge::PATH
+                        | bridge::UPLOAD
+                        | bridge::UPLOADS
                         | AS_METADATA
                         | RESOURCE_METADATA
                         | RESOURCE_METADATA_MCP
@@ -120,6 +122,10 @@ pub(crate) struct Config {
     /// Admit `http://127.0.0.1` and `http://localhost` redirects (any port).
     #[serde(default)]
     pub allow_loopback: bool,
+    /// Hosts a file parameter's download URL may name: `*.name` for the hosts
+    /// below a name, else one exact host.
+    #[serde(default = "default_file_hosts")]
+    pub file_hosts: Vec<String>,
     #[serde(default)]
     pub connector_files_socket: Option<std::path::PathBuf>,
     /// Grants name this account only as `orkestr`. Before changing it,
@@ -136,8 +142,14 @@ fn default_hosts() -> Vec<String> {
     vec!["chatgpt.com".into(), "chat.openai.com".into()]
 }
 
+/// Where ChatGPT keeps the files of a conversation (OpenAI help 9247338).
+fn default_file_hosts() -> Vec<String> {
+    vec!["files.openai.com".into(), "*.oaiusercontent.com".into()]
+}
+
 pub struct McpOAuth {
     config: Config,
+    links: bridge::Links,
     metadata: Arc<dyn ClientMetadata>,
     documents: Mutex<HashMap<String, (Client, Instant)>>,
 }
@@ -146,6 +158,7 @@ impl McpOAuth {
     pub(crate) fn new(config: Config, metadata: Arc<dyn ClientMetadata>) -> Self {
         Self {
             config,
+            links: Default::default(),
             metadata,
             documents: Mutex::default(),
         }
@@ -169,6 +182,10 @@ impl Slot {
         match serde_json::from_slice::<Config>(&raw) {
             Ok(config)
                 if config.redirect_hosts.iter().all(|h| valid_host(h))
+                    && config
+                        .file_hosts
+                        .iter()
+                        .all(|h| valid_host(h.strip_prefix("*.").unwrap_or(h)))
                     && config
                         .public_origin
                         .as_deref()

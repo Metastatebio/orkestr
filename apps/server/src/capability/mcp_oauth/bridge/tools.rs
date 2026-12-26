@@ -1,6 +1,6 @@
 use orkestr_v2_store_sqlite::mcp_oauth::Principal;
 use serde::{Deserialize, Serialize};
-use serde_json::{value::RawValue, Map, Value};
+use serde_json::{value::RawValue, Value};
 use std::fmt::Write as _;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -57,7 +57,14 @@ const FIELDS: [&[&str]; 12] = [
     &["cursor", "limit"],
     &["thread_id", "text", "caused_by_message_id", "request_id"],
     &["thread_id", "text", "request_id", "deliver_to_whatsapp"],
-    &["thread_id", "file", "note", "request_id"],
+    &[
+        "thread_id",
+        "file",
+        "content_base64",
+        "file_name",
+        "note",
+        "request_id",
+    ],
     &["thread_id"],
     &["thread_id", "file_id", "offset", "confirm_pii", "as_link"],
     &["thread_id"],
@@ -341,16 +348,6 @@ struct Text {
 impl Output {
     pub(super) fn is_error(&self) -> bool {
         self.is_error
-    }
-    pub(super) fn with_field(self, name: &str, value: Value) -> Self {
-        let Some(structured) = self.structured_content.as_ref() else {
-            return self;
-        };
-        let Ok(mut body) = serde_json::from_str::<Map<String, Value>>(structured.get()) else {
-            return self;
-        };
-        body.insert(name.into(), value);
-        success(body)
     }
 }
 

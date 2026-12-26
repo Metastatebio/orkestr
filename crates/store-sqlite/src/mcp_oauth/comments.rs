@@ -68,7 +68,7 @@ impl Store {
         now_ms: i64,
     ) -> std::result::Result<CommentReceipt, CommentError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let principal = principal_on(&mut tx, bearer, resource, now_ms)
+        let principal = principal_on(&mut tx, bearer, resource, now_ms, now_ms)
             .await?
             .ok_or(CommentError::Unauthorized)?;
         if !principal
