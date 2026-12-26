@@ -1,6 +1,6 @@
 //! Python's Unicode `\w` (`str.isalnum()` or `_`) as `re` sees it with
 //! `unicodedata` 15.0: inclusive code point ranges, ascending.
-//! `gen_ingress.py` records the same table in `ingress.json`.
+//! `ingress.json` records the same table.
 
 pub(super) const RANGES: &[(u32, u32)] = &[
     (0x30, 0x39),

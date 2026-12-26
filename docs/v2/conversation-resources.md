@@ -256,15 +256,5 @@ API: `GET/POST /api/v2/conversations/{id}/legacy-workers` (register a V1
 snapshot; per-worker `inserted|updated|unchanged|conflict`; identity changes
 are conflicts) and `POST …/legacy-workers/transition`.
 
-Operator workflow (`migration/thread_workers.py`, dry-run by default):
-
-```sh
-python3 -B migration/thread_workers.py plan --v1-home V1_HOME --parent PARENT
-python3 -B migration/thread_history.py v1-export --v1-home V1_HOME --thread W1 --thread W2 … --out BUNDLE
-python3 -B migration/thread_workers.py apply --v1-home V1_HOME --parent PARENT \
-  --conversation PARENT_CONVERSATION --bundle BUNDLE [--recreate W] \
-  [--transfer-worktree W] --v2-url … --credentials-file … --apply
-```
-
 The 32-tasks-per-parent-run limit of V2 Worker tasks means only the workers
 that must continue are recreated; the rest finish in V1 or stay archived.

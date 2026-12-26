@@ -151,17 +151,9 @@ source_parent_thread_id}`.
 - **Recorded at import.** `thread_history.py v2-import` records lineage after
   every applied import. The bundle registry now keeps `threadKind` next to
   `parentThreadId`. Task agents never get a parent.
-- **Backfill.** Conversations imported before this change get their lineage
-  with `v2-lineage`. Run it as a dry run first, then with `--apply`:
-
-```sh
-python3 -I -B migration/thread_history.py v2-lineage --v1-home "$V1_HOME" \
-  --source-instance orkestr-v1-production --v2-url … --credentials-file CREDS
-```
 
 Until lineage is recorded, the sidebar fills the parent from the live V1
-registry. That covers only threads V1 still knows about, so run the backfill
-once after deploying.
+registry. That covers only threads V1 still knows about.
 
 ## Sub-chat toggle placement
 

@@ -88,7 +88,7 @@ requires the original provider event.
   committed with its author and receipt, and its inbox row is retired with
   reason `whatsapp_command` in the same transaction. It gets no queue intent
   and no task intake. The capture is the adapter's intake rule
-  (`gen_ingress.py` pins it); member access changes are refused first.
+  (`egress/ingress.json` pins it); member access changes are refused first.
 - `Store::whatsapp_ingress_commands` lists the captured commands in binding
   sequence. The in-process status, caps, goals and tasks entry points accept
   only a command the binding's verified owner sent.

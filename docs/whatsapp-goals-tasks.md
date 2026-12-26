@@ -120,12 +120,10 @@ answers that request.
 ## Route contract
 
 [`adapter-core-routes.json`](../tests/contracts/whatsapp/v1/adapter-core-routes.json)
-lists every conversation route the adapter's `RustClient` may call and the
-adapter's goal command sequence. The adapter tests keep the list equal to the
-client's route allowlist and check the bodies `goals_command` sends. Core's
-tests check that Core routes every entry and applies the same sequence.
+lists the conversation routes the adapter could call and its goal command
+sequence. Core's tests check that Core routes every entry and applies the same
+sequence.
 
 ```sh
-python3 -I -S -B tests/run_adapter_tests.py -p 'test_*contract.py'
 cargo test --locked -p orkestr-v2-server -- adapter_routes whatsapp_goals
 ```
