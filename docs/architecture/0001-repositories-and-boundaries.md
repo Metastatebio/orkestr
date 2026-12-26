@@ -11,7 +11,7 @@ Cargo workspace lives under `v2/` alongside the V1 application at the root.
 Live V1 functions still need a recoverable source while they are replaced.
 Core, the web app, broker and transports need coordinated changes and releases.
 The existing train distinguishes integrated, selected and production-accepted
-source. See the [release train runbook](../release-train.md).
+source.
 
 ## Decision
 

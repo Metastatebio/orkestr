@@ -59,7 +59,7 @@ file says enabled), and `run`, update, pause/resume and delete are refused with
 - **Failed open.** When an occurrence's window fails to open before anything
   of it ran, Core closes the window as `failed` and queues the intent again
   under a key of its own (`timer-window:<event>:retry<n>`), as often as that
-  happens (`window-intent-retries.md`). The manager admits the same input
+  happens ([retries](window-intent-retries.md)). The manager admits the same input
   again only because its earlier windows retired as failed opens with no
   run. A window
   the manager never admitted (no acknowledgement, no credential) is closed by

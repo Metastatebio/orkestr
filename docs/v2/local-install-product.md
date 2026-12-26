@@ -7,8 +7,7 @@ doctor, logs, foreground start, owned-child stop, stopped upgrade, database-awar
 backup and gated restore preview. It never installs a service, invokes sudo,
 builds Rust/Docker, downloads dependencies or restarts an existing installation.
 
-The earlier [helper runbook](local-install-helper.md) documents intake smoke
-only. Product installation uses the commands below. Full daily-use replacement,
+Product installation uses the commands below. Full daily-use replacement,
 provider setup, channel handoff, canonical migration and release gates are still
 separate work. Web comes first; iOS is deferred.
 

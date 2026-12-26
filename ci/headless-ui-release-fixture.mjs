@@ -8,7 +8,7 @@ import {sha} from '../apps/ui/scripts/release_contract.mjs';
 
 export const latch=()=>{let release;const promise=new Promise(resolve=>release=resolve);return{promise,release};};
 export const CSP="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'";
-// The root files the operator's proxy sends to Core, by exact path (docs/v2/ui-release.md).
+// The root files the operator's proxy sends to Core, by exact path.
 export const INSTALL_FILES=['/manifest.json','/icon-180.png','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/favicon.ico'];
 const CORE=new Set([...INSTALL_FILES,'/orkestr_v2_ui.js','/orkestr_v2_ui_bg.wasm']);
 export async function proxyFixture(apiOrigin,snapshots){
