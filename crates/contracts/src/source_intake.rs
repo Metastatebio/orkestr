@@ -60,3 +60,20 @@ pub struct RootIntakeProof {
     /// neither its head alone nor an agent summary represents the entire input.
     pub consumed_inputs: Vec<RootIntakeInput>,
 }
+
+// Lines that change how Core builds a turn. Only Core and its WhatsApp intake
+// write them; text from outside may not carry them.
+
+/// Start of the line naming a chat's rules.
+pub const CHAT_RULES_MARK: &str = "[Chat rules v";
+/// Start of the note of a read-only parallel Deep turn.
+pub const READ_ONLY_TURN_MARK: &str = "[Parallel read-only turn.";
+
+/// `text` with these lines made plain words.
+pub fn without_core_marks(text: &str) -> String {
+    [CHAT_RULES_MARK, READ_ONLY_TURN_MARK]
+        .iter()
+        .fold(text.to_owned(), |text, mark| {
+            text.replace(mark, &format!("({}", &mark[1..]))
+        })
+}

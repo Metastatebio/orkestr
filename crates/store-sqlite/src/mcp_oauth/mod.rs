@@ -9,6 +9,8 @@
 mod bridge_tools;
 mod chats;
 mod comments;
+#[cfg(unix)]
+mod files;
 mod import;
 pub(crate) mod journal;
 #[cfg(test)]
@@ -29,6 +31,8 @@ pub use bridge_tools::{
 };
 pub use chats::Chat;
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
+#[cfg(unix)]
+pub use files::{FilesSeen, SentFile, StoredFile, FILE_MAX_BYTES};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
 
@@ -811,6 +815,24 @@ impl Store {
         Ok(thread.unwrap_or_else(|| id.to_owned()))
     }
 
+    /// The listed chat with exactly this name. An id is never read as a name.
+    pub async fn mcp_named_thread(&self, owner_id: &str, name: &str) -> Result<NamedThread> {
+        if name.is_empty() {
+            return Ok(NamedThread::Unknown);
+        }
+        let mut conn = self.pool.acquire().await.map_err(db)?;
+        let chats = listed_conversations_on(&mut conn, owner_id).await?;
+        if chats.iter().any(|chat| chat.thread_id == name) {
+            return Ok(NamedThread::Unknown);
+        }
+        let mut named = chats.into_iter().filter(|chat| chat.name == name.trim());
+        Ok(match (named.next(), named.next()) {
+            (Some(chat), None) => NamedThread::One(chat.thread_id),
+            (Some(_), Some(_)) => NamedThread::Several,
+            _ => NamedThread::Unknown,
+        })
+    }
+
     /// One conversation of [`Store::mcp_bridge_conversations`], named by its
     /// thread id or its conversation id.
     pub async fn mcp_bridge_conversation(
@@ -948,6 +970,14 @@ async fn principal_on(
             grant: grant_row(&row),
         })
         .filter(|p| p.grant.agent_id == agent_id_for_client(&p.client_id)))
+}
+
+/// What a chat's name leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NamedThread {
+    One(String),
+    Several,
+    Unknown,
 }
 
 /// Every conversation with the thread id assistants know it by, to use as

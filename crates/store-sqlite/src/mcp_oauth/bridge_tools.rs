@@ -2,18 +2,18 @@
 use super::{
     bridge_conversations_on, journal, principal_on,
     timeline::{Entry, Timeline},
-    Access, BridgeConversation, ChangeKind, Principal, THREADS,
+    Access, BridgeConversation, ChangeKind, Grant, Principal, THREADS,
 };
 use crate::{
     archived_history::selected_mcp_source,
+    attachment_store::{import_in, ValidImport},
     sidebar_visibility::UNLISTED_CONVERSATIONS,
-    source::intake::{admit_with_request_source_in, queue_admitted_input, IntakeRoute},
+    source::intake::{admit_with_request_source_in, IntakeRoute},
     Store,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use orkestr_v2_contracts::{
-    parse_v1_source_kind, AcceptanceStatus, ConversationId, EventId, InputAuthor, MessageId,
-    MessageInput, OwnerId, Receipt,
+    parse_v1_source_kind, without_core_marks, ConversationId, InputAuthor, MessageInput, OwnerId,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -112,7 +112,7 @@ fn timestamp(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-async fn target(
+pub(super) async fn target(
     conn: &mut SqliteConnection,
     principal: &Principal,
     access: Access,
@@ -127,6 +127,45 @@ async fn target(
         .into_iter()
         .find(|thread| thread.thread_id == id)
         .ok_or(THREAD_MISSING)
+}
+
+/// Whether the assistant may send one more message to this chat now.
+pub(super) async fn send_room(
+    conn: &mut SqliteConnection,
+    grant: &Grant,
+    conversation: &str,
+    now: i64,
+) -> Result<(), SendError> {
+    let restricted: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=? AND enabled=1)",
+    )
+    .bind(conversation)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|_| FAILED)?;
+    if restricted {
+        return Err(THREAD_MISSING.into());
+    }
+    let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
+    let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
+        "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m
+           JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
+          WHERE m.owner_id=? AND substr(m.request_key,1,?)=? AND e.occurred_at>?",
+    )
+    .bind(&grant.owner_id)
+    .bind(prefix.len() as i64)
+    .bind(prefix)
+    .bind(timestamp(now - 3_600_000))
+    .fetch_one(conn)
+    .await
+    .map_err(|_| FAILED)?;
+    if count >= HOURLY_LIMIT {
+        return Err(SendError::RateLimited {
+            retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
+            limit_per_hour: HOURLY_LIMIT,
+        });
+    }
+    Ok(())
 }
 
 fn send_key(agent: &str, request_id: &str, whatsapp: bool) -> String {
@@ -400,23 +439,27 @@ impl Store {
         .await
     }
 
-    pub async fn mcp_has_file_admission(
+    /// The message an earlier file request with this ID made, if any.
+    pub async fn mcp_file_receipt(
         &self,
         principal: &Principal,
         thread: &str,
         request: &str,
-    ) -> ToolResult<bool> {
+    ) -> ToolResult<Option<Sent>> {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let target = target(&mut tx, principal, Access::Message, thread).await?;
-        sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE owner_id=? AND conversation_id=? AND request_key=?)",
-        )
+        let query = format!(
+            "SELECT m.id,i.state AS queue,r.state AS run FROM messages m {RUN_FOR_INPUT}
+             WHERE m.owner_id=? AND m.conversation_id=? AND m.request_key=?"
+        );
+        let row = sqlx::query(&query)
             .bind(&principal.grant.owner_id)
             .bind(&target.conversation_id)
             .bind(file_send_key(&principal.grant.agent_id, request))
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(|_| FAILED)
+            .map_err(|_| FAILED)?;
+        Ok(row.map(|row| duplicate(&row, thread)))
     }
 
     pub async fn mcp_send(
@@ -426,50 +469,28 @@ impl Store {
         request: SendRequest<'_>,
         now: i64,
     ) -> Result<Sent, SendError> {
-        self.mcp_admit_send(
-            bearer,
-            resource,
-            request,
-            now,
-            None::<fn(String) -> std::future::Ready<_>>,
-        )
-        .await
-    }
-
-    pub async fn mcp_send_file<F, Commit>(
-        &self,
-        bearer: &str,
-        resource: &str,
-        request: SendRequest<'_>,
-        now: i64,
-        commit: Commit,
-    ) -> Result<Sent, SendError>
-    where
-        Commit: FnOnce(String) -> F,
-        F: std::future::Future<Output = Result<(), &'static str>>,
-    {
-        self.mcp_admit_send(bearer, resource, request, now, Some(commit))
+        self.mcp_admit_send(bearer, resource, request, now, None)
             .await
     }
 
-    async fn mcp_admit_send<F, Commit>(
+    /// Admits one input. A file is stored in the same transaction, so the chat
+    /// never gets a message without its file or a file without its message.
+    pub(super) async fn mcp_admit_send(
         &self,
         bearer: &str,
         resource: &str,
         request: SendRequest<'_>,
         now: i64,
-        commit_file: Option<Commit>,
-    ) -> Result<Sent, SendError>
-    where
-        Commit: FnOnce(String) -> F,
-        F: std::future::Future<Output = Result<(), &'static str>>,
-    {
+        file: Option<(ValidImport<'_>, i64)>,
+    ) -> Result<Sent, SendError> {
+        // A file may arrive after the access token it was asked with ran out.
+        let asked_at = file.as_ref().map_or(now, |(_, asked_at)| *asked_at);
         let mut tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|_| FAILED)?;
-        let principal = principal_on(&mut tx, bearer, resource, now)
+        let principal = principal_on(&mut tx, bearer, resource, asked_at)
             .await
             .map_err(|_| FAILED)?
             .ok_or("bridge_grant_revoked")?;
@@ -481,7 +502,7 @@ impl Store {
             return Err("insufficient_scope".into());
         }
         let thread = target(&mut tx, &principal, Access::Message, request.thread_id).await?;
-        if commit_file.is_some() && !principal.grant.files.allows(request.thread_id) {
+        if file.is_some() && !principal.grant.files.allows(request.thread_id) {
             return Err("bridge_files_not_granted".into());
         }
         let text = js_trim(request.text);
@@ -489,7 +510,7 @@ impl Store {
             return Err("bridge_message_invalid".into());
         }
         let grant = principal.grant;
-        let (key, alternate) = if commit_file.is_some() {
+        let (key, alternate) = if file.is_some() {
             let key = file_send_key(&grant.agent_id, request.request_id);
             (key.clone(), key)
         } else {
@@ -523,106 +544,41 @@ impl Store {
             .await
             .map_err(|_| FAILED)?;
         if let Some(row) = existing.as_ref() {
-            if commit_file.is_none() || row.get::<Option<&str>, _>("queue").is_some() {
-                return Ok(duplicate(row, request.thread_id));
-            }
-        } else if text.is_empty() || text.encode_utf16().count() > 16_000 {
+            return Ok(duplicate(row, request.thread_id));
+        }
+        if text.is_empty() || text.encode_utf16().count() > 16_000 {
             return Err("bridge_message_invalid".into());
         }
         let owner = OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| FAILED)?);
         let conversation =
             ConversationId(Uuid::parse_str(&thread.conversation_id).map_err(|_| FAILED)?);
-        let restricted: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=? AND enabled=1)",
-        )
-        .bind(&thread.conversation_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| FAILED)?;
-        if restricted {
-            return Err(THREAD_MISSING.into());
-        }
-        let receipt = if let Some(row) = existing.as_ref() {
-            Receipt {
-                message_id: MessageId(Uuid::parse_str(row.get("id")).map_err(|_| FAILED)?),
-                event_id: EventId(Uuid::parse_str(row.get("event_id")).map_err(|_| FAILED)?),
-                sequence: row.get("sequence"),
-                status: AcceptanceStatus::Accepted,
-                disposition: None,
-            }
-        } else {
-            let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
-            let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
-                "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
-                 WHERE m.owner_id=? AND substr(m.request_key,1,?)=? AND e.occurred_at>?",
-            ).bind(&grant.owner_id).bind(prefix.len() as i64).bind(prefix)
-              .bind(timestamp(now - 3_600_000)).fetch_one(&mut *tx).await.map_err(|_| FAILED)?;
-            if count >= HOURLY_LIMIT {
-                return Err(SendError::RateLimited {
-                    retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
-                    limit_per_hour: HOURLY_LIMIT,
-                });
-            }
-            let input = MessageInput {
-                client_message_id: key.clone(),
-                text: text.into(),
-            };
-            let admitted = admit_with_request_source_in(
-                &mut tx,
-                &owner,
-                &conversation,
-                &input,
-                None,
-                None,
-                None,
-                Some(InputAuthor::V1Agent),
-                None,
-                None,
-                false,
-                if commit_file.is_some() {
-                    IntakeRoute::McpFile
-                } else {
-                    IntakeRoute::Mcp
-                },
-                None,
-            )
-            .await
-            .map_err(|_| FAILED)?;
-            admitted.receipt
+        send_room(&mut tx, &grant, &thread.conversation_id, now).await?;
+        let input = MessageInput {
+            client_message_id: key.clone(),
+            // An assistant's words never pass for Core's own lines.
+            text: without_core_marks(text),
         };
+        let receipt = admit_with_request_source_in(
+            &mut tx,
+            &owner,
+            &conversation,
+            &input,
+            None,
+            None,
+            None,
+            Some(InputAuthor::V1Agent),
+            None,
+            None,
+            false,
+            IntakeRoute::Mcp,
+            None,
+        )
+        .await
+        .map_err(|_| FAILED)?
+        .receipt;
         let id = receipt.message_id.to_string();
-        if let Some(commit) = commit_file {
-            // The durable receipt owns the file before the vault can publish
-            // it. The absent inbox row records that delivery still needs to
-            // finish, including after process death or a lost vault response.
-            tx.commit().await.map_err(|_| FAILED)?;
-            let admitted_text = existing
-                .as_ref()
-                .map_or_else(|| text.to_owned(), |row| row.get("text"));
-            commit(admitted_text).await?;
-            tx = self
-                .pool
-                .begin_with("BEGIN IMMEDIATE")
-                .await
-                .map_err(|_| FAILED)?;
-            let queued: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM reasoning_inbox WHERE message_id=?)",
-            )
-            .bind(&id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| FAILED)?;
-            if queued {
-                return Ok(Sent {
-                    thread_id: request.thread_id.into(),
-                    message_id: id,
-                    state: "pending_delivery".into(),
-                    duplicate: true,
-                });
-            }
-            queue_admitted_input(&mut tx, &conversation, &receipt)
-                .await
-                .map_err(|_| FAILED)?;
+        if let Some((file, _)) = file {
+            import_in(&mut tx, file).await.map_err(|_| FAILED)?;
         }
         journal::record(
             &mut tx,
@@ -664,13 +620,8 @@ impl Store {
         Ok(Sent {
             thread_id: request.thread_id.into(),
             message_id: id,
-            state: if existing.is_some() {
-                "pending_delivery"
-            } else {
-                "queued"
-            }
-            .into(),
-            duplicate: existing.is_some(),
+            state: "queued".into(),
+            duplicate: false,
         })
     }
 

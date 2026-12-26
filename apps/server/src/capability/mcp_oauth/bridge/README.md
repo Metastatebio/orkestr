@@ -9,7 +9,12 @@ API callers keep the JSON answer. A connection has no end date. If the V1 import
 runs again, a V1 connection gets V1's end date back until Core's next start.
 The SDK and stateless schemas come from `v1-live-server-20261217` of
 Metastatebio/orkestr-v1-legacy. The adjacent fixtures retain the original schema
-bytes and include replies from the pinned server using synthetic inputs.
+bytes and include replies from the pinned server using synthetic inputs. Only
+`send_file_to_thread` has changed since.
+
+`thread_id` takes a thread ID, a conversation ID, or the exact name of a chat
+while only one listed chat has it. An assistant's text cannot carry the lines
+Core reads as chat rules or as a read-only turn; they are made plain words.
 
 The OAuth store validates bearer and grant lifetime. Calls recheck the current
 grant, and native admission checks the same bearer and thread in the write
@@ -34,17 +39,38 @@ V1 owner journal window so a V1 cursor stays valid within the retained range.
 Comments are passive and use the V1 limit of 16,000 UTF-16 code units, including
 valid texts above the Core conversation-post limit of 16,000 UTF-8 bytes.
 
-File operations use the existing connector-files vault and scanners. For an
-unprivileged Core configure `connector_files_socket` to the host-owned Unix peer
-provided by `tools/connector_files_mcp_peer.py`. The peer verifies Core's
-UID and permits delegated file reads and staged inbox writes. Signed upload
-URLs go through the peer's request body and the vault tool's stdin. The vault
-holds the scanned file privately until Core commits the message receipt. Core
-queues the input after the vault publishes the inbox copy. Retry with the same
-`request_id` to finish an interrupted upload. If vault GC collected the stage,
-the retry needs a working download URL for the original file. Core reuses the
-receipt and file ID and verifies the restored file against the admitted notice
-before publishing it.
+`send_file_to_thread` stores a file like one sent on WhatsApp: sealed in the
+chat's attachment store, with a copy in the attachment export directory for the
+agents, up to 16 MiB of any type and without a malware scan. The stored file
+and the message naming it (name, type, size, SHA-256) commit together. A
+repeated `request_id` answers with the first message. The hourly limit and the
+queue are checked before the copy is written, and a copy whose message could not
+be saved is removed. The bytes come one of three ways:
+
+- ChatGPT fills the `file` parameter (`openai/fileParams`). Core fetches its
+  `download_url` over HTTPS on port 443 from the hosts in `file_hosts`, by
+  default `files.openai.com` and `*.oaiusercontent.com`, from public addresses
+  only and without redirects. A refused host is logged by name.
+- `content_base64` with `file_name` carries up to 64 KiB in the call.
+- Without a file the answer holds an upload link, `/mcp/files/#<secret>`. It
+  opens a page to pick one file; a client with a shell sends it by `PUT` or
+  `POST` to `/mcp/files/<name>` with the secret as bearer. The secret is never
+  part of an address the server sees, so no log holds it, and Core keeps its
+  hash only. The link serves one chat and one file for 15 minutes, also when the
+  assistant's access token runs out meanwhile, but not after it or the grant was
+  revoked. The first whole upload uses it up; one that breaks off leaves it
+  valid. The page may send from `public_origin`; no other route accepts it. Links live in memory, so a restart ends them.
+  Claude transfers files itself only for connectors in its directory; other
+  connectors use this link.
+
+Core lists the files agents can open in `files.tsv` in the export directory
+(time, chat, name, type, bytes, SHA-256, path), without hidden and restricted
+chats. Every Deep turn is told where it is.
+
+`list_thread_files` and `get_thread_file` read files chats published to the
+connector-files vault. For an unprivileged Core configure
+`connector_files_socket` to the host-owned Unix peer provided by
+`tools/connector_files_mcp_peer.py`, which verifies Core's UID.
 
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.
@@ -72,7 +98,7 @@ Core does not own now (for example after a rollback to Legacy), reports
 `known: false`, `complete: false` and null times. The answer can still list
 older messages that Core received under an earlier cut.
 
-To compare both complete discovery arrays again, run
+To compare both complete discovery arrays again (`send_file_to_thread` differs), run
 `node tests/check_v1_mcp_schemas.mjs /path/to/legacy-checkout`
 with dependencies installed from that checkout's lockfile. Tests use synthetic
 bearers and do not require a Legacy service, vault, provider or WhatsApp login.

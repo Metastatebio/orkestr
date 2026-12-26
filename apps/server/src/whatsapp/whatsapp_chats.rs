@@ -148,6 +148,7 @@ impl AgentTimers {
                     .unwrap_or_else(|| DEFAULT_LOCAL_FILES_TOOL.into()),
             ),
             ledger_tool: self.ledger_tool.clone(),
+            file_index: None,
         }
     }
 }

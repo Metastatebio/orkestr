@@ -1043,6 +1043,36 @@ async fn a_chat_is_reached_by_its_v1_thread_else_by_its_own_id() {
     let named = store.mcp_thread_id(&owner, &chats[0]).await.unwrap();
     assert_eq!(named, "fixture-provisioned");
 
+    // By its name only while one listed chat has it; a hidden one never.
+    for (chat, name) in [
+        (0, "Fixture one"),
+        (1, "Fixture two"),
+        (2, "Fixture one"),
+        (3, "Fixture hidden"),
+        (4, "Fixture two"),
+    ] {
+        sqlx::query("UPDATE conversation_directory SET name=? WHERE conversation_id=?")
+            .bind(name)
+            .bind(&chats[chat])
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    for (name, found) in [
+        (
+            "Fixture one",
+            NamedThread::One("fixture-provisioned".into()),
+        ),
+        ("Fixture two", NamedThread::Several),
+        ("Fixture hidden", NamedThread::Unknown),
+        ("fixture one", NamedThread::Unknown),
+        ("fixture-lineage", NamedThread::Unknown),
+        ("", NamedThread::Unknown),
+    ] {
+        let named = store.mcp_named_thread(&owner, name).await.unwrap();
+        assert_eq!(named, found, "{name}");
+    }
+
     // The group of the first two chats is now the last one's: a chat known
     // only by its setup is a leftover, one with a lineage stays.
     sqlx::raw_sql(&format!(

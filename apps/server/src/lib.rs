@@ -651,7 +651,10 @@ async fn guard(
         return StatusCode::NOT_FOUND.into_response();
     }
     if let Some(origin) = request.headers().get(header::ORIGIN) {
-        if origin.to_str().ok() != Some(state.origin.as_str()) {
+        let origin = origin.to_str().unwrap_or_default();
+        let path = request.uri().path();
+        if origin != state.origin.as_str() && !mcp_oauth::bridge::page_origin(&state, path, origin)
+        {
             return Error(StatusCode::FORBIDDEN, "origin_rejected", "Origin rejected")
                 .into_response();
         }
@@ -681,6 +684,8 @@ async fn guard(
             return unauthorized().into_response();
         }
         Duration::from_secs(15 * 60)
+    } else if request.uri().path().starts_with(mcp_oauth::bridge::UPLOADS) {
+        mcp_oauth::bridge::UPLOAD_LIMIT
     } else if request.uri().path() == mcp_oauth::bridge::PATH {
         Duration::from_secs(145)
     } else if desktop_slow_path(request.uri().path()) {
