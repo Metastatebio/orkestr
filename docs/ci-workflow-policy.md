@@ -86,6 +86,12 @@ succeeds. One document that a Rust test reads counts as code. Merge groups run
 the full set on the combined candidate SHA. Image publication
 uses the dedicated beta-tag workflow.
 
+The merge queue lands the commit it tested. A push to `integration` therefore
+skips the four Rust parts when a merge-queue run of that commit is green. It
+runs them when one of their dependency caches is missing or older than the last
+change to `Cargo.lock` or `rust-toolchain.toml`, because only a push may save
+those caches. The images, the browser test and the short checks run on every push.
+
 ## Ephemeral AWS runners
 
 The workflow policy allows the two exact runner selections in

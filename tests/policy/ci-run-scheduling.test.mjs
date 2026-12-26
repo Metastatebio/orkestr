@@ -258,10 +258,11 @@ test("general CI runs the same policy checks on every event", () => {
 // Pull requests build the amd64 image only; the arm64 image is built on every
 // other event, so each integration push still produces both (ORK-791).
 const prSkips = { "v2-image.yml": ["linux-image-arm64"] };
-// The short job that looks at the changed paths runs on pull requests only.
-const prOnly = { "v2-rust.yml": ["changes"] };
+// The short job that decides whether the parts are needed runs on pull requests and pushes only.
+const decides = { "v2-rust.yml": ["changes"] };
 const code = { changes: { "documents-only": "false" } };
 const documents = { changes: { "documents-only": "true" } };
+const queueTested = { changes: { "queue-tested": "true" } };
 for (const [name, cheap] of [["v2-rust.yml", ["cargo-advisories", "cargo-policy"]], ["v2-browser.yml", []], ["v2-image.yml", []]]) {
   test(`${name}: draft PRs skip every Rust, browser and image job`, () => {
     const workflow = load(name);
@@ -269,7 +270,7 @@ for (const [name, cheap] of [["v2-rust.yml", ["cargo-advisories", "cargo-policy"
     assert.deepEqual(runningJobs(workflow, pr(true)), cheap);
     assert.deepEqual(runningJobs(workflow, pr(false), code), all.filter((job) => !(prSkips[name] || []).includes(job)));
     for (const event of ["integration", "imageCache", "dispatch", "mergeGroup"])
-      assert.deepEqual(runningJobs(workflow, events[event](7)), all.filter((job) => !(prOnly[name] || []).includes(job)), event);
+      assert.deepEqual(runningJobs(workflow, events[event](7)), all.filter((job) => ["integration", "imageCache"].includes(event) || !(decides[name] || []).includes(job)), event);
   });
 }
 
@@ -296,10 +297,17 @@ test("rust-v2 reports on every pull request and builds nothing for documents", (
   assert.equal(rust.jobs["rust-v2"].steps[0].name, "Require every part of the suite");
 });
 
-test("rust-v2 fails unless every part passed or only documents changed", () => {
+test("a push skips the Rust parts only when the merge queue has tested the commit", () => {
+  const short = ["cargo-advisories", "cargo-policy", "changes", "rust-v2"];
+  assert.deepEqual(runningJobs(rust, events.integration(7), queueTested), short);
+  for (const answer of [{}, { changes: { "queue-tested": "false" } }])
+    assert.deepEqual(runningJobs(rust, events.integration(7), answer), Object.keys(rust.jobs).sort());
+});
+
+test("rust-v2 fails unless every part passed, only documents changed or the queue tested the push", () => {
   const script = step("rust-v2", "Require every part of the suite");
-  const passes = (EVENT, CHANGES, DOCUMENTS_ONLY, results) =>
-    bash(script, { EVENT, CHANGES, DOCUMENTS_ONLY, RESULTS: results.join(" ") }).status === 0;
+  const passes = (EVENT, CHANGES, DOCUMENTS_ONLY, results, QUEUE_TESTED = "") =>
+    bash(script, { EVENT, CHANGES, DOCUMENTS_ONLY, QUEUE_TESTED, RESULTS: results.join(" ") }).status === 0;
   const all = (result) => rustParts.map(() => result);
   assert.ok(passes("pull_request", "success", "false", all("success")));
   assert.ok(passes("pull_request", "success", "true", all("skipped")));
@@ -317,6 +325,11 @@ test("rust-v2 fails unless every part passed or only documents changed", () => {
       assert.ok(!passes("merge_group", "skipped", "", results), `${rustParts[index]} ${result}`);
     }
   }
+  assert.ok(passes("push", "success", "", all("skipped"), "true"));
+  assert.ok(!passes("push", "success", "", all("skipped"), "false"));
+  assert.ok(!passes("push", "failure", "", all("skipped"), "true"));
+  assert.ok(!passes("push", "success", "", all("skipped").with(1, "failure"), "true"));
+  for (const event of ["pull_request", "merge_group", "workflow_dispatch"]) assert.ok(!passes(event, "success", "", all("skipped"), "true"), event);
   assert.ok(!passes("pull_request", "success", "", all("skipped")));
   assert.ok(!passes("pull_request", "success", "false", all("skipped")));
 });
@@ -361,6 +374,42 @@ test("only documents skip the Rust parts", () => {
     assert.equal(answer(() => fs.renameSync(path.join(root, "crates/a/src/lib.rs"), path.join(root, "docs/lib.rs"))), no, "code moved into docs");
     assert.equal(answer(() => {}), no, "no change");
     assert.notEqual(bash(script, { BASE: "0".repeat(40), HEAD: base, GITHUB_OUTPUT: path.join(root, ".git", "output") }, root).status, 0, "unknown base");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the queue has tested a push only with a green run of the same commit and current caches", () => {
+  const script = step("changes", "Decide whether the merge queue has tested this commit");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "queue-tested-"));
+  const sha = "a".repeat(40);
+  const run = { path: ".github/workflows/v2-rust.yml", event: "merge_group", head_sha: sha, conclusion: "success" };
+  const cache = (job, created_at = "2026-12-26T12:00:00.123456Z") => ({ key: `v0-rust-${job}-Linux-x64-1-2`, created_at });
+  const caches = ["lint", "service", "http", "rust-v2"].map((job) => cache(job));
+  try {
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    // Dependencies last changed at 2026-12-26T11:00:00Z.
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho ${Date.parse("2026-12-26T11:00:00Z") / 1000}\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\nfor url; do :; done\ncase "$url" in */runs*) cat "${root}/runs" ;; */caches*) cat "${root}/caches" ;; esac\n`, { mode: 0o755 });
+    const answer = (runs, actions_caches) => {
+      fs.writeFileSync(path.join(root, "runs"), JSON.stringify({ workflow_runs: runs }));
+      fs.writeFileSync(path.join(root, "caches"), JSON.stringify({ actions_caches }));
+      fs.writeFileSync(path.join(root, "output"), "");
+      const result = bash(script, { PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "t", GITHUB_API_URL: "https://api.invalid", GITHUB_REPOSITORY: "o/r", GITHUB_SHA: sha, GITHUB_OUTPUT: path.join(root, "output") }, root);
+      assert.equal(result.status, 0, result.stderr);
+      return fs.readFileSync(path.join(root, "output"), "utf8");
+    };
+    const yes = "queue-tested=true\n";
+    const no = "queue-tested=false\n";
+    assert.equal(answer([run], caches), yes);
+    assert.equal(answer([], caches), no);
+    for (const change of [{ path: ".github/workflows/ci.yml" }, { event: "pull_request" }, { head_sha: "b".repeat(40) }, { conclusion: "failure" }, { conclusion: null }])
+      assert.equal(answer([{ ...run, ...change }], caches), no, JSON.stringify(change));
+    for (const index of caches.keys()) {
+      assert.equal(answer([run], caches.toSpliced(index, 1)), no, "cache missing");
+      assert.equal(answer([run], caches.with(index, cache(["lint", "service", "http", "rust-v2"][index], "2026-12-26T10:59:59Z"))), no, "cache older than the dependencies");
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
