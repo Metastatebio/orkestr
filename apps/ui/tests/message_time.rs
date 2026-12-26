@@ -1,7 +1,5 @@
-use orkestr_v2_contracts::{MessageReceipt, MessageReceiptKind};
 use orkestr_v2_ui::message_time::{
-    berlin_offset_minutes, full, parse, receipt_label, receipt_mark, short, times_after,
-    times_read_from, TIMES_FULL_EVERY,
+    berlin_offset_minutes, full, parse, short, times_after, times_read_from, TIMES_FULL_EVERY,
 };
 
 #[test]
@@ -55,25 +53,6 @@ fn short_times_show_the_date_for_older_days() {
 }
 
 #[test]
-fn receipts_are_labelled_without_inventing_delivery() {
-    let r = |kind| MessageReceipt { kind, at_ms: None };
-    assert_eq!(receipt_mark(&[]), "");
-    assert_eq!(receipt_mark(&[r(MessageReceiptKind::Pending)]), "");
-    assert_eq!(receipt_mark(&[r(MessageReceiptKind::SentToWhatsapp)]), "✓");
-    assert_eq!(
-        receipt_mark(&[
-            r(MessageReceiptKind::SentToWhatsapp),
-            r(MessageReceiptKind::Failed)
-        ]),
-        "!"
-    );
-    assert_eq!(
-        receipt_label(&r(MessageReceiptKind::SentToWhatsapp)),
-        "✓ Sent to WhatsApp"
-    );
-}
-
-#[test]
 fn times_are_read_from_the_oldest_shown_row_not_from_the_start() {
     // Nothing on screen yet: no read (it used to read from sequence 0).
     assert_eq!(times_after(None), None);
@@ -94,7 +73,7 @@ fn later_reads_start_at_the_last_page_and_the_window_is_read_again_regularly() {
         times_read_from(2513, Some(2513), 3913, TIMES_FULL_EVERY - 1),
         3913
     );
-    // Every TIMES_FULL_EVERY reads: the whole window again (late receipts).
+    // Every TIMES_FULL_EVERY reads: the whole window again.
     assert_eq!(
         times_read_from(2513, Some(2513), 3913, TIMES_FULL_EVERY),
         2513

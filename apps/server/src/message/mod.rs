@@ -1,4 +1,4 @@
-//! Attachments, encrypted transfers, message receipts and revisions.
+//! Attachments, encrypted transfers, message times and revisions.
 
 pub(crate) mod agent_attachments_http;
 pub mod attachment_keys_http;

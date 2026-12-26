@@ -39,7 +39,6 @@ async fn times_page_lists_inputs_with_durable_times() {
     assert!(page.is_valid());
     assert_eq!(page.times.len(), 1);
     assert_eq!(page.times[0].kind, MessageTimeKind::Input);
-    assert!(page.times[0].receipts.is_empty());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

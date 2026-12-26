@@ -207,17 +207,15 @@ The owner-wide "N of M work slots in use" line is no longer shown in the chat
 list. It remains in a conversation's "Connection and work details"
 diagnostics.
 
-## Message times and receipts
+## Message times
 
 Every message shows its time in Europe/Berlin, with EU summer time: switch
 at 01:00 UTC on the last Sunday of March and of October. Today's messages
 show `16:42`; older ones `21 Oct, 16:42` or `21 Oct 2025, 16:42`. Hovering
-(title) or tapping the time shows the full date (`Tue 21 Oct 2026, 16:42:05 CEST`)
-and any recorded receipts.
+(title) or tapping the time shows the full date (`Tue 21 Oct 2026, 16:42:05 CEST`).
 
 - **Native conversations.** `GET /api/v2/conversations/{id}/message-times?after=&limit=`
   returns the durable event time (`events.occurred_at`) of each owner input
   (`message_accepted`) and each accepted reply (`execution_accepted`), keyed
   by conversation sequence.
 - **Archived (imported) messages** show their V1 `createdAt` the same way.
-- **Nothing is inferred.** A receipt without a recorded time shows no time.

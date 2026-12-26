@@ -1,7 +1,5 @@
-//! Message times in Europe/Berlin (CET/CEST, EU summer time rules) and the
-//! labels of recorded delivery receipts. Pure; the browser clock comes in as
+//! Message times in Europe/Berlin (CET/CEST, EU summer time rules). Pure; the browser clock comes in as
 //! `now_ms`.
-use orkestr_v2_contracts::{MessageReceipt, MessageReceiptKind};
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -166,31 +164,6 @@ pub fn parse(value: &str) -> Option<i64> {
     )
 }
 
-/// Tick shown next to the time, and the receipt line in the details.
-pub fn receipt_mark(receipts: &[MessageReceipt]) -> &'static str {
-    use MessageReceiptKind as K;
-    if receipts.iter().any(|r| r.kind == K::Failed) {
-        "!"
-    } else if receipts
-        .iter()
-        .any(|r| matches!(r.kind, K::SentToWhatsapp | K::DeliveredInApp))
-    {
-        "✓"
-    } else {
-        ""
-    }
-}
-
-pub fn receipt_label(receipt: &MessageReceipt) -> &'static str {
-    use MessageReceiptKind as K;
-    match receipt.kind {
-        K::SentToWhatsapp => "✓ Sent to WhatsApp",
-        K::DeliveredInApp => "✓ Delivered in the app",
-        K::Pending => "Waiting to send",
-        K::Failed => "! Delivery failed",
-    }
-}
-
 /// The sequence the chat reads message times after: just before the oldest
 /// row on screen, or `None` while no row is shown yet. Reading from 0 before
 /// the rows arrive fetched the times of a long chat's oldest messages (five
@@ -201,8 +174,8 @@ pub fn times_after(oldest_shown: Option<i64>) -> Option<i64> {
 }
 
 /// Every this many reads of a chat's message times reads the whole window
-/// again (a receipt recorded late for an older row); the reads in between
-/// start at the last page, where new messages and their receipts land.
+/// again; the reads in between start at the last page, where new messages
+/// land.
 pub const TIMES_FULL_EVERY: u32 = 8;
 
 /// Where the next read of message times starts. `start`: just before the

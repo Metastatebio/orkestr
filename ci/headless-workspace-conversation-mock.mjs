@@ -150,7 +150,7 @@ export async function conversationApi(state, req, res, url) {
   if (rest === '/message-times' && req.method === 'GET') {
     const after = Number(q.get('after') ?? 0);
     const times = state.messages[id].filter(m => m.sequence > after).map(m => ({ sequence: m.sequence, kind: 'input',
-      at_ms: m.sequence === 1 ? Date.parse('2025-07-01T14:42:05Z') : Date.now(), receipts: [] }));
+      at_ms: m.sequence === 1 ? Date.parse('2025-07-01T14:42:05Z') : Date.now() }));
     return json(res, 200, { conversation_id: id, times, next_after: null });
   }
   // Conversation posts: none in the synthetic workspace.
