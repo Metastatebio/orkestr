@@ -1,8 +1,8 @@
 use orkestr_v2_contracts::*;
 use orkestr_v2_ui::conversation_status::{RowStatus, Tone};
 use orkestr_v2_ui::sidebar::{
-    activity_label, icon, relative_time, rows, shown, unread_label, whatsapp_label, work_state, Row,
-    WorkState,
+    activity_label, icon, relative_time, rows, shown, unread_label, whatsapp_label, work_state,
+    Row, WorkState,
 };
 use std::collections::BTreeSet;
 
