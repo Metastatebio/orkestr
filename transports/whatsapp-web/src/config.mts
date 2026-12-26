@@ -101,6 +101,13 @@ async function privateKey(path: string, field: string) {
   }
 }
 
+/** Checks an absolute path to a directory that only this process's user can open, and returns it. */
+export async function ownerOnlyDirectory(path: string | undefined, field: string) {
+  const directory = absolute(path, field);
+  await ownerOnly(directory, field, 'directory');
+  return directory;
+}
+
 /** Reads and validates the launcher configuration, then loads the TLS material it names. */
 export async function loadLeafConfig(path: string | undefined): Promise<LeafConfig> {
   const configPath = absolute(path, LEAF_CONFIG_ENV);

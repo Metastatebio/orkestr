@@ -5,7 +5,7 @@ import type { LaunchOptions } from 'puppeteer';
 import type { Chat, GroupChat, Message, MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
 import { browserMarkRead, browserTyping } from './chat-page.mjs';
 import type { ChatSignalProvider } from './chat-signals.mjs';
-import { browserGroupCreate, browserPhoneNumberIds } from './group-page.mjs';
+import { browserGroupCreate, browserLogout, browserPhoneNumberIds } from './group-page.mjs';
 
 export const { ACK_SERVER, ACK_PLAYED } = whatsapp.MessageAck;
 
@@ -17,8 +17,9 @@ export interface ProviderMessage extends Pick<Message,
 
 export interface ProviderEvents {
   ready: [];
+  authenticated: [];
   auth_failure: [];
-  qr: [];
+  qr: [text: string];
   code: [];
   disconnected: [reason: string];
   message_create: [message: ProviderMessage];
@@ -73,7 +74,7 @@ export interface ExistingProfile {
 }
 
 class ExistingProfileAuth extends whatsapp.LocalAuth {
-  constructor(profile: ExistingProfile, private readonly signal: AbortSignal) {
+  constructor(profile: ExistingProfile, private readonly signal: AbortSignal, private readonly pairing: boolean) {
     super({ clientId: profile.clientId, dataPath: profile.directory });
     const initializeProfile = this.beforeBrowserInitialized.bind(this);
     this.beforeBrowserInitialized = async () => {
@@ -89,7 +90,7 @@ class ExistingProfileAuth extends whatsapp.LocalAuth {
   };
 
   override onAuthenticationNeeded = async () => ({
-    failed: true,
+    failed: !this.pairing,
     restart: false,
     failureEventPayload: 'existing_whatsapp_authentication_required',
   });
@@ -108,7 +109,7 @@ export function chromeArgs(uid = process.getuid?.()): string[] {
   return uid === 0 ? ['--no-sandbox'] : [];
 }
 
-export function createProvider(profile: ExistingProfile, signal: AbortSignal): Provider {
+function createClient(profile: ExistingProfile, signal: AbortSignal, pairing: boolean) {
   if (!isAbsolute(profile.directory) || !isAbsolute(profile.chromeExecutable) ||
       !/^[-_a-zA-Z0-9]+$(?![\s\S])/.test(profile.clientId)) {
     throw new Error('invalid_whatsapp_profile');
@@ -118,12 +119,58 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
     // Any local user could control the account through a debugging port.
     pipe: true,
   } satisfies LaunchOptions;
-  const client = new whatsapp.Client({
-    authStrategy: new ExistingProfileAuth(profile, signal),
+  return new whatsapp.Client({
+    authStrategy: new ExistingProfileAuth(profile, signal, pairing),
     puppeteer: launch,
     takeoverOnConflict: false,
     webVersionCache: { type: 'none' },
+    // A signed-out profile loads the whole page first.
+    ...(pairing && { authTimeoutMs: 120_000 }),
   });
+}
+
+/** The phone number's ID without a device suffix, or undefined for any other kind of ID. */
+export function phoneWid(id: string | undefined): string | undefined {
+  const match = /^([0-9]{1,32})(?::[0-9]{1,5})?@(?:c\.us|s\.whatsapp\.net)$(?![\s\S])/.exec(id ?? '');
+  return match ? `${match[1]}@c.us` : undefined;
+}
+
+/** Starts the browser. A browser that closes by itself is reported as `BROWSER_CLOSED`. */
+async function initialize(client: InstanceType<typeof whatsapp.Client>) {
+  await client.initialize();
+  const browser = client.pupBrowser;
+  if (!browser?.connected) client.emit('disconnected', 'BROWSER_CLOSED');
+  else browser.once('disconnected', () => client.emit('disconnected', 'BROWSER_CLOSED'));
+}
+
+/** What linking an account needs. The profile must exist, but it may be signed out. */
+export interface PairingProvider extends Pick<Provider, 'on' | 'initialize' | 'destroy'> {
+  /** The linked phone number's `@c.us` ID, or undefined while WhatsApp names only another kind of ID. */
+  phoneId(): Promise<string | undefined>;
+  requestPairingCode(phoneNumber: string): Promise<string>;
+  /** Asks WhatsApp to end this link. `disconnected` with `LOGOUT` confirms it. Keeps the profile. */
+  logout(): Promise<void>;
+}
+
+export function createPairingProvider(profile: ExistingProfile, signal: AbortSignal): PairingProvider {
+  const client = createClient(profile, signal, true);
+  return {
+    on: (event, handler) => { client.on(event, handler); },
+    phoneId: async () => {
+      const id = client.info?.wid?._serialized;
+      if (!id?.endsWith('@lid')) return phoneWid(id);
+      const [mapped] = await client.pupPage!.evaluate(browserPhoneNumberIds, [id]);
+      return phoneWid(mapped);
+    },
+    initialize: () => initialize(client),
+    destroy: () => client.destroy(),
+    requestPairingCode: phoneNumber => client.requestPairingCode(phoneNumber),
+    logout: () => client.pupPage!.evaluate(browserLogout),
+  };
+}
+
+export function createProvider(profile: ExistingProfile, signal: AbortSignal): Provider {
+  const client = createClient(profile, signal, false);
   const groupChat = async (chatId: string) => {
     const chat = await client.getChatById(chatId);
     return chat?.isGroup ? chat as GroupChat : undefined;
@@ -152,12 +199,7 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
   return {
     on: (event, handler) => { client.on(event, handler); },
     ownId: () => client.info?.wid?._serialized,
-    initialize: async () => {
-      await client.initialize();
-      const browser = client.pupBrowser;
-      if (!browser?.connected) client.emit('disconnected', 'BROWSER_CLOSED');
-      else browser.once('disconnected', () => client.emit('disconnected', 'BROWSER_CLOSED'));
-    },
+    initialize: () => initialize(client),
     destroy: () => client.destroy(),
     sendMessage: (chat, content, options) => client.sendMessage(chat, content, options),
     fetchRecent: async (chat, limit) => (await client.getChatById(chat)).fetchMessages({ limit }),
