@@ -9,6 +9,8 @@
 mod bridge_tools;
 mod chats;
 mod comments;
+#[cfg(unix)]
+mod files;
 mod import;
 pub(crate) mod journal;
 #[cfg(test)]
@@ -29,6 +31,8 @@ pub use bridge_tools::{
 };
 pub use chats::Chat;
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
+#[cfg(unix)]
+pub use files::{FilesSeen, SentFile, StoredFile, FILE_MAX_BYTES};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
 

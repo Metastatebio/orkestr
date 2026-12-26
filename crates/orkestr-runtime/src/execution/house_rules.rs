@@ -36,6 +36,9 @@ pub struct DeepHouseRules {
     /// chat rules, and never the file rules of a new chat. `None` (the
     /// default) leaves the ledger note out everywhere.
     pub ledger_tool: Option<String>,
+    /// The list of files sent to any chat (`Store::write_file_index`). Every
+    /// Deep turn learns it, with or without chat rules.
+    pub file_index: Option<String>,
 }
 
 static CONFIGURED: OnceLock<DeepHouseRules> = OnceLock::new();
@@ -61,6 +64,7 @@ pub fn files_rules(rules: &DeepHouseRules, conversation: &str) -> String {
         local_files_tool,
         // Never here: only an enrolled conversation's Deep turn learns it.
         ledger_tool: _,
+        file_index: _,
     } = rules;
     let local_files = local_files_tool
         .as_deref()
@@ -88,6 +92,11 @@ fn ledger_note(rules: &DeepHouseRules, conversation: &str) -> Option<String> {
         grant_dir = rules.grant_dir,
         v2_url = rules.v2_url,
     ))
+}
+
+/// Where a chat finds a file that was sent to another one.
+fn files_note(index: &str) -> String {
+    format!("[Files sent to any of the owner's chats are listed in {index}, newest first (time, chat, file name, type, bytes, SHA-256, path). Search it when a file is meant that is not in this conversation, then open its path.]")
 }
 
 /// The local folder bullets (ORK-804, ORK-810), appended to the file rules.
@@ -129,8 +138,9 @@ const GOAL_NOTE: &str = "
 /// (`ledger_enrolled`, read by Core in the dispatch transaction; false on any
 /// doubt) gets the ledger note, with or without chat rules, when a ledger tool
 /// is configured. A turn without chat rules then gets the house note before
-/// it. Each note is added only while the whole turn still fits the provider
-/// bound (the ledger note first). A read-only parallel slot is unchanged.
+/// it, and every turn the line about files sent to other chats. Each note is
+/// added only while the whole turn still fits the provider bound (the files
+/// line first, then the ledger note). A read-only parallel slot is unchanged.
 pub(crate) fn deep_text(
     rules: Option<&DeepHouseRules>,
     conversation: &str,
@@ -163,8 +173,9 @@ pub(crate) fn deep_text(
             ledger
         });
     let house = (!carries_chat_rules(text)).then(|| note(rules, conversation));
+    let files = rules.file_index.as_deref().map(files_note);
     let mut out = text.to_owned();
-    for prefix in [ledger, house].into_iter().flatten() {
+    for prefix in [files, ledger, house].into_iter().flatten() {
         if prefix.len() + 2 + out.len() <= PROVIDER_INPUT_MAX {
             out = format!("{prefix}\n\n{out}");
         }
@@ -186,6 +197,7 @@ mod tests {
             grant_dir: "/srv/synthetic/agent-grants".into(),
             local_files_tool: Some("/opt/synthetic/local_files.py".into()),
             ledger_tool: None,
+            file_index: None,
         }
     }
 
@@ -478,5 +490,18 @@ python3 -I -S -B /opt/synthetic/local_files.py --v2-url http://127.0.0.1:19822 \
             full
         );
         assert!(note < 3072, "a small fraction of the bound: {note}");
+    }
+
+    #[test]
+    fn every_deep_turn_learns_where_files_of_other_chats_are() {
+        let rules = DeepHouseRules {
+            file_index: Some("/srv/synthetic/files.tsv".into()),
+            ..rules()
+        };
+        for text in ["hello", "[Chat rules v1]\nhello"] {
+            let turn = deep_text(Some(&rules), CONVERSATION, text, false, false, false);
+            assert!(turn.ends_with(&format!("then open its path.]\n\n{text}")));
+            assert_eq!(turn.matches("/srv/synthetic/files.tsv").count(), 1);
+        }
     }
 }

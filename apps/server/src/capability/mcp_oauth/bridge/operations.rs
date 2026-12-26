@@ -1,7 +1,9 @@
 mod files;
 mod native_status;
 mod quota;
+pub(super) mod send_file;
 mod whatsapp;
+pub(crate) use send_file::{Links, UPLOAD, UPLOADS, UPLOAD_LIMIT};
 pub(crate) use whatsapp::GermanConfig;
 
 use super::super::now_ms;
@@ -176,7 +178,8 @@ pub(super) async fn run(
         ),
         Operation::Quota => outcome(quota::read(cx, principal, string(input, "provider")).await),
         Operation::WhatsApp => outcome(whatsapp::read(cx, principal, input).await),
-        Operation::SendFile | Operation::ListFiles | Operation::GetFile => {
+        Operation::SendFile => send_file::run(cx, principal, input).await,
+        Operation::ListFiles | Operation::GetFile => {
             files::run(cx, principal, operation, input).await
         }
     }

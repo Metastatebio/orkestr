@@ -1,6 +1,6 @@
 //! Stateless and SDK Streamable HTTP transports for the Core thread bridge.
 mod operations;
-pub(crate) use operations::GermanConfig;
+pub(crate) use operations::{GermanConfig, Links, UPLOAD, UPLOADS, UPLOAD_LIMIT};
 mod tools;
 
 use super::counters::{Era, ToolOutcome};
@@ -68,6 +68,7 @@ pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route(PATH, get(get_mcp).post(post_mcp).delete(method_not_allowed))
         .layer(DefaultBodyLimit::max(100 * 1024))
+        .merge(operations::send_file::router())
 }
 
 fn get_header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {

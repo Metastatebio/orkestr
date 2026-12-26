@@ -138,20 +138,10 @@
   {
     "tool": "send_file_to_thread",
     "input": {
-      "thread_id": "thread-fixture"
-    },
-    "expected": {
-      "error": "file_upload_required",
-      "detail": "No downloadable file was attached. Ask Can to upload the file through this chat's Orkestr V2 web UI instead."
-    },
-    "isError": true
-  },
-  {
-    "tool": "send_file_to_thread",
-    "input": {
       "thread_id": "thread-fixture",
       "file": {
-        "download_url": "http://fixture.test/doc"
+        "download_url": "http://fixture.test/doc",
+        "file_id": "file-fixture"
       }
     },
     "expected": {
@@ -165,7 +155,8 @@
     "input": {
       "thread_id": "thread-fixture",
       "file": {
-        "download_url": "https://fixture.test/doc"
+        "download_url": "https://fixture.test/doc",
+        "file_id": "file-fixture"
       }
     },
     "expected": {

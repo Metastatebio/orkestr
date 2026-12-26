@@ -132,13 +132,6 @@ pub fn export(
         std::os::unix::fs::chown(&target.dir, None, Some(gid)).ok()?;
         std::os::unix::fs::chown(folder, None, Some(gid)).ok()?;
     }
-    // The service umask hides new files from the group, so set the mode itself.
-    let share = |file: &File| -> std::io::Result<()> {
-        if let Some(gid) = target.gid {
-            fchown(file, None, Some(gid))?;
-        }
-        file.set_permissions(Permissions::from_mode(0o640))
-    };
     if std::fs::symlink_metadata(&path).is_ok() {
         let (mut file, _) = open(&path)?;
         let mut saved = Vec::new();
@@ -146,10 +139,19 @@ pub fn export(
         if format!("{:x}", Sha256::digest(&saved)) != sha256 {
             return None;
         }
-        share(&file).ok()?;
+        share(target, &file).ok()?;
         return Some(path);
     }
-    let temporary = folder.join(format!(".{sha256}.{}.tmp", Uuid::new_v4().simple()));
+    publish(target, &path, bytes).ok()?;
+    Some(path)
+}
+
+/// Writes a whole file for the agents' group and puts it in place at once.
+pub(crate) fn publish(target: &ExportDir, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    // Start-up removes abandoned temporaries of copies by this name.
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let temporary = folder.join(format!(".{name}.{}.tmp", Uuid::new_v4().simple()));
     let write = || -> std::io::Result<()> {
         let mut file = OpenOptions::new()
             .write(true)
@@ -157,16 +159,22 @@ pub fn export(
             .mode(0o600)
             .open(&temporary)?;
         file.write_all(bytes)?;
-        share(&file)?;
+        share(target, &file)?;
         file.sync_all()?;
-        std::fs::rename(&temporary, &path)?;
+        std::fs::rename(&temporary, path)?;
         File::open(folder)?.sync_all()
     };
-    if write().is_err() {
+    write().inspect_err(|_| {
         let _ = std::fs::remove_file(&temporary);
-        return None;
+    })
+}
+
+/// The service umask hides new files from the group, so set the mode itself.
+fn share(target: &ExportDir, file: &File) -> std::io::Result<()> {
+    if let Some(gid) = target.gid {
+        fchown(file, None, Some(gid))?;
     }
-    Some(path)
+    file.set_permissions(Permissions::from_mode(0o640))
 }
 
 /// The path of a copy [`export`] wrote earlier, while agents can read it.
