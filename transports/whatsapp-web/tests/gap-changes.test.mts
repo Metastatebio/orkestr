@@ -152,6 +152,33 @@ test('a later edit is reported once while an earlier replay remains unconfirmed'
     ['gap-changes-21.json', 'gap-changes-23.json']);
 });
 
+test('an edit the previous leaf reported starts nothing on the first upgraded start, a later one is replayed', async t => {
+  const { stateDirectory, options } = await fixture(t, { after_ms: cut, boundary_ids: [] });
+  const waiting = message('waiting-for-body', T + 1);
+  const reported = message('reported', T + 2, { editedAt: cut + 3_000 });
+  const gap = message('gap', T + 5, { editedAt: cut + 6_000 });
+  await writeFile(join(stateDirectory, 'inbound-cursor.json'), JSON.stringify({
+    format: 'orkestr-whatsapp-recovery-v1', account_id: 'synthetic-account', generation: cut,
+    chats: { [group]: { after_ms: cut, boundary_ids: [], edits_checked_ms: cut + 3_000,
+      reported_edits: { reported: cut + 3_000 } } },
+  }), { mode: 0o600 });
+  for (const epoch of ['31', '32']) {
+    const recovery = await InboundRecovery.open(options);
+    const attempt = session([waiting, reported, gap], epoch);
+    recovery.ready(attempt.replay);
+    await recovery.flush();
+    // This leaf reported `gap` as well, but replays it until Core has it.
+    assert.deepEqual(attempt.replayed, ['waiting-for-body', 'gap']);
+  }
+  const again = await InboundRecovery.open(options);
+  const later = session([waiting, message('reported', T + 2, { editedAt: cut + 9_000 }), gap], '33',
+    new Set(['waiting-for-body', 'reported', 'gap']));
+  again.ready(later.replay);
+  await again.flush();
+  assert.deepEqual(later.replayed, ['waiting-for-body', 'reported', 'gap']);
+  assert.equal(again.cursors().get(group)?.after_ms, (T + 5) * 1000);
+});
+
 test('recent_ids stay optional, are bounded and the cut cursor cannot carry leaf state', async t => {
   const plain = await fixture(t, { after_ms: cut, boundary_ids: [] });
   assert.deepEqual((await InboundRecovery.open(plain.options)).cursors().get(group), { after_ms: cut, boundary_ids: [] });

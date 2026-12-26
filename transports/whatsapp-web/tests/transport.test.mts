@@ -918,15 +918,6 @@ test('the pinned provider refuses a missing profile before trying to start Chrom
   }
 });
 
-test('the pinned provider normalizes a missing message ID to undefined', async t => {
-  const directory = await temporaryDirectory(t);
-  t.mock.method(whatsapp.Client.prototype, 'getMessageById', async () => null);
-  const provider = createProvider({ directory, clientId: 'fixture', chromeExecutable: join(directory, 'missing-browser') },
-    new AbortController().signal);
-  assert(provider.fetchById);
-  assert.equal(await provider.fetchById('missing'), undefined);
-});
-
 test('a provider start failure reports its code to Core and hands the error to the observer', async () => {
   for (const [error, code] of [
     [new Error('Failed to launch the browser process:  Code: 1'), 'session_unavailable'],

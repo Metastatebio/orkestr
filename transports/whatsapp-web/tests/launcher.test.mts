@@ -221,7 +221,7 @@ test('recovery replays history before live messages, confirms each by receipt an
   await leafRun.line(/^whatsapp_leaf recovery /, 2);
   const second = fixture.core.connections[1]!;
   assert.deepEqual(fixture.core.observed(second), []);
-  assert(leafRun.lines.includes('whatsapp_leaf recovery chats=2 replayed=0 settled=0 failed=0 pending_missing=0 window_exceeded=0'));
+  assert(leafRun.lines.includes('whatsapp_leaf recovery chats=2 replayed=0 settled=0 failed=0 window_exceeded=0'));
 
   // A live callback for a replayed message uses the same event ID, and Core's receipt skips the completion.
   const replayed = new Map(fixture.core.observed(first!).map(r => [r.provider_message_id, r.event_id]));
@@ -259,7 +259,7 @@ test('live traffic advances the cursor, so a reconnect after many live messages 
   fixture.core.connections[0]!.socket.destroy();
   await leafRun.line(/^whatsapp_leaf recovery /, 2);
   assert.equal(leafRun.lines.filter(line => line.startsWith('whatsapp_leaf recovery ')).at(-1),
-    'whatsapp_leaf recovery chats=1 replayed=0 settled=0 failed=0 pending_missing=0 window_exceeded=0');
+    'whatsapp_leaf recovery chats=1 replayed=0 settled=0 failed=0 window_exceeded=0');
   assert(!leafRun.lines.some(line => line.includes('recovery_window_exceeded')));
   assert.equal(fixture.core.inboundEvents(fixture.core.connections[0]!).length, 120);
   leafRun.shutdown.abort();

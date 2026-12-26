@@ -132,7 +132,8 @@ The gap report lists changes made while the leaf was away:
   carried the newer text, and a message deleted while it waited is not sent.
   If Core still waits for the file of an edited image or document, it may
   hold the old caption. The leaf then gives the message up and logs
-  `ALERT whatsapp_leaf recovery_edited_file_lost`.
+  `ALERT whatsapp_leaf recovery_edited_file_lost`. An edit that an older leaf
+  had only reported is not replayed.
 
 Each pass logs `whatsapp_leaf recovery_changes chats=<n> edited=<n> deleted=<n> edited_before_replay=<n>`.
 The counts carry no identifiers. When a pass finds a change, the leaf writes
@@ -143,34 +144,30 @@ A reported deletion leaves `recent_ids`. For messages already settled, later
 passes report only edits newer than `edits_checked_ms`. The leaf tracks each
 unsettled message's reported edit version separately from that watermark. An
 earlier unconfirmed replay can hold the cursor while the leaf records a later
-edit as reported. Edit times come from the sender's clock.
+edit as reported. In `reported_edits`, `awaiting:` marks a version whose replay
+Core has not confirmed. Edit times come from the sender's clock.
 
-Recovery starts at `max_messages_per_chat` and doubles the limit while the
-window is full and contains no message older than the cursor. The limit tops
-out at 2,000 messages per chat. If that window is still full and does not
-reach before the cursor, the leaf skips replay for the chat, keeps its cursor
-fixed and logs `ALERT whatsapp_leaf recovery_window_exceeded`. After the cut,
-that alert is a rollback trigger.
+For the hard switch, set `max_messages_per_chat` to 100. Over two months and 68
+chats, the sender journal shows at most 19 inbound messages per chat in 60
+minutes. While a window is full and contains no message older than the cursor,
+the leaf reads the chat again with twice the limit, up to 2,000 messages. It
+does so after all other chats are done, and only this chat's live messages wait.
+If the largest window does not reach before the cursor either, the leaf skips
+replay for that chat and keeps its cursor fixed even as live input arrives. It
+logs `ALERT whatsapp_leaf recovery_window_exceeded` then, and also when the link
+drops or a read fails after a full window. After the cut, that alert is a
+rollback trigger.
 
-After each round, the leaf retries unread chats after waits of 2 and 10
-seconds. The page cannot cancel a read, so a timed-out one is not repeated.
-Reading one chat takes at most 30 seconds from its first attempt. Live callbacks
-for a chat wait for its history to be queued or its last attempt to finish.
-Chats still unread after that trigger
-`ALERT whatsapp_leaf recovery_history_unread chats=<n>`, and the next ready
-session reads them again. Session abort ends the waits without a history alert.
-While 500 replayed messages wait for Core, no further chat is read. A chat that
-finds no room within 30 seconds counts as unread.
+After a re-link WhatsApp can load older history later. Messages that arrive in a
+chat behind the cursor this way are not replayed. Groups without a cursor are
+not looked at either.
 
-After a re-link WhatsApp can load older history later, and its page reports no
-end of that. Messages that arrive in a chat behind the cursor this way are not
-replayed. Groups without a cursor are not looked at either.
-
-In the pass line, `failed` counts unread chats and failed pending-ID lookups.
-A pending ID that WhatsApp does not find stays stored and counts in
-`pending_missing`. After three sessions without it, the leaf drops the ID and
-logs `ALERT whatsapp_leaf recovery_pending_missing messages=<n>`. The counts are
-in `pending-misses.json` in the state directory. Lookup errors do not count.
+If a chat's history cannot be read, the leaf tries once more, two seconds after
+all other chats are done. Live messages of that chat wait until then.
+A second failure logs `ALERT whatsapp_leaf recovery_history_unread chats=<n>`:
+Core gets the messages those chats missed only at the next ready session.
+`failed` in the pass line counts these chats and every pending message ID the
+provider no longer finds.
 
 The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. `*/*` in the MIME types means any type. The leaf handles at most three files at a time over all chats and tries a failed download up to three times. A file takes at most twice the provider timeout from the start of its own download. A provider call that timed out counts as one of the three until it returns. An edit changes the caption only, so its file is not downloaded again. A file that is too large or cannot be delivered is named in the completion's `skipped` list (file name, type, size and reason), so the message still reaches the agent with its caption. A Core without `*/*` gets an attachment refusal instead, separately from the caption. Each requested send is attempted once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
 
