@@ -480,3 +480,129 @@ async fn next_turn(
     };
     (parent, source)
 }
+
+/// The owner's last word before a request is the text he sent into the running
+/// turn. The proof showed only the message that started the turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn text_steered_into_the_turn_before_a_request_is_in_its_proof() {
+    use crate::production_runtime::observation_tests::input;
+    use orkestr_v2_contracts::{ExecutionControlRequest, ExecutionSteeringRequest};
+    let (f, bound, token, parent, source, consumed) = fixture_with_dispatch().await;
+    let reviewer = "browser:synthetic-intake-reviewer";
+    f.store.save_session(reviewer, &f.owner).await.unwrap();
+    let steering = bound.authorize_codex_steering(&consumed).await.unwrap();
+    bound
+        .append_provider_event(
+            &f.owner,
+            &parent.parent,
+            &input(&parent.parent, 1, ProviderEvent::Started),
+        )
+        .await
+        .unwrap();
+    bound
+        .bind_codex_steering_turn(&steering, "native-turn:1")
+        .await
+        .unwrap();
+    let mut proofs = Vec::new();
+    for step in ["before", "reserved", "delivered"] {
+        if step == "reserved" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let status = bound
+                .execution_run_status_authenticated(
+                    reviewer,
+                    &f.conversation,
+                    &parent.parent.run.run_id,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let (_, reservation) = bound
+                .steer_execution_authenticated(
+                    reviewer,
+                    &f.conversation,
+                    &ExecutionSteeringRequest {
+                        control: ExecutionControlRequest {
+                            run_id: parent.parent.run.run_id.clone(),
+                            expected_revision: status.revision,
+                            expected_control_revision: status.control_revision,
+                            request_key: "steer".into(),
+                        },
+                        text: "Synthetic correction".into(),
+                    },
+                    Some(&steering),
+                )
+                .await
+                .unwrap();
+            proofs.push(proof_of_new_request(&f, &bound, &token, &parent, &source, reviewer).await);
+            assert!(matches!(
+                bound
+                    .consume_codex_steering(reservation.unwrap())
+                    .await
+                    .unwrap(),
+                SteeringConsumption::Deliver(_)
+            ));
+            continue;
+        }
+        proofs.push(proof_of_new_request(&f, &bound, &token, &parent, &source, reviewer).await);
+    }
+    let texts = |proof: &orkestr_v2_contracts::RootIntakeProof| {
+        proof
+            .consumed_inputs
+            .iter()
+            .map(|input| input.original_text.clone())
+            .collect::<Vec<_>>()
+    };
+    // Not sent to the turn yet: it cannot be what the request came from.
+    assert_eq!(texts(&proofs[0]), ["Synthetic owner input"]);
+    assert_eq!(texts(&proofs[1]), ["Synthetic owner input"]);
+    assert_eq!(
+        texts(&proofs[2]),
+        ["Synthetic owner input", "Synthetic correction"]
+    );
+    // Core did not record who sent it, so the proof does not claim to know.
+    assert!(proofs[2].consumed_inputs[1].author.is_none());
+    assert!(proofs[2].consumed_inputs[1].authentication_kind.is_none());
+    // A request filed before the text keeps its proof.
+    let first = f
+        .store
+        .root_intake(
+            reviewer,
+            &f.owner,
+            &f.conversation,
+            &RootIntakeQuery {
+                operation_id: proofs[0].operation_id,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(texts(&first), ["Synthetic owner input"]);
+    f.store.close().await;
+    std::fs::remove_dir_all(f.root).unwrap();
+}
+
+async fn proof_of_new_request(
+    f: &Case,
+    bound: &Store,
+    token: &str,
+    parent: &ManagedOperationParent,
+    source: &ManagedCallerEvidence,
+    reviewer: &str,
+) -> orkestr_v2_contracts::RootIntakeProof {
+    let id = Uuid::new_v4();
+    assert!(matches!(
+        bound
+            .consume_managed_operation(token, parent, id, source, &request())
+            .await
+            .unwrap(),
+        ManagedOperationConsumption::Operation(_)
+    ));
+    f.store
+        .root_intake(
+            reviewer,
+            &f.owner,
+            &f.conversation,
+            &RootIntakeQuery { operation_id: id },
+        )
+        .await
+        .unwrap()
+}
