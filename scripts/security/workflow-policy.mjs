@@ -26,10 +26,11 @@ const requirePolicy = (condition, code) => { if (!condition) throw new Error(cod
 function permissions(value) {
   requirePolicy(record(value) && Object.keys(value).every(key => key === "contents") && value.contents === "read", "workflow_permissions");
 }
-// Image cache admission and release provenance collection use read-only Actions metadata.
+// Image cache admission, release provenance collection and the question whether the
+// merge queue has tested a pushed commit use read-only Actions metadata.
 function actionsReadPermissions(job, filename) {
   const value = job.permissions;
-  if (!["v2-image.yml", "release-debs.yml"].includes(filename) || !record(value) || !("actions" in value)) return false;
+  if (!["v2-image.yml", "release-debs.yml", "v2-rust.yml"].includes(filename) || !record(value) || !("actions" in value)) return false;
   requirePolicy(Object.keys(value).sort().join(",") === "actions,contents" &&
     value.contents === "read" && value.actions === "read", "workflow_permissions");
   return true;
