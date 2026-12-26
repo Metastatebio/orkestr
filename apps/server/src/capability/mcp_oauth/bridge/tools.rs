@@ -65,7 +65,7 @@ const FIELDS: [&[&str]; 12] = [
         "note",
         "request_id",
     ],
-    &["thread_id"],
+    &["thread_id", "offset"],
     &["thread_id", "file_id", "offset", "as_link"],
     &["thread_id"],
     &["thread_id", "message_id", "timeout_seconds"],

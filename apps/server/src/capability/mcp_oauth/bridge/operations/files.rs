@@ -1,11 +1,11 @@
 //! `list_thread_files` and `get_thread_file`: the files of a chat's attachment
-//! store, as text in the answer or through a one-time download link.
-use super::links::{hash, no_link, page, refused, Entry, LINK_TTL};
+//! store, as text in the answer or through a download link.
+use super::links::{hash, no_link, page, refused, LINK_TTL};
 use super::{string, Call};
 use crate::mcp_oauth::{
     base,
     bridge::tools::{self, Operation, Output},
-    now_ms, runtime, McpOAuth,
+    now_ms, runtime,
 };
 use crate::AppState;
 use axum::{
@@ -18,17 +18,19 @@ use axum::{
 };
 use orkestr_v2_store_sqlite::mcp_oauth::{ChatFile, Principal};
 use serde_json::{json, Value};
-use std::{io::Read as _, sync::Arc};
+use std::io::Read as _;
 use tokio::io::AsyncReadExt as _;
 
 pub(crate) const DOWNLOADS: &str = "/mcp/download/";
 pub(crate) const DOWNLOAD: &str = "/mcp/download/file";
-/// Newest files named in one answer.
+/// Files named in one answer.
 const LISTED: usize = 200;
 /// Largest file read as text, and the characters of one answer.
 const TEXT_MAX: u64 = 4 * 1024 * 1024;
 const TEXT_PAGE: usize = 20_000;
 const CHUNK: usize = 64 * 1024;
+/// How often one link gives its file: enough for tries that broke off.
+const DOWNLOADS_MAX: u8 = 5;
 
 /// The file a download link is for.
 #[derive(Clone)]
@@ -37,6 +39,7 @@ pub(crate) struct Download {
     thread: String,
     id: String,
     asked_at_ms: i64,
+    left: u8,
 }
 
 pub(super) async fn run(cx: &Call, p: &Principal, operation: Operation, input: &Value) -> Output {
@@ -71,7 +74,9 @@ fn textual(file: &ChatFile) -> bool {
 async fn list(cx: &Call, p: &Principal, input: &Value) -> Result<Value, &'static str> {
     let thread = string(input, "thread_id");
     let files = cx.state.store.mcp_chat_files(p, thread).await?;
-    let shown: Vec<_> = files
+    let from = input["offset"].as_u64().unwrap_or(0);
+    let from = usize::try_from(from).unwrap_or(usize::MAX).min(files.len());
+    let shown: Vec<_> = files[from..]
         .iter()
         .take(LISTED)
         .map(|file| {
@@ -80,7 +85,12 @@ async fn list(cx: &Call, p: &Principal, input: &Value) -> Result<Value, &'static
             shown
         })
         .collect();
-    Ok(json!({"threadId":thread,"files":shown,"total":files.len()}))
+    let end = from + shown.len();
+    let mut answer = json!({"threadId":thread,"files":shown,"total":files.len()});
+    if end < files.len() {
+        answer["next_offset"] = end.into();
+    }
+    Ok(answer)
 }
 
 async fn fetch(cx: &Call, p: &Principal, input: &Value) -> Result<Value, &'static str> {
@@ -116,13 +126,14 @@ async fn fetch(cx: &Call, p: &Principal, input: &Value) -> Result<Value, &'stati
         thread: thread.into(),
         id: id.into(),
         asked_at_ms: now_ms(),
+        left: DOWNLOADS_MAX,
     });
     let address = base(&cx.state);
     answer["delivery"] = "link".into();
     // As for uploads, the secret is in no address the server sees.
     answer["url"] = format!("{address}{DOWNLOADS}#{secret}").into();
     answer["expiresInSeconds"] = LINK_TTL.as_secs().into();
-    answer["next"] = format!("If you can run commands with network access, fetch the file with: curl -fsS -H 'Authorization: Bearer {secret}' -o FILE {address}{DOWNLOAD}. A download that breaks off can be repeated. Otherwise give the owner this link: it opens a page that saves the file. The link gives the file once.").into();
+    answer["next"] = format!("If you can run commands with network access, fetch the file with: curl -fsS -H 'Authorization: Bearer {secret}' -o FILE {address}{DOWNLOAD}. Otherwise give the owner this link: it opens a page that saves the file. The link gives the file up to {DOWNLOADS_MAX} times.").into();
     Ok(answer)
 }
 
@@ -132,32 +143,17 @@ pub(in super::super) fn router() -> Router<AppState> {
         .route(DOWNLOAD, get(download))
 }
 
-/// Gives the link back unless the whole file went out.
-struct Handed {
-    runtime: Arc<McpOAuth>,
-    link: Option<(String, Entry<Download>)>,
-}
-
-impl Drop for Handed {
-    fn drop(&mut self) {
-        if let Some((key, link)) = self.link.take() {
-            self.runtime.downloads.give_back(key, link);
-        }
-    }
-}
-
 async fn download(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let Some(runtime) = runtime(&state) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let key = hash(super::super::bearer(&headers));
-    let Some(link) = runtime.downloads.take(&key) else {
+    let wanted = runtime.downloads.with(&key, |link| {
+        link.left = link.left.checked_sub(1)?;
+        Some(link.clone())
+    });
+    let Some(wanted) = wanted.flatten() else {
         return no_link();
-    };
-    let wanted = link.1.clone();
-    let mut handed = Handed {
-        runtime,
-        link: Some((key, link)),
     };
     let gone = |code| {
         refused(
@@ -182,11 +178,8 @@ async fn download(State(state): State<AppState>, headers: HeaderMap) -> Response
         Ok(opened) => opened,
         Err(code) => return gone(code),
     };
-    if file.size == 0 {
-        handed.link = None;
-    }
-    let start = (tokio::fs::File::from_std(open), file.size, handed);
-    let body = futures_util::stream::unfold(start, |(mut open, left, mut handed)| async move {
+    let start = (tokio::fs::File::from_std(open), file.size);
+    let body = futures_util::stream::unfold(start, |(mut open, left)| async move {
         if left == 0 {
             return None;
         }
@@ -197,17 +190,11 @@ async fn download(State(state): State<AppState>, headers: HeaderMap) -> Response
         });
         let read = match read {
             Ok(read) => read,
-            Err(error) => return Some((Err(error), (open, 0, handed))),
+            Err(error) => return Some((Err(error), (open, 0))),
         };
         part.truncate(read);
         let left = left - read as u64;
-        if left == 0 {
-            handed.link = None;
-        }
-        Some((
-            Ok::<_, std::io::Error>(Bytes::from(part)),
-            (open, left, handed),
-        ))
+        Some((Ok::<_, std::io::Error>(Bytes::from(part)), (open, left)))
     });
     let name: String = file
         .name
@@ -229,7 +216,7 @@ async fn download(State(state): State<AppState>, headers: HeaderMap) -> Response
         .into_response()
 }
 
-const PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Save a file from Orkestr</title><style nonce="{nonce}">body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}button{font:inherit;margin:.6rem 0;display:block;padding:.6rem 1.2rem}</style></head><body><h1>Save a file from Orkestr</h1><p>The link gives the file once.</p><button id="save">Save file</button><p id="state" role="status"></p><script nonce="{nonce}">
+const PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Save a file from Orkestr</title><style nonce="{nonce}">body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}button{font:inherit;margin:.6rem 0;display:block;padding:.6rem 1.2rem}</style></head><body><h1>Save a file from Orkestr</h1><p>The link works for 15 minutes.</p><button id="save">Save file</button><p id="state" role="status"></p><script nonce="{nonce}">
 const save=document.getElementById('save'),state=document.getElementById('state');
 save.onclick=async()=>{save.disabled=true;state.textContent='Loading...';
 try{const r=await fetch('/mcp/download/file',{credentials:'omit',cache:'no-store',headers:{authorization:'Bearer '+location.hash.slice(1)}});

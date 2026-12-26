@@ -69,12 +69,13 @@ chats. Every Deep turn is told where it is.
 
 `list_thread_files` and `get_thread_file` read the same files: what the chat's
 agent attached and what was sent to it, for chats the assistant may read and
-that are not restricted. A file without a local copy is not listed. Text up to
-4 MiB comes back in the answer. Other files come through a download link,
-`/mcp/download/#<secret>`, with the rules of the upload link: it opens a page
-that saves the file, a client with a shell calls `/mcp/download/file` with the
-secret as bearer, the first whole download uses it up, and the grant, chat and
-file are checked again at that moment.
+that are not restricted. A file without a local copy is not listed, nor a WhatsApp
+file whose message is not in yet. The list comes 200 at a time (`offset`). Text
+up to 4 MiB comes back in the answer. Other files come through a download link,
+`/mcp/download/#<secret>`: it opens a page that saves the file, and a client with
+a shell calls `/mcp/download/file` with the secret as bearer. The link works for
+15 minutes and at most five downloads; each one checks the grant, chat and file
+again.
 
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.

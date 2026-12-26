@@ -64,7 +64,7 @@ async fn text_comes_back_in_pages() {
 }
 
 #[tokio::test]
-async fn other_files_come_through_a_link_that_works_once() {
+async fn other_files_come_through_a_link() {
     let mut chat = chat().await;
     let bytes: Vec<u8> = (0..60_000u32).map(|n| (n % 251) as u8).collect();
     sent(&chat, "Q3 plän.zip", &bytes).await;
@@ -88,8 +88,11 @@ async fn other_files_come_through_a_link_that_works_once() {
         use tower::ServiceExt as _;
         app.clone().oneshot(save(&link)).await.unwrap()
     };
-    // One that breaks off leaves the link.
+    // One that breaks off can be repeated, five downloads in all.
     drop(fetch().await);
+    for _ in 0..3 {
+        assert_eq!(fetch().await.status(), 200);
+    }
     let whole = fetch().await;
     assert_eq!(whole.status(), 200);
     let name = whole.headers()[header::CONTENT_DISPOSITION].to_str();
@@ -134,4 +137,69 @@ async fn an_upload_link_fetches_nothing_and_an_unknown_file_is_refused() {
     let (refused, error) = chat.tool(GET, json!({"file_id":"unknown"})).await;
     assert!(error);
     assert_eq!(refused["error"], "file_not_found");
+}
+
+#[tokio::test]
+async fn a_whatsapp_file_is_found_once_its_message_is_in() {
+    let mut chat = chat().await;
+    sent(&chat, "early.txt", b"synthetic").await;
+    let id = id_of(&chat, "early.txt").await;
+    // Its intake has stored the file, and not yet admitted the message.
+    for sql in [
+        "PRAGMA foreign_keys=OFF",
+        "INSERT INTO whatsapp_ingress_media(binding_id,event_id,attachment_id,content_ref,filename,media_type,media_kind,size_bytes,sha256,reference_id,state) SELECT 'b','e','a','c','early.txt','text/plain','document',9,printf('%064d',0),reference_id,'staged' FROM attachment_objects",
+    ] {
+        sqlx::query(sql).execute(&mut chat.db).await.unwrap();
+    }
+    let store = chat.state.store.clone();
+    let index = store.file_index_path().unwrap();
+    let seen = store.write_file_index(None).await.unwrap();
+    assert!(!std::fs::read_to_string(&index)
+        .unwrap()
+        .contains("early.txt"));
+    assert!(listed(&chat).await.is_empty());
+    let (refused, _) = chat.tool(GET, json!({"file_id":id})).await;
+    assert_eq!(refused["error"], "file_not_found");
+
+    let linked = "UPDATE whatsapp_ingress_media SET state='linked'";
+    sqlx::query(linked).execute(&mut chat.db).await.unwrap();
+    assert_eq!(id_of(&chat, "early.txt").await, id);
+    store.write_file_index(seen).await.unwrap();
+    assert!(std::fs::read_to_string(&index)
+        .unwrap()
+        .contains("early.txt"));
+}
+
+#[tokio::test]
+async fn a_long_list_comes_in_parts() {
+    let mut chat = chat().await;
+    sent(&chat, "a.txt", b"synthetic").await;
+    // More files on record with the same content share its copy.
+    let more = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<204),
+         one AS (SELECT m.*,o.reference_id AS reference FROM attachment_manifests m JOIN attachment_objects o ON o.manifest_id=m.id)";
+    let id = "printf('00000000-0000-4000-8000-%012d',i)";
+    for sql in [
+        format!("{more} INSERT INTO attachment_manifests SELECT {id},owner_id,conversation_id,replace(manifest_json,reference,{id}) FROM one,n"),
+        "INSERT INTO attachment_objects(reference_id,manifest_id) SELECT id,id FROM attachment_manifests WHERE id LIKE '00000000-%'".into(),
+    ] {
+        sqlx::query(&sql).execute(&mut chat.db).await.unwrap();
+    }
+    let (first, _) = chat.tool(LIST, json!({})).await;
+    assert_eq!(
+        (&first["total"], &first["next_offset"]),
+        (&json!(205), &json!(200))
+    );
+    let (rest, _) = chat.tool(LIST, json!({"offset":200})).await;
+    assert!(rest.get("next_offset").is_none());
+    let files = [&first, &rest].map(|part| part["files"].as_array().unwrap().clone());
+    let ids: std::collections::HashSet<_> = files
+        .iter()
+        .flatten()
+        .map(|f| f["id"].to_string())
+        .collect();
+    assert_eq!((files[0].len(), files[1].len(), ids.len()), (200, 5, 205));
+    let (beyond, _) = chat.tool(LIST, json!({"offset":999})).await;
+    assert_eq!(beyond["files"], json!([]));
+    let last = json!({"file_id":files[1][4]["id"]});
+    assert_eq!(chat.tool(GET, last).await.0["text"], "synthetic");
 }

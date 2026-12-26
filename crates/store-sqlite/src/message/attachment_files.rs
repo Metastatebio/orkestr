@@ -203,13 +203,17 @@ pub(crate) struct Copy {
     pub shared: bool,
 }
 
-/// The copies of a chat, by the stem and size they are stored with. A copy's
-/// extension comes from the name its sender gave, which need not be the name on
-/// record.
+/// The copies of a chat, or of its one file `only`, by the stem and size they
+/// are stored with. A copy's extension comes from the name its sender gave,
+/// which need not be the name on record.
 pub(crate) struct Copies(std::collections::HashMap<(String, u64), Vec<Copy>>);
 
 impl Copies {
-    pub(crate) fn of(target: &ExportDir, conversation: &ConversationId) -> Self {
+    pub(crate) fn of(
+        target: &ExportDir,
+        conversation: &ConversationId,
+        only: Option<&str>,
+    ) -> Self {
         let mut copies = std::collections::HashMap::<_, Vec<Copy>>::new();
         let folder = target.dir.join(conversation.to_string());
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -218,6 +222,9 @@ impl Copies {
             let Some(stem) = stem.filter(|stem| !stem.starts_with('.')) else {
                 continue;
             };
+            if only.is_some_and(|only| only != stem) {
+                continue;
+            }
             let Some((_, meta)) = open(&path) else {
                 continue;
             };

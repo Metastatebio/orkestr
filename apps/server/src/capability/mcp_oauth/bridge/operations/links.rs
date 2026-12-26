@@ -1,4 +1,4 @@
-//! One-time links of the file tools, and the pages they open.
+//! Short-lived links of the file tools, and the pages they open.
 use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
@@ -49,6 +49,13 @@ impl<T> Links<T> {
         links
             .get(key)
             .is_some_and(|(expires, _)| *expires > Instant::now())
+    }
+
+    /// Read or change what an open link stands for.
+    pub(super) fn with<R>(&self, key: &str, read: impl FnOnce(&mut T) -> R) -> Option<R> {
+        let mut links = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (expires, value) = links.get_mut(key)?;
+        (*expires > Instant::now()).then(|| read(value))
     }
 
     /// The first whole transfer uses the link up; one that failed gives it back.

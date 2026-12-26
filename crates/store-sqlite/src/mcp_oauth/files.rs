@@ -17,9 +17,8 @@ use crate::{
 };
 use orkestr_v2_application::Result;
 use orkestr_v2_contracts::{
-    agent_attachment_type, whatsapp_transport::ingress::MAX_MEDIA_BYTES, AttachmentManifest,
-    AttachmentReference, AttachmentState, ConversationId, EncryptedUploadStart,
-    MessageAttachmentSummary, OwnerId,
+    agent_attachment_type, whatsapp_transport::ingress::MAX_MEDIA_BYTES, AttachmentReference,
+    AttachmentState, ConversationId, EncryptedUploadStart, MessageAttachmentSummary, OwnerId,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -214,16 +213,31 @@ impl Store {
         principal: &Principal,
         thread: &str,
     ) -> ToolResult<Vec<ChatFile>> {
+        self.chat_files(principal, thread, None).await
+    }
+
+    /// The files of a chat, or the one with this ID.
+    async fn chat_files(
+        &self,
+        principal: &Principal,
+        thread: &str,
+        id: Option<&str>,
+    ) -> ToolResult<Vec<ChatFile>> {
         let (_, conversation) = self.file_scope(principal, Access::Observe, thread).await?;
         let copies = self.whatsapp_chat_rules.attachment_export.get();
         let copies = copies.cloned().ok_or("connector_files_unavailable")?;
         let mut conn = self.pool.acquire().await.map_err(|_| FAILED)?;
-        let recorded = files_on(&mut conn, Some(&conversation.to_string()))
+        let recorded = files_on(&mut conn, Some(&conversation.to_string()), id)
             .await
             .map_err(|_| FAILED)?;
         drop(conn);
+        if recorded.is_empty() {
+            return Ok(Vec::new());
+        }
+        let one = id.is_some();
         let files = tokio::task::spawn_blocking(move || {
-            let stored = Copies::of(&copies, &conversation);
+            let only = recorded.first().filter(|_| one).map(|file| &*file.stem);
+            let stored = Copies::of(&copies, &conversation, only);
             let mut files: Vec<_> = recorded
                 .into_iter()
                 .filter_map(|recorded| {
@@ -255,8 +269,8 @@ impl Store {
         thread: &str,
         id: &str,
     ) -> ToolResult<(ChatFile, std::fs::File)> {
-        let mut files = self.mcp_chat_files(principal, thread).await?.into_iter();
-        let file = files.find(|file| file.id == id).ok_or("file_not_found")?;
+        let mut files = self.chat_files(principal, thread, Some(id)).await?;
+        let file = files.pop().ok_or("file_not_found")?;
         let (open, meta) = attachment_files::open(&file.path).ok_or("file_not_found")?;
         if meta.len() != file.size {
             return Err("file_not_found");
@@ -294,7 +308,8 @@ impl Store {
             "SELECT (SELECT coalesce(max(rowid),0) FROM attachment_manifests),
                     (SELECT count(*) FROM attachment_removals),
                     (SELECT count(*) FROM encrypted_uploads WHERE complete=1),
-                    (SELECT count(*) FROM restricted_threads WHERE enabled=1)",
+                    (SELECT count(*) FROM restricted_threads WHERE enabled=1),
+                    (SELECT count(*) FROM whatsapp_ingress_media WHERE state='staged')",
         )
         .fetch_one(&mut *tx)
         .await
@@ -313,7 +328,7 @@ impl Store {
             }
         }
         let mut files = Vec::new();
-        for file in files_on(&mut tx, None).await? {
+        for file in files_on(&mut tx, None, None).await? {
             if let Some(chat) = chats.get(&file.conversation.to_string()) {
                 files.push((chat.clone(), file));
             }
@@ -342,38 +357,49 @@ impl Recorded {
     }
 }
 
-/// The files of one chat, or of all, without restricted chats: those of the
-/// attachment store, then the app's encrypted uploads, whose copies carry the
-/// upload ID in place of the digest.
-async fn files_on(conn: &mut SqliteConnection, chat: Option<&str>) -> Result<Vec<Recorded>> {
-    let rows = sqlx::query(
+/// The files of one chat, or of all, or the one with this ID, without
+/// restricted chats: those of the attachment store whose message is in, then the
+/// app's encrypted uploads, whose copies carry the upload ID in place of the
+/// digest.
+async fn files_on(
+    conn: &mut SqliteConnection,
+    chat: Option<&str>,
+    id: Option<&str>,
+) -> Result<Vec<Recorded>> {
+    // Said apart, so that one file is found by its key.
+    let (stored, uploaded) = match id {
+        Some(_) => ("o.reference_id=?2", "u.id=?2"),
+        None => ("?2 IS NULL", "?2 IS NULL"),
+    };
+    let sql = format!(
         "WITH open(id) AS (SELECT conversation_id FROM conversation_directory
            WHERE ?1 IS NULL OR conversation_id=?1
            EXCEPT SELECT conversation_id FROM restricted_threads WHERE enabled=1)
-         SELECT m.conversation_id,o.reference_id,m.manifest_json AS body,
+         SELECT m.conversation_id,1 AS stored,
+                (SELECT r.value FROM json_each(m.manifest_json,'$.references') r
+                  WHERE json_extract(r.value,'$.reference_id')=o.reference_id) AS body,
                 EXISTS(SELECT 1 FROM attachment_imports i
                   WHERE i.manifest_id=m.id AND i.request_key LIKE 'agent-attach:%') AS agent
            FROM attachment_manifests m
            JOIN attachment_objects o ON o.manifest_id=m.id AND o.removed=0
-          WHERE m.conversation_id IN open
+          WHERE m.conversation_id IN open AND {stored}
+            AND NOT EXISTS(SELECT 1 FROM attachment_objects s
+                 JOIN whatsapp_ingress_media w ON w.reference_id=s.reference_id AND w.state='staged'
+                WHERE s.manifest_id=m.id)
          UNION ALL
-         SELECT u.conversation_id,NULL,u.descriptor_json,0 FROM encrypted_uploads u
-          WHERE u.complete=1 AND u.conversation_id IN open",
-    )
-    .bind(chat)
-    .fetch_all(conn)
-    .await
-    .map_err(db)?;
+         SELECT u.conversation_id,0,u.descriptor_json,0 FROM encrypted_uploads u
+          WHERE u.complete=1 AND u.conversation_id IN open AND {uploaded}"
+    );
+    let rows = sqlx::query(&sql).bind(chat).bind(id).fetch_all(conn);
+    let rows = rows.await.map_err(db)?;
     let mut files = Vec::new();
     for row in rows {
         let conversation = Uuid::parse_str(row.get("conversation_id")).map_err(db)?;
-        let body: &str = row.get("body");
-        let (file, stem) = if let Some(id) = row.get::<Option<&str>, _>("reference_id") {
-            let manifest: AttachmentManifest = serde_json::from_str(body).map_err(db)?;
-            let mut references = manifest.references.into_iter();
-            let Some(file) = references.find(|file| file.reference_id.to_string() == id) else {
-                continue;
-            };
+        let Some(body) = row.get::<Option<&str>, _>("body") else {
+            continue;
+        };
+        let (file, stem) = if row.get("stored") {
+            let file: AttachmentReference = serde_json::from_str(body).map_err(db)?;
             (summary(&file), file.sha256)
         } else {
             let file: EncryptedUploadStart = serde_json::from_str(body).map_err(db)?;
@@ -396,8 +422,9 @@ async fn files_on(conn: &mut SqliteConnection, chat: Option<&str>) -> Result<Vec
     Ok(files)
 }
 
-/// Newest stored file, removals, finished uploads and restricted chats.
-pub type FilesSeen = (i64, i64, i64, i64);
+/// Newest stored file, removals, finished uploads, restricted chats, and
+/// WhatsApp files whose message is not in yet.
+pub type FilesSeen = (i64, i64, i64, i64, i64);
 
 fn refused(error: AttachmentError) -> SendError {
     match error {
@@ -422,7 +449,7 @@ fn write_index(copies: &ExportDir, files: Vec<(String, Recorded)>) -> std::io::R
     for (_, file) in &files {
         stored
             .entry(file.conversation.to_string())
-            .or_insert_with(|| Copies::of(copies, &file.conversation));
+            .or_insert_with(|| Copies::of(copies, &file.conversation, None));
     }
     let mut lines: Vec<(jiff::Timestamp, String)> = files
         .iter()
