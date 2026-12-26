@@ -462,7 +462,7 @@ pub(crate) async fn enqueue_trusted_intent(
     super::keep_order(tx, &conversation.to_string()).await
 }
 
-pub(super) async fn ensure_queue_capacity(
+pub(crate) async fn ensure_queue_capacity(
     tx: &mut SqliteConnection,
     owner: &OwnerId,
 ) -> Result<()> {

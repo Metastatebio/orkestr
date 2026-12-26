@@ -44,7 +44,7 @@ mod queue;
 mod queue_snapshot;
 pub use conversation_status::{ConversationStatusSnapshot, WindowQueueSnapshot};
 pub(super) use queue::enqueue_timer_intent;
-pub(crate) use queue::enqueue_trusted_intent;
+pub(crate) use queue::{enqueue_trusted_intent, ensure_queue_capacity};
 pub(super) use stranded::{keep_order, requeue_unheld, DEAD_CLAIM, NEXT_ATTEMPT, SCAN_MAX_AGE_MS};
 #[path = "policy/operator_policy.rs"]
 pub(super) mod operator_policy;

@@ -1,5 +1,6 @@
 """Closed local control protocol. No provider content, paths or credentials."""
 import json
+import re
 import struct
 import unicodedata
 import uuid
@@ -116,7 +117,9 @@ def decode(raw):
     optional = ({'workspace_worker'} if operation == 'launch_child' else
                 # Core's own deadline for this consumption (wall-clock ms): the
                 # manager applies nothing once it has passed (managed_control.consume).
-                {'deadline_ms'} if operation == 'managed_consume' else set())
+                {'deadline_ms'} if operation == 'managed_consume' else
+                # Why Core did not accept a claim: its caller's answer (managed_control.dispatch).
+                {'refusal'} if operation == 'managed_cancel' else set())
     require(common | fields[operation] <= set(value) <= common | fields[operation] | optional, "fields")
     require(type(value["version"]) is int and value["version"] == VERSION, "version")
     key(value["request_id"])
@@ -182,6 +185,8 @@ def decode(raw):
         from .managed_control import result_capability
         result_capability(value['result'])
     if operation in ('managed_poll','managed_cancel'):identifier(value['operation_id'])
+    if 'refusal' in value:
+        require(type(value['refusal']) is str and re.fullmatch('[a-z][a-z0-9_]{0,63}',value['refusal']),'managed_refusal_reason')
     if operation in ('desk_login_poll','desk_login_cancel'):identifier(value['operation_id'])
     if operation.startswith('provider_') and 'provider' in fields[operation]:
         require(value['provider'] in ('codex','claude'),'provider_login_provider')

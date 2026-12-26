@@ -26,6 +26,7 @@ pub(crate) mod tests;
 
 const MAX_CONNECTIONS: usize = 4;
 pub(crate) const UNKNOWN_RELEASE_TICK: Duration = Duration::from_secs(5);
+const RULES_TICK: Duration = Duration::from_secs(30);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const SOCKET_MODE: u32 = 0o660;
 
@@ -136,7 +137,8 @@ impl WhatsAppListener {
                     egress,
                     stopped.clone()
                 ),
-                release_unknowns(store, stopped),
+                release_unknowns(store.clone(), stopped.clone()),
+                watch_rules(store, stopped),
             );
         });
         Ok(Self {
@@ -172,6 +174,22 @@ async fn release_unknowns(store: Store, mut stopped: watch::Receiver<bool>) {
             _ = timer.tick() => {
                 if store.release_due_whatsapp_unknowns().await.is_err() {
                     eprintln!("ALERT whatsapp_unknown_release_failed");
+                }
+            }
+        }
+    }
+}
+
+/// The first pass runs at once, so a start reports an unreadable file.
+async fn watch_rules(store: Store, mut stopped: watch::Receiver<bool>) {
+    let mut timer = tokio::time::interval(RULES_TICK);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = stopped.changed() => break,
+            _ = timer.tick() => {
+                if store.watch_whatsapp_chat_rules().await.is_err() {
+                    eprintln!("ALERT whatsapp_chat_rules_watch_failed");
                 }
             }
         }

@@ -55,6 +55,16 @@ requires the original provider event.
   the ordinary execution-window and source-run fences. A full queue holds
   owner edits with their original body so Core can apply them after capacity
   becomes available.
+- A message also waits while Core cannot read its chat's rules file; a command
+  with nothing ahead of it is still answered. An unreadable file never stops the
+  route or another chat. Every 30 seconds, first at the start, Core checks the
+  files of all linked chats. It raises one action alert per outage in the
+  owner's inbox and resolves it itself. If a message waits, it also says so in the
+  chat, but only if every link of the conversation reaches the owner alone. When
+  the file is readable the messages are taken in order; while the queue is full,
+  the later checks try again. Timers, app messages and posts do not wait; they run
+  without the rules. Before going back to a release that refuses the start for an
+  unreadable rules file, make all files readable.
 - The peer accepts control frames up to the leaf's 256 KiB frame limit. Core
   limits the stored change to 64 KiB and rendered text to 32 KiB. A completion
   beyond the frame limit requires a bounded inbound

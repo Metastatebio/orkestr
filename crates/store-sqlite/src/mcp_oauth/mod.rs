@@ -9,6 +9,8 @@
 mod bridge_tools;
 mod chats;
 mod comments;
+#[cfg(unix)]
+mod files;
 mod import;
 pub(crate) mod journal;
 #[cfg(test)]
@@ -29,6 +31,8 @@ pub use bridge_tools::{
 };
 pub use chats::Chat;
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
+#[cfg(unix)]
+pub use files::{ChatFile, FilesSeen, SentFile, StoredFile, FILE_MAX_BYTES};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
 
@@ -780,7 +784,20 @@ impl Store {
         now_ms: i64,
     ) -> Result<Option<Principal>> {
         let mut conn = self.pool.acquire().await.map_err(db)?;
-        principal_on(&mut conn, access_token, resource, now_ms).await
+        principal_on(&mut conn, access_token, resource, now_ms, now_ms).await
+    }
+
+    /// As [`Store::mcp_principal`], for what an assistant asked for at
+    /// `asked_ms`: its token had to be valid then, its grant is judged now.
+    pub async fn mcp_principal_asked(
+        &self,
+        access_token: &str,
+        resource: &str,
+        asked_ms: i64,
+        now_ms: i64,
+    ) -> Result<Option<Principal>> {
+        let mut conn = self.pool.acquire().await.map_err(db)?;
+        principal_on(&mut conn, access_token, resource, asked_ms, now_ms).await
     }
 
     /// The conversations a grant reaches for one permission: only the grant
@@ -809,6 +826,35 @@ impl Store {
         .await
         .map_err(db)?;
         Ok(thread.unwrap_or_else(|| id.to_owned()))
+    }
+
+    /// The listed chat with exactly this name. The id of any chat, also of a
+    /// hidden or archived one, is never read as a name.
+    pub async fn mcp_named_thread(&self, owner_id: &str, name: &str) -> Result<NamedThread> {
+        if name.is_empty() {
+            return Ok(NamedThread::Unknown);
+        }
+        let mut conn = self.pool.acquire().await.map_err(db)?;
+        let id: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)
+                 OR EXISTS(SELECT 1 FROM conversation_lineage WHERE source_thread_id = ?1)
+                 OR EXISTS(SELECT 1 FROM archived_history_sources WHERE source_thread_id = ?1)
+                 OR EXISTS(SELECT 1 FROM whatsapp_chat_provisions WHERE v1_thread_id = ?1)",
+        )
+        .bind(name)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+        if id {
+            return Ok(NamedThread::Unknown);
+        }
+        let chats = listed_conversations_on(&mut conn, owner_id).await?;
+        let mut named = chats.into_iter().filter(|chat| chat.name == name.trim());
+        Ok(match (named.next(), named.next()) {
+            (Some(chat), None) => NamedThread::One(chat.thread_id),
+            (Some(_), Some(_)) => NamedThread::Several,
+            _ => NamedThread::Unknown,
+        })
     }
 
     /// One conversation of [`Store::mcp_bridge_conversations`], named by its
@@ -921,6 +967,7 @@ async fn principal_on(
     conn: &mut sqlx::SqliteConnection,
     access_token: &str,
     resource: &str,
+    token_ms: i64,
     now_ms: i64,
 ) -> Result<Option<Principal>> {
     let row = sqlx::query(&format!(
@@ -935,7 +982,7 @@ async fn principal_on(
         ))
         .bind(secret_hash(access_token))
         .bind(resource)
-        .bind(now_ms)
+        .bind(token_ms)
         .bind(now_ms)
         .fetch_optional(conn)
         .await
@@ -948,6 +995,14 @@ async fn principal_on(
             grant: grant_row(&row),
         })
         .filter(|p| p.grant.agent_id == agent_id_for_client(&p.client_id)))
+}
+
+/// What a chat's name leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NamedThread {
+    One(String),
+    Several,
+    Unknown,
 }
 
 /// Every conversation with the thread id assistants know it by, to use as
