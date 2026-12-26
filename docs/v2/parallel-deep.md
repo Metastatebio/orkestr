@@ -411,7 +411,7 @@ Phase 1 (#376, migration 0082) and phases 2 and 3 (the runtime PR, migration
 - **Status markers.** `GET .../execution?run_id=` adds `parallel_deep: true`
   for a slot run and `concurrent_deep: true` for any Deep final of a burst;
   both are absent otherwise.
-- **Adapter** (`compat/v1_runtime/parallel_watch.py`):
+- **WhatsApp adapter** (removed with V1):
   - an input behind the head whose own Deep run is a slot settles out of
     ledger order through the ordinary per-input path, quoted;
   - a defer is never exported: the input forgets that run, takes a fresh

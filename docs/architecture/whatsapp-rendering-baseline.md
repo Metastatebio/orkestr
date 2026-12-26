@@ -34,14 +34,11 @@ renderer against the same inputs.
 The [fixtures](../../tests/contracts/whatsapp/v1/rendering-baseline.json)
 use synthetic text, chat IDs, and a fixed quota and telemetry snapshot.
 The focused Core tests check byte and audience parity, settings, and the
-silent receipt. The installed adapter and Legacy connector checks use
-synthetic inputs with no messages sent.
+silent receipt.
 
 ```sh
 cargo test --locked -p orkestr-v2-server --lib whatsapp_rendering
 cargo test --locked -p orkestr-v2-server --lib whatsapp_footer_requires_adapter_credentials_and_enrollment
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tests/contracts/whatsapp/v1/check_rendering_adapter.py
-node tests/contracts/whatsapp/v1/check_rendering_legacy.mjs /path/to/legacy/connectors
 ```
 
 The [Core render result](../../crates/contracts/src/whatsapp_transport/rendering.rs)

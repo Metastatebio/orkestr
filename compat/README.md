@@ -2,22 +2,25 @@
 
 ## Purpose
 
-Python transition adapters: the multi-chat WhatsApp adapter in `v1_runtime/`, the service client and operator alert client. They connect the old transport to Core through its API.
+Python clients that host tools use to call Core with a service key.
 
 ## Entry points
 
-- `v1_runtime/` (adapter, see its README)
-- `service_client.py`
-- `operator_alerts_client.py`, `operator_alerts_notify.py`
+- `service_client.py`: one checked request to Core. It loads the four pinned files of `v1_runtime/`
+  (`__init__.py`, `rust_client.py`, `service_peer.py`, `service_session_cache.py`).
+- `operator_alerts_client.py`, `operator_alerts_import.py`, `operator_alerts_notify.py`: alerts for the Inbox.
+- `v1_runtime/provision_service_credential.py`: creates a service key.
+
+The folder name `v1_runtime` is history. Installed tools pin these paths, so they keep it for now.
 
 ## Depends on / used by
 
-Depends on: Core HTTP API, Python standard library. Used by: host services (`packaging/`, `tools/operator-alerts/`).
+Depends on: Core HTTP API, Python standard library. Used by: `tools/`, `migration/v2_client.py` and private host tools.
 
 ## Invariants
 
-- Adapters never produce replies on their own authority; Core owns state.
-- Privileged service clients require the Root-owned peer descriptor (`SERVICE_PEER.md`).
+- Core owns state; no client answers on its own authority.
+- Service clients require the Root-owned peer descriptor (`SERVICE_PEER.md`).
 
 ## How to test
 
