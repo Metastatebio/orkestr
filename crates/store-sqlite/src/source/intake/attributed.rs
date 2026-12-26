@@ -11,7 +11,6 @@ use orkestr_v2_contracts::{
 pub(crate) enum IntakeRoute {
     Internal,
     Mcp,
-    McpFile,
     Messages,
     WebComposer,
 }
@@ -114,15 +113,8 @@ pub(crate) async fn admit_with_request_source_in(
     let (input, reply_to) = resolved
         .as_ref()
         .map_or((input, reply_to), |(input, quote)| (input, quote.as_ref()));
-    let admission = if matches!(route, IntakeRoute::Mcp | IntakeRoute::McpFile) {
-        super::admit_delegated_in_transaction(
-            &mut *tx,
-            owner,
-            conversation,
-            input,
-            route == IntakeRoute::McpFile,
-        )
-        .await?
+    let admission = if route == IntakeRoute::Mcp {
+        super::admit_delegated_in_transaction(&mut *tx, owner, conversation, input).await?
     } else {
         admit_in_transaction(&mut *tx, owner, conversation, input).await?
     };
