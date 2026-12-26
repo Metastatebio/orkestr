@@ -47,6 +47,7 @@ TASK_REF = {'id': TASK, 'short_ref': 'T-1', 'revision': 1, 'lifecycle': 'active'
 
 class FakeV2(http.server.BaseHTTPRequestHandler):
     calls = []
+    busy = []
     answer = (201, receipt(task=TASK_REF))
 
     def log_message(self, *_):
@@ -73,7 +74,7 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
         if self.path == PREFIX + '/work?task=' + TASK and self.command == 'GET':
             return self._reply(200, {'tasks': [{'id': TASK}], 'run_id': MESSAGE})
         if self.path == PREFIX + '/commands' and self.command == 'POST':
-            return self._reply(*FakeV2.answer)
+            return self._reply(*(FakeV2.busy.pop() if FakeV2.busy else FakeV2.answer))
         return self._reply(404, {'code': 'ledger_not_found'})
 
     do_GET = _handle
@@ -82,8 +83,11 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
 
 class LedgerCli(unittest.TestCase):
     def setUp(self):
-        FakeV2.calls = []
+        FakeV2.calls, FakeV2.busy = [], []
         FakeV2.answer = (201, receipt(task=TASK_REF))
+        pauses = unittest.mock.patch.object(LEDGER, 'RETRY_PAUSES', (0, 0))
+        pauses.start()
+        self.addCleanup(pauses.stop)
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), FakeV2)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -414,6 +418,20 @@ class LedgerCli(unittest.TestCase):
                 else:
                     self.assertNotIn('retry', failure)
                 self.assertNotIn(GRANT, err)
+
+    def test_a_busy_core_gets_the_same_command_again(self):
+        FakeV2.busy = [(503, {'code': 'ledger_unavailable'})] * 2
+        code, _, err = self.run_cli('goal-update', TASK, '--progress', 'half')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(FakeV2.calls), 3)
+        self.assertEqual([call for call in FakeV2.calls if call != FakeV2.calls[0]], [])
+
+    def test_only_a_busy_core_is_asked_again(self):
+        for status, attempts in ((503, 3), (500, 1), (409, 1)):
+            with self.subTest(status=status):
+                FakeV2.calls, FakeV2.answer = [], (status, {'code': 'refused'})
+                self.assertEqual(self.run_cli('cancel', TASK)[0], 1)
+                self.assertEqual(len(FakeV2.calls), attempts)
 
     def test_unauthorized_and_unreachable(self):
         with unittest.mock.patch.dict(os.environ, {'ORKESTR_V2_AGENT_TIMER_GRANT': 'cd' * 32}):
