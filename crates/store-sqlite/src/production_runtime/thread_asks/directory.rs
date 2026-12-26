@@ -83,6 +83,7 @@ pub(super) async fn targets_in(
           AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
           AND NOT EXISTS(SELECT 1 FROM restricted_threads r WHERE r.conversation_id=c.id AND r.enabled=1)
           AND NOT EXISTS(SELECT 1 FROM whatsapp_chat_provisions p WHERE p.owner_id=c.owner_id AND p.conversation_id=c.id AND p.archived=1)
+          AND NOT EXISTS(SELECT 1 FROM sidebar_hidden_entries h WHERE h.owner_id=c.owner_id AND h.entry_key='v2:'||c.id AND substr(h.reason,1,length(?6))=?6)
          ORDER BY c.id LIMIT ?5",
     )
     .bind(caller.owner.to_string())
@@ -90,6 +91,7 @@ pub(super) async fn targets_in(
     .bind(after.map(ToString::to_string).unwrap_or_default())
     .bind(targets)
     .bind(limit)
+    .bind(crate::conversation::archive::ARCHIVED_REASON)
     .fetch_all(tx)
     .await
     .map_err(unavailable)?;

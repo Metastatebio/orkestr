@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
-    CodexModelCatalog, ConversationProvider, ConversationSettings, DesktopBinding,
-    DesktopLeaseList, DesktopLeaseState,
+    CodexModelCatalog, ConversationArchive, ConversationProvider, ConversationSettings,
+    DesktopBinding, DesktopLeaseList, DesktopLeaseState,
 };
 use orkestr_v2_ui::{
     chat_settings::{slugs, SettingsForm},
@@ -213,6 +213,7 @@ pub fn ChatSettings(
                     session_scope, execution, onexpired, headless: true }
                 crate::stop_button::StopButton { execution, csrf: csrf.clone(), session_scope, onexpired }
             }
+            ArchiveChat { conversation: conversation.clone(), csrf: csrf.clone(), session_scope, onexpired }
             if let Some(id) = id.clone() {
                 crate::background_work_settings::BackgroundWorkSettings { conversation: id, csrf: csrf.clone() }
             }
@@ -262,6 +263,86 @@ pub fn ChatSettings(
                     }
                 }
             }
+        }
+    }
+}
+
+/// Archive the chat for good, after one confirmation that names it.
+#[component]
+fn ArchiveChat(
+    conversation: String,
+    csrf: String,
+    session_scope: Signal<SessionScope>,
+    onexpired: EventHandler<()>,
+) -> Element {
+    let owner = session_scope.read().generation();
+    let mut state = use_signal(|| None::<ConversationArchive>);
+    let mut status = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut confirm = use_signal(|| false);
+    let path = format!("/api/v2/conversations/{conversation}/archive");
+    let read_path = path.clone();
+    use_future(move || {
+        let path = read_path.clone();
+        async move {
+            let result =
+                crate::transport::request::<ConversationArchive>("GET", &path, Value::Null, "", "")
+                    .await;
+            if !session_scope.read().is_current(owner) {
+                return;
+            }
+            match result {
+                Ok(value) => state.set(Some(value)),
+                Err(error) if error.status == 401 => onexpired.call(()),
+                Err(error) => status.set(format!("Archive unavailable: {}", error.message)),
+            }
+        }
+    });
+    let archive = move |_| {
+        if busy() {
+            return;
+        }
+        busy.set(true);
+        status.set(String::new());
+        let (path, csrf) = (path.clone(), csrf.clone());
+        spawn(async move {
+            let result = crate::transport::request::<ConversationArchive>(
+                "POST",
+                &path,
+                json!({}),
+                &csrf,
+                "",
+            )
+            .await;
+            if !session_scope.read().is_current(owner) {
+                return;
+            }
+            busy.set(false);
+            confirm.set(false);
+            match result {
+                Ok(value) => state.set(Some(value)),
+                Err(error) if error.status == 401 => onexpired.call(()),
+                Err(error) => status.set(error.message),
+            }
+        });
+    };
+    rsx! {
+        section { class: "chat-archive", "aria-label": "Archive",
+            if let Some(current) = state() {
+                if current.archived {
+                    p { class: "field-help", "This chat is archived. Its WhatsApp link and its timers are off; the history stays readable." }
+                } else if confirm() {
+                    p { class: "field-help",
+                        "Archive “{current.name}”? WhatsApp and timers stop for this chat. The history stays readable. This can't be undone in the app."
+                    }
+                    button { r#type: "button", disabled: busy(), onclick: archive,
+                        if busy() { "Archiving…" } else { "Archive now" } }
+                    button { r#type: "button", disabled: busy(), onclick: move |_| confirm.set(false), "Cancel" }
+                } else {
+                    button { r#type: "button", onclick: move |_| confirm.set(true), "Archive chat" }
+                }
+            }
+            if !status().is_empty() { p { role: "status", class: "settings-status", "{status}" } }
         }
     }
 }

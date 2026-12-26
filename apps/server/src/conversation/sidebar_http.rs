@@ -33,6 +33,10 @@ pub(crate) fn router() -> Router<AppState> {
             axum::routing::put(set_visibility),
         )
         .route(
+            "/api/v2/conversations/{id}/archive",
+            get(archive_state).post(archive),
+        )
+        .route(
             "/api/v2/v1-threads/{thread}/messages",
             get(v1_history).post(v1_send),
         )
@@ -691,6 +695,50 @@ pub(crate) async fn set_visibility(
         .into_response())
 }
 
+fn conversation_id(id: &str) -> Result<ConversationId, Error> {
+    Uuid::parse_str(id)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .map(ConversationId)
+        .ok_or_else(invalid)
+}
+
+pub(crate) async fn archive_state(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<ConversationArchive>, Error> {
+    let (owner, credential) = owner_credential(&state, &headers).await?;
+    state
+        .store
+        .conversation_archive(&credential, &owner, &conversation_id(&id)?)
+        .await
+        .map(Json)
+        .map_err(failure)
+}
+
+/// Archive a chat for good: WhatsApp link off, timers stopped, out of the
+/// list. Only the owner's own password sign-in may: a service session or a
+/// machine token is refused.
+pub(crate) async fn archive(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<ConversationArchive>, Error> {
+    let credential = crate::browser::password_session(&state, &headers).await?;
+    let owner = crate::owner(&state, &headers).await?;
+    let conversation = conversation_id(&id)?;
+    let value = state
+        .store
+        .archive_conversation(&credential, &owner, &conversation)
+        .await
+        .map_err(failure)?;
+    if let Some(egress) = state.whatsapp_leaf.as_ref().and_then(|leaf| leaf.egress()) {
+        egress.remove_conversation(&conversation);
+    }
+    Ok(Json(value))
+}
+
 pub(crate) async fn record_lineage(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -698,11 +746,7 @@ pub(crate) async fn record_lineage(
     body: Result<Json<ConversationLineage>, JsonRejection>,
 ) -> Result<Response, Error> {
     let (owner, credential) = owner_credential(&state, &headers).await?;
-    let conversation = Uuid::parse_str(&id)
-        .ok()
-        .filter(|id| !id.is_nil())
-        .map(ConversationId)
-        .ok_or_else(invalid)?;
+    let conversation = conversation_id(&id)?;
     let Json(lineage) = body.map_err(|_| invalid())?;
     let inserted = state
         .store

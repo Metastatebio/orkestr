@@ -195,6 +195,11 @@ ends when the handback itself is retired with the final close of the switch.
 
 ## Archive
 
+The owner archives any chat with "Archive chat" in its settings
+(`POST /api/v2/conversations/{id}/archive`, see
+[conversation-sidebar.md](conversation-sidebar.md#archive)). That needs no
+operator step. The older mark below is for provisions only.
+
 `POST /api/v2/whatsapp-chats/{id}/archive` marks a provision archived. The row
 and its links are retained. The operator retires the V1 thread, revokes the
 adapter binding (file edit) and removes the group from the relay allowlist.

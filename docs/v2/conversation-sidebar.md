@@ -126,6 +126,44 @@ marker is the V1 message cursor. Marks only move forward: a database trigger
 refuses moving one back, and an older mark is a no-op. The UI marks the open
 entry at every poll in which its marker advanced or it shows unread.
 
+## Archive
+
+`POST /api/v2/conversations/{id}/archive` archives a chat for good. "Archive
+chat" in the chat's settings uses it after one confirmation. Only the owner's
+own password sign-in may call it (cookie + CSRF); service sessions and machine
+tokens are refused. `GET` answers `{"name": …, "archived": …, "whatsapp_link":
+…}`; the link field is absent for a chat without one.
+
+Archiving, in one transaction:
+
+- switches the chat's WhatsApp link off: Core ignores incoming messages and
+  sends nothing. What was queued is refused. One message already handed to the
+  leaf may still go out; it is never tried again;
+- pauses all timers of the chat without an end;
+- hides the chat from the list, the Task Center and Needs You. Its history
+  opens by its URL and under "Show system threads". Posts to it are refused
+  with `409 conversation_archived`.
+
+Repeating the request changes nothing. The state is the chat's hidden entry,
+whose reason starts with "Archived by the owner". A Core start accepts the
+switched-off link only while this entry exists, so
+`PUT /api/v2/sidebar/visibility` refuses to change it.
+
+**Operator: bringing a chat back.** There is no route and no command for it, on
+purpose. Never edit the database by hand: removing only the entry, or changing
+only the link, makes the next Core start refuse WhatsApp for all chats. If a
+chat has to come back, a reviewed Core command must, in one transaction, enable
+the link and remove the entry. It also has to settle what waited in between:
+held incoming messages, undelivered posts, the chat's switch point for answers,
+and one-time timers whose time has passed. Then Core is restarted.
+
+**Operator: going back to an older release.** The release before the one that
+brought this button already starts with archived chats. An older one refuses the
+WhatsApp route of all chats if a chat of the route manifest is archived. Before
+going back two releases, check for that and bring such chats back first, or
+write a manifest without them. A chat that is not in the manifest does not
+block the start.
+
 ## Sub-chats and lineage
 
 V1 worker sub-threads (`threadKind: worker`, `parentThreadId`, for example
