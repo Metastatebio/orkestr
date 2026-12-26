@@ -1,6 +1,6 @@
 use super::{
     plan::{cut_in, decode, CutBinding, Plan},
-    policy::{binding_in, policy_in},
+    policy::{cut_binding_in, policy_in},
     *,
 };
 use serde::{Deserialize, Serialize};
@@ -207,7 +207,9 @@ pub(crate) async fn inventory_in(
     for binding in &cohort {
         require_mapped_sends(tx, account, generation, binding).await?;
         let route = &binding.cohort.route;
-        let current = binding_in(tx, route).await.map_err(|_| "binding_moved")?;
+        let current = cut_binding_in(tx, route)
+            .await
+            .map_err(|_| "binding_moved")?;
         if current.get::<i64, _>("generation") != binding.generation
             || current.get::<&str, _>("owner_id") != binding.owner
             || current.get::<&str, _>("conversation_id") != binding.conversation
