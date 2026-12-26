@@ -238,9 +238,21 @@ impl Case {
     }
 }
 
+/// The built-in policy plus a fallback for the model of an unset chat.
+fn fallback_policy() -> CapacityFallback {
+    let default = orkestr_v2_store_sqlite::CODEX_DEFAULT_MODEL.to_owned();
+    CapacityFallback::configured(
+        true,
+        true,
+        true,
+        [(default, Some("gpt-6-sol".to_owned()))].into(),
+    )
+    .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capacity_before_any_tool_call_retries_once_on_the_fallback_and_records_it() {
-    let (case, status) = Case::run("clean", "clean", CapacityFallback::default()).await;
+    let (case, status) = Case::run("clean", "clean", fallback_policy()).await;
     assert_eq!(status.phase, ExecutionPhase::AwaitingAcceptance);
     let turns = case.turns();
     assert_eq!(turns.len(), 2, "exactly one retry");
@@ -252,7 +264,7 @@ async fn capacity_before_any_tool_call_retries_once_on_the_fallback_and_records_
     assert_eq!(turns[0]["text"], INPUT);
     assert_eq!(turns[1]["model"], "gpt-6-sol");
     let retried = turns[1]["text"].as_str().unwrap();
-    assert!(retried.starts_with("[Orkestr retry on gpt-6-sol: gpt-6.1-sol was at capacity"));
+    assert!(retried.starts_with("[Orkestr retry on gpt-6-sol: gpt-6.2-sol was at capacity"));
     assert!(retried.ends_with(&format!("\n\n{INPUT}")));
     assert_ne!(turns[0]["message"], turns[1]["message"]);
     let payload = status.progress.as_ref().unwrap().payload_id.clone();
@@ -275,7 +287,7 @@ async fn capacity_before_any_tool_call_retries_once_on_the_fallback_and_records_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capacity_after_a_tool_call_is_never_retried_when_continuation_is_off() {
-    let policy = CapacityFallback::default().with_continuation(false);
+    let policy = fallback_policy().with_continuation(false);
     let (case, status) = Case::run("tool", "tool", policy).await;
     assert_eq!(status.phase, ExecutionPhase::Failed);
     assert_eq!(
@@ -288,7 +300,7 @@ async fn capacity_after_a_tool_call_is_never_retried_when_continuation_is_off() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capacity_after_settled_tool_calls_continues_once_without_replaying_the_input() {
-    let (case, status) = Case::run("tool-continue", "tool", CapacityFallback::default()).await;
+    let (case, status) = Case::run("tool-continue", "tool", fallback_policy()).await;
     assert_eq!(status.phase, ExecutionPhase::AwaitingAcceptance);
     let turns = case.turns();
     assert_eq!(turns.len(), 2, "exactly one continuation");
@@ -320,8 +332,7 @@ async fn capacity_after_settled_tool_calls_continues_once_without_replaying_the_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_continuation_that_is_also_at_capacity_fails_after_exactly_one_attempt() {
-    let (case, status) =
-        Case::run("tool-persist", "tool-persist", CapacityFallback::default()).await;
+    let (case, status) = Case::run("tool-persist", "tool-persist", fallback_policy()).await;
     assert_eq!(status.phase, ExecutionPhase::Failed);
     assert_eq!(
         status.failure.map(|failure| failure.class),
@@ -338,7 +349,7 @@ async fn a_continuation_that_is_also_at_capacity_fails_after_exactly_one_attempt
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_compaction_refusal_after_capacity_continuation_settles_once() {
-    let (case, status) = Case::run("tool-policy", "tool-policy", CapacityFallback::default()).await;
+    let (case, status) = Case::run("tool-policy", "tool-policy", fallback_policy()).await;
     let turns = case.turns();
     case.cleanup();
     assert_eq!(turns.len(), 2);
@@ -387,7 +398,7 @@ async fn native_compaction_refusal_after_capacity_continuation_settles_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fallback_that_is_also_at_capacity_fails_after_exactly_one_retry() {
-    let (case, status) = Case::run("persist", "persist", CapacityFallback::default()).await;
+    let (case, status) = Case::run("persist", "persist", fallback_policy()).await;
     assert_eq!(status.phase, ExecutionPhase::Failed);
     assert_eq!(
         status.failure.map(|failure| failure.class),
@@ -409,7 +420,7 @@ async fn disabled_policy_keeps_the_single_attempt_failure() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_silent_turn_is_interrupted_by_the_watchdog_and_retried_on_the_fallback() {
-    let policy = CapacityFallback::default().with_stall(1, 1).unwrap();
+    let policy = fallback_policy().with_stall(1, 1).unwrap();
     let (case, status) = Case::run("stall", "stall", policy).await;
     assert_eq!(status.phase, ExecutionPhase::AwaitingAcceptance);
     let turns = case.turns();
@@ -428,7 +439,7 @@ async fn a_silent_turn_is_interrupted_by_the_watchdog_and_retried_on_the_fallbac
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_that_is_already_producing_items_is_never_interrupted() {
-    let policy = CapacityFallback::default().with_stall(1, 1).unwrap();
+    let policy = fallback_policy().with_stall(1, 1).unwrap();
     let (case, status) = Case::run("busy", "busy", policy).await;
     assert_eq!(status.phase, ExecutionPhase::AwaitingAcceptance);
     assert_eq!(case.turns().len(), 1);
@@ -444,7 +455,7 @@ async fn a_stop_during_the_stall_interrupt_adopts_it_and_never_retries() {
     let capability = case.consume().await;
     let run = capability.provider().run.run_id.clone();
     let (authority, mut pump) = ready.attach(case.bound.clone(), capability).unwrap();
-    pump.set_capacity_policy(CapacityFallback::default().with_stall(1, 1).unwrap());
+    pump.set_capacity_policy(fallback_policy().with_stall(1, 1).unwrap());
     let trace = case.root.join("workspace/synthetic-peer.jsonl");
     let deadline = Instant::now() + Duration::from_secs(10);
     while !std::fs::read_to_string(&trace)

@@ -33,7 +33,7 @@ fn form_requires_review_confirmation_exact_scope_and_closed_window() {
         .unwrap();
     assert_eq!(request.expected_settings_revision, 3);
     assert_eq!(request.generation, 5);
-    assert_eq!(request.model.as_deref(), Some("gpt-6.1-sol"));
+    assert_eq!(request.model.as_deref(), Some("gpt-6.2-sol"));
     form.model = "fable".into();
     assert!(form
         .request("synthetic:handoff".into(), &settings, &window)
