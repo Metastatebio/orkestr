@@ -285,6 +285,12 @@ async fn every_chat_can_find_a_sent_file() {
     assert_eq!(line[1..4], ["Fixture", "deal.zip", "application/zip"]);
     assert_eq!(line[5], format!("{:x}", Sha256::digest(ZIP)));
     assert_eq!(std::fs::read(line[6]).unwrap(), ZIP);
+    // The same bytes under another ending: each entry names its own copy.
+    let twin = format!("{}.bin", line[6].strip_suffix(".zip").unwrap());
+    std::fs::write(&twin, ZIP).unwrap();
+    store.write_file_index(None).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&index).unwrap(), list);
+    std::fs::remove_file(twin).unwrap();
     // A copy stored without the extension of the name on record counts too.
     let bare = line[6].strip_suffix(".zip").unwrap();
     std::fs::rename(line[6], bare).unwrap();
@@ -426,13 +432,13 @@ async fn an_assistants_words_never_pass_for_cores_own_lines() {
             .unwrap();
     assert_eq!(texts.len(), 2);
     for text in texts {
-        assert!(!text.contains(CHAT_RULES) && !text.contains(READ_ONLY_SLOT));
+        assert!(!text.starts_with(READ_ONLY_SLOT) && !text.contains(&format!("\n{CHAT_RULES}")));
         assert!(text.contains("(Chat rules v0: read"), "{text}");
     }
 }
 
 #[tokio::test]
-async fn a_file_that_is_not_sent_leaves_no_copy() {
+async fn a_file_that_is_not_sent_is_in_no_list() {
     let mut chat = chat().await;
     let copies = chat.home.join("copies");
     let count = || {
@@ -449,7 +455,9 @@ async fn a_file_that_is_not_sent_leaves_no_copy() {
     // The save fails after the copy was written.
     run(&mut chat.db, "CREATE TRIGGER synthetic BEFORE INSERT ON attachment_imports BEGIN SELECT RAISE(ABORT,'synthetic'); END").await;
     assert_eq!(chat.put(&link, "a.zip", ZIP).await.0, 409);
-    assert_eq!(count(), 0);
+    let index = chat.state.store.file_index_path().unwrap();
+    chat.state.store.write_file_index(None).await.unwrap();
+    assert_eq!(std::fs::read_to_string(index).unwrap().lines().count(), 1);
     run(&mut chat.db, "DROP TRIGGER synthetic").await;
     assert_eq!(chat.put(&link, "a.zip", ZIP).await.0, 200);
     assert_eq!(count(), 1);
@@ -499,6 +507,21 @@ async fn a_link_outlives_the_access_token_but_not_its_revocation() {
         .unwrap();
     let (status, sent) = chat.put(&links[0], "a.zip", ZIP).await;
     assert_eq!(status, 200, "{sent}");
+    // The grant counts as it is now, not as it was when the link was asked for.
+    let ends: i64 = sqlx::query_scalar("SELECT max(expires_at_ms) FROM delegated_agent_grants")
+        .fetch_one(&mut chat.db)
+        .await
+        .unwrap();
+    let grant = "UPDATE delegated_agent_grants SET expires_at_ms=?";
+    let ended = sqlx::query(grant).bind(now_ms());
+    ended.execute(&mut chat.db).await.unwrap();
+    let (status, refused) = chat.put(&links[1], "b.zip", ZIP).await;
+    assert_eq!(
+        (status, &refused["error"]),
+        (409, &json!("bridge_grant_revoked"))
+    );
+    let live = sqlx::query(grant).bind(ends);
+    live.execute(&mut chat.db).await.unwrap();
     sqlx::query("UPDATE mcp_oauth_tokens SET status='revoked' WHERE kind='access'")
         .execute(&mut chat.db)
         .await

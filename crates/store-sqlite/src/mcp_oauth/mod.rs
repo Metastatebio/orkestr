@@ -784,7 +784,20 @@ impl Store {
         now_ms: i64,
     ) -> Result<Option<Principal>> {
         let mut conn = self.pool.acquire().await.map_err(db)?;
-        principal_on(&mut conn, access_token, resource, now_ms).await
+        principal_on(&mut conn, access_token, resource, now_ms, now_ms).await
+    }
+
+    /// As [`Store::mcp_principal`], for what an assistant asked for at
+    /// `asked_ms`: its token had to be valid then, its grant is judged now.
+    pub async fn mcp_principal_asked(
+        &self,
+        access_token: &str,
+        resource: &str,
+        asked_ms: i64,
+        now_ms: i64,
+    ) -> Result<Option<Principal>> {
+        let mut conn = self.pool.acquire().await.map_err(db)?;
+        principal_on(&mut conn, access_token, resource, asked_ms, now_ms).await
     }
 
     /// The conversations a grant reaches for one permission: only the grant
@@ -815,16 +828,27 @@ impl Store {
         Ok(thread.unwrap_or_else(|| id.to_owned()))
     }
 
-    /// The listed chat with exactly this name. An id is never read as a name.
+    /// The listed chat with exactly this name. The id of any chat, also of a
+    /// hidden or archived one, is never read as a name.
     pub async fn mcp_named_thread(&self, owner_id: &str, name: &str) -> Result<NamedThread> {
         if name.is_empty() {
             return Ok(NamedThread::Unknown);
         }
         let mut conn = self.pool.acquire().await.map_err(db)?;
-        let chats = listed_conversations_on(&mut conn, owner_id).await?;
-        if chats.iter().any(|chat| chat.thread_id == name) {
+        let id: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)
+                 OR EXISTS(SELECT 1 FROM conversation_lineage WHERE source_thread_id = ?1)
+                 OR EXISTS(SELECT 1 FROM archived_history_sources WHERE source_thread_id = ?1)
+                 OR EXISTS(SELECT 1 FROM whatsapp_chat_provisions WHERE v1_thread_id = ?1)",
+        )
+        .bind(name)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+        if id {
             return Ok(NamedThread::Unknown);
         }
+        let chats = listed_conversations_on(&mut conn, owner_id).await?;
         let mut named = chats.into_iter().filter(|chat| chat.name == name.trim());
         Ok(match (named.next(), named.next()) {
             (Some(chat), None) => NamedThread::One(chat.thread_id),
@@ -943,6 +967,7 @@ async fn principal_on(
     conn: &mut sqlx::SqliteConnection,
     access_token: &str,
     resource: &str,
+    token_ms: i64,
     now_ms: i64,
 ) -> Result<Option<Principal>> {
     let row = sqlx::query(&format!(
@@ -957,7 +982,7 @@ async fn principal_on(
         ))
         .bind(secret_hash(access_token))
         .bind(resource)
-        .bind(now_ms)
+        .bind(token_ms)
         .bind(now_ms)
         .fetch_optional(conn)
         .await

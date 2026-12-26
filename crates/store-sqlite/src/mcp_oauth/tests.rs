@@ -1586,3 +1586,31 @@ fn pkce_and_basic_credentials_follow_the_rfcs() {
     assert_eq!(basic_credentials("Bearer x"), None);
     assert_eq!(basic_credentials("Basic !!"), None);
 }
+
+#[tokio::test]
+async fn the_id_of_a_hidden_or_archived_chat_is_no_name() {
+    let (store, owner) = store().await;
+    let hidden = conversation(&store, &owner, None).await;
+    provision(&store, &owner, &hidden, "fixture-hidden", false).await;
+    let archived = conversation(&store, &owner, None).await;
+    provision(&store, &owner, &archived, "fixture-archived", true).await;
+    sqlx::query("INSERT INTO sidebar_hidden_entries(owner_id, entry_key, hidden_at_ms) VALUES (?, 'v1:fixture-hidden', 1)")
+        .bind(&owner)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let other = conversation(&store, &owner, None).await;
+    let named = async |name: &str| {
+        sqlx::query("UPDATE conversation_directory SET name=? WHERE conversation_id=?")
+            .bind(name)
+            .bind(&other)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        store.mcp_named_thread(&owner, name).await.unwrap()
+    };
+    for id in ["fixture-hidden", &hidden, "fixture-archived", &archived] {
+        assert_eq!(named(id).await, NamedThread::Unknown, "{id}");
+    }
+    assert_eq!(named("Other").await, NamedThread::One(other.clone()));
+}

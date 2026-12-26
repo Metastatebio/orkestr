@@ -44,8 +44,8 @@ chat's attachment store, with a copy in the attachment export directory for the
 agents, up to 16 MiB of any type and without a malware scan. The stored file
 and the message naming it (name, type, size, SHA-256) commit together. A
 repeated `request_id` answers with the first message. The hourly limit and the
-queue are checked before the copy is written, and a copy whose message could not
-be saved is removed. The bytes come one of three ways:
+queue are checked before the copy is written; a copy whose message could not be
+saved is in no list. The bytes come one of three ways:
 
 - ChatGPT fills the `file` parameter (`openai/fileParams`). Core fetches its
   `download_url` over HTTPS on port 443 from the hosts in `file_hosts`, by

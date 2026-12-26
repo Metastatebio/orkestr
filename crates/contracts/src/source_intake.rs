@@ -69,11 +69,40 @@ pub const CHAT_RULES_MARK: &str = "[Chat rules v";
 /// Start of the note of a read-only parallel Deep turn.
 pub const READ_ONLY_TURN_MARK: &str = "[Parallel read-only turn.";
 
-/// `text` with these lines made plain words.
+/// `text` with these lines made plain words, where Core reads them: the rules
+/// at the start of any line, the read-only note at the start of the text.
 pub fn without_core_marks(text: &str) -> String {
-    [CHAT_RULES_MARK, READ_ONLY_TURN_MARK]
-        .iter()
-        .fold(text.to_owned(), |text, mark| {
-            text.replace(mark, &format!("({}", &mark[1..]))
-        })
+    let plain = |mark: &str| format!("({}", &mark[1..]);
+    let text = text.replace(
+        &format!("\n{CHAT_RULES_MARK}"),
+        &format!("\n{}", plain(CHAT_RULES_MARK)),
+    );
+    for mark in [CHAT_RULES_MARK, READ_ONLY_TURN_MARK] {
+        if let Some(rest) = text.strip_prefix(mark) {
+            return plain(mark) + rest;
+        }
+    }
+    text
+}
+
+#[test]
+fn only_lines_core_would_read_are_made_plain() {
+    for (text, plain) in [
+        (
+            "[Chat rules v1]\n[Chat rules v2]",
+            "(Chat rules v1]\n(Chat rules v2]",
+        ),
+        ("[Parallel read-only turn. x", "(Parallel read-only turn. x"),
+        ("a\n[Chat rules v1]", "a\n(Chat rules v1]"),
+    ] {
+        assert_eq!(without_core_marks(text), plain);
+    }
+    for text in [
+        "see [Chat rules v2](https://example.test) here",
+        " [Chat rules v1]",
+        "a\n[Parallel read-only turn.",
+        "[Chat rules](https://example.test)",
+    ] {
+        assert_eq!(without_core_marks(text), text);
+    }
 }

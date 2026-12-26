@@ -490,7 +490,7 @@ impl Store {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|_| FAILED)?;
-        let principal = principal_on(&mut tx, bearer, resource, asked_at)
+        let principal = principal_on(&mut tx, bearer, resource, asked_at, now)
             .await
             .map_err(|_| FAILED)?
             .ok_or("bridge_grant_revoked")?;

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     attachment_files::{
-        self, clean_filename, copies_of, export, note, publish, ExportDir, APP_FILES,
+        clean_filename, copies_of, export, exported, note, publish, ExportDir, APP_FILES,
     },
     attachment_store::{validate_import, AttachmentError},
     db,
@@ -87,7 +87,7 @@ impl Store {
             return Err("file_size_invalid".into());
         }
         let principal = self
-            .mcp_principal(bearer, resource, file.asked_at_ms)
+            .mcp_principal_asked(bearer, resource, file.asked_at_ms, now)
             .await
             .map_err(|_| FAILED)?
             .ok_or("bridge_grant_revoked")?;
@@ -119,14 +119,8 @@ impl Store {
         valid.preseal(&mut conn).await.map_err(refused)?;
         drop(conn);
         // The copy comes first: the agent may start as soon as the message is in.
-        let place = attachment_files::path(
-            &copies,
-            &conversation,
-            &reference.sha256,
-            &reference.media_type,
-            &reference.filename,
-        );
-        let new = std::fs::symlink_metadata(&place).is_err();
+        // One whose message is then not saved stays, in no list; another message
+        // may use it.
         let path = export(
             &copies,
             &conversation,
@@ -158,11 +152,7 @@ impl Store {
                 now,
                 Some((valid, file.asked_at_ms)),
             )
-            .await;
-        if sent.is_err() && new && self.copy_unused(&conversation, &reference.sha256).await {
-            let _ = std::fs::remove_file(&place);
-        }
-        let sent = sent?;
+            .await?;
         let stored = (!sent.duplicate).then_some(StoredFile {
             name: reference.filename,
             mime: reference.media_type,
@@ -170,19 +160,6 @@ impl Store {
             sha256: reference.sha256,
         });
         Ok((sent, stored))
-    }
-
-    /// Whether no stored file of the chat has this content. Doubt keeps a copy.
-    async fn copy_unused(&self, conversation: &ConversationId, sha256: &str) -> bool {
-        sqlx::query_scalar(
-            "SELECT NOT EXISTS(SELECT 1 FROM attachment_manifests
-              WHERE conversation_id=? AND instr(manifest_json,?)>0)",
-        )
-        .bind(conversation.to_string())
-        .bind(sha256)
-        .fetch_one(&self.pool)
-        .await
-        .unwrap_or(false)
     }
 
     /// Whether the principal may hand files to this chat, and the chat.
@@ -347,8 +324,9 @@ fn write_index(copies: &ExportDir, files: Vec<Listed>) -> std::io::Result<()> {
         .filter_map(|(conversation, chat, file, stem)| {
             // Only what an agent can open.
             let stored = stored.get(&conversation.to_string())?;
-            let path = stored.get(&(stem.clone(), file.byte_length))?;
-            let written = std::fs::metadata(path).ok()?.modified().ok()?;
+            let path = exported(copies, conversation, stem, file)
+                .or_else(|| stored.get(&(stem.clone(), file.byte_length)).cloned())?;
+            let written = std::fs::metadata(&path).ok()?.modified().ok()?;
             let written = jiff::Timestamp::try_from(written).ok()?;
             let line = format!(
                 "{written:.0}\t{}\t{}\t{}\t{}\t{}\t{}\n",
