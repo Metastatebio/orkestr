@@ -804,6 +804,12 @@ async fn watcher_dispatch_read_token_requires_current_activation_attempt_and_gra
         target: TARGET,
         operation: serde_json::from_value(json!("check")).unwrap(),
     };
+    // The watcher runs every quarter hour, so one could fall into this test.
+    sqlx::query("UPDATE capability_watch_timers SET next_run_at_ms=? WHERE shadow=0")
+        .bind(now_ms() + 60 * 60_000)
+        .execute(&store.pool)
+        .await
+        .unwrap();
     let held = store.registry_write().await.unwrap();
     let idle = tokio::time::timeout(
         std::time::Duration::from_secs(1),

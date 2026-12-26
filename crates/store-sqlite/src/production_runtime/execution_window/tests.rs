@@ -379,9 +379,13 @@ async fn cold_reopen_loses_private_authority_and_only_reconciles() {
     let path = f.root.join("core.sqlite3");
     let conversation = f.conversation.clone();
     let old_token = f.token.clone();
+    // A plain drop closes the connections in the background, and the reopen
+    // can meet their files while they are being removed.
+    let store = f.store.clone();
     drop(grant);
     drop(bound);
     drop(f);
+    store.close().await;
     let fresh = Store::open(&path).await.unwrap();
     let observed = fresh
         .reconcile_execution_window_authenticated(&browser, &conversation, a.status.window_id, 1)
