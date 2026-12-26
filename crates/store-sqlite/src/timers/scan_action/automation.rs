@@ -165,7 +165,7 @@ impl Store {
         request: &TrackerAutomationEnable,
         rules: (&str, &str),
     ) -> Result<TrackerAutomationReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         let digest = hash(
             &serde_json::json!([
@@ -288,7 +288,7 @@ impl Store {
         conversation: &ConversationId,
         request: &TrackerAutomationDisable,
     ) -> Result<TrackerAutomationReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         let digest = hash(
             &serde_json::json!([
@@ -347,7 +347,7 @@ impl Store {
         owner: &OwnerId,
         conversation: &ConversationId,
     ) -> Result<TrackerAutomationStatus> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let result = state(&mut tx, owner, conversation).await?;
         tx.commit().await.map_err(unavailable)?;
@@ -360,7 +360,7 @@ impl Store {
         conversation: &ConversationId,
         key: &str,
     ) -> Result<TrackerAutomationReceipt> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let result = prior(&mut tx, owner, conversation, key, None)
             .await?

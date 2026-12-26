@@ -4,7 +4,7 @@
 //! again exactly once, like after a failed open, and the successor window
 //! takes it.
 use super::*;
-use crate::history_import::timers::{
+use crate::timers::{
     authority::DurableTimerEnable, TimerEnableRequest, TimerImportRequest, TimerSchedule,
     TimerTarget,
 };

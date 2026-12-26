@@ -217,7 +217,7 @@ impl Store {
         namespace: Uuid,
         until_ms: Option<i64>,
     ) -> Result<TimerPolicy> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let now_ms = store_clock(&mut tx).await?;
         let policy = write_in(&mut tx, owner, namespace, None, now_ms, |u, _| {
             u.pause_until_ms = until_ms
@@ -238,7 +238,7 @@ impl Store {
         if until_ms.is_some_and(|v| !(0..=FOREVER_MS).contains(&v)) {
             return Err(HistoryError::Invalid);
         }
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         let now_ms = store_clock(&mut tx).await?;
         let id = conversation.to_string();
@@ -276,7 +276,7 @@ impl Store {
         owner: &OwnerId,
         conversation: &ConversationId,
     ) -> Result<Option<i64>> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let now_ms = store_clock(&mut tx).await?;
         let until = conversation_until(&mut tx, owner, &conversation.to_string()).await?;

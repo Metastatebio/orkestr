@@ -18,7 +18,7 @@
 // timer that is no longer enabled.
 use super::cut_release::{occurred_ms, release_stop};
 use super::*;
-use crate::history_import::timers::{agent::AGENT_CANCEL_KEY, input::owner_stopped_after};
+use crate::timers::{agent::AGENT_CANCEL_KEY, input::owner_stopped_after};
 use crate::whatsapp_ingress::{INGRESS_REQUEST_PREFIX, READMIT_REQUEST_PREFIX};
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::{ConversationId, MessageId, MessageInput};

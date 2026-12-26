@@ -133,7 +133,7 @@ impl Store {
         if !valid_label(&target_value.label) || !valid(&target_value.source_thread_id, 128) {
             return Err(HistoryError::Invalid);
         }
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let result = import_for_in(&mut tx, owner, request, target_value).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(result)
@@ -146,7 +146,7 @@ impl Store {
         owner: &OwnerId,
         conversation: &ConversationId,
     ) -> Result<Vec<TimerListing>> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         let result = listings_in(&mut tx, owner, conversation).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(result)
@@ -164,7 +164,7 @@ impl Store {
         if after_sequence < 0 || !(1..=100).contains(&limit) {
             return Err(HistoryError::Invalid);
         }
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         // Until the release's own pass decides about it, it may still run.
         let cut_waiting = format!(

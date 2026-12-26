@@ -1,6 +1,6 @@
 use super::*;
-use crate::history_import::timers::{authority::DurableTimerEnable, *};
 use crate::production_runtime::tests::{setup, snapshot};
+use crate::timers::{authority::DurableTimerEnable, *};
 
 #[tokio::test]
 async fn discovery_is_bounded_current_owner_scoped_metadata_only() {

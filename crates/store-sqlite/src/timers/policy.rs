@@ -271,7 +271,7 @@ impl Store {
         owner: &OwnerId,
         namespace: Uuid,
     ) -> Result<TimerPolicy> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         row(&mut tx, owner, namespace).await?;
         let policy = read_in(&mut tx, owner, namespace).await?;
         tx.commit().await.map_err(unavailable)?;
@@ -287,7 +287,7 @@ impl Store {
         expected_revision: i64,
         update: &PolicyUpdate,
     ) -> Result<TimerPolicy> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let now_ms = store_clock(&mut tx).await?;
         let new = update.clone();
         let policy = write_in(

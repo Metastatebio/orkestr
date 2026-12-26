@@ -9,7 +9,7 @@ impl Store {
         conversation: &ConversationId,
         request: &TrackerSourceRemove,
     ) -> Result<TrackerSourceReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         let digest = hash("orkestr.tracker.source.v1:null");
         if let Some(old) = sqlx::query("SELECT expected_revision,source_revision,source_digest,acknowledged FROM tracker_source_selections WHERE owner_id=? AND conversation_id=? AND request_key=?")

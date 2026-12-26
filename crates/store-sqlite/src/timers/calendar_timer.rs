@@ -117,7 +117,7 @@ impl Store {
             return Err(HistoryError::Invalid);
         }
         let encoded = schedule::encode(new)?;
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let now_ms = store_clock(&mut tx).await?;
         let current = row(&mut tx, owner, namespace).await?;
         let state = TimerState::parse(current.get("state"))?;

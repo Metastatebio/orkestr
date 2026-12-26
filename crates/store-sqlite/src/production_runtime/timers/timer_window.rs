@@ -2,9 +2,10 @@
 //! and, when a window dispatcher runs, its durable window intent commit together.
 use super::timer_issuer::timer_context_error;
 use super::*;
-use crate::history_import::{
-    timers::{authority, input::TimerInputReceipt},
-    unavailable, HistoryError,
+use crate::timers::{
+    access::{unavailable, HistoryError},
+    authority,
+    input::TimerInputReceipt,
 };
 
 // Keep the namespace cursor and ordering. The due index avoids scanning every
@@ -41,7 +42,7 @@ impl Store {
         &self,
         after: Option<Uuid>,
         limit: u16,
-    ) -> crate::history_import::Result<Vec<Uuid>> {
+    ) -> crate::timers::access::Result<Vec<Uuid>> {
         if !(1..=32).contains(&limit) || after.is_some_and(|id| id.is_nil()) {
             return Err(HistoryError::Invalid);
         }
@@ -79,7 +80,7 @@ impl Store {
         issuer: &crate::TimerSchedulerIssuer,
         namespace: Uuid,
         queue_window: bool,
-    ) -> crate::history_import::Result<TimerInputReceipt> {
+    ) -> crate::timers::access::Result<TimerInputReceipt> {
         let (mut tx, owner) = self.timer_scheduler_transaction(issuer, namespace).await?;
         let now_ms = authority::store_clock(&mut tx).await?;
         let result = authority::admit_in_transaction(&mut tx, &owner, namespace, now_ms).await?;
@@ -101,7 +102,7 @@ impl Store {
         self.commit_inbox(tx, &result.claim.conversation_id)
             .await
             .map_err(unavailable)?;
-        crate::history_import::timers::input::report_system_stop_crossing(&result);
+        crate::timers::input::report_system_stop_crossing(&result);
         Ok(result)
     }
 }

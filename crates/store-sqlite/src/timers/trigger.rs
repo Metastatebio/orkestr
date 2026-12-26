@@ -27,7 +27,7 @@ impl Store {
         if !event_key_ok(event_key) {
             return Err(HistoryError::Invalid);
         }
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         let now_ms = store_clock(&mut tx).await?;
         let timers = sqlx::query("SELECT p.namespace,p.trigger_json FROM timer_policies p JOIN dormant_timers t ON t.owner_id=p.owner_id AND t.namespace=p.namespace WHERE p.owner_id=? AND t.conversation_id=? AND t.state='enabled' AND p.trigger_json IS NOT NULL")

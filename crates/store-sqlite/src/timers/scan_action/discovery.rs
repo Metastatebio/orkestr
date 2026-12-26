@@ -26,7 +26,7 @@ impl Store {
         conversation: &ConversationId,
         key: &str,
     ) -> Result<TrackerSourceDiscovery> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         if !valid(key, 128) {
             return Err(HistoryError::Invalid);
@@ -46,7 +46,7 @@ impl Store {
         sources: &[TrackerMailSource],
         backing: &[TrackerLocalSource],
     ) -> Result<TrackerSourceDiscovery> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         if !valid(key, 128) {
             return Err(HistoryError::Invalid);

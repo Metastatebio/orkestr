@@ -188,7 +188,7 @@ impl Store {
         request: &TimerEnableRequest,
         now_ms: i64,
     ) -> Result<TimerReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let receipt = enable_in_transaction(&mut tx, owner, request, now_ms).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(receipt)
@@ -206,7 +206,7 @@ impl Store {
             request.expected_revision,
             &request.request_key,
         )?;
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let result = control_in_transaction(&mut tx, owner, request).await?;
         // A timer may have been rebound since older occurrences were claimed.
         let conversations: Vec<String> = sqlx::query_scalar(

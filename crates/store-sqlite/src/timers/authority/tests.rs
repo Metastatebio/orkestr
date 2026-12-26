@@ -63,7 +63,7 @@ async fn due(
     now: i64,
 ) -> Result<TimerInputReceipt> {
     // Isolates durable grant/ordinary-writer semantics; not issuer acceptance.
-    let mut tx = store.history_transaction(TOKEN, owner, true).await?;
+    let mut tx = store.timer_transaction(TOKEN, owner, true).await?;
     let result = admit_in_transaction(&mut tx, owner, namespace, now).await?;
     tx.commit().await.map_err(unavailable)?;
     Ok(result)

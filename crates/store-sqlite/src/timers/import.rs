@@ -58,7 +58,7 @@ impl Store {
         owner: &OwnerId,
         request: &TimerImportRequest,
     ) -> Result<TimerReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let result = import_in_transaction(&mut tx, owner, request).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(result)
@@ -69,7 +69,7 @@ impl Store {
         owner: &OwnerId,
         namespace: Uuid,
     ) -> Result<TimerReceipt> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         let result = receipt(&row(&mut tx, owner, namespace).await?)?;
         tx.commit().await.map_err(unavailable)?;
         Ok(result)

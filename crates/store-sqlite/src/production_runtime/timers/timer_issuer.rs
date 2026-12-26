@@ -1,5 +1,5 @@
 use super::*;
-use crate::history_import::{unavailable, HistoryError};
+use crate::timers::access::{unavailable, HistoryError};
 
 pub(super) fn timer_context_error(error: RuntimeStoreError) -> HistoryError {
     match error {
@@ -38,7 +38,7 @@ impl Store {
         &self,
         after: Option<Uuid>,
         limit: u16,
-    ) -> crate::history_import::Result<Vec<Uuid>> {
+    ) -> crate::timers::access::Result<Vec<Uuid>> {
         if !(1..=32).contains(&limit) || after.is_some_and(|id| id.is_nil()) {
             return Err(HistoryError::Invalid);
         }
@@ -89,7 +89,7 @@ impl Store {
         &self,
         issuer: &TimerSchedulerIssuer,
         namespace: Uuid,
-    ) -> crate::history_import::Result<(sqlx::Transaction<'_, sqlx::Sqlite>, OwnerId)> {
+    ) -> crate::timers::access::Result<(sqlx::Transaction<'_, sqlx::Sqlite>, OwnerId)> {
         let current = self.context().map_err(|_| HistoryError::Unauthorized)?;
         if namespace != issuer.namespace
             || current.id != issuer.context.id

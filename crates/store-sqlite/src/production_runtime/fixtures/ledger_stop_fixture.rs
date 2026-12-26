@@ -7,7 +7,7 @@ use crate::Store;
 use orkestr_v2_application::runtime::{ProviderEvent, RuntimeStore};
 use orkestr_v2_contracts::{ConversationId, ExecutionControlRequest};
 
-use crate::history_import::timers::{
+use crate::timers::{
     authority::DurableTimerEnable, TimerEnableRequest, TimerImportRequest, TimerSchedule,
     TimerTarget,
 };

@@ -18,7 +18,7 @@ The authoritative SQLite adapter for Core state: conversations, posts, attachmen
 | `src/access/` | Owner and service credentials, restricted approvals and vault |
 | `src/capability/` | Capability registry and memory |
 | `src/notification/`, `src/whatsapp/` | Alerts, push subscriptions and WhatsApp conversation identity |
-| `src/sqlite/`, `src/history_import/` | Database opening and diagnostics, change feeds and historical import |
+| `src/sqlite/`, `src/timers/` | Database opening and diagnostics, change feeds and the timer store |
 
 `src/ledger/` and `src/production_runtime/` keep their files in topic folders, for
 example `ledger/requests/`, `ledger/system_tests/` and `production_runtime/timers/`.

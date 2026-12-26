@@ -67,7 +67,7 @@ pub(super) async fn relationship_refusal(
     ] {
         let revoked: bool = sqlx::query_scalar(&format!(
             "SELECT {}",
-            crate::history_import::timers::input::stop_revoked("?1", "?2", "?3"),
+            crate::timers::input::stop_revoked("?1", "?2", "?3"),
         ))
         .bind(owner.to_string())
         .bind(conversation)

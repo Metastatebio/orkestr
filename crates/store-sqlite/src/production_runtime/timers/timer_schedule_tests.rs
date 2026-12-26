@@ -1,12 +1,12 @@
 use super::*;
-use crate::history_import::timers::{
+use crate::production_runtime::tests::{setup, Case};
+use crate::timers::{
     authority::DurableTimerEnable,
     calendar_timer::CalendarTimerCreate,
     outcome::OutcomeKind,
     policy::{DigestConfig, PolicyUpdate, SilentMode, TriggerConfig, TriggerSource},
     *,
 };
-use crate::production_runtime::tests::{setup, Case};
 use orkestr_v2_contracts::{CalendarRule, ConversationId};
 
 #[path = "timer_schedule_event_edit_tests.rs"]
@@ -89,10 +89,7 @@ async fn make_overdue(f: &Case, namespace: Uuid) {
         .await
         .unwrap();
 }
-async fn fire(
-    f: &Case,
-    namespace: Uuid,
-) -> crate::history_import::timers::input::TimerInputReceipt {
+async fn fire(f: &Case, namespace: Uuid) -> crate::timers::input::TimerInputReceipt {
     let issuer = f.handle.authorize_timer_scheduler(namespace).await.unwrap();
     f.handle
         .admit_authorized_timer_turn(&issuer, namespace, true)

@@ -164,7 +164,7 @@ impl Store {
         conversation: &ConversationId,
         key: &str,
     ) -> Result<TrackerScanReceipt> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let row=sqlx::query("SELECT receipt_json FROM tracker_scan_receipts WHERE owner_id=? AND conversation_id=? AND request_key=?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(key)
@@ -181,7 +181,7 @@ impl Store {
         owner: &OwnerId,
         conversation: &ConversationId,
     ) -> Result<Vec<TrackerScanReceipt>> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let rows = sqlx::query("SELECT receipt_json FROM tracker_scan_receipts WHERE owner_id=? AND conversation_id=? ORDER BY recorded_ms DESC,id DESC LIMIT 20")
             .bind(owner.to_string()).bind(conversation.to_string()).fetch_all(&mut *tx).await.map_err(unavailable)?;

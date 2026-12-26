@@ -19,12 +19,9 @@ use axum::{
 };
 use orkestr_v2_contracts::OwnerId;
 use orkestr_v2_store_sqlite::{
-    history_import::{
-        timers::{
-            TimerControl, TimerControlRequest, TimerDetail, TimerEnableRequest, TimerReceipt,
-            TimerSchedule, TimerState,
-        },
-        HistoryError,
+    timers::{
+        access::HistoryError, TimerControl, TimerControlRequest, TimerDetail, TimerEnableRequest,
+        TimerReceipt, TimerSchedule, TimerState,
     },
     Store,
 };

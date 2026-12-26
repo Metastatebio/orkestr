@@ -102,7 +102,7 @@ impl Store {
         owner: &OwnerId,
         conversation: &ConversationId,
     ) -> Result<Vec<TrackerCheckReceipt>> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let rows = sqlx::query("SELECT c.request_key,c.semantic_digest,c.authority_json,c.namespace FROM tracker_manual_checks c JOIN dormant_timers t ON t.owner_id=c.owner_id AND t.namespace=c.namespace AND t.generation=c.generation WHERE c.owner_id=? AND c.conversation_id=? AND t.state='enabled' ORDER BY c.created_ms DESC,c.request_key LIMIT 16")
             .bind(owner.to_string()).bind(conversation.to_string()).fetch_all(&mut *tx).await.map_err(unavailable)?;
@@ -133,7 +133,7 @@ impl Store {
         request: &TrackerCheckRequest,
         rules: (&str, &str),
     ) -> Result<TrackerCheckReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         if !valid(&request.request_key, 128) {
             return Err(HistoryError::Invalid);
@@ -227,7 +227,7 @@ impl Store {
         conversation: &ConversationId,
         key: &str,
     ) -> Result<TrackerCheckReceipt> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let old = prior(&mut tx, owner, conversation, key).await?;
         let receipt = recover(&mut tx, owner, conversation, key, old.as_ref()).await?;
@@ -247,7 +247,7 @@ impl Store {
         conversation: &ConversationId,
         key: &str,
     ) -> Result<TrackerCheckReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         if !valid(key, 128) {
             return Err(HistoryError::Invalid);

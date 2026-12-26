@@ -88,7 +88,7 @@ impl Store {
         if request.instruction.trim().is_empty() || request.instruction.len() > 32768 {
             return Err(HistoryError::Invalid);
         }
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let now_ms = store_clock(&mut tx).await?;
         let result = enable_durable_in(&mut tx, owner, request, now_ms).await?;
         tx.commit().await.map_err(unavailable)?;

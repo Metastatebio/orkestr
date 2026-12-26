@@ -41,7 +41,7 @@ impl Store {
         owner: &OwnerId,
         namespace: Uuid,
     ) -> Result<TimerDetail> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         let row = row(&mut tx, owner, namespace).await?;
         let mut detail = detail_in(&mut tx, owner, &row).await?;
         let latest: Option<(String, i64)> = sqlx::query_as(

@@ -11,7 +11,7 @@ impl Store {
         conversation: &ConversationId,
         expected_revision: i64,
     ) -> Result<(SelectedMailSource, String)> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let old = sqlx::query("SELECT t.source_json,r.backing_json FROM trackers t JOIN tracker_source_selections s ON s.owner_id=t.owner_id AND s.conversation_id=t.conversation_id AND s.source_revision=t.source_revision AND s.selection_json=t.source_json AND s.acknowledged=1 JOIN tracker_local_sources r ON r.owner_id=t.owner_id AND r.source_id=json_extract(t.source_json,'$.source_id') WHERE t.owner_id=? AND t.conversation_id=? AND t.source_revision=?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(expected_revision).fetch_optional(&mut *tx).await.map_err(unavailable)?.ok_or(HistoryError::Conflict)?;
@@ -30,7 +30,7 @@ impl Store {
         owner: &OwnerId,
         conversation: &ConversationId,
     ) -> Result<Vec<Uuid>> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let rows: Vec<String> = sqlx::query_scalar("SELECT DISTINCT a.namespace FROM tracker_scan_authorities a JOIN dormant_timers t ON t.owner_id=a.owner_id AND t.namespace=a.namespace AND t.generation=a.generation WHERE a.owner_id=? AND a.conversation_id=? AND t.state='enabled' ORDER BY a.namespace LIMIT 256")
             .bind(owner.to_string()).bind(conversation.to_string()).fetch_all(&mut *tx).await.map_err(unavailable)?;
@@ -49,7 +49,7 @@ impl Store {
         owner: &OwnerId,
         sources: &[TrackerLocalSource],
     ) -> Result<i64> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let expires = register(&mut tx, owner, sources).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(expires)
@@ -63,7 +63,7 @@ impl Store {
         owner: &OwnerId,
         source: Uuid,
     ) -> Result<String> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         let now = store_clock(&mut tx).await?;
         let backing: String = sqlx::query_scalar("SELECT backing_json FROM tracker_local_sources WHERE owner_id=? AND source_id=? AND expires_ms>?")
             .bind(owner.to_string()).bind(source.to_string()).bind(now)

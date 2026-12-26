@@ -140,7 +140,7 @@ impl Store {
         request: &TimerClaimRequest,
         now_ms: i64,
     ) -> Result<TimerClaimReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let receipt = in_transaction(&mut tx, owner, request, now_ms).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(receipt)

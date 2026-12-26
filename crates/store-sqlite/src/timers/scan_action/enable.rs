@@ -101,7 +101,7 @@ impl Store {
         owner: &OwnerId,
         request: &TrackerScanEnable,
     ) -> Result<TrackerScanAuthority> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let now = store_clock(&mut tx).await?;
         let result = enable_in_transaction(&mut tx, owner, request, now).await?;
         tx.commit().await.map_err(unavailable)?;

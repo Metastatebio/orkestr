@@ -689,10 +689,7 @@ async fn pre_spread_stored_next_due_fires_exactly_once_per_slot() {
         Err(HistoryError::Conflict)
     );
     // A pause/policy refresh inside the spread window keeps tomorrow.
-    let mut tx = store
-        .history_transaction(TOKEN, &owner, true)
-        .await
-        .unwrap();
+    let mut tx = store.timer_transaction(TOKEN, &owner, true).await.unwrap();
     policy_pause::refresh_timer(&mut tx, &owner, namespace, raw + 60_000, false)
         .await
         .unwrap();
@@ -885,10 +882,7 @@ async fn handoff_enable_inside_the_spread_window_never_refires_the_slot() {
         Err(HistoryError::Conflict)
     );
     // A pause/policy refresh right after the handoff keeps tomorrow.
-    let mut tx = store
-        .history_transaction(TOKEN, &owner, true)
-        .await
-        .unwrap();
+    let mut tx = store.timer_transaction(TOKEN, &owner, true).await.unwrap();
     policy_pause::refresh_timer(&mut tx, &owner, namespace, handoff_at + 1_000, true)
         .await
         .unwrap();
@@ -956,10 +950,7 @@ async fn handoff_enable_before_the_slot_keeps_todays_spread_run() {
         .unwrap();
     assert_eq!(enabled.next_due_ms, Some(raw + spread));
     // A refresh inside the window keeps the pending run (no missed slot).
-    let mut tx = store
-        .history_transaction(TOKEN, &owner, true)
-        .await
-        .unwrap();
+    let mut tx = store.timer_transaction(TOKEN, &owner, true).await.unwrap();
     policy_pause::refresh_timer(&mut tx, &owner, namespace, raw + spread / 2, false)
         .await
         .unwrap();

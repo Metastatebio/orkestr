@@ -1,5 +1,6 @@
 //! Ordinary durable schedule ledger. Claims are inert records, never execution admissions.
 //! Core registers this child module and owns the authoritative SQL migration.
+pub mod access;
 pub(crate) mod agent;
 pub mod authority;
 mod calendar;
@@ -27,8 +28,8 @@ mod tests;
 mod types;
 mod zoned;
 
-use super::{unavailable, HistoryError, Result};
 use crate::Store;
+use access::{unavailable, HistoryError, Result};
 pub use import::timer_source_digest;
 use orkestr_v2_contracts::{ConversationId, OwnerId};
 /// Deterministic delay of a timer's top-of-the-hour runs (see `schedule`).

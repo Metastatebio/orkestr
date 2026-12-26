@@ -1,7 +1,4 @@
-//! Durable timers and the authenticated transaction they share.
-mod auth;
-pub mod timers;
-
+//! Shared error type and authenticated transaction of the timer store.
 use crate::Store;
 use orkestr_v2_contracts::OwnerId;
 use sqlx::{Sqlite, Transaction};
@@ -21,7 +18,7 @@ pub(crate) fn unavailable(error: impl std::any::Any) -> HistoryError {
 }
 
 impl Store {
-    async fn history_transaction(
+    pub(super) async fn timer_transaction(
         &self,
         credential: &str,
         owner: &OwnerId,
@@ -35,7 +32,7 @@ impl Store {
             .begin_with(if write { "BEGIN IMMEDIATE" } else { "BEGIN" })
             .await
             .map_err(unavailable)?;
-        if !auth::authorized(&mut tx, credential, owner)
+        if !authorized(&mut tx, credential, owner)
             .await
             .map_err(unavailable)?
         {
@@ -43,4 +40,24 @@ impl Store {
         }
         Ok(tx)
     }
+}
+
+/// Call inside the transaction before reading timer rows.
+/// BEGIN IMMEDIATE serializes writes with credential revocation.
+async fn authorized(
+    tx: &mut Transaction<'_, Sqlite>,
+    token: &str,
+    owner: &OwnerId,
+) -> std::result::Result<bool, sqlx::Error> {
+    if token.is_empty() || token.len() > 1024 {
+        return Ok(false);
+    }
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM auth_sessions WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch()",
+    )
+    .bind(crate::digest(token))
+    .bind(owner.to_string())
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(count == 1)
 }

@@ -36,7 +36,7 @@ impl Store {
         request: &TrackerSourceSelect,
         require_registry: bool,
     ) -> Result<TrackerSourceReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         target(&mut tx, owner, conversation).await?;
         let digest = source_digest(&request.source)?;
         if let Some(old) = sqlx::query("SELECT expected_revision,source_digest,source_revision,acknowledged FROM tracker_source_selections WHERE owner_id=? AND conversation_id=? AND request_key=?")
@@ -114,7 +114,7 @@ impl Store {
         conversation: &ConversationId,
         key: &str,
     ) -> Result<TrackerSourceReceipt> {
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let row = sqlx::query("SELECT source_revision,source_digest FROM tracker_source_selections WHERE owner_id=? AND conversation_id=? AND request_key=?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(key)

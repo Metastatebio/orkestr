@@ -153,7 +153,7 @@ impl Store {
         request: &TimerEnableRequest,
         now_ms: i64,
     ) -> Result<TimerEnableOutcome> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let result = enable_in_transaction(&mut tx, owner, request, now_ms).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(result)
@@ -179,7 +179,7 @@ impl Store {
         request: &TimerInputRequest,
         now_ms: i64,
     ) -> Result<TimerInputReceipt> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let result = admit_in_transaction(&mut tx, owner, request, now_ms).await?;
         self.commit_inbox(tx, &result.claim.conversation_id)
             .await

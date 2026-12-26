@@ -106,7 +106,7 @@ impl Store {
         if claim_id.is_nil() || text.len() > 1_000_000 {
             return Err(HistoryError::Invalid);
         }
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let claim = sqlx::query("SELECT namespace FROM dormant_timer_claims WHERE owner_id=? AND claim_id=? AND conversation_id=?")
             .bind(owner.to_string()).bind(claim_id.to_string()).bind(conversation.to_string())
             .fetch_optional(&mut *tx).await.map_err(unavailable)?

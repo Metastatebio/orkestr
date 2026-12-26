@@ -172,7 +172,7 @@ impl Store {
         if !(1..=50).contains(&limit) {
             return Err(HistoryError::Invalid);
         }
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let rows = sqlx::query("SELECT * FROM timer_digests WHERE owner_id=? AND conversation_id=? AND delivered_ms IS NULL ORDER BY slot_ms,rowid LIMIT ?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(i64::from(limit))
@@ -193,7 +193,7 @@ impl Store {
         if !(1..=50).contains(&limit) {
             return Err(HistoryError::Invalid);
         }
-        let mut tx = self.history_transaction(credential, owner, false).await?;
+        let mut tx = self.timer_transaction(credential, owner, false).await?;
         target(&mut tx, owner, conversation).await?;
         let rows = sqlx::query("SELECT * FROM timer_digests WHERE owner_id=? AND conversation_id=? AND item_count>0 ORDER BY slot_ms DESC,rowid DESC LIMIT ?")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(i64::from(limit))
@@ -219,7 +219,7 @@ impl Store {
         conversation: &ConversationId,
         id: Uuid,
     ) -> Result<()> {
-        let mut tx = self.history_transaction(credential, owner, true).await?;
+        let mut tx = self.timer_transaction(credential, owner, true).await?;
         let now_ms = store_clock(&mut tx).await?;
         let changed = sqlx::query("UPDATE timer_digests SET delivered_ms=COALESCE(delivered_ms,?) WHERE owner_id=? AND id=? AND conversation_id=?")
             .bind(now_ms).bind(owner.to_string()).bind(id.to_string()).bind(conversation.to_string())
