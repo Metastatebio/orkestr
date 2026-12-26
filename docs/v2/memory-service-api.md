@@ -2,7 +2,7 @@
 
 This implements the first persisted Memory operation from the canonical
 personal-agent-memory service: explicit consented structured save, retrieval,
-correction, forget and export. It is synthetic-tested and unmounted. It provides
+correction, forget and export. The server offers it to the owner. It provides
 no provider, task, timer, send or instruction authority and imports no live data.
 
 Core owns `contracts/src/memory.rs`, Store `memory/` and
