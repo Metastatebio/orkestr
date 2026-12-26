@@ -6,7 +6,7 @@ Forward WhatsApp Web observations to Core and dispatch Core's supplied text and 
 
 ## Entry points
 
-The service runs `node dist/transports/whatsapp-web/src/main.mjs` (`npm start`). It takes no arguments and reads the configuration path from `ORKESTR_WA_LEAF_CONFIG`. The package also exports `openWhatsAppWeb`, which opens one session. It connects to a configured Unix socket using mutual TLS, verifies the Core hostname and exact certificate fingerprint, and asks Core for a session epoch before opening Chrome. Core requires the corresponding leaf client certificate.
+The service runs `node dist/transports/whatsapp-web/src/main.mjs` (`npm start`). It reads the configuration path from `ORKESTR_WA_LEAF_CONFIG`. The only argument is `pair`, see [Linking the account again](#linking-the-account-again). The package also exports `openWhatsAppWeb`, which opens one session. It connects to a configured Unix socket using mutual TLS, verifies the Core hostname and exact certificate fingerprint, and asks Core for a session epoch before opening Chrome. Core requires the corresponding leaf client certificate.
 
 The configuration is a JSON file with `"format": "orkestr-whatsapp-leaf-v1"`. Every field is required, unknown fields are refused and paths must be absolute and normalized.
 
@@ -33,6 +33,16 @@ Logs are single lines on standard error, such as `whatsapp_leaf state=ready epoc
 When the browser library fails to start a session for any reason other than a missing profile, or the session reports neither ready nor authentication required within `timeout_ms`, the leaf logs `ALERT whatsapp_leaf provider_failed epoch=<n> code=<session_unavailable|transport_timeout> detail="<error>"` before it reconnects. The detail is the error's name and message on one JSON-quoted line of at most 1000 characters, without the stack. WhatsApp IDs and runs of seven or more digits are replaced.
 
 One connection carries one Core grant. The public handle's `signal` aborts when Core closes the socket, the browser disconnects or authentication fails. The supervisor holds one session at a time. It awaits `handle.close()`, which closes the old grant, gives an in-flight provider send up to one deadline to return its message ID and then completes browser cleanup, before it opens a connection under Core's next epoch. It reconnects after 1, 2, 5 and 10 seconds and then every 30 seconds, and restarts that sequence after a session that stayed open for 5 minutes. While Core itself does not answer on its local socket, as during a release, it keeps to 1 and 2 seconds for up to 10 minutes; those attempts end before any browser starts. The launcher must grant exclusive ownership of the physical account and its existing profile across Legacy and the leaf. Chrome refuses its own sandbox when it runs as root, so a root leaf starts Chrome with `--no-sandbox` and relies on the service unit's sandbox. Other users keep Chrome's sandbox. The leaf controls Chrome through a pipe, because any local user could control the account through a debugging port. The leaf uses Chromium's profile lock, keeps provider session takeover disabled and treats pairing as authentication failure. It checks the provider WID before reporting readiness and preserves the profile on logout.
+
+### Linking the account again
+
+When WhatsApp has signed the account out, `main.mjs pair` links the same profile again. Stop the leaf first: both use one profile. It uses the leaf's configuration, never connects to Core and never deletes the profile. `ORKESTR_WA_PAIR_DIRECTORY` names an existing owner-only directory. There it keeps these files with mode 0600 while it runs:
+
+- `qr.svg`: the current QR. The file's time is renewed every 10 seconds while the QR is valid. The file goes away once a phone has linked.
+- `bridge.sock`: HTTP for the host's re-link helper. `GET /health` answers `{ok, authenticated, ready, hasQr}`. `authenticated` and `ready` turn true only after the number is checked. `POST /api/accounts/main/pair-code` answers `{ok, code}` with a pairing code for the number in `own_id`, whatever number the request names.
+- `pair.lock`: lets only one process use the directory. A lock left by a crash does not block the next start.
+
+Another number than `own_id` is signed out again. The log says `wrong_number_signed_out` when WhatsApp Web confirms that. Otherwise it says `wrong_phone_still_linked`, and the link must be removed on that phone. The process ends by itself 10 seconds after a health request has seen `ready`, or after 60 seconds without one. Then start the leaf. Exit codes: 0 after the link or a SIGTERM or SIGINT, 78 for invalid configuration, a missing profile or another number, and 75 for any other failure. Logs never contain the QR, the code or a number.
 
 ## Depends on / used by
 
