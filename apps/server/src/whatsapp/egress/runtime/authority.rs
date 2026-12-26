@@ -113,6 +113,11 @@ impl EgressAuthority {
         self.producers.read().unwrap().get(binding_id).cloned()
     }
 
+    /// Drop a binding's producer.
+    pub(super) fn release(&self, binding_id: &str) {
+        self.producers.write().unwrap().remove(binding_id);
+    }
+
     pub fn route_count(&self) -> usize {
         self.producers.read().unwrap().len()
     }

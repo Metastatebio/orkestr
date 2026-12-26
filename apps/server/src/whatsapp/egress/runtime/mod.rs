@@ -194,6 +194,21 @@ impl EgressShared {
         }
     }
 
+    /// Take an archived chat's bindings out: no route, no producer.
+    pub fn remove_conversation(&self, conversation: &ConversationId) {
+        let mut bindings = self.bindings.write().unwrap();
+        let authority = self.authority();
+        bindings.retain(|binding, bound| {
+            let keep = bound != conversation;
+            if !keep {
+                if let Some(authority) = &authority {
+                    authority.release(binding);
+                }
+            }
+            keep
+        });
+    }
+
     /// The current authority, once the egress supervisor holds its lease.
     pub fn authority(&self) -> Option<Arc<EgressAuthority>> {
         self.authority.read().unwrap().clone()

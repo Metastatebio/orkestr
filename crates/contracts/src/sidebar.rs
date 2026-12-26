@@ -255,6 +255,17 @@ impl SidebarVisibility {
     }
 }
 
+/// Answer of `GET` and `POST /api/v2/conversations/{id}/archive`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationArchive {
+    pub name: String,
+    pub archived: bool,
+    /// Whether the chat's WhatsApp link is on; absent without a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whatsapp_link: Option<bool>,
+}
+
 /// Durable V1 lineage of an imported conversation: the V1 thread it came from
 /// and, for a V1 worker sub-thread, the V1 parent thread. Write-once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

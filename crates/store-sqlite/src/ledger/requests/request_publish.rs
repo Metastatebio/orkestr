@@ -131,10 +131,10 @@ pub(super) async fn publish(
             if !orkestr_v2_contracts::valid_post_text(&text) {
                 return Err(ResourceError::Invalid);
             }
-            let archived: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM whatsapp_chat_provisions WHERE owner_id=? AND conversation_id=? AND archived=1)",
-            ).bind(&ctx.owner).bind(&conversation).fetch_one(&mut *c).await.map_err(unavailable)?;
-            if archived {
+            if crate::conversation::archive::archived_in(&mut *c, &ctx.owner, &conversation)
+                .await
+                .map_err(unavailable)?
+            {
                 return Err(ResourceError::Conflict("conversation_archived"));
             }
             let sequence: i64 =

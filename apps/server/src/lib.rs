@@ -583,6 +583,11 @@ impl From<StoreError> for Error {
                 "already_setup",
                 "Administrator already exists",
             ),
+            StoreError::Archived => Self(
+                StatusCode::CONFLICT,
+                "conversation_archived",
+                "This chat is archived. It takes no new messages.",
+            ),
             StoreError::Unavailable => Self(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "store_unavailable",

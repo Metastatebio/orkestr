@@ -1014,3 +1014,119 @@ async fn a_presentation_edit_keeps_the_rest_and_loses_no_queued_send() {
         .unwrap();
     assert_eq!((stored.revision, stored.settings), (2, settings));
 }
+
+/// Archiving never leaves half a reply behind: an export with one sent and one
+/// refused part cannot be sealed, and that blocks the account's next cut.
+#[tokio::test]
+async fn archiving_waits_for_a_partly_sent_reply_and_the_export_seals() {
+    use crate::archive_conflicts::*;
+    use crate::conversation_resources::ResourceError;
+    use orkestr_v2_contracts::{ConversationId, OwnerId};
+    for mode in ["queued", "sent", "link off", "at the leaf", "unconfirmed"] {
+        let case = Case::new().await;
+        open_cut(&case).await;
+        let second = case
+            .handle
+            .register_automatic_reply_input(
+                &case.credential,
+                &case.producer,
+                Uuid::new_v4(),
+                "synthetic-second",
+            )
+            .await
+            .unwrap()
+            .input_id;
+        let ids = case
+            .handle
+            .queue_whatsapp_export(
+                &case.credential,
+                &case.producer,
+                &case.route,
+                &source(&case),
+                case.input,
+                |_| {
+                    Ok(ExportBody::Output(vec![
+                        group(case.input, "export-1", "first"),
+                        group(second, "export-1#1", "second"),
+                    ]))
+                },
+            )
+            .await
+            .unwrap();
+        let (owner, conversation): (String, String) =
+            sqlx::query_as("SELECT owner_id,conversation_id FROM whatsapp_ingress_bindings")
+                .fetch_one(&case.store.pool)
+                .await
+                .unwrap();
+        let owner = OwnerId(owner.parse().unwrap());
+        let conversation = ConversationId(conversation.parse().unwrap());
+        let archive = || {
+            case.store
+                .archive_conversation(&case.credential, &owner, &conversation)
+        };
+        let run = |sql: &'static str| sqlx::query(sql).execute(&case.store.pool);
+        let refused = |code| Err(ResourceError::Conflict(code));
+        match mode {
+            "queued" => {}
+            "sent" => {
+                finish_part(&case, &ids[0], "provider-first").await;
+                assert_eq!(archive().await, refused(REPLY_SENDING));
+                run("UPDATE whatsapp_transport_accounts SET session_active=0")
+                    .await
+                    .unwrap();
+                assert_eq!(archive().await, refused(REPLY_DISCONNECTED));
+                run("UPDATE whatsapp_transport_accounts SET session_active=1")
+                    .await
+                    .unwrap();
+                run("UPDATE whatsapp_sends SET created_ms=0,updated_ms=1")
+                    .await
+                    .unwrap();
+                assert_eq!(archive().await, refused(REPLY_HELD));
+                finish_part(&case, &ids[1], "provider-second").await;
+            }
+            // Somebody else had switched the link off in the middle of a reply.
+            "link off" => {
+                finish_part(&case, &ids[0], "provider-first").await;
+                run("UPDATE whatsapp_ingress_bindings SET state='paused'")
+                    .await
+                    .unwrap();
+                assert_eq!(archive().await, refused(REPLY_HELD));
+                assert_eq!(case.state(&ids[1]).await, "queued");
+                run("UPDATE whatsapp_ingress_bindings SET state='enabled'")
+                    .await
+                    .unwrap();
+                finish_part(&case, &ids[1], "provider-second").await;
+            }
+            _ => {
+                let pending = case.begin(&ids[0], None).await.unwrap();
+                case.send(pending, &mut Vec::new()).await.unwrap();
+                assert_eq!(archive().await, refused(REPLY_SENDING));
+                if mode == "at the leaf" {
+                    continue;
+                }
+                // Nobody confirms the first part: after its hold the second
+                // goes out, and the archive no longer waits.
+                run("UPDATE whatsapp_sends SET created_ms=0,updated_ms=1 WHERE state='in_flight'")
+                    .await
+                    .unwrap();
+                case.store.release_due_whatsapp_unknowns().await.unwrap();
+                assert_eq!(case.state(&ids[0]).await, "terminal_unknown");
+                assert!(archive().await.is_err());
+                finish_part(&case, &ids[1], "provider-second").await;
+                archive().await.unwrap();
+                continue;
+            }
+        }
+        assert!(archive().await.unwrap().archived, "{mode}");
+        let mut tx = fence(&case).await;
+        let sealed = seal(&case, &mut tx, &coverage(&case)).await.unwrap();
+        let disposition = &sealed.inventory.receipts[0].disposition;
+        assert!(
+            match mode {
+                "sent" | "link off" => matches!(disposition, ExportDisposition::Sent { .. }),
+                _ => matches!(disposition, ExportDisposition::Unsent { .. }),
+            },
+            "{mode}: {disposition:?}"
+        );
+    }
+}

@@ -148,6 +148,7 @@ pub fn Conversation(
     let mut accepted_revision = use_signal(|| 0_i64);
     // Default auto-accept (V1): no Accept prompt unless the owner asked to review.
     let mut auto_accept = use_signal(|| false);
+    let archived = crate::chat_settings_view::use_archived(&id, session_scope);
     let settings_path = format!("/api/v2/conversations/{id}/settings");
     use_resource(move || {
         let path = settings_path.clone();
@@ -418,9 +419,13 @@ pub fn Conversation(
                     crate::execution_panel::ExecutionPanel { execution, now_ms: now(), parent_tasks: false, csrf: csrf.clone(), session_scope, onexpired, compact: true, auto_accept: auto_accept(), onaccepted: Some(EventHandler::new(move |_revision| { let next = *accepted_revision.peek() + 1; accepted_revision.set(next); })) }
                     crate::scroll_pin::ScrollPin {}
                 }
-                crate::composer::Composer { key: "composer-{id}-{generation}", id: id.clone(), csrf: csrf.clone(), session_scope, drafts, onexpired,
-                    // The one folder item: its state, and Connect in one click (ORK-809).
-                    span { id: "{chip_id}", class: "local-folder-chip-slot" }
+                if archived() {
+                    p { class: "field-help chat-archived", role: "status", "This chat is archived. Its history stays readable; it takes no new messages." }
+                } else {
+                    crate::composer::Composer { key: "composer-{id}-{generation}", id: id.clone(), csrf: csrf.clone(), session_scope, drafts, onexpired,
+                        // The one folder item: its state, and Connect in one click (ORK-809).
+                        span { id: "{chip_id}", class: "local-folder-chip-slot" }
+                    }
                 }
             }
         }

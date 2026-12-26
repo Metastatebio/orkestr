@@ -240,15 +240,11 @@ pub(crate) async fn insert_operator_or_coordinator_post(
             Err(ResourceError::Conflict("conversation_post_conflict"))
         };
     }
-    let archived: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM whatsapp_chat_provisions WHERE owner_id=? AND conversation_id=? AND archived=1",
-    )
-    .bind(owner.to_string())
-    .bind(conversation.to_string())
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(unavailable)?;
-    if archived != 0 {
+    let archived =
+        super::archive::archived_in(&mut *tx, &owner.to_string(), &conversation.to_string())
+            .await
+            .map_err(unavailable)?;
+    if archived {
         return Err(ResourceError::Conflict("conversation_archived"));
     }
     let after_sequence: i64 =

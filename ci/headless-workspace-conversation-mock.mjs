@@ -177,6 +177,19 @@ export async function conversationApi(state, req, res, url) {
     const includeDefault = q.get('include_default_model') === 'true';
     return json(res, 200, { ...settings, conversation_id: id, default_model: includeDefault ? default_model : undefined });
   }
+  if (rest === '/archive' && ['GET', 'POST'].includes(req.method)) {
+    const archive = state.archive ??= { posts: [], ids: new Set(), refuse: false };
+    if (req.method === 'POST') {
+      if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf_rejected', message: 'Browser request rejected' });
+      archive.posts.push(id);
+      await archive.gate;
+      if (archive.refuse) return json(res, 503, { code: 'unavailable', message: 'Synthetic archive refusal' });
+      archive.ids.add(id);
+      // Not a dropped connection: Chromium would send the request again itself.
+      if (archive.loseAnswer) return res.writeHead(502).end();
+    }
+    return json(res, 200, { name: names[id], archived: archive.ids.has(id) });
+  }
   if (rest === '/fast/settings' && req.method === 'GET') return json(res, 200, { ...state.fastSettings, conversation_id: id });
   if (rest === '/fast/settings' && req.method === 'PUT') {
     const update = JSON.parse(await body(req)); state.fastSettingsPuts.push(update);

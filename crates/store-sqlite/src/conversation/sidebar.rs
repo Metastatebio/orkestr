@@ -220,13 +220,18 @@ impl Store {
         hidden: bool,
         reason: Option<&str>,
     ) -> Result<bool> {
-        if reason.is_some_and(|r| r.trim().is_empty() || r.chars().count() > 200) {
+        // Only archiving a chat writes its mark.
+        if reason.is_some_and(|r| {
+            r.trim().is_empty()
+                || r.chars().count() > 200
+                || r.trim_start().starts_with(super::archive::ARCHIVED_PREFIX)
+        }) {
             return Err(ResourceError::Invalid);
         }
         let mut tx = self.sidebar_scope(credential, owner, true).await?;
         if let SidebarKey::V2(conversation) = key {
             crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
-            // The archive keeps its state in this row; only `archive` ends it.
+            // The archive keeps its state in this row; nothing here ends it.
             if super::archive::archived_in(&mut tx, &owner.to_string(), &conversation.to_string())
                 .await
                 .map_err(unavailable)?

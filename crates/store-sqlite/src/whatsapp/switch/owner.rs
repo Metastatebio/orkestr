@@ -4,6 +4,7 @@
 //! reversal seals the cut's inventory in its transaction; a refused seal
 //! still commits the reversal, and every later adapter start retries the seal
 //! under the unchanged fence.
+use super::archived::{skipped_in, without};
 use super::policies::{enroll_manifest_policies_in, EnrollFailure, PolicyEnrollment};
 use super::{
     epoch_after, scalar, wire_id, Handback, Handover, RouteManifest, RouteOwner, SwitchOutcome,
@@ -77,10 +78,12 @@ impl Store {
         manifest: &RouteManifest,
         handover: &Handover,
     ) -> Result<(SwitchOutcome, PolicyEnrollment)> {
-        manifest.validate()?;
+        let owner = manifest.validate()?.to_string();
         handover.validate(manifest)?;
         let account = manifest.account_id.as_str();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let skipped = skipped_in(&mut tx, manifest, &owner).await?;
+        let (manifest, handover) = &without(manifest, handover, &skipped);
         let outcome = switch_route(&mut tx, account, RouteOwner::Legacy, RouteOwner::Core).await?;
         let refused = |reason| {
             Ok((
