@@ -129,6 +129,24 @@ pub(super) async fn target(
         .ok_or(THREAD_MISSING)
 }
 
+/// A restricted chat is not there for assistants' messages and files.
+pub(super) async fn unrestricted(
+    conn: &mut SqliteConnection,
+    conversation: &str,
+) -> ToolResult<()> {
+    let restricted: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=? AND enabled=1)",
+    )
+    .bind(conversation)
+    .fetch_one(conn)
+    .await
+    .map_err(|_| FAILED)?;
+    if restricted {
+        return Err(THREAD_MISSING);
+    }
+    Ok(())
+}
+
 /// Whether the assistant may send one more message to this chat now.
 pub(super) async fn send_room(
     conn: &mut SqliteConnection,
@@ -136,16 +154,7 @@ pub(super) async fn send_room(
     conversation: &str,
     now: i64,
 ) -> Result<(), SendError> {
-    let restricted: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=? AND enabled=1)",
-    )
-    .bind(conversation)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(|_| FAILED)?;
-    if restricted {
-        return Err(THREAD_MISSING.into());
-    }
+    unrestricted(conn, conversation).await?;
     let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
     let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
         "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m

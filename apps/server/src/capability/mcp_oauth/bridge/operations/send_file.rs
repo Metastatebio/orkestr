@@ -1,5 +1,6 @@
 //! `send_file_to_thread`: a file reaches a chat through the client's own file
 //! parameter (ChatGPT), inline in the call, or through a one-time upload link.
+use super::links::{hash, no_link, page, refused, LINK_TTL};
 use super::{outcome, request_id, send_outcome, string, Call};
 use crate::mcp_oauth::{
     base, bridge::tools, bridge::tools::Output, client_metadata::public_address, now_ms, runtime,
@@ -8,8 +9,8 @@ use crate::AppState;
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{Html, IntoResponse, Response},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, put},
     Json, Router,
 };
@@ -18,12 +19,7 @@ use orkestr_v2_store_sqlite::mcp_oauth::{
     Principal, SendError, SendRequest, SentFile, FILE_MAX_BYTES,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::time::Duration;
 use tokio::sync::Semaphore;
 
 pub(crate) const UPLOADS: &str = "/mcp/files/";
@@ -31,8 +27,6 @@ pub(crate) const UPLOAD: &str = "/mcp/files/{*name}";
 /// The guard's limit for an upload, above the time its body gets.
 pub(crate) const UPLOAD_LIMIT: Duration = Duration::from_secs(330);
 const UPLOAD_TIME: Duration = Duration::from_secs(300);
-const LINK_TTL: Duration = Duration::from_secs(15 * 60);
-const LINKS_MAX: usize = 64;
 const INLINE_MAX: usize = 64 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(40);
 /// Files in memory at once, each up to 16 MiB. A slow upload holds no
@@ -47,59 +41,14 @@ fn failed(code: &'static str, detail: impl Into<String>) -> Failure {
     (code, detail.into())
 }
 
-/// Upload links by the hash of their secret. They live in memory only: after a
-/// restart the assistant asks for a new one.
-#[derive(Default)]
-pub(crate) struct Links(Mutex<HashMap<String, Link>>);
-
+/// The chat and message an upload is for.
 #[derive(Clone)]
-struct Link {
+pub(crate) struct Link {
     cx: Call,
     thread: String,
     request: String,
     note: String,
     asked_at_ms: i64,
-    expires: Instant,
-}
-
-impl Links {
-    fn put(&self, link: Link) -> String {
-        let secret = crate::browser::session_token();
-        let mut links = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        links.retain(|_, link| link.expires > Instant::now());
-        if links.len() >= LINKS_MAX {
-            let oldest = links.iter().min_by_key(|(_, link)| link.expires);
-            if let Some(oldest) = oldest.map(|(secret, _)| secret.clone()) {
-                links.remove(&oldest);
-            }
-        }
-        links.insert(hash(&secret), link);
-        secret
-    }
-
-    fn open(&self, key: &str) -> bool {
-        let links = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        links
-            .get(key)
-            .is_some_and(|link| link.expires > Instant::now())
-    }
-
-    /// The first whole file uses the link up; one that was not sent gives it
-    /// back.
-    fn take(&self, key: &str) -> Option<Link> {
-        let mut links = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let link = links.remove(key)?;
-        (link.expires > Instant::now()).then_some(link)
-    }
-
-    fn give_back(&self, key: String, link: Link) {
-        let mut links = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        links.insert(key, link);
-    }
-}
-
-fn hash(secret: &str) -> String {
-    format!("{:x}", Sha256::digest(secret))
 }
 
 pub(super) async fn run(cx: &Call, p: &Principal, input: &Value) -> Output {
@@ -180,7 +129,6 @@ async fn send(cx: &Call, p: &Principal, input: &Value) -> Result<Output, Failure
         request,
         note: string(input, "note").into(),
         asked_at_ms,
-        expires: Instant::now(),
     };
     Ok(match deliver(&link, file).await {
         Ok(value) => tools::success(value),
@@ -224,16 +172,15 @@ fn link(cx: &Call, input: &Value, thread: &str, request: String) -> Result<Outpu
         request,
         note: string(input, "note").into(),
         asked_at_ms: now_ms(),
-        expires: Instant::now() + LINK_TTL,
     });
-    let page = format!("{}{UPLOADS}", base(&cx.state));
+    let address = format!("{}{UPLOADS}", base(&cx.state));
     // Behind the #, or in a header the web server masks, the secret reaches no
     // log; an address does.
-    let url = format!("{page}#{secret}");
+    let url = format!("{address}#{secret}");
     Ok(tools::success(json!({
         "threadId":thread, "state":"waiting_for_file", "uploadUrl":url,
         "expiresInSeconds":LINK_TTL.as_secs(), "maxBytes":FILE_MAX_BYTES,
-        "next":format!("Nothing was sent yet. If you can run commands with network access, upload the file with: curl -fsS -H 'Authorization: Bearer {secret}' -T FILE {page} (keep the final slash). An upload that breaks off can be repeated. Otherwise give the owner this link: it opens a page where they pick the file. The link takes one file."),
+        "next":format!("Nothing was sent yet. If you can run commands with network access, upload the file with: curl -fsS -H 'Authorization: Bearer {secret}' -T FILE {address} (keep the final slash). An upload that breaks off can be repeated. Otherwise give the owner this link: it opens a page where they pick the file. The link takes one file."),
     })))
 }
 
@@ -342,18 +289,6 @@ pub(in super::super) fn router() -> Router<AppState> {
 
 type Refusal = (StatusCode, &'static str, &'static str);
 
-fn refused(status: StatusCode, code: &'static str, detail: &str) -> Response {
-    (status, Json(json!({"error":code,"detail":detail}))).into_response()
-}
-
-fn no_link() -> Response {
-    refused(
-        StatusCode::GONE,
-        "upload_link_used_or_expired",
-        "This upload link was used or has expired. Ask the assistant for a new one.",
-    )
-}
-
 async fn upload(
     State(state): State<AppState>,
     path: Option<Path<String>>,
@@ -383,7 +318,7 @@ async fn upload(
         Ok(bytes) => bytes,
         Err((status, code, detail)) => return refused(status, code, detail),
     };
-    let Some(link) = runtime.links.take(&key) else {
+    let Some((expires, link)) = runtime.links.take(&key) else {
         return no_link();
     };
     let file = SentFile {
@@ -398,7 +333,7 @@ async fn upload(
         let _slot = slot;
         let answer = answer(deliver(&link, file).await);
         if answer.status() != StatusCode::OK {
-            runtime.links.give_back(key, link);
+            runtime.links.give_back(key, (expires, link));
         }
         answer
     });
@@ -458,23 +393,9 @@ fn answer(delivered: Result<Value, SendError>) -> Response {
     }
 }
 
-/// A page to pick the file on, for the owner or an assistant without a shell.
-/// It is the same for every link: the secret stays in the browser.
+/// A page to pick the file on.
 async fn upload_page() -> Response {
-    let nonce = &crate::browser::session_token()[..32];
-    let page = PAGE.replace("{nonce}", nonce);
-    let mut response = Html(page).into_response();
-    let policy = format!("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
-    let headers = response.headers_mut();
-    if let Ok(policy) = HeaderValue::from_str(&policy) {
-        headers.insert(header::CONTENT_SECURITY_POLICY, policy);
-    }
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("same-origin"),
-    );
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    response
+    page(PAGE)
 }
 
 const PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Send a file to Orkestr</title><style nonce="{nonce}">body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}input,button{font:inherit;margin:.6rem 0;display:block}button{padding:.6rem 1.2rem}</style></head><body><h1>Send a file to Orkestr</h1><p>Pick one file, up to 16 MB. It goes to the chat the assistant named.</p><label for="file">File</label><input id="file" type="file"><button id="send">Send</button><p id="state" role="status"></p><script nonce="{nonce}">
@@ -491,4 +412,4 @@ send.disabled=false}
 
 #[cfg(test)]
 #[path = "send_file_tests.rs"]
-mod tests;
+pub(super) mod tests;

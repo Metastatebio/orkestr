@@ -1,281 +1,244 @@
-use super::{current_target, string, Call};
-use crate::mcp_oauth::bridge::tools::{self, Operation, Output};
-use orkestr_v2_store_sqlite::mcp_oauth::{Access, Principal};
-use serde_json::{json, Map, Value};
-use std::os::unix::fs::MetadataExt;
-use std::path::Path;
-use std::sync::{Mutex, OnceLock};
-use std::{collections::HashSet, time::Duration};
-use tokio::io::AsyncWriteExt as _;
+//! `list_thread_files` and `get_thread_file`: the files of a chat's attachment
+//! store, as text in the answer or through a one-time download link.
+use super::links::{hash, no_link, page, refused, Entry, LINK_TTL};
+use super::{string, Call};
+use crate::mcp_oauth::{
+    base,
+    bridge::tools::{self, Operation, Output},
+    now_ms, runtime, McpOAuth,
+};
+use crate::AppState;
+use axum::{
+    body::{Body, Bytes},
+    extract::State,
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use orkestr_v2_store_sqlite::mcp_oauth::{ChatFile, Principal};
+use serde_json::{json, Value};
+use std::{io::Read as _, sync::Arc};
+use tokio::io::AsyncReadExt as _;
 
-const PATH: &str = "/usr/local/libexec/orkestr-connector-files/ocf";
-const MAX_OUTPUT: u64 = 1 << 20;
-type Failure = (&'static str, Option<String>);
+pub(crate) const DOWNLOADS: &str = "/mcp/download/";
+pub(crate) const DOWNLOAD: &str = "/mcp/download/file";
+/// Newest files named in one answer.
+const LISTED: usize = 200;
+/// Largest file read as text, and the characters of one answer.
+const TEXT_MAX: u64 = 4 * 1024 * 1024;
+const TEXT_PAGE: usize = 20_000;
+const CHUNK: usize = 64 * 1024;
 
-fn failure(code: &'static str) -> Failure {
-    (code, None)
-}
-
-fn exclusive() -> &'static Mutex<HashSet<(String, String)>> {
-    static IN_FLIGHT: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
-    IN_FLIGHT.get_or_init(Mutex::default)
-}
-
-struct InFlight((String, String));
-impl Drop for InFlight {
-    fn drop(&mut self) {
-        exclusive()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.0);
-    }
-}
-
-fn pick(object: &Value, fields: &[&str]) -> Map<String, Value> {
-    fields
-        .iter()
-        .filter_map(|name| {
-            object
-                .get(name)
-                .map(|value| ((*name).to_owned(), value.clone()))
-        })
-        .collect()
-}
-
-async fn command(config: Option<&Path>, args: &[String], timeout: u64) -> Result<Value, Failure> {
-    if let Some(path) = config {
-        return socket_command(path, args, timeout).await;
-    }
-    let path = Path::new(PATH);
-    let meta = std::fs::metadata(path).map_err(|_| failure("connector_files_unavailable"))?;
-    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
-        return Err(failure("connector_files_unavailable"));
-    }
-    let mut child = tokio::process::Command::new("/usr/bin/python3")
-        .args(["-I", "-S", "-B", PATH])
-        .args(args)
-        .env_clear()
-        .env(
-            "PATH",
-            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        )
-        .env("LANG", "C.UTF-8")
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| failure("connector_files_unavailable"))?;
-    use tokio::io::AsyncReadExt as _;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| failure("connector_files_failed"))?
-        .take(MAX_OUTPUT + 1);
-    let result = tokio::time::timeout(Duration::from_secs(timeout), async {
-        let mut bytes = Vec::new();
-        stdout.read_to_end(&mut bytes).await?;
-        if bytes.len() as u64 > MAX_OUTPUT {
-            return Ok::<_, std::io::Error>((false, bytes));
-        }
-        Ok((child.wait().await?.success(), bytes))
-    })
-    .await
-    .map_err(|_| failure("connector_files_timeout"))?
-    .map_err(|_| failure("connector_files_failed"))?;
-    decode_result(result.0, &result.1)
-}
-
-async fn socket_command(path: &Path, args: &[String], timeout: u64) -> Result<Value, Failure> {
-    use tokio::io::AsyncReadExt as _;
-    let operation = async {
-        let sock = tokio::net::UnixStream::connect(path)
-            .await
-            .map_err(|_| failure("connector_files_unavailable"))?;
-        if sock
-            .peer_cred()
-            .map_err(|_| failure("connector_files_unavailable"))?
-            .uid()
-            != 0
-        {
-            return Err(failure("connector_files_unavailable"));
-        }
-        let (reader, mut writer) = sock.into_split();
-        let body = serde_json::to_vec(&json!({"argv":args,"stdin":null}))
-            .map_err(|_| failure("connector_files_failed"))?;
-        writer
-            .write_all(&body)
-            .await
-            .map_err(|_| failure("connector_files_failed"))?;
-        writer
-            .shutdown()
-            .await
-            .map_err(|_| failure("connector_files_failed"))?;
-        let mut bytes = Vec::new();
-        reader
-            .take(MAX_OUTPUT + 1)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| failure("connector_files_failed"))?;
-        decode_result(true, &bytes)
-    };
-    tokio::time::timeout(Duration::from_secs(timeout), operation)
-        .await
-        .map_err(|_| failure("connector_files_timeout"))?
-}
-fn decode_result(success: bool, bytes: &[u8]) -> Result<Value, Failure> {
-    if bytes.len() as u64 > MAX_OUTPUT {
-        return Err(failure("connector_files_output_too_large"));
-    }
-    let payload: Value =
-        serde_json::from_slice(bytes).map_err(|_| failure("connector_files_bad_output"))?;
-    if !payload.is_object() {
-        return Err(failure("connector_files_bad_output"));
-    }
-    if success && payload["ok"] != false {
-        return Ok(payload);
-    }
-    // The local connector emits closed error codes and fixed policy messages.
-    let code = payload["error"]
-        .as_str()
-        .filter(|code| {
-            !code.is_empty()
-                && code.len() <= 80
-                && code
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
-        })
-        .unwrap_or("connector_files_failed");
-    Err(("",Some(serde_json::to_string(&json!({"error":code,"detail":payload["detail"].as_str().unwrap_or_default().chars().take(500).collect::<String>()})).unwrap_or_default())))
-}
-
-fn file_failure((code, detail): Failure) -> Output {
-    match (code, detail) {
-        ("", Some(text)) => tools::error_text(text),
-        (code, Some(detail)) => tools::error_json(json!({"error":code,"detail":detail})),
-        (code, None) => tools::error_code(code),
-    }
-}
-
-async fn execute(
-    cx: &Call,
-    p: &Principal,
-    operation: Operation,
-    input: &Value,
-) -> Result<Output, Failure> {
-    let thread = string(input, "thread_id");
-    cx.target(p, Access::Observe, thread)
-        .await
-        .map_err(failure)?;
-    if !p.grant.files.allows(thread) {
-        return Err(failure("bridge_files_not_granted"));
-    }
-    let id = string(input, "file_id");
-    if operation == Operation::GetFile
-        && (!mcp_id(id) || !id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric))
-    {
-        return Err(failure("file_not_found"));
-    }
-    let key = (p.grant.agent_id.clone(), thread.to_owned());
-    if !exclusive()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key.clone())
-    {
-        return Err(("connector_files_busy",Some("Another file call for this thread is still running. Wait for it to finish, then retry.".into())));
-    }
-    let _exclusive = InFlight(key);
-    let runtime = crate::mcp_oauth::runtime(&cx.state)
-        .ok_or_else(|| failure("connector_files_unavailable"))?;
-    let socket = runtime.config.connector_files_socket.as_deref();
-    let actor = format!("assistant:{}", p.grant.grant_id);
-    let mut args = vec![
-        "list".to_owned(),
-        "--thread".into(),
-        thread.into(),
-        "--actor".into(),
-        actor.clone(),
-    ];
-    let listed = async |args: &[String]| command(socket, args, 105).await;
-    let mode = if operation == Operation::ListFiles {
-        "list"
-    } else if input["as_link"] == true {
-        "link"
-    } else {
-        let list = listed(&args).await?;
-        let item = list["files"]
-            .as_array()
-            .and_then(|files| files.iter().find(|f| f["id"] == id))
-            .ok_or_else(|| failure("file_not_found"))?;
-        if item["inline"] == true {
-            "read"
-        } else {
-            "link"
-        }
-    };
-    args[0] = mode.into();
-    if mode != "list" {
-        args.extend(["--id".into(), id.into()]);
-    }
-    if mode == "read" && input["offset"].as_u64().is_some_and(|offset| offset > 0) {
-        args.extend(["--offset".into(), input["offset"].to_string()]);
-    }
-    if mode != "list" && input["confirm_pii"] == true {
-        args.push("--confirm-pii".into());
-    }
-    let result = listed(&args).await?;
-    let current = current_target(cx, Access::Observe, thread)
-        .await
-        .map_err(failure)?;
-    if !current.grant.files.allows(thread) {
-        return Err(failure("bridge_files_not_granted"));
-    }
-    if mode == "list" {
-        let fields = [
-            "id",
-            "name",
-            "mime",
-            "size",
-            "sha256",
-            "published_at",
-            "expires_at",
-            "note",
-            "pii",
-            "inline",
-        ];
-        let files: Vec<_> = result["files"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|item| pick(item, &fields))
-            .collect();
-        return Ok(tools::success(json!({"threadId":thread,"files":files})));
-    }
-    let fields: &[_] = if mode == "read" {
-        &[
-            "name",
-            "mime",
-            "text",
-            "offset",
-            "next_offset",
-            "total_chars",
-        ]
-    } else {
-        &["url", "expires_at"]
-    };
-    let mut projection = pick(&result, fields);
-    projection.insert("threadId".into(), thread.into());
-    projection.insert("delivery".into(), mode.into());
-    Ok(tools::success(projection))
-}
-
-fn mcp_id(id: &str) -> bool {
-    orkestr_v2_store_sqlite::mcp_oauth::valid_bridge_id(id)
+/// The file a download link is for.
+#[derive(Clone)]
+pub(crate) struct Download {
+    cx: Call,
+    thread: String,
+    id: String,
+    asked_at_ms: i64,
 }
 
 pub(super) async fn run(cx: &Call, p: &Principal, operation: Operation, input: &Value) -> Output {
-    execute(cx, p, operation, input)
-        .await
-        .unwrap_or_else(file_failure)
+    let done = if operation == Operation::ListFiles {
+        list(cx, p, input).await
+    } else {
+        fetch(cx, p, input).await
+    };
+    done.map_or_else(tools::error_code, tools::success)
 }
+
+/// Whether its type says it is text; its bytes decide.
+fn textual(file: &ChatFile) -> bool {
+    let kind = file.mime.split(';').next().unwrap_or_default().trim();
+    file.size <= TEXT_MAX
+        && (kind.starts_with("text/")
+            || kind.ends_with("+json")
+            || kind.ends_with("+xml")
+            || matches!(
+                kind,
+                "application/json"
+                    | "application/xml"
+                    | "application/yaml"
+                    | "application/x-yaml"
+                    | "application/javascript"
+                    | "application/sql"
+                    | "application/x-sh"
+                    | "application/csv"
+            ))
+}
+
+async fn list(cx: &Call, p: &Principal, input: &Value) -> Result<Value, &'static str> {
+    let thread = string(input, "thread_id");
+    let files = cx.state.store.mcp_chat_files(p, thread).await?;
+    let shown: Vec<_> = files
+        .iter()
+        .take(LISTED)
+        .map(|file| {
+            let mut shown = json!(file);
+            shown["inline"] = textual(file).into();
+            shown
+        })
+        .collect();
+    Ok(json!({"threadId":thread,"files":shown,"total":files.len()}))
+}
+
+async fn fetch(cx: &Call, p: &Principal, input: &Value) -> Result<Value, &'static str> {
+    let thread = string(input, "thread_id");
+    let id = string(input, "file_id");
+    let (file, open) = cx.state.store.mcp_open_chat_file(p, thread, id).await?;
+    let mut answer = json!({"threadId":thread,"name":file.name,"mime":file.mime,"size":file.size});
+    if input["as_link"] != true && textual(&file) {
+        let offset = input["offset"].as_u64().unwrap_or(0);
+        let text = tokio::task::spawn_blocking(move || {
+            let mut text = String::new();
+            let read = open.take(TEXT_MAX).read_to_string(&mut text);
+            read.ok().map(|_| text).filter(|text| !text.contains('\0'))
+        });
+        if let Some(text) = text.await.map_err(|_| "bridge_error")? {
+            let total = text.chars().count();
+            let from = usize::try_from(offset).unwrap_or(total).min(total);
+            let part: String = text.chars().skip(from).take(TEXT_PAGE).collect();
+            let end = from + part.chars().count();
+            answer["delivery"] = "read".into();
+            answer["text"] = part.into();
+            answer["offset"] = from.into();
+            answer["total_chars"] = total.into();
+            if end < total {
+                answer["next_offset"] = end.into();
+            }
+            return Ok(answer);
+        }
+    }
+    let runtime = runtime(&cx.state).ok_or("bridge_error")?;
+    let secret = runtime.downloads.put(Download {
+        cx: cx.clone(),
+        thread: thread.into(),
+        id: id.into(),
+        asked_at_ms: now_ms(),
+    });
+    let address = base(&cx.state);
+    answer["delivery"] = "link".into();
+    // As for uploads, the secret is in no address the server sees.
+    answer["url"] = format!("{address}{DOWNLOADS}#{secret}").into();
+    answer["expiresInSeconds"] = LINK_TTL.as_secs().into();
+    answer["next"] = format!("If you can run commands with network access, fetch the file with: curl -fsS -H 'Authorization: Bearer {secret}' -o FILE {address}{DOWNLOAD}. A download that breaks off can be repeated. Otherwise give the owner this link: it opens a page that saves the file. The link gives the file once.").into();
+    Ok(answer)
+}
+
+pub(in super::super) fn router() -> Router<AppState> {
+    Router::new()
+        .route(DOWNLOADS, get(async || page(PAGE)))
+        .route(DOWNLOAD, get(download))
+}
+
+/// Gives the link back unless the whole file went out.
+struct Handed {
+    runtime: Arc<McpOAuth>,
+    link: Option<(String, Entry<Download>)>,
+}
+
+impl Drop for Handed {
+    fn drop(&mut self) {
+        if let Some((key, link)) = self.link.take() {
+            self.runtime.downloads.give_back(key, link);
+        }
+    }
+}
+
+async fn download(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(runtime) = runtime(&state) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let key = hash(super::super::bearer(&headers));
+    let Some(link) = runtime.downloads.take(&key) else {
+        return no_link();
+    };
+    let wanted = link.1.clone();
+    let mut handed = Handed {
+        runtime,
+        link: Some((key, link)),
+    };
+    let gone = |code| {
+        refused(
+            StatusCode::CONFLICT,
+            code,
+            "The file cannot be fetched. Ask the assistant to look again.",
+        )
+    };
+    // The grant, the chat and the file count as they are now.
+    let store = &state.store;
+    let principal = store.mcp_principal_asked(
+        &wanted.cx.token,
+        &wanted.cx.resource,
+        wanted.asked_at_ms,
+        now_ms(),
+    );
+    let Ok(Some(principal)) = principal.await else {
+        return gone("bridge_grant_revoked");
+    };
+    let opened = store.mcp_open_chat_file(&principal, &wanted.thread, &wanted.id);
+    let (file, open) = match opened.await {
+        Ok(opened) => opened,
+        Err(code) => return gone(code),
+    };
+    if file.size == 0 {
+        handed.link = None;
+    }
+    let start = (tokio::fs::File::from_std(open), file.size, handed);
+    let body = futures_util::stream::unfold(start, |(mut open, left, mut handed)| async move {
+        if left == 0 {
+            return None;
+        }
+        let mut part = vec![0; CHUNK.min(usize::try_from(left).unwrap_or(CHUNK))];
+        let read = open.read(&mut part).await.and_then(|read| match read {
+            0 => Err(std::io::ErrorKind::UnexpectedEof.into()),
+            read => Ok(read),
+        });
+        let read = match read {
+            Ok(read) => read,
+            Err(error) => return Some((Err(error), (open, 0, handed))),
+        };
+        part.truncate(read);
+        let left = left - read as u64;
+        if left == 0 {
+            handed.link = None;
+        }
+        Some((
+            Ok::<_, std::io::Error>(Bytes::from(part)),
+            (open, left, handed),
+        ))
+    });
+    let name: String = file
+        .name
+        .bytes()
+        .map(|byte| match byte {
+            b if b.is_ascii_alphanumeric() || b"-._~".contains(&b) => (b as char).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect();
+    let disposition = format!("attachment; filename=\"file\"; filename*=UTF-8''{name}");
+    (
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+            (header::CONTENT_LENGTH, file.size.to_string()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        Body::from_stream(body),
+    )
+        .into_response()
+}
+
+const PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Save a file from Orkestr</title><style nonce="{nonce}">body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}button{font:inherit;margin:.6rem 0;display:block;padding:.6rem 1.2rem}</style></head><body><h1>Save a file from Orkestr</h1><p>The link gives the file once.</p><button id="save">Save file</button><p id="state" role="status"></p><script nonce="{nonce}">
+const save=document.getElementById('save'),state=document.getElementById('state');
+save.onclick=async()=>{save.disabled=true;state.textContent='Loading...';
+try{const r=await fetch('/mcp/download/file',{credentials:'omit',cache:'no-store',headers:{authorization:'Bearer '+location.hash.slice(1)}});
+if(r.ok){const n=/filename\*=UTF-8''(.*)$/.exec(r.headers.get('content-disposition')||''),a=document.createElement('a');
+a.href=URL.createObjectURL(await r.blob());a.download=n?decodeURIComponent(n[1]):'file';document.body.append(a);a.click();a.remove();state.textContent='Saved. You can close this page.';return}
+const v=await r.json().catch(()=>({}));state.textContent=v.detail||'The file could not be loaded. Try again.'}catch(e){state.textContent='The connection broke. Try again.'}
+save.disabled=false}
+</script></body></html>"#;
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;

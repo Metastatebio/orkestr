@@ -66,7 +66,7 @@ const FIELDS: [&[&str]; 12] = [
         "request_id",
     ],
     &["thread_id"],
-    &["thread_id", "file_id", "offset", "confirm_pii", "as_link"],
+    &["thread_id", "file_id", "offset", "as_link"],
     &["thread_id"],
     &["thread_id", "message_id", "timeout_seconds"],
     &["provider"],

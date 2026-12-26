@@ -104,7 +104,7 @@ pub(crate) fn path(
         .join(format!("{sha256}{}", extension(media_type, filename)))
 }
 
-fn open(path: &Path) -> Option<(File, std::fs::Metadata)> {
+pub(crate) fn open(path: &Path) -> Option<(File, std::fs::Metadata)> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
@@ -195,24 +195,52 @@ pub(crate) fn exported(
     (meta.len() == file.byte_length && meta.mode() & 0o040 != 0).then_some(path)
 }
 
-/// The copies of a chat that agents can read, by the stem and size they are
-/// stored with. A copy's extension comes from the name its sender gave, which
-/// need not be the name on record.
-pub(crate) fn copies_of(
-    target: &ExportDir,
-    conversation: &ConversationId,
-) -> std::collections::HashMap<(String, u64), PathBuf> {
-    let folder = target.dir.join(conversation.to_string());
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    entries
-        .filter_map(|entry| {
+/// One stored copy.
+pub(crate) struct Copy {
+    pub path: PathBuf,
+    pub written: jiff::Timestamp,
+    /// Whether agents can read it; Core can read every copy.
+    pub shared: bool,
+}
+
+/// The copies of a chat, by the stem and size they are stored with. A copy's
+/// extension comes from the name its sender gave, which need not be the name on
+/// record.
+pub(crate) struct Copies(std::collections::HashMap<(String, u64), Vec<Copy>>);
+
+impl Copies {
+    pub(crate) fn of(target: &ExportDir, conversation: &ConversationId) -> Self {
+        let mut copies = std::collections::HashMap::<_, Vec<Copy>>::new();
+        let folder = target.dir.join(conversation.to_string());
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let path = entry.path();
-            let (_, meta) = open(&path)?;
-            let stem = path.file_stem()?.to_str()?.to_owned();
-            (!stem.starts_with('.') && meta.mode() & 0o040 != 0)
-                .then_some(((stem, meta.len()), path))
-        })
-        .collect()
+            let stem = path.file_stem().and_then(|stem| stem.to_str());
+            let Some(stem) = stem.filter(|stem| !stem.starts_with('.')) else {
+                continue;
+            };
+            let Some((_, meta)) = open(&path) else {
+                continue;
+            };
+            let Some(written) = meta.modified().ok().and_then(|at| at.try_into().ok()) else {
+                continue;
+            };
+            let key = (stem.to_owned(), meta.len());
+            copies.entry(key).or_default().push(Copy {
+                written,
+                shared: meta.mode() & 0o040 != 0,
+                path,
+            });
+        }
+        Self(copies)
+    }
+
+    /// The copy of a file, first the one with the file's own extension.
+    pub(crate) fn get(&self, stem: &str, file: &MessageAttachmentSummary) -> Option<&Copy> {
+        let copies = self.0.get(&(stem.to_owned(), file.byte_length))?;
+        let own = format!("{stem}{}", extension(&file.media_type, &file.filename));
+        let named = copies.iter().find(|copy| copy.path.ends_with(&own));
+        named.or(copies.first())
+    }
 }
 
 /// The text the agent reads for the files of one manifest.

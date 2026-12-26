@@ -9,8 +9,8 @@ API callers keep the JSON answer. A connection has no end date. If the V1 import
 runs again, a V1 connection gets V1's end date back until Core's next start.
 The SDK and stateless schemas come from `v1-live-server-20261217` of
 Metastatebio/orkestr-v1-legacy. The adjacent fixtures retain the original schema
-bytes and include replies from the pinned server using synthetic inputs. Only
-`send_file_to_thread` has changed since.
+bytes and include replies from the pinned server using synthetic inputs. The
+three file tools have changed since.
 
 `thread_id` takes a thread ID, a conversation ID, or the exact name of a chat
 while only one listed chat has it. An assistant's text cannot carry the lines
@@ -67,10 +67,14 @@ Core lists the files agents can open in `files.tsv` in the export directory
 (time, chat, name, type, bytes, SHA-256, path), without hidden and restricted
 chats. Every Deep turn is told where it is.
 
-`list_thread_files` and `get_thread_file` read files chats published to the
-connector-files vault. For an unprivileged Core configure
-`connector_files_socket` to the host-owned Unix peer provided by
-`tools/connector_files_mcp_peer.py`, which verifies Core's UID.
+`list_thread_files` and `get_thread_file` read the same files: what the chat's
+agent attached and what was sent to it, for chats the assistant may read and
+that are not restricted. A file without a local copy is not listed. Text up to
+4 MiB comes back in the answer. Other files come through a download link,
+`/mcp/download/#<secret>`, with the rules of the upload link: it opens a page
+that saves the file, a client with a shell calls `/mcp/download/file` with the
+secret as bearer, the first whole download uses it up, and the grant, chat and
+file are checked again at that moment.
 
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.
@@ -98,7 +102,7 @@ Core does not own now (for example after a rollback to Legacy), reports
 `known: false`, `complete: false` and null times. The answer can still list
 older messages that Core received under an earlier cut.
 
-To compare both complete discovery arrays again (`send_file_to_thread` differs), run
+To compare both complete discovery arrays again (the file tools differ), run
 `node tests/check_v1_mcp_schemas.mjs /path/to/legacy-checkout`
 with dependencies installed from that checkout's lockfile. Tests use synthetic
 bearers and do not require a Legacy service, vault, provider or WhatsApp login.
