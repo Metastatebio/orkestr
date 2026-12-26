@@ -568,7 +568,7 @@ mod review_regressions {
     use orkestr_v2_contracts::whatsapp_transport::ingress::{
         HoldReason, IngressDisposition, IngressReceipt, RefusalReason,
     };
-    use orkestr_v2_contracts::whatsapp_transport::{FailureCode, InboundChange};
+    use orkestr_v2_contracts::whatsapp_transport::{FailureCode, InboundChange, Quote, SendAction};
     use orkestr_v2_contracts::MAX_QUEUED_WINDOW_REQUESTS;
 
     #[cfg(unix)]
@@ -622,6 +622,144 @@ mod review_regressions {
             text: text.into(),
             quote: None,
             attachments: vec![],
+        }
+    }
+
+    /// One part Core sent, with the ID WhatsApp gave it.
+    async fn sent(
+        store: &Store,
+        id: &str,
+        chat: &str,
+        conversation: &str,
+        text: &str,
+        file: Option<&str>,
+    ) {
+        let mut db = store.pool.acquire().await.unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=OFF")
+            .execute(&mut *db)
+            .await
+            .unwrap();
+        let action = SendAction::Message {
+            text: text.into(),
+            attachment: file.map(|name| {
+                serde_json::from_value(serde_json::json!({
+                    "attachment_id": "a", "content_ref": "c", "filename": name, "media_type": "application/pdf",
+                    "media_kind": "document", "size_bytes": "1", "sha256": "0".repeat(64)
+                }))
+                .unwrap()
+            }),
+            quoted_provider_message_id: None,
+        };
+        sqlx::query(
+            "INSERT INTO whatsapp_sends(send_id,binding_id,binding_generation,permission_revision,
+                automatic_reply_input_id,owner_id,conversation_id,account_id,chat_id,chat_kind,
+                source_effect_id,part_index,sequence,action_json,action_sha256,state,created_ms,updated_ms)
+             SELECT ?1,binding_id,1,0,?1,owner_id,coalesce(nullif(?3,''),conversation_id),account_id,?2,'group',
+                ?1,0,(SELECT count(*)+1 FROM whatsapp_sends),?4,?5,'read',1,1
+             FROM whatsapp_ingress_bindings WHERE binding_id='group-binding'",
+        )
+        .bind(id)
+        .bind(chat)
+        .bind(conversation)
+        .bind(serde_json::to_string(&action).unwrap())
+        .bind("0".repeat(64))
+        .execute(&mut *db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO whatsapp_send_attempts(attempt_id,send_id,attempt_number,account_id,chat_id,
+                sender_epoch,provider_message_id,state,created_ms,updated_ms)
+             VALUES(?1,?1,1,'account-a',?2,1,'provider-'||?1,'read',1,1)",
+        )
+        .bind(id)
+        .bind(chat)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON")
+            .execute(&mut *db)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_quote_of_a_message_core_sent_shows_its_text_and_no_other_chats() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let (store, owner, _, session) = setup(&dir.db()).await;
+        let request = format!(
+            "*Hosting*\n\nR-7: may I \"update\" [the site]?\n\n{}",
+            "word ".repeat(100)
+        );
+        sent(&store, "answer", "1000@g.us", "", "The site is up.", None).await;
+        sent(&store, "request", "1000@g.us", "", &request, None).await;
+        sent(&store, "part-1", "1000@g.us", "", "First part.", None).await;
+        sent(&store, "part-2", "1000@g.us", "", "Second part.", None).await;
+        sent(&store, "file", "1000@g.us", "", "", Some("offer.pdf")).await;
+        sent(&store, "elsewhere", "2000@g.us", "", "Another chat.", None).await;
+        sent(
+            &store,
+            "before",
+            "1000@g.us",
+            "other-conversation",
+            "Another thread.",
+            None,
+        )
+        .await;
+        let shown = format!("R-7: may I 'update' (the site)? {}", "word ".repeat(100));
+        let shown: String = format!("*Hosting* {shown}").chars().take(299).collect();
+        let request = format!("[Replying to Orkestr message: \"{}…\"]", shown.trim_end());
+        for (n, (quoted, line)) in [
+            (
+                "answer",
+                "[Replying to Orkestr message: \"The site is up.\"]",
+            ),
+            ("request", request.as_str()),
+            ("part-2", "[Replying to Orkestr message: \"Second part.\"]"),
+            ("file", "[Replying to Orkestr message: \"offer.pdf\"]"),
+            ("elsewhere", "[Replying to an unavailable message]"),
+            ("before", "[Replying to an unavailable message]"),
+            ("never-sent", "[Replying to an unavailable message]"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (event, id) = (format!("event-{n}"), format!("provider-{n}"));
+            let source = fixture_input(&event, &id, "owner", EventKind::Message);
+            let sequence = reserve(&store, &session, &source).await.sequence;
+            let mut yes = message("Yes");
+            if let InboundChange::Message { quote, .. } = &mut yes {
+                *quote = Some(Quote::Resolved {
+                    provider_message_id: wire(&format!("provider-{quoted}")),
+                });
+            }
+            let receipt = complete(&store, &session, &completion(&source, sequence, yes))
+                .await
+                .unwrap();
+            let stored = input(&store, &receipt).await;
+            assert!(
+                stored.ends_with(&format!("{line}\n\nYes")),
+                "{quoted}: {stored}"
+            );
+            let IngressDisposition::Admitted { message_id, .. } = &receipt.disposition else {
+                panic!("not admitted: {receipt:?}");
+            };
+            let reply: String =
+                sqlx::query_scalar("SELECT reply_to FROM message_reply_to WHERE message_id=?")
+                    .bind(message_id.to_string())
+                    .fetch_one(&store.pool)
+                    .await
+                    .unwrap();
+            let reply: orkestr_v2_contracts::ReplyTo = serde_json::from_str(&reply).unwrap();
+            assert_eq!(reply.unavailable, line.contains("unavailable"), "{quoted}");
+            assert_eq!(reply.is_own_reply, !reply.unavailable, "{quoted}");
+            assert_eq!(
+                reply.message_id, None,
+                "a quote of an own message names no request"
+            );
+            store
+                .drain_whatsapp_ingress(&owner, group().binding_id)
+                .await
+                .unwrap();
         }
     }
 
