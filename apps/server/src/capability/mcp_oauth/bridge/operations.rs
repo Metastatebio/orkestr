@@ -1,9 +1,12 @@
-mod files;
+pub(super) mod files;
+mod links;
 mod native_status;
 mod quota;
 pub(super) mod send_file;
 mod whatsapp;
-pub(crate) use send_file::{page_origin, Links, UPLOAD, UPLOADS, UPLOAD_LIMIT};
+pub(crate) use files::{Download, DOWNLOAD, DOWNLOADS};
+pub(crate) use links::Links;
+pub(crate) use send_file::{page_origin, Link as Upload, UPLOAD, UPLOADS, UPLOAD_LIMIT};
 pub(crate) use whatsapp::GermanConfig;
 
 use super::super::now_ms;
