@@ -105,25 +105,6 @@ class Rewrites(unittest.TestCase):
         self.assertEqual([item["reason"] for item in active], ["next_due_overdue", "controller_not_armed"])
         self.assertEqual(counts, {"enabled": 5, "paused": 1, "skipped_date": 1, "unknown_schedule": 0, "stalled": 2})
 
-    def test_alert_report_downgrade_and_emergency(self):
-        report = load("platform.alert-class-report", "report")
-        posts = [
-            (100, "⚠️ What happened: Retry for input 21\nImpact on you: none"),
-            (110, "⚠️ What happened: Retry for input 22\nImpact on you: none"),
-            (120, "🚨 What happened: Retry for input 22\nImpact on you: outage"),
-        ]
-        classes = [{"name": "retry", "title": "Retry for input", "route": "digest",
-                    "mask": [[r"\d+", "N"]], "severities": ["warn"]}]
-        result = report.analyse(posts, classes)
-        self.assertEqual(result["posts_immediate_before"], 3)
-        self.assertEqual(result["posts_immediate_after"], 1)
-        self.assertEqual(result["digest_lines_after"], {"retry": 1})
-        self.assertEqual(result["items_immediate_after"], {"other-crit": 1})
-        with patch.object(report, "pages", return_value=iter([{"conversation_id": "synthetic",
-                                                               "author": "operator", "created_ms": 1}])):
-            with self.assertRaises(report.ReadRefused):
-                list(report.load_posts("synthetic", 0))
-
     def test_core_client_uses_only_read_header_and_never_redirects(self):
         client = load("platform.timer-stall-watch", "core_read.py")
         synthetic = "a" * 64
@@ -174,50 +155,6 @@ class Rewrites(unittest.TestCase):
                     core.shutdown()
                     thread.join()
         self.assertEqual(len(requests), 3)
-        self.assertEqual((ROOT / "platform.alert-class-report/bin/core_read.py").read_bytes(),
-                         (ROOT / "platform.timer-stall-watch/bin/core_read.py").read_bytes())
-
-    def test_alert_report_reads_worst_case_escaped_pages_and_sparse_cursors(self):
-        report = load("platform.alert-class-report", "report")
-        client = __import__("core_read")
-        paths = []
-        text = "\x01" * 16_000
-        items = [{"conversation_id": "synthetic", "author": "operator", "created_ms": NOW, "text": text}]
-        pages = iter([
-            {"items": [], "next_after_ms": NOW, "next_after": 25},
-            {"items": items * client.POST_PAGE_LIMIT, "next_after_ms": NOW + 1, "next_after": 16},
-            {"items": items, "next_after_ms": None, "next_after": None},
-        ])
-
-        class FakeCore(BaseHTTPRequestHandler):
-            def log_message(self, *_):
-                pass
-
-            def do_GET(self):
-                paths.append(self.path)
-                body = json.dumps(next(pages)).encode("ascii")
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(body)
-
-        with TemporaryDirectory() as work:
-            path = Path(work) / "core.sock"
-            (Path(work) / "core-read").write_text("a" * 64)
-            with UnixStreamServer(str(path), FakeCore) as core:
-                thread = Thread(target=core.serve_forever)
-                thread.start()
-                try:
-                    env = {"CREDENTIALS_DIRECTORY": work, "ORKESTR_CORE_READ_SOCKET": str(path),
-                           "ORKESTR_CORE_READ_UID": str(os.getuid())}
-                    with patch.dict(os.environ, env), patch.object(client, "check_socket_path"):
-                        posts = list(report.load_posts("synthetic", NOW))
-                finally:
-                    core.shutdown()
-                    thread.join()
-        self.assertEqual(posts, [(NOW, text)] * (client.POST_PAGE_LIMIT + 1))
-        self.assertTrue(all(f"limit={client.POST_PAGE_LIMIT}" in path for path in paths))
-        self.assertIn("after=25", paths[1])
-        self.assertIn(f"after_ms={NOW + 1}", paths[2])
 
     def test_apps_links_validation_atomic_replace_idempotence_and_custody(self):
         installer = load("orkestr.app-links", "install")
@@ -253,7 +190,7 @@ class Rewrites(unittest.TestCase):
                 installer.install(source, data)
 
     def test_all_rewrites_have_pinned_public_payload_and_default_deny(self):
-        for name in ("orkestr.app-links", "platform.alert-class-report", "platform.timer-stall-watch"):
+        for name in ("orkestr.app-links", "platform.timer-stall-watch"):
             cap = ROOT / name
             pins = json.loads((cap / "source-pins.json").read_text())
             self.assertRegex(pins["source_commit"], r"^[0-9a-f]{40}$")

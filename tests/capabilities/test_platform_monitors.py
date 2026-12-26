@@ -15,8 +15,7 @@ META = {"orkestr.yaml", "README.md", "source-pins.json"}
 DENY = [r"oguzcan", r"openclaw", r"easylab", r"@gmail\.com", r"88087678-16b4", r"8ee10aed-8f24", r"c27acc4d-e340", r"0acf344e-994b", r"3ad2faa9-2d8b",
         r"6042d96c-0a3f"]
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@(?!example\.|g\.us|c\.us|s\.whatsapp|lid\b|broadcast|newsletter)[A-Za-z0-9-]+\.(?!service\b|timer\b)[A-Za-z]{2,}")
-ROWS = {"codex-login-watch", "coordinator", "diagnostics", "owner-alerts-20261110", "timer-change-trigger",
-        "timer-stall-watch", "chat-session-health", "deadline-continuation", "delivery-slo", "window-queue-watch"}
+ROWS = {"owner-alerts-20261110", "timer-stall-watch", "delivery-slo", "window-queue-watch"}
 
 
 def pins(cap):
@@ -83,12 +82,8 @@ class Provenance(unittest.TestCase):
     def test_patches_are_declared(self):
         patched = {(cap.name, entry["path"]) for cap in CAPS if pins(cap).get("task") != "W1-11e"
                    for entry in pins(cap)["files"] if entry.get("patched")}
-        self.assertEqual(patched, {("platform.timer-change-trigger", "orkestr-timer-change-trigger"),
-                                   ("platform.service-control-watch", "bin/orkestr-service-control-watch"),
-                                   ("platform.timer-change-trigger", "test_timer_change_trigger.py"),
-                                   ("platform.timer-stall-watch", "bin/watch"),
-                                   ("platform.timer-stall-watch", "bin/timer_policy.py"),
-                                   ("platform.alert-class-report", "bin/report")})
+        self.assertEqual(patched, {("platform.timer-stall-watch", "bin/watch"),
+                                   ("platform.timer-stall-watch", "bin/timer_policy.py")})
 
 
 class TimerParity(unittest.TestCase):

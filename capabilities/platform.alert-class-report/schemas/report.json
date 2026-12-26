@@ -1,7 +1,0 @@
-{
-  "type": "object",
-  "properties": {
-    "since_days": {"type": "integer", "minimum": 1, "maximum": 30}
-  },
-  "additionalProperties": false
-}

@@ -40,7 +40,7 @@ class Receipts(unittest.TestCase):
         catalog = json.loads(CATALOG.read_bytes())
         self.assertEqual(catalog['review_pending_source_commit'], '159acb198daa9fdc18ccd2eea6a1a9700de8fc24')
         rows = catalog['rows']
-        self.assertEqual(len(rows), 35)
+        self.assertEqual(len(rows), 19)
         self.assertEqual(sum(not row['packages'] for row in rows.values()), 5)
         counts = {'in_source': 0, 'provenance_hold': 0, 'review_pending': 0}
         known = set()
@@ -53,7 +53,7 @@ class Receipts(unittest.TestCase):
                     raw = (CAPABILITIES.parent / pin['manifest']).read_bytes()
                     self.assertIn(f'id: {cap}\n'.encode(), raw)
                     self.assertEqual(hashlib.sha256(raw).hexdigest(), pin['sha256'])
-        self.assertEqual(counts, {'in_source': 18, 'provenance_hold': 2, 'review_pending': 15})
+        self.assertEqual(counts, {'in_source': 6, 'provenance_hold': 2, 'review_pending': 7})
 
     def test_pairs_decisions_and_counts_a_denial_without_running_an_effect(self):
         allowed = self.compare.compare(input_at(1))

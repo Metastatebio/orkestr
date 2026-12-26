@@ -159,27 +159,6 @@ def timer_trace(oracle, root):
     return [results, effects]
 
 
-def session_trace(oracle, root):
-    session = load_source("chat-session-health", "session_policy", oracle)
-    clock = Clock()
-    session.datetime = clock.datetime()
-    state = root / "state.json"
-    effects = []
-    reviews = []
-    chat = dict(name="Fixture chat", last_success=RUN, latest_failure=(EVENT, "2027-01-15T07:58:00Z"),
-                streak=3, largest=(500_000_001, "/fixture/session.jsonl"))
-    notify = notice_sink(effects)
-    for changes in ({}, {}, {"last_success": SECOND}, {"streak": 0, "largest": None}, {}):
-        clock.now += 60
-        with redirect_stdout(StringIO()):
-            result = session.check({CHAT: {**chat, **changes}}, session.load_state(state), state,
-                                   500_000_000, run=notify)
-        reviews.append([result, state.read_text().replace(COMMAND, "orkestr-notify")])
-    assert len(effects) == 5
-    assert reviews[3][1] == '{"episodes": {}, "paths": {}}\n'
-    return [reviews, effects]
-
-
 def audit_inputs(now):
     row = dict(key=f"{CHAT}:{EVENT}", binding=CHAT, public_id=EVENT, remote_id="fixture-native-input",
                arrived_at=NOW - 1800, author_key="fixture-author", addressed_to_bot=False,
@@ -456,7 +435,6 @@ TRACES = {
     "owner-notify": router_trace,
     "delivery-slo": slo_trace,
     "latency-report": latency_trace,
-    "chat-session-health": session_trace,
     "window-queue-watch": window_trace,
     "timer-stall-watch": timer_trace,
 }
@@ -467,7 +445,6 @@ RECORDED = {
     "owner-notify": "197673324961bb41a4fef35289597fac8f05a81205d33ca1a9e4df04757975d1",
     "delivery-slo": "e9816b4a3b9b3522bbc3f4401a7d95dcd94df007421734608f9490bef4279918",
     "latency-report": "d50b2fbf184c3a7010b4e527eca768d03c8b476feb481d5af26981fecb78ff3d",
-    "chat-session-health": "bbfdc2b4bd8ae5056e4359a1fc7a2b0f0a351947244a3698ae214602b6f245ab",
     "window-queue-watch": "d5ba3539b64bc34c63beabfa0a23b610c3d2f682549733044115457f90e74cd2",
     "timer-stall-watch": "dc3c9319e64fc097b29fb365801129e36469623397f315b87c14966919163eb6",
 }
