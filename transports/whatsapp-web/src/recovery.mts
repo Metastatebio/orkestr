@@ -9,6 +9,11 @@ import { record, sha256, wireId } from './wire.mjs';
 export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
 export const CUT_CURSOR_FORMAT = 'orkestr-whatsapp-cut-cursor-v1';
 export const RECOVERY_STATE_FILE = 'inbound-cursor.json';
+// First time WhatsApp did not have a pending message, by message ID. A file of its own,
+// because an older leaf refuses unknown keys in the state file and ignores this one.
+export const RECOVERY_MISSING_FILE = 'pending-missing.json';
+/** A pending message is given up after this long, and is no longer new input when it is this old. */
+const PENDING_KEPT_MS = 7 * 24 * 60 * 60_000;
 const FETCH_CONCURRENCY = 4;
 const FETCH_RETRY_MS = 2_000;
 export const MAX_RECENT_IDS = 200;
@@ -131,6 +136,8 @@ async function readJson(path: string) {
  */
 export class InboundRecovery implements SessionObserver {
   readonly #chats: Map<string, Cursor>;
+  readonly #missing: Map<string, number>;
+  #missingStored: string;
   #generation: number | null;
   #tracked = new Map<string, Tracked[]>();
   #awaitingHistory = new Set<string>();
@@ -140,8 +147,11 @@ export class InboundRecovery implements SessionObserver {
   /** The latest replay pass, for diagnostics and tests. */
   lastPass: Promise<RecoveryPass> | undefined;
 
-  private constructor(private readonly options: RecoveryOptions, chats: Map<string, Cursor>, cutGeneration: number | null) {
+  private constructor(private readonly options: RecoveryOptions, chats: Map<string, Cursor>, cutGeneration: number | null,
+    missing: Map<string, number>) {
     this.#chats = chats;
+    this.#missing = missing;
+    this.#missingStored = JSON.stringify(Object.fromEntries(missing));
     this.#generation = cutGeneration;
   }
 
@@ -164,12 +174,16 @@ export class InboundRecovery implements SessionObserver {
     if (!state && options.cutCursor !== null && raw === undefined) throw new Error('cut_cursor_missing');
     const cut = raw === undefined ? undefined : parseCut(raw);
     if (raw !== undefined && !cut) throw new Error('invalid_cut_cursor');
+    // An unreadable file only starts the time again.
+    const noted = await readJson(join(directory, RECOVERY_MISSING_FILE));
+    const missing = new Map(Object.entries(record(noted) ? noted : {})
+      .filter((entry): entry is [string, number] => wireId(entry[0]) && millis(entry[1])));
     if (!state) {
-      const recovery = new InboundRecovery(options, cut?.chats ?? new Map(), cut?.generation ?? null);
+      const recovery = new InboundRecovery(options, cut?.chats ?? new Map(), cut?.generation ?? null, missing);
       await recovery.#persist();
       return recovery;
     }
-    const recovery = new InboundRecovery(options, state.chats, state.generation);
+    const recovery = new InboundRecovery(options, state.chats, state.generation, missing);
     if (cut && cut.generation === null) throw new Error('cut_cursor_generation_required');
     if (cut && (state.generation === null || cut.generation! > state.generation)) {
       for (const [chat, cursor] of cut.chats) state.chats.set(chat, cursor);
@@ -268,17 +282,24 @@ export class InboundRecovery implements SessionObserver {
         try {
           message = await session.fetchById(id);
         } catch {
-          // The lookup itself failed. The ID stays for the next ready session.
           if (!session.signal.aborted) pass.failed += 1;
           continue;
         }
         if (message?.id?._serialized === id && chatOf(message) === chat) messages.push(message);
         else if (!session.signal.aborted) {
-          // WhatsApp no longer holds this message. Say so once: a kept ID would hide later failures in `failed`.
+          // WhatsApp Web may not have synced yet, so one miss proves nothing.
           pass.failed += 1;
-          cursor.pending.delete(id);
-          this.options.log(`ALERT whatsapp_leaf recovery_message_gone chat=${reference(chat)} message=${reference(id)}`);
+          const since = this.#missing.get(id) ?? Date.now();
+          this.#missing.set(id, since);
+          if (Date.now() - since >= PENDING_KEPT_MS) this.#giveUp(cursor, chat, id, 'gone');
         }
+      }
+      for (const message of messages) {
+        const id = message.id?._serialized;
+        const time = providerTime(message);
+        if (!wireId(id) || !cursor.pending.has(id)) continue;
+        this.#missing.delete(id);
+        if (time !== undefined && time <= after && Date.now() - time >= PENDING_KEPT_MS) this.#giveUp(cursor, chat, id, 'old');
       }
       const seen = new Set<string>();
       const window = messages
@@ -347,7 +368,22 @@ export class InboundRecovery implements SessionObserver {
     resolveReport(written);
     for (const final of await Promise.all(outcomes)) if (final) pass.settled += 1;
     await this.#persist();
+    await this.#persistMissing();
     return { ...pass, changes: counts };
+  }
+
+  async #persistMissing() {
+    const pending = new Set([...this.#chats.values()].flatMap(cursor => [...cursor.pending]));
+    for (const id of this.#missing.keys()) if (!pending.has(id)) this.#missing.delete(id);
+    const body = JSON.stringify(Object.fromEntries(this.#missing));
+    if (body === this.#missingStored) return;
+    await writePrivateFile(this.options.stateDirectory, RECOVERY_MISSING_FILE, body);
+    this.#missingStored = body;
+  }
+
+  #giveUp(cursor: Cursor, chat: string, id: string, reason: 'gone' | 'old') {
+    cursor.pending.delete(id);
+    this.options.log(`ALERT whatsapp_leaf recovery_message_${reason} chat=${reference(chat)} message=${reference(id)}`);
   }
 
   async #report(epoch: string, observed: Map<string, ObservedChange[]>) {

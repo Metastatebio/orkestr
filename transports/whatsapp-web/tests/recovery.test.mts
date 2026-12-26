@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import whatsapp from 'whatsapp-web.js';
 import type { ProviderMessage } from '../src/provider.mjs';
-import { CUT_CURSOR_FORMAT, InboundRecovery, RECOVERY_STATE_FILE, RECOVERY_STATE_FORMAT } from '../src/recovery.mjs';
+import { CUT_CURSOR_FORMAT, InboundRecovery, RECOVERY_MISSING_FILE, RECOVERY_STATE_FILE, RECOVERY_STATE_FORMAT } from '../src/recovery.mjs';
 import type { ReplaySession } from '../src/transport.mjs';
 import { temporaryDirectory } from './harness.mjs';
 
@@ -194,6 +194,7 @@ test('flush waits for the cursor of a newly bound chat to reach disk', async t =
 });
 
 test('a late unconfirmed live input behind the cursor is fetched by ID on reconnect', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: (T + 10) * 1000 });
   const stateDirectory = await temporaryDirectory(t);
   await chmod(stateDirectory, 0o700);
   const options = { accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 3, log() {} };
@@ -240,37 +241,93 @@ test('a failed history read is retried once, and a missing pending message is no
   const pass = await recovery.lastPass;
   assert.deepEqual([calls, pass?.chats, pass?.failed], [2, 1, 1]);
   assert.deepEqual(fake.replayed, ['gap']);
-  assert(lines.every(line => !line.includes('recovery_history_unread')));
+  assert(lines.every(line => !line.startsWith('ALERT')));
 });
 
-test('a pending message WhatsApp no longer holds is named once and forgotten, a failed lookup is kept', async t => {
+const day = 24 * 60 * 60_000;
+
+// One chat with the pending message `m`, sent just before the cursor. `pass` is one leaf start at a given time.
+async function pendingFixture(t: TestContext) {
   const stateDirectory = await temporaryDirectory(t);
   await chmod(stateDirectory, 0o700);
+  t.mock.timers.enable({ apis: ['Date'], now: T * 1000 });
   const lines: string[] = [];
   const options = { accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 5, log: (line: string) => lines.push(line) };
-  const pending = async () => JSON.parse(await readFile(join(stateDirectory, RECOVERY_STATE_FILE), 'utf8')).chats[group].pending_ids;
-  const pass = async (fetchById: NonNullable<ReplaySession['fetchById']>) => {
+  const state = async () => JSON.parse(await readFile(join(stateDirectory, RECOVERY_STATE_FILE), 'utf8'));
+  await writeFile(join(stateDirectory, RECOVERY_STATE_FILE), JSON.stringify({
+    format: RECOVERY_STATE_FORMAT, account_id: 'fixture', generation: null,
+    chats: { [group]: { after_ms: T * 1000, boundary_ids: [], pending_ids: ['m'] } },
+  }), { mode: 0o600 });
+  const pass = async (at: number, fetchById: NonNullable<ReplaySession['fetchById']>) => {
+    t.mock.timers.setTime(at);
     const recovery = await InboundRecovery.open(options);
-    const fake = session(new Map([[group, []]]), new Set());
+    const fake = session(new Map([[group, []]]), new Set(['m']));
     fake.replay.fetchById = fetchById;
     recovery.ready(fake.replay);
     await recovery.flush();
-    return (await recovery.lastPass)?.failed;
+    return { failed: (await recovery.lastPass)?.failed, replayed: fake.replayed, pending: (await state()).chats[group].pending_ids };
   };
-  const first = await InboundRecovery.open(options);
-  await first.bound(group, message('first', T));
-  first.inbound(group, message('gone', T - 1), Promise.resolve(false));
-  await first.flush();
+  return { stateDirectory, lines, state, pass, alerts: () => lines.filter(line => line.startsWith('ALERT')) };
+}
+const absent = async () => undefined;
+const broken = async () => { throw new Error('synthetic_failure'); };
 
-  assert.equal(await pass(async () => { throw new Error('synthetic_failure'); }), 1);
-  assert.deepEqual(await pending(), ['gone']);
-  assert(lines.every(line => !line.startsWith('ALERT')));
-  assert.equal(await pass(async () => undefined), 1);
-  assert.equal(await pending(), undefined);
-  assert.equal(await pass(async () => undefined), 0);
-  const alerts = lines.filter(line => line.startsWith('ALERT'));
-  assert.equal(alerts.length, 1);
-  assert.match(alerts[0]!, /^ALERT whatsapp_leaf recovery_message_gone chat=[0-9a-f]{12} message=[0-9a-f]{12}$/);
+test('a pending message missing once is kept and still handed over when it is found later', async t => {
+  const { pass, alerts, stateDirectory } = await pendingFixture(t);
+  assert.deepEqual(await pass(T * 1000, absent), { failed: 1, replayed: [], pending: ['m'] });
+  assert.deepEqual(await pass(T * 1000 + 6 * day, async () => message('m', T - 1)), { failed: 0, replayed: ['m'], pending: undefined });
+  assert.deepEqual(alerts(), []);
+  assert.deepEqual(JSON.parse(await readFile(join(stateDirectory, RECOVERY_MISSING_FILE), 'utf8')), {});
+});
+
+test('a pending message missing for seven days is logged once and forgotten', async t => {
+  const { pass, alerts } = await pendingFixture(t);
+  await pass(T * 1000, absent);
+  assert.deepEqual((await pass(T * 1000 + 7 * day - 1, absent)).pending, ['m']);
+  assert.deepEqual(alerts(), []);
+  assert.deepEqual(await pass(T * 1000 + 7 * day, absent), { failed: 1, replayed: [], pending: undefined });
+  assert.equal((await pass(T * 1000 + 8 * day, absent)).failed, 0);
+  assert.equal(alerts().length, 1);
+  assert.match(alerts()[0]!, /^ALERT whatsapp_leaf recovery_message_gone chat=[0-9a-f]{12} message=[0-9a-f]{12}$/);
+});
+
+test('a failed lookup neither starts the seven days nor ends them', async t => {
+  const { pass, alerts } = await pendingFixture(t);
+  assert.deepEqual(await pass(T * 1000, broken), { failed: 1, replayed: [], pending: ['m'] });
+  assert.deepEqual((await pass(T * 1000 + 8 * day, absent)).pending, ['m']);
+  assert.deepEqual((await pass(T * 1000 + 16 * day, broken)).pending, ['m']);
+  assert.deepEqual(alerts(), []);
+});
+
+test('finding a pending message clears the time of its first miss', async t => {
+  const { pass, stateDirectory } = await pendingFixture(t);
+  await pass(T * 1000, absent);
+  assert.deepEqual(JSON.parse(await readFile(join(stateDirectory, RECOVERY_MISSING_FILE), 'utf8')), { m: T * 1000 });
+  const recovery = await InboundRecovery.open({ accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 5, log() {} });
+  const fake = session(new Map([[group, []]]), new Set());
+  fake.replay.fetchById = async () => message('m', T - 1);
+  recovery.ready(fake.replay);
+  await recovery.flush();
+  // Core did not confirm it, so it stays pending with a fresh time.
+  assert.deepEqual(fake.replayed, ['m']);
+  assert.deepEqual((await pass(T * 1000 + 8 * day, absent)).pending, ['m']);
+});
+
+test('a pending message found when it is older than seven days is logged and not handed over', async t => {
+  const { pass, alerts } = await pendingFixture(t);
+  assert.deepEqual(await pass(T * 1000 + 7 * day, async () => message('m', T - 1)), { failed: 0, replayed: [], pending: undefined });
+  assert.equal(alerts().length, 1);
+  assert.match(alerts()[0]!, /^ALERT whatsapp_leaf recovery_message_old /);
+});
+
+test('the time of the first miss stays out of the state file, so an older leaf still reads it', async t => {
+  const { pass, state, stateDirectory } = await pendingFixture(t);
+  await writeFile(join(stateDirectory, RECOVERY_MISSING_FILE), 'damaged');
+  await pass(T * 1000, absent);
+  assert.deepEqual(await state(), {
+    format: RECOVERY_STATE_FORMAT, account_id: 'fixture', generation: null,
+    chats: { [group]: { after_ms: T * 1000, boundary_ids: [], pending_ids: ['m'] } },
+  });
 });
 
 test('retries wait until every other chat is done and hold only their own live messages', async t => {

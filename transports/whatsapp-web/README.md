@@ -153,10 +153,13 @@ all other chats are done. Live messages of that chat wait until then.
 A second failure logs `ALERT whatsapp_leaf recovery_history_unread chats=<n>`:
 Core gets the messages those chats missed only at the next ready session.
 `failed` in the pass line counts these chats and every pending message ID that
-could not be looked up or that WhatsApp no longer holds. The leaf forgets an ID
-WhatsApp no longer holds and logs `ALERT whatsapp_leaf recovery_message_gone
-chat=<ref> message=<ref>` once. A reference is the first 12 digits of the
-SHA-256 of the WhatsApp ID.
+could not be looked up or that WhatsApp does not have. A message WhatsApp has not
+had for seven days since the first miss is forgotten and logged once as `ALERT
+whatsapp_leaf recovery_message_gone chat=<ref> message=<ref>`; a failed lookup
+does not count as a miss. A pending message found when it is more than seven days
+old is logged as `recovery_message_old` and not handed to Core. A reference is the
+first 12 digits of the SHA-256 of the WhatsApp ID. The time of the first miss is in
+`pending-missing.json` beside the state file. Older leaf versions ignore that file.
 
 The leaf verifies attachment byte counts and SHA-256 digests and forwards the text or caption unchanged. Core supplies permitted MIME types and media limits. `*/*` in the MIME types means any type. The leaf handles at most three files at a time over all chats and tries a failed download up to three times. A file takes at most twice the provider timeout from the start of its own download. A provider call that timed out counts as one of the three until it returns. An edit changes the caption only, so its file is not downloaded again. A file that is too large or cannot be delivered is named in the completion's `skipped` list (file name, type, size and reason), so the message still reaches the agent with its caption. A Core without `*/*` gets an attachment refusal instead, separately from the caption. Each requested send is attempted once. The browser library's read call marks an entire chat, so the leaf reports a scoped mark-read request as unsupported. Sticker egress requires byte conversion by the library and is also unsupported.
 
