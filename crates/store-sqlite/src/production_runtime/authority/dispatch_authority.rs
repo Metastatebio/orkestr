@@ -116,13 +116,8 @@ impl Store {
                 self.validate_workspace_binding_for_run(conn, &p.binding, check)
                     .await?;
             }
-            let held: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM ordinary_input_holds WHERE event_id=?")
-                    .bind(row.get::<String, _>("event_id"))
-                    .fetch_one(&mut *conn)
-                    .await
-                    .map_err(db)?;
-            if held != 0 {
+            let held = super::cut_turn::run_held(conn, row.get("event_id")).await?;
+            if held {
                 return Err(RuntimeStoreError::Fenced);
             }
         }

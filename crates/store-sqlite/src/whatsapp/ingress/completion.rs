@@ -359,6 +359,31 @@ impl Store {
             .map(Some)
     }
 
+    /// The provider shows the message as deleted. If its reservation still waits for the
+    /// content, end it without an answer, so that it does not block later inputs.
+    pub async fn end_deleted_whatsapp_ingress(
+        &self,
+        session: &Session<'_>,
+        scope: &BindingScope<'_>,
+        event_id: &WireId,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        verify_session(&mut tx, session).await?;
+        let binding = binding(&mut tx, session.account_id, scope).await?;
+        let item = event_by_id(&mut tx, scope.binding_id, event_id.as_str()).await?;
+        if item.state == "admitted"
+            || item.state == "refused"
+            || item.has_complete_payload(item.payload()?.as_ref())
+        {
+            return Ok(());
+        }
+        let reason = RefusalReason::MutationTarget;
+        refuse(&mut tx, scope.binding_id, &item, reason).await?;
+        self.finish_ingress_event(tx, scope.binding_id, binding, &item)
+            .await
+            .map(drop)
+    }
+
     async fn finish_ingress_event(
         &self,
         mut tx: Transaction<'_, Sqlite>,

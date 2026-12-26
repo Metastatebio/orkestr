@@ -318,6 +318,10 @@ impl Peer {
             | (_, "ptt", Some(MediaKind::VoiceNote))
             | (_, "video" | "ptv", Some(MediaKind::Video))
             | (_, "sticker", Some(MediaKind::Sticker)) => event.media_kind,
+            (ChangeKind::Message, "revoked", _) => {
+                self.end_deleted(&session, &event).await?;
+                return Ok(Value::Null);
+            }
             _ => return Ok(Value::Null),
         };
         let Some((binding_id, allow_media)) = self
@@ -412,6 +416,31 @@ impl Peer {
             receipt,
             media_limits: media.map(|_| intake::media_limits()),
         })
+    }
+
+    async fn end_deleted(&self, session: &Session<'_>, event: &ObserveInbound) -> Result<()> {
+        let kind = chat_kind(event.chat_kind);
+        let route = self
+            .store
+            .whatsapp_ingress_route(event.account_id.as_str(), event.chat_id.as_str(), kind)
+            .await?;
+        let Some((binding_id, _)) = route else {
+            return Ok(());
+        };
+        let scope = BindingScope {
+            binding_id: &binding_id,
+            chat_id: event.chat_id.as_str(),
+            chat_kind: kind,
+        };
+        match self
+            .store
+            .end_deleted_whatsapp_ingress(session, &scope, &event.event_id)
+            .await
+        {
+            // Core never reserved this message.
+            Err(StoreError::NotFound) => Ok(()),
+            result => result,
+        }
     }
 
     fn report(&self, binding_id: &str, provider_message_id: &WireId, refusal: CoreRefusal) {

@@ -31,13 +31,8 @@ impl Store {
             .bind(p.run.run_id.to_string()).bind(i64::try_from(p.run.lease_generation).map_err(db)?)
             .bind(i64::try_from(p.run.dispatch_fence).map_err(db)?).bind(c.owner.to_string())
             .bind(p.run.conversation_id.to_string()).fetch_one(&mut *conn).await.map_err(db)?;
-        let held: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM ordinary_input_holds WHERE event_id=?")
-                .bind(parent.get::<&str, _>("event_id"))
-                .fetch_one(&mut *conn)
-                .await
-                .map_err(db)?;
-        if ready != 1 || completed != 1 || held != 0 {
+        let held = super::cut_turn::run_held(conn, parent.get("event_id")).await?;
+        if ready != 1 || completed != 1 || held {
             return Err(RuntimeStoreError::Fenced);
         }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]

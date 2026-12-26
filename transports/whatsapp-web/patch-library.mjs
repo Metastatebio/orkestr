@@ -1,6 +1,7 @@
-// Part of `npm run build`: fixes two places in the pinned whatsapp-web.js where a sent message
-// can get lost, so that a delivered send looks failed. Exact files only; any other content stops
-// the build. Remove a patch once the library returns the sent message itself (wwebjs #201933).
+// Part of `npm run build`: fixes the pinned whatsapp-web.js in three places. In two a sent message
+// can get lost, so that a delivered send looks failed. In one a signed-out start can hang. Exact
+// files only; any other content stops the build. Remove the send patches once the library returns
+// the sent message itself (wwebjs #201933).
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -37,8 +38,30 @@ const PATCHES = [
     // the same chat differently (phone number or @lid).
     file: 'Client.js',
     before: '38555755f0ca880acb7d0bcbeb85917e75c557d965513481259ddc2a8caeeed1',
-    after: 'f8e9939059b08f4bb299e4921d42f312e77ad71bf260ee1c9fdee3a849c6dcce',
+    after: '7caae8ee06bddfdfdc936f21640d0c2a7234cda23aa50af1f7585a46514f3ce8',
     changes: [
+      // WhatsApp sends some signed-out visitors to a light page, /login/, which lacks the modules
+      // the library waits for. Its cookie wa_ul keeps that choice for the profile. Without the
+      // cookie WhatsApp chooses again. The link itself is not stored in cookies.
+      [`        await page.goto(WhatsWebURL, {
+            waitUntil: 'load',
+            timeout: 0,
+            referer: 'https://whatsapp.com/',
+        });
+`, `        for (let visit = 1; ; visit++) {
+            await page.goto(WhatsWebURL, {
+                waitUntil: 'load',
+                timeout: 0,
+                referer: 'https://whatsapp.com/',
+            });
+            if (visit === 10 || !page.url().startsWith(WhatsWebURL + 'login'))
+                break;
+            const cookies = await browser.cookies();
+            await browser.deleteCookie(
+                ...cookies.filter((cookie) => cookie.name === 'wa_ul'),
+            );
+        }
+`],
       [`                    options,
                 );
                 return msg ? window.WWebJS.getMessageModel(msg) : undefined;

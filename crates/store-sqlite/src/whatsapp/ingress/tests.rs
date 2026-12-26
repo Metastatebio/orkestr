@@ -682,6 +682,93 @@ mod review_regressions {
         );
     }
 
+    /// WhatsApp repeats a message as an edit of itself. It starts no turn, also
+    /// when the stored text has rules, a label and a quote around the words.
+    #[tokio::test]
+    async fn an_edit_that_changes_nothing_starts_no_turn() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let path = dir.db();
+        let (store, owner, conversation, session) = setup(&path).await;
+        let rules = path.with_file_name("rules.md");
+        std::fs::write(&rules, b"abc").unwrap();
+        let manifest = |rules: Option<&std::path::Path>| {
+            let mut binding = serde_json::json!({"binding_id": group().binding_id,
+                "chat_id": group().chat_id, "chat_kind": "group",
+                "conversation_id": conversation.to_string(), "pending_limit": 2,
+                "attachments_enabled": true,
+                "aliases": [{"sender_id":"owner","participant_id":"owner","role":"owner","label":"Owner"}]});
+            if let Some(rules) = rules {
+                binding["instructions_path"] = serde_json::json!(rules);
+            }
+            serde_json::from_value(serde_json::json!({
+                "format": "orkestr-whatsapp-route-manifest-v1", "account_id": "account-a",
+                "peer_id": "a".repeat(64), "owner_id": owner.to_string(), "bindings": [binding]
+            }))
+            .unwrap()
+        };
+        let messages = || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM messages")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap()
+        };
+        let mut quoted: Option<String> = None;
+        for chat in ["plain", "ruled"] {
+            store
+                .configure_whatsapp_route_rules(&manifest((chat == "ruled").then_some(&rules)))
+                .unwrap();
+            let id = format!("provider-{chat}");
+            let first = format!("event-{chat}");
+            let source = fixture_input(&first, &id, "owner", EventKind::Message);
+            let sequence = reserve(&store, &session, &source).await.sequence;
+            let mut sent = message("Please check:\n\nv2");
+            if let (InboundChange::Message { quote, .. }, Some(provider)) = (&mut sent, &quoted) {
+                *quote = Some(orkestr_v2_contracts::whatsapp_transport::Quote::Resolved {
+                    provider_message_id: wire(provider),
+                });
+            }
+            let request = completion(&source, sequence, sent);
+            let receipt = complete(&store, &session, &request).await.unwrap();
+            let stored = input(&store, &receipt).await;
+            assert_eq!(stored.contains("[Chat rules "), chat == "ruled", "{stored}");
+            assert_eq!(stored.contains("[Replying to "), quoted.is_some());
+            quoted = Some(id.clone());
+            // A part of the words, or a return to them later, is an edit.
+            for (n, (text, starts)) in [
+                ("Please check:\n\nv2", false),
+                ("v2", true),
+                ("v2", false),
+                ("Please check:\n\nv2", true),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let before = messages().await;
+                let event = format!("edit-{chat}-{n}");
+                let edit = fixture_input(&event, &id, "owner", EventKind::Edit);
+                let sequence = reserve(&store, &session, &edit).await.sequence;
+                let change = InboundChange::Edit {
+                    skipped: vec![],
+                    text: text.into(),
+                    attachments: vec![],
+                };
+                let request = completion(&edit, sequence, change);
+                let receipt = complete(&store, &session, &request).await.unwrap();
+                let revised = matches!(receipt.disposition, IngressDisposition::Revised { .. });
+                assert_eq!(revised, starts, "{chat} {n}: {receipt:?}");
+                assert_eq!(messages().await - before, i64::from(starts), "{chat} {n}");
+            }
+        }
+        store.close().await;
+    }
+
+    #[test]
+    fn the_words_of_a_composed_message_end_before_its_file_notes() {
+        let stored = "[WhatsApp: Owner]\n\nOwner: See this\n\n[WhatsApp attachments imported into this conversation's attachment store, manifest m:\n- a.png]";
+        assert!(super::super::apply::says(stored, "Owner", "See this"));
+        assert!(!super::super::apply::says(stored, "Owner", "this"));
+    }
+
     #[tokio::test]
     async fn invalid_media_settles_with_its_caption_and_replays_across_restart() {
         let dir = crate::capability_registry::tests::Scratch::new();

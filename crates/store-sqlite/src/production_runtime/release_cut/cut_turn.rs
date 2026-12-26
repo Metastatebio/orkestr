@@ -18,7 +18,7 @@
 // timer that is no longer enabled.
 use super::cut_release::{occurred_ms, release_stop};
 use super::*;
-use crate::history_import::timers::input::owner_stopped_after;
+use crate::history_import::timers::{agent::AGENT_CANCEL_KEY, input::owner_stopped_after};
 use crate::whatsapp_ingress::{INGRESS_REQUEST_PREFIX, READMIT_REQUEST_PREFIX};
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::{ConversationId, MessageId, MessageInput};
@@ -70,14 +70,95 @@ pub enum CutTurn {
     NotYet,
 }
 
+/// SQL: the firing `i` of the timer `t` was revoked by its own turn only: the timer's last
+/// control is the cancel that turn made ("done, stop checking"). It ends every later firing, but
+/// the turn that made it finishes. A cancel by the owner or by another turn is no such cancel.
+/// One receipt by its primary key (`record_own_cancel`): every renewal of the turn asks this.
+const CANCELLED_BY_OWN_TURN: &str = "(t.state='disabled' AND t.generation=i.generation+1
+     AND EXISTS(SELECT 1 FROM ledger_command_receipts own WHERE own.owner_id=t.owner_id
+      AND own.scope='timer-control:'||t.namespace AND own.command_id='own-cancel:'||t.generation
+      AND own.receipt=json_quote(i.message_id)))";
+
+/// Whether the hold of the input with event `?1` is nothing but such a cancel.
+static OWN_CANCEL_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "SELECT NOT EXISTS(SELECT 1 FROM production_held_inputs WHERE event_id=?1)
+  AND NOT EXISTS(SELECT 1 FROM owner_input_retirements WHERE event_id=?1)
+  AND EXISTS(SELECT 1 FROM dormant_timer_inputs i JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace
+   WHERE i.event_id=?1 AND {CANCELLED_BY_OWN_TURN})"
+    )
+});
+
+/// `run` has just cancelled the timer `namespace`: keep that fact if one of the timer's firings,
+/// or a continuation of its turn, started the run.
+pub(crate) async fn record_own_cancel(
+    tx: &mut SqliteConnection,
+    owner: &OwnerId,
+    namespace: &str,
+    run: &str,
+    request_key: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(&format!(
+        "INSERT INTO ledger_command_receipts(owner_id,scope,command_id,kind,digest,receipt,created_ms)
+         SELECT k.owner_id,'timer-control:'||k.namespace,'own-cancel:'||k.generation,'timer.own_cancel',
+                k.semantic_digest,json_quote(i.message_id),CAST(unixepoch('subsec')*1000 AS INTEGER)
+         FROM production_runs r JOIN dormant_timer_inputs i ON i.message_id=COALESCE({},r.message_id)
+         JOIN dormant_timer_controls k ON k.owner_id=i.owner_id AND k.namespace=i.namespace AND k.request_key=?
+         WHERE r.id=? AND r.owner_id=? AND i.owner_id=r.owner_id AND i.namespace=?",
+        first_message("r")
+    ))
+    .bind(format!("{AGENT_CANCEL_KEY}{request_key}"))
+    .bind(run)
+    .bind(owner.to_string())
+    .bind(namespace)
+    .execute(tx)
+    .await
+    .map(drop)
+}
+
+/// Whether the run of input `event` may not go on: its input is held, and not merely because
+/// this very turn cancelled the timer that started it. The turn that takes on a cut one has an
+/// input of its own; the hold of the firing it continues counts for it as well.
+pub(in crate::production_runtime) async fn run_held(
+    conn: &mut SqliteConnection,
+    event: &str,
+) -> Result<bool> {
+    let held: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ordinary_input_holds WHERE event_id=?)")
+            .bind(event)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(db)?;
+    if !held {
+        let message: Option<String> =
+            sqlx::query_scalar("SELECT message_id FROM events WHERE id=?")
+                .bind(event)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(db)?
+                .flatten();
+        let Some(message) = message else {
+            return Ok(false);
+        };
+        let message = MessageId(message.parse().map_err(db)?);
+        return continues_revoked_firing(conn, &message).await.map_err(db);
+    }
+    let own: bool = sqlx::query_scalar(&OWN_CANCEL_SQL)
+        .bind(event)
+        .fetch_one(conn)
+        .await
+        .map_err(db)?;
+    Ok(!own)
+}
+
 /// SQL: message `{message}` is a timer's firing that was cancelled, or whose timer the owner
-/// turned off or changed since (the rule of `ordinary_input_holds`).
+/// turned off or changed since (the rule of `ordinary_input_holds`), other than by its own turn.
 fn revoked_firing(message: &str) -> String {
     format!(
         "EXISTS(SELECT 1 FROM dormant_timer_inputs i JOIN dormant_timer_claims c ON c.claim_id=i.claim_id
     JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace
     WHERE i.message_id={message} AND (c.cancelled=1 OR c.generation!=i.generation OR t.generation!=i.generation
-     OR t.state NOT IN ('enabled','exhausted')))"
+     OR t.state NOT IN ('enabled','exhausted')) AND NOT {CANCELLED_BY_OWN_TURN})"
     )
 }
 
@@ -250,6 +331,25 @@ impl Store {
         }
         self.commit_inbox(tx, &conversation).await.map_err(db)?;
         Ok(CutTurn::Continued(receipt.message_id))
+    }
+
+    /// Whether nothing is left to continue of the cut turn `run`: it was
+    /// continued, a later turn has its session, or the owner stopped it.
+    pub async fn cut_turn_over(&self, run: &orkestr_v2_contracts::RunId) -> Result<bool> {
+        if self.authority.is_some() {
+            return Err(RuntimeStoreError::Unauthorized);
+        }
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        let Some(row) = sqlx::query(&turns_sql())
+            .bind(run.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?
+        else {
+            return Ok(true);
+        };
+        Ok(over(&mut tx, &run.to_string()).await?
+            || (row.get("recovery") && self.recovery_decided(&mut tx, &row).await?))
     }
 
     /// Whether the WhatsApp recovery has decided about the cut turn in `row` since it ended: it
