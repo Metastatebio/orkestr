@@ -299,7 +299,7 @@ fn streaming_deltas_are_never_progress_only_completed_items_are() {
     );
 }
 
-/// otcanClaw-PA 2026-10-29 (run c66a3858): the first response stream started
+/// 2026-10-29: the first response stream started
 /// the final answer, sent "Two Doc" and went idle; after its 300 s stream idle
 /// timeout Codex retried as a new response whose final answer completed with a
 /// new item id. The first item never completed, and the turn was refused

@@ -7,8 +7,9 @@ import hashlib
 import stat
 import time
 from codex_bounded.trust import metadata,protected
-from .contract import canonical,generation,identifier,require
+from .contract import Refused,canonical,generation,identifier,require
 from .launch import atomic
+from .managed_budget import refusal
 
 
 def capability(value):
@@ -231,5 +232,8 @@ def dispatch(manager,request,window):
         if operation=='managed_cancel' and record['state'] not in ('completed','unknown','cancelled'):
             if record['request']['operation']=='desk_login' and record['state']=='consumed':
                 manager.desk.cancel(record['request_id'])
-            else:record['state']='cancelled';atomic(path,record)
+            else:
+                if record['state']=='pending' and 'refusal' in request:
+                    record['result']=refusal(Refused(request['refusal']),'refused')
+                record['state']='cancelled';atomic(path,record)
     return {'ok':True,'receipt':manager.ledger.status(request['conversation_id']),'managed_operation':receipt(record)}

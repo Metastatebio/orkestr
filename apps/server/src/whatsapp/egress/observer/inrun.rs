@@ -1288,7 +1288,7 @@ mod tests {
         seen
     }
 
-    /// 2026-12-23, otcanClaw-hosting: an update continuation ran for 90
+    /// 2026-12-23: an update continuation ran for 90
     /// minutes while "Switched to AWS?" waited.
     #[tokio::test]
     async fn a_waiting_message_is_told_once_and_warned_only_when_nothing_works() {

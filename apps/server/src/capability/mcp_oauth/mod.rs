@@ -70,6 +70,8 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
                     bridge::PATH
                         | bridge::UPLOAD
                         | bridge::UPLOADS
+                        | bridge::DOWNLOAD
+                        | bridge::DOWNLOADS
                         | AS_METADATA
                         | RESOURCE_METADATA
                         | RESOURCE_METADATA_MCP
@@ -126,6 +128,7 @@ pub(crate) struct Config {
     /// below a name, else one exact host.
     #[serde(default = "default_file_hosts")]
     pub file_hosts: Vec<String>,
+    /// Not used any more. The Host's config tool may still write it.
     #[serde(default)]
     pub connector_files_socket: Option<std::path::PathBuf>,
     /// Grants name this account only as `orkestr`. Before changing it,
@@ -149,7 +152,8 @@ fn default_file_hosts() -> Vec<String> {
 
 pub struct McpOAuth {
     config: Config,
-    links: bridge::Links,
+    links: bridge::Links<bridge::Upload>,
+    downloads: bridge::Links<bridge::Download>,
     metadata: Arc<dyn ClientMetadata>,
     documents: Mutex<HashMap<String, (Client, Instant)>>,
 }
@@ -159,6 +163,7 @@ impl McpOAuth {
         Self {
             config,
             links: Default::default(),
+            downloads: Default::default(),
             metadata,
             documents: Mutex::default(),
         }
