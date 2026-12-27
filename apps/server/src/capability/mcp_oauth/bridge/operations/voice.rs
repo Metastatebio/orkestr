@@ -11,9 +11,11 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use orkestr_v2_store_sqlite::mcp_oauth::{Access, SendError, SendRequest};
+use orkestr_v2_store_sqlite::mcp_oauth::{SendError, SendRequest};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest as _, Sha256};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -27,6 +29,9 @@ const WAIT_SECONDS: u32 = if cfg!(test) { 1 } else { 20 };
 pub(crate) const LIMIT: Duration = Duration::from_secs(28);
 /// The longest answer read aloud.
 const SPOKEN: usize = 600;
+/// Requests answered at the same time, of one key and of all.
+const CALLS_PER_KEY: usize = 3;
+const CALLS: usize = 12;
 
 pub(crate) fn resource(state: &AppState) -> String {
     format!("{}/mcp/voice", base(state))
@@ -71,6 +76,16 @@ fn refusal(code: &str) -> Response {
             "not_found",
             "I do not know this question.",
         ),
+        "bridge_request_conflict" => say(
+            StatusCode::CONFLICT,
+            "conflict",
+            "This question got mixed up with another one. Please ask again.",
+        ),
+        "busy" => say(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many",
+            "I am still working on other questions. Please try again in a moment.",
+        ),
         "bridge_message_invalid" => say(
             StatusCode::BAD_REQUEST,
             "invalid",
@@ -84,25 +99,52 @@ fn refusal(code: &str) -> Response {
     }
 }
 
-/// The call of a live key and the only chat it reaches.
-async fn open(state: AppState, headers: &HeaderMap) -> Result<(Call, String), &'static str> {
+/// The voice requests being answered now, by the hash of their key.
+#[derive(Clone, Default)]
+pub(crate) struct Calls(Arc<Mutex<Vec<[u8; 32]>>>);
+
+/// One place among them, given back when the request ends or the device hangs up.
+struct Place(Calls, [u8; 32]);
+
+impl Calls {
+    fn enter(&self, key: &str) -> Option<Place> {
+        let hash: [u8; 32] = Sha256::digest(key).into();
+        let mut calls = self.0.lock().ok()?;
+        let own = calls.iter().filter(|call| **call == hash).count();
+        if calls.len() >= CALLS || own >= CALLS_PER_KEY {
+            return None;
+        }
+        calls.push(hash);
+        Some(Place(self.clone(), hash))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if let Ok(mut calls) = self.0 .0.lock() {
+            if let Some(at) = calls.iter().position(|call| *call == self.1) {
+                calls.swap_remove(at);
+            }
+        }
+    }
+}
+
+/// A live key's request and the conversation id of the only chat it reaches.
+struct Voice {
+    cx: Call,
+    chat: String,
+    _place: Place,
+}
+
+async fn open(state: AppState, headers: &HeaderMap) -> Result<Voice, &'static str> {
     if runtime(&state).is_none() {
         return Err("not_configured");
     }
     let (token, resource) = (super::super::bearer(headers).to_owned(), resource(&state));
-    let principal = state
-        .store
-        .mcp_principal(&token, &resource, now_ms())
-        .await
-        .map_err(|_| "bridge_error")?
-        .ok_or("bridge_grant_revoked")?;
-    let chat = state
-        .store
-        .mcp_bridge_conversations(&principal.grant, Access::Observe)
-        .await
-        .map_err(|_| "bridge_error")?
-        .pop()
-        .ok_or("bridge_thread_not_found")?;
+    // Before any work on the database.
+    let place = state.voice_calls.enter(&token).ok_or("busy")?;
+    let store = &state.store;
+    let (principal, chat) = store.mcp_voice_chat(&token, &resource, now_ms()).await?;
     let cx = Call {
         state,
         token,
@@ -110,7 +152,46 @@ async fn open(state: AppState, headers: &HeaderMap) -> Result<(Call, String), &'
         principal,
         deadline: Instant::now() + LIMIT,
     };
-    Ok((cx, chat.thread_id))
+    Ok(Voice {
+        cx,
+        chat,
+        _place: place,
+    })
+}
+
+impl Voice {
+    /// Gives `body` out only if the key still opens the chat now, after the
+    /// answer was read.
+    async fn give(&self, body: Value) -> Response {
+        let (cx, now) = (&self.cx, now_ms());
+        let store = &cx.state.store;
+        match store.mcp_voice_chat(&cx.token, &cx.resource, now).await {
+            Ok((_, chat)) if chat == self.chat => Json(body).into_response(),
+            Ok(_) => refusal("bridge_thread_not_found"),
+            Err(code) => refusal(code),
+        }
+    }
+
+    /// Wait for the answer to one question. Each look at the store checks the
+    /// key and the chat again, so a disconnected device stops waiting.
+    async fn follow(&self, id: &str) -> Response {
+        let state = match wait(&self.cx, &self.chat, id, WAIT_SECONDS).await {
+            Ok(state) => state,
+            // A slow store after the question was stored: it is still worked on.
+            Err("bridge_error") => json!({"status":"still_working"}),
+            Err(code) => return refusal(code),
+        };
+        let mut body = match state["status"].as_str() {
+            Some("answered") => answered(state["reply"]["text"].as_str().unwrap_or_default()),
+            Some("still_working") => {
+                json!({"status":"working","spoken":"I am still working on it."})
+            }
+            Some("completed_without_reply") => json!({"status":"done","spoken":"Done."}),
+            _ => json!({"status":"failed","spoken":"That did not work. Please ask again."}),
+        };
+        body["id"] = id.into();
+        self.give(body).await
+    }
 }
 
 async fn turn(
@@ -118,26 +199,24 @@ async fn turn(
     headers: HeaderMap,
     body: Result<Json<Turn>, JsonRejection>,
 ) -> Response {
-    let (cx, thread) = match open(state, &headers).await {
-        Ok(open) => open,
+    let voice = match open(state, &headers).await {
+        Ok(voice) => voice,
         Err(code) => return refusal(code),
     };
     let Ok(Json(turn)) = body else {
         return refusal("bridge_message_invalid");
     };
     let request = SendRequest {
-        thread_id: &thread,
+        thread_id: &voice.chat,
         request_id: &turn.request_id,
         text: &turn.text,
         deliver_to_whatsapp: false,
     };
-    let sent = cx
-        .state
-        .store
-        .mcp_send(&cx.token, &cx.resource, request, now_ms())
-        .await;
-    match sent {
-        Ok(sent) => follow(&cx, &thread, &sent.message_id).await,
+    let cx = &voice.cx;
+    let store = &cx.state.store;
+    let sent = store.mcp_send(&cx.token, &cx.resource, request, now_ms());
+    match sent.await {
+        Ok(sent) => voice.follow(&sent.message_id).await,
         Err(SendError::RateLimited { .. }) => say(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many",
@@ -153,57 +232,29 @@ async fn answer(
     Path(id): Path<String>,
 ) -> Response {
     match open(state, &headers).await {
-        Ok((cx, thread)) => follow(&cx, &thread, &id).await,
+        Ok(voice) => voice.follow(&id).await,
         Err(code) => refusal(code),
     }
 }
 
-/// Wait for the answer to one question.
-async fn follow(cx: &Call, thread: &str, id: &str) -> Response {
-    let state = match wait(cx, thread, id, WAIT_SECONDS).await {
-        Ok(state) => state,
-        // A slow store after the question was stored: it is still worked on.
-        Err("bridge_error") => json!({"status":"still_working"}),
-        Err(code) => return refusal(code),
-    };
-    let mut body = match state["status"].as_str() {
-        Some("answered") => answered(state["reply"]["text"].as_str().unwrap_or_default()),
-        Some("still_working") => json!({"status":"working",
-            "spoken":"I am on it. Ask for the last answer in a moment."}),
-        Some("completed_without_reply") => json!({"status":"done","spoken":"Done."}),
-        _ => json!({"status":"failed","spoken":"That did not work. Please ask again."}),
-    };
-    body["id"] = id.into();
-    Json(body).into_response()
-}
-
 /// The chat's newest answer, also one that came after a longer job.
 async fn latest(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let (cx, thread) = match open(state, &headers).await {
-        Ok(open) => open,
+    let voice = match open(state, &headers).await {
+        Ok(voice) => voice,
         Err(code) => return refusal(code),
     };
-    let history = cx
-        .state
-        .store
-        .mcp_thread_history(&cx.principal, &thread, "", 100)
-        .await;
-    let messages = match history {
-        Ok(history) => history.messages,
-        Err(code) => return refusal(code),
-    };
-    let newest = messages
-        .iter()
-        .rev()
-        .find(|message| message.role == "assistant" && message.actor["kind"] == "assistant");
-    match newest {
-        Some(message) => {
-            let mut body = answered(&message.text);
-            body["at"] = message.created_at.as_str().into();
-            Json(body).into_response()
+    let store = &voice.cx.state.store;
+    let newest = store.mcp_voice_answer(&voice.cx.principal, &voice.chat);
+    let body = match newest.await {
+        Ok(Some((text, at))) => {
+            let mut body = answered(&text);
+            body["at"] = at.into();
+            body
         }
-        None => say(StatusCode::OK, "none", "There is no answer yet."),
-    }
+        Ok(None) => json!({"status":"none","spoken":"There is no answer yet."}),
+        Err(code) => return refusal(code),
+    };
+    voice.give(body).await
 }
 
 fn answered(text: &str) -> Value {

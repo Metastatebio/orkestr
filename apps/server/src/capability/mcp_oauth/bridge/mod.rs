@@ -1,8 +1,9 @@
 //! Stateless and SDK Streamable HTTP transports for the Core thread bridge.
 mod operations;
 pub(crate) use operations::{
-    page_origin, voice_resource, Download, GermanConfig, Links, Upload, DOWNLOAD, DOWNLOADS,
-    UPLOAD, UPLOADS, UPLOAD_LIMIT, VOICE, VOICE_ANSWER, VOICE_LATEST, VOICE_LIMIT, VOICE_TURN,
+    page_origin, voice_resource, Download, GermanConfig, Links, Upload, VoiceCalls, DOWNLOAD,
+    DOWNLOADS, UPLOAD, UPLOADS, UPLOAD_LIMIT, VOICE, VOICE_ANSWER, VOICE_LATEST, VOICE_LIMIT,
+    VOICE_TURN,
 };
 mod tools;
 

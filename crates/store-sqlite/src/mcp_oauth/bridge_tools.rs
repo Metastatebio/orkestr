@@ -2,7 +2,7 @@
 use super::{
     bridge_conversations_on, journal, principal_on,
     timeline::{Entry, Timeline},
-    Access, BridgeConversation, ChangeKind, Grant, Principal, THREADS,
+    Access, BridgeConversation, ChangeKind, Principal, THREADS,
 };
 use crate::{
     archived_history::selected_mcp_source,
@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 pub(super) type ToolResult<T> = Result<T, &'static str>;
 pub(super) const FAILED: &str = "bridge_error";
-const THREAD_MISSING: &str = "bridge_thread_not_found";
+pub(super) const THREAD_MISSING: &str = "bridge_thread_not_found";
 const MESSAGE_MISSING: &str = "bridge_message_not_found";
 const SEND_KEY: &str = "mcp:";
 const HOURLY_LIMIT: i64 = 30;
@@ -123,6 +123,9 @@ pub(super) async fn target(
     if !identifier(id) {
         return Err(THREAD_MISSING);
     }
+    if principal.voice {
+        return super::voice::target(conn, principal, id).await;
+    }
     bridge_conversations_on(conn, &principal.grant, access)
         .await
         .map_err(|_| FAILED)?
@@ -152,11 +155,12 @@ pub(super) async fn unrestricted(
 /// Whether the assistant may send one more message to this chat now.
 pub(super) async fn send_room(
     conn: &mut SqliteConnection,
-    grant: &Grant,
+    principal: &Principal,
     conversation: &str,
     now: i64,
 ) -> Result<(), SendError> {
     unrestricted(conn, conversation).await?;
+    let grant = &principal.grant;
     let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
     let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
         "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m
@@ -170,7 +174,7 @@ pub(super) async fn send_room(
     .fetch_one(conn)
     .await
     .map_err(|_| FAILED)?;
-    let limit = if super::voice::is_voice(&grant.agent_id) {
+    let limit = if principal.voice {
         VOICE_HOURLY_LIMIT
     } else {
         HOURLY_LIMIT
@@ -376,6 +380,17 @@ pub struct WhatsAppInbound {
 }
 
 impl Store {
+    /// The chat `id` a principal reaches for `access`.
+    pub async fn mcp_bridge_target(
+        &self,
+        principal: &Principal,
+        access: Access,
+        id: &str,
+    ) -> ToolResult<BridgeConversation> {
+        let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
+        target(&mut tx, principal, access, id).await
+    }
+
     /// Whether this enabled WhatsApp account serves a group of this owner, as
     /// `mcp_whatsapp_group_messages` reads them.
     pub async fn mcp_owner_has_whatsapp(&self, owner: &str, account: &str) -> ToolResult<bool> {
@@ -525,7 +540,7 @@ impl Store {
         if !identifier(request.request_id) {
             return Err("bridge_message_invalid".into());
         }
-        let grant = principal.grant;
+        let grant = &principal.grant;
         let (key, alternate) = if file.is_some() {
             let key = file_send_key(&grant.agent_id, request.request_id);
             (key.clone(), key)
@@ -560,6 +575,10 @@ impl Store {
             .await
             .map_err(|_| FAILED)?;
         if let Some(row) = existing.as_ref() {
+            // A device must not hear the answer to another question.
+            if principal.voice && row.get::<&str, _>("text") != without_core_marks(text) {
+                return Err("bridge_request_conflict".into());
+            }
             return Ok(duplicate(row, request.thread_id));
         }
         if text.is_empty() || text.encode_utf16().count() > 16_000 {
@@ -568,7 +587,7 @@ impl Store {
         let owner = OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| FAILED)?);
         let conversation =
             ConversationId(Uuid::parse_str(&thread.conversation_id).map_err(|_| FAILED)?);
-        send_room(&mut tx, &grant, &thread.conversation_id, now).await?;
+        send_room(&mut tx, &principal, &thread.conversation_id, now).await?;
         let input = MessageInput {
             client_message_id: key.clone(),
             // An assistant's words never pass for Core's own lines.
@@ -599,7 +618,7 @@ impl Store {
         journal::record(
             &mut tx,
             &grant.owner_id,
-            request.thread_id,
+            &thread.thread_id,
             &id,
             ChangeKind::Created,
             Some(&grant.agent_id),

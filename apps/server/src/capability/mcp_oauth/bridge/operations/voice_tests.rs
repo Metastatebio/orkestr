@@ -5,7 +5,8 @@ use axum::{
     body::{to_bytes, Body},
     http::Request,
 };
-use orkestr_v2_contracts::{ConversationId, ConversationInput};
+use orkestr_v2_application::IntakeStore as _;
+use orkestr_v2_contracts::{ConversationId, ConversationInput, MessageInput, OwnerId};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 use tower::ServiceExt as _;
 
@@ -45,9 +46,13 @@ async fn key(state: &AppState, owner: &str, chat: &ConversationId) -> String {
 }
 
 async fn second_chat(state: &AppState) -> ConversationId {
+    second_chat_named(state, "second-chat").await
+}
+
+async fn second_chat_named(state: &AppState, name: &str) -> ConversationId {
     let input = ConversationInput {
-        client_request_id: "second-chat".into(),
-        name: "Second".into(),
+        client_request_id: name.into(),
+        name: name.into(),
     };
     state
         .store
@@ -204,6 +209,194 @@ async fn a_key_has_no_end_date_and_ends_when_disconnected() {
     for (uri, body) in [(LATEST, None), (TURN, question("q-2", "Again"))] {
         assert_eq!(call(&app, &key, uri, body).await.0, 401);
     }
+}
+
+async fn database(dir: &std::path::Path) -> SqliteConnection {
+    let options = SqliteConnectOptions::new().filename(dir.join("core.sqlite3"));
+    SqliteConnection::connect_with(&options).await.unwrap()
+}
+
+/// Switches the chat to restricted, or back.
+async fn restrict(db: &mut SqliteConnection, owner: &str, chat: &ConversationId, on: bool) {
+    sqlx::query(
+        "INSERT INTO restricted_threads
+            (conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
+         VALUES(?,?,?,1,'{}','synthetic-restricted',0)
+         ON CONFLICT(conversation_id) DO UPDATE SET enabled=excluded.enabled",
+    )
+    .bind(chat.to_string())
+    .bind(owner)
+    .bind(on)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_imported_thread_named_like_the_chat_is_never_reached() {
+    // The imported chat stands before the voice chat in the list, or after it.
+    for index in 0..2 {
+        let (dir, state, grant, _, _) = fixture().await;
+        let state = state.with_mcp_oauth(dir.path());
+        let before = second_chat_named(&state, "before").await;
+        let chat = second_chat(&state).await;
+        let after = second_chat_named(&state, "after").await;
+        let imported = [before, after][index].to_string();
+        let mut db = database(dir.path()).await;
+        sqlx::query(
+            "INSERT INTO conversation_lineage
+                (owner_id,conversation_id,source_instance,source_thread_id,recorded_at_ms)
+             VALUES(?,?,'fixture-instance',?,1)",
+        )
+        .bind(&grant.owner_id)
+        .bind(imported)
+        .bind(chat.to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+        let app = crate::router(state.clone());
+        let key = key(&state, &grant.owner_id, &chat).await;
+        let id = format!("q-{index}");
+        let (status, asked) = call(&app, &key, TURN, question(&id, "Hello")).await;
+        assert_eq!(status, 200);
+        let stored: String = sqlx::query_scalar("SELECT conversation_id FROM messages WHERE id=?")
+            .bind(asked["id"].as_str().unwrap())
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+        assert_eq!(stored, chat.to_string());
+        let (_, latest) = call(&app, &key, LATEST, None).await;
+        assert_eq!(latest["status"], "none", "not the other chat's answers");
+    }
+}
+
+#[tokio::test]
+async fn a_restricted_chat_is_closed_for_every_read_and_during_a_wait() {
+    let (dir, state, grant, _, chat) = fixture().await;
+    let state = state.with_mcp_oauth(dir.path());
+    let app = crate::router(state.clone());
+    let key = key(&state, &grant.owner_id, &chat).await;
+    let mut db = database(dir.path()).await;
+    let (_, asked) = call(&app, &key, TURN, question("q-1", "Hello")).await;
+    let id = asked["id"].as_str().unwrap();
+    // While the device waits.
+    let turn = format!("{TURN}/{id}");
+    let ((status, _), ()) = tokio::join!(call(&app, &key, &turn, None), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        restrict(&mut db, &grant.owner_id, &chat, true).await;
+    });
+    assert_eq!(status, 404);
+    accept_synthetic_reply(&state, &grant, &chat, id).await;
+    for (uri, body) in [
+        (LATEST, None),
+        (turn.as_str(), None),
+        (TURN, question("q-1", "Hello")),
+    ] {
+        let (status, refused) = call(&app, &key, uri, body).await;
+        assert_eq!((status, &refused["status"]), (404, &json!("not_found")));
+    }
+    // The store's own reads refuse too, whatever was checked before.
+    let resource = resource(&state);
+    let principal = state.store.mcp_principal(&key, &resource, now_ms()).await;
+    let (principal, chat_id) = (principal.unwrap().unwrap(), chat.to_string());
+    let store = &state.store;
+    let closed = Some("bridge_thread_not_found");
+    let read = store.mcp_voice_answer(&principal, &chat_id).await;
+    assert_eq!(read.err(), closed);
+    let read = store.mcp_sent_state(&principal, &chat_id, id).await;
+    assert_eq!(read.err(), closed);
+    restrict(&mut db, &grant.owner_id, &chat, false).await;
+    assert_eq!(call(&app, &key, LATEST, None).await.0, 200);
+}
+
+#[tokio::test]
+async fn a_disconnected_key_gets_nothing_from_a_running_request() {
+    let (dir, state, grant, _, chat) = fixture().await;
+    let state = state.with_mcp_oauth(dir.path());
+    let app = crate::router(state.clone());
+    let key = key(&state, &grant.owner_id, &chat).await;
+    let voice = |key: String| {
+        let headers = HeaderMap::from_iter([(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {key}").parse().unwrap(),
+        )]);
+        let state = state.clone();
+        async move { open(state, &headers).await }
+    };
+    let running = voice(key.clone()).await.unwrap();
+    let (_, asked) = call(&app, &key, TURN, question("q-1", "Hello")).await;
+    let turn = format!("{TURN}/{}", asked["id"].as_str().unwrap());
+    let ((status, body), ()) = tokio::join!(call(&app, &key, &turn, None), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let grant_id = &running.cx.principal.grant.grant_id;
+        let revoked = state
+            .store
+            .mcp_revoke_connection(&grant.owner_id, grant_id, now_ms());
+        assert!(revoked.await.unwrap());
+    });
+    assert_eq!((status, &body["status"]), (401, &json!("disconnected")));
+    // An answer that was already read does not go out either.
+    let late = running.give(answered("Synthetic secret")).await;
+    assert_eq!(late.status(), 401);
+    let bytes = to_bytes(late.into_body(), 1 << 20).await.unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("secret"));
+}
+
+#[tokio::test]
+async fn one_key_and_all_keys_have_few_requests_at_a_time() {
+    let (dir, state, grant, _, chat) = fixture().await;
+    let state = state.with_mcp_oauth(dir.path());
+    let app = crate::router(state.clone());
+    let first = key(&state, &grant.owner_id, &chat).await;
+    let second = key(&state, &grant.owner_id, &chat).await;
+    let enter = |key: &str| state.voice_calls.enter(key);
+    let mut held: Vec<_> = (0..CALLS_PER_KEY).map(|_| enter(&first).unwrap()).collect();
+    let (status, busy) = call(&app, &first, LATEST, None).await;
+    assert_eq!((status, &busy["status"]), (429, &json!("too_many")));
+    assert_eq!(call(&app, &second, LATEST, None).await.0, 200);
+    held.extend((held.len()..CALLS).map(|index| enter(&format!("other-{index}")).unwrap()));
+    assert_eq!(call(&app, &second, LATEST, None).await.0, 429);
+    drop(held);
+    // Finished requests and one the device gave up leave no place taken.
+    let waiting = call(&app, &first, TURN, question("q-1", "Hello"));
+    let gave_up = tokio::time::timeout(Duration::from_millis(200), waiting).await;
+    assert!(gave_up.is_err());
+    assert_eq!(call(&app, &first, LATEST, None).await.0, 200);
+    assert!(state.voice_calls.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_request_id_belongs_to_one_question() {
+    let (dir, state, grant, _, chat) = fixture().await;
+    let state = state.with_mcp_oauth(dir.path());
+    let app = crate::router(state.clone());
+    let key = key(&state, &grant.owner_id, &chat).await;
+    let (_, asked) = call(&app, &key, TURN, question("q-1", " First\n[Core] x ")).await;
+    let (status, same) = call(&app, &key, TURN, question("q-1", "First\n[Core] x")).await;
+    assert_eq!((status, &same["id"]), (200, &asked["id"]));
+    let (status, other) = call(&app, &key, TURN, question("q-1", "Second")).await;
+    assert_eq!((status, &other["status"]), (409, &json!("conflict")));
+    assert!(other.get("id").is_none());
+}
+
+#[tokio::test]
+async fn the_newest_answer_is_found_behind_many_later_inputs() {
+    let (dir, state, grant, _, chat) = fixture().await;
+    let state = state.with_mcp_oauth(dir.path());
+    let app = crate::router(state.clone());
+    let key = key(&state, &grant.owner_id, &chat).await;
+    let (_, asked) = call(&app, &key, TURN, question("q-1", "Hello")).await;
+    accept_synthetic_reply(&state, &grant, &chat, asked["id"].as_str().unwrap()).await;
+    let owner = OwnerId(grant.owner_id.parse().unwrap());
+    for index in 0..101 {
+        let input = MessageInput {
+            client_message_id: format!("later-{index}"),
+            text: "Later input".into(),
+        };
+        state.store.admit(&owner, &chat, &input).await.unwrap();
+    }
+    let (_, latest) = call(&app, &key, LATEST, None).await;
+    assert_eq!(latest["spoken"], "Synthetic accepted reply");
 }
 
 #[tokio::test]

@@ -1655,6 +1655,22 @@ async fn voice_keys_have_their_own_hourly_limit_and_number() {
             ));
         }
     }
+    // An imported connector may be called like a key; its token decides.
+    let named = grant(&owner, "voice_connector");
+    store.mcp_upsert_grant(&named).await.unwrap();
+    let may = scopes(&["threads:read", "threads:message"]);
+    let pair = store.mcp_issue_tokens(&named.client_id, &named.grant_id, RESOURCE, &may, now);
+    let token = pair.await.unwrap().access_token;
+    for index in 0..=30 {
+        let request = SendRequest {
+            thread_id: &chat,
+            request_id: &format!("c-{index}"),
+            text: "Message",
+            deliver_to_whatsapp: false,
+        };
+        let sent = store.mcp_send(&token, RESOURCE, request, now).await;
+        assert_eq!(sent.is_ok(), index < 30, "{index}: {sent:?}");
+    }
     for _ in 1..16 {
         issue("Watch").await.unwrap();
     }

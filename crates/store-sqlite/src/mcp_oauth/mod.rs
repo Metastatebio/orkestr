@@ -314,6 +314,8 @@ pub struct Principal {
     pub client_id: String,
     pub scopes: Vec<String>,
     pub grant: Grant,
+    /// The token is a voice key: it names its only chat by conversation id.
+    pub voice: bool,
 }
 
 /// Which grant permission a thread operation uses.
@@ -994,6 +996,7 @@ async fn principal_on(
             client_id: row.get("token_client"),
             scopes: json_strings(row.get("scopes")),
             grant: grant_row(&row),
+            voice: voice::is_voice(resource),
         })
         .filter(|p| p.grant.agent_id == agent_id_for_client(&p.client_id)))
 }

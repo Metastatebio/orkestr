@@ -1451,7 +1451,8 @@ async fn voice_key_section(
         .collect();
     Some(format!(
         "<h2>Phone or watch</h2><p>A voice key lets one device ask one chat and hear its \
-answers. It opens nothing else and works until you disconnect it.</p>\
+answers. Whoever has the key can use it, with everything that chat can do, until you \
+disconnect it. It opens no other chat.</p>\
 <form method=\"post\" action=\"{VOICE_KEY_FORM}\">\
 <input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
 <p><label>Device <input name=\"device\" value=\"iPhone\" maxlength=\"24\" required></label></p>\

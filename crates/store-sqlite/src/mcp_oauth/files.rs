@@ -116,7 +116,7 @@ impl Store {
             return Ok((sent, None));
         }
         let mut conn = self.pool.acquire().await.map_err(|_| FAILED)?;
-        send_room(&mut conn, &principal.grant, &conversation.to_string(), now).await?;
+        send_room(&mut conn, &principal, &conversation.to_string(), now).await?;
         crate::production_runtime::ensure_queue_capacity(&mut conn, &owner)
             .await
             .map_err(|_| "bridge_queue_full")?;
