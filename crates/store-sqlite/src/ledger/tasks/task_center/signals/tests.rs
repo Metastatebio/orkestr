@@ -493,9 +493,12 @@ async fn an_open_goal_without_a_date_shows_after_a_day() {
         |rows: Vec<NeglectSignal>| rows.iter().filter(|r| r.kind == GoalWithoutDate).count();
     assert_eq!(shown(at(&lab, now, &[]).await), 0);
     assert_eq!(shown(at(&lab, now + day + 1_000, &[]).await), 1);
-    lab.agent("dated", update(json!({"due":"2099-01-31"})))
-        .await
-        .unwrap();
+    lab.agent(
+        "dated",
+        update(json!({"due":"2099-01-31","expected_revision":1})),
+    )
+    .await
+    .unwrap();
     assert_eq!(shown(at(&lab, now + day + 1_000, &[]).await), 0);
     lab.finish().await;
 }

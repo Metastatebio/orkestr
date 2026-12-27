@@ -187,11 +187,9 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
     let updated = stored.is_none() || state != old;
     state.aim(cmd.target.as_deref(), cmd.due.as_deref());
     let retargeted = (&state.target, &state.due) != (&old.target, &old.due);
-    let replaces = (old.target.is_some() && state.target != old.target)
-        || (old.due.is_some() && state.due != old.due);
     if let Some(stored) = &stored {
-        // Without a revision a replacement is refused: none is 0.
-        let base = cmd.expected_revision.or(replaces.then_some(0));
+        // Also for an empty field: the owner may just have cleared it. None is 0.
+        let base = cmd.expected_revision.or(retargeted.then_some(0));
         super::command::check_revision(base, stored.revision)?;
     }
     let mut receipt = ctx.receipt("goal.update");
