@@ -1,6 +1,7 @@
 //! Conversation posts: assistant-side messages written into a conversation from outside any
 //! run (an external coordinator session, operator alert tooling). A post never creates an input,
 //! never wakes or steers a provider and never starts execution.
+use crate::ledger::{valid_ledger_digest, valid_ledger_text, LEDGER_LINE_MAX, LEDGER_TEXT_MAX};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -63,6 +64,29 @@ pub struct ConversationPostRequest {
     pub reasoning_effort: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_needs_you_footer: bool,
+    /// The post asks the owner to approve one exact action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<PostApproval>,
+}
+
+/// The approval that a post asks for. Core opens the request together with the
+/// post, so the question and what an answer covers can never come apart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostApproval {
+    /// Names the exact action, and stands in the post's text.
+    pub question: String,
+    pub action_digest: String,
+    /// What the conversation's agent does after the answer.
+    pub after_answer: String,
+}
+impl PostApproval {
+    pub fn is_valid(&self, text: &str) -> bool {
+        valid_ledger_text(&self.question, LEDGER_TEXT_MAX)
+            && text.contains(&self.question)
+            && valid_ledger_digest(&self.action_digest)
+            && valid_ledger_text(&self.after_answer, LEDGER_LINE_MAX)
+    }
 }
 
 /// A bounded token for the WhatsApp debug footer (`[A-Za-z0-9._:-]{1,64}`).

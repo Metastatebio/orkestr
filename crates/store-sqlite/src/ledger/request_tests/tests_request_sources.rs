@@ -34,6 +34,7 @@ pub(super) async fn post(lab: &Lab, key: &str, text: &str) -> ConversationPost {
                 model: None,
                 reasoning_effort: None,
                 include_needs_you_footer: false,
+                approval: None,
             },
         )
         .await

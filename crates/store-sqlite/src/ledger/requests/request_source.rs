@@ -111,6 +111,23 @@ pub(super) async fn text(
     Ok(value.filter(|text: &String| !text.trim().is_empty() && text.trim() != "NO_REPLY"))
 }
 
+/// Record the question's source for the request's revision.
+pub(super) async fn insert(
+    c: &mut Conn,
+    owner: &str,
+    request: &LedgerRequest,
+    source: &RequestSource,
+    now: i64,
+) -> Result<()> {
+    super::post_approval::check_source(c, owner, request, &source.reference).await?;
+    sqlx::query("INSERT INTO ledger_request_sources(request_id,owner_id,conversation_id,request_revision,source_kind,source_id,text_sha256,created_ms) VALUES(?,?,?,?,?,?,?,?)")
+        .bind(request.id.to_string()).bind(owner).bind(request.conversation_id.to_string())
+        .bind(source.request_revision).bind(source.reference.kind.as_str())
+        .bind(source.reference.id.to_string()).bind(&source.text_sha256).bind(now)
+        .execute(c).await.map_err(unavailable)?;
+    Ok(())
+}
+
 pub(super) async fn attach(
     c: &mut Conn,
     ctx: &Ctx<'_>,
@@ -176,10 +193,7 @@ pub(super) async fn attach(
         }
     }
     if prior.is_none() {
-        sqlx::query("INSERT INTO ledger_request_sources(request_id,owner_id,conversation_id,request_revision,source_kind,source_id,text_sha256,created_ms) VALUES(?,?,?,?,?,?,?,?)")
-            .bind(request.id.to_string()).bind(&ctx.owner).bind(&conversation).bind(request.revision)
-            .bind(wanted.reference.kind.as_str()).bind(wanted.reference.id.to_string())
-            .bind(&wanted.text_sha256).bind(ctx.now).execute(&mut *c).await.map_err(unavailable)?;
+        insert(c, &ctx.owner, &request, &wanted, ctx.now).await?;
         changed = true;
     }
     if changed {
