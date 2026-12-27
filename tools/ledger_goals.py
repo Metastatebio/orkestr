@@ -17,7 +17,7 @@ A complete decision requires completion already verified by Core.
 
 INSTRUCTIONS = """
 Goals
-- Every chat with real work has one to three goals. Each says what is reached (--target, for example "50 per week") by its last day (--due YYYY-MM-DD). Take both from what the owner already said and record them yourself, without a question or an approval. When he changes a goal in any words, change its target and date at once. Leave out a target or date he never said; Core lists a goal without a date for him.
+- Every chat with real work has one to three goals. Each says what is reached (--target, for example "50 per week") by its last day (--due YYYY-MM-DD). Take both from what the owner already said and record them yourself, without a question or an approval. When he changes a goal in any words, change its target and date at once, with --expected-revision from snapshot. On a conflict read the goal again; a newer change by the owner stays. Leave out a target or date he never said; Core lists a goal without a date for him.
 - A new goal needs a new UUID, --title and --status active. A fourth open goal is refused: finish or merge one. A chat for tests or notices needs no goal.
 - Give every new task its goal with task-set-goal, and link or close every open task without one.
 Continuous work
@@ -67,6 +67,7 @@ def add_parsers(mutation):
     update.add_argument('--title', help='required on the first update, then fixed')
     update.add_argument('--target', help='what is reached, for example "50 per week"; "" clears it')
     update.add_argument('--due', help='last day, YYYY-MM-DD; "" clears it')
+    update.add_argument('--expected-revision', type=int, help='goal revision from snapshot; needed to change a set target or date')
     update.add_argument('--status', choices=('active', 'paused', 'done', 'failed', 'unknown'))
     update.add_argument('--owner', choices=('owner', 'agent', 'coordinator', 'unknown'))
     update.add_argument('--as-of-ms', type=int)
@@ -115,7 +116,7 @@ def build(args, uuid_arg, error):
         if args.evidence_id is not None:
             command['evidence_id'] = uuid_arg(args.evidence_id, 'invalid_evidence_id')
     fields = {
-        'goal-update': ('title', 'target', 'due', 'status', 'owner', 'as_of_ms', 'progress', 'next_step', 'evidence', 'blockers', 'linked_task_ids'),
+        'goal-update': ('title', 'target', 'due', 'expected_revision', 'status', 'owner', 'as_of_ms', 'progress', 'next_step', 'evidence', 'blockers', 'linked_task_ids'),
         'goal-propose': ('objective', 'next_recommendation'),
         'goal-event': ('event_kind', 'run_id', 'tool_ref', 'reason_code'),
         'goal-iteration-result': ('expected_goal_revision', 'expected_task_revision', 'expected_policy_revision', 'outcome'),
@@ -148,7 +149,7 @@ def snapshot_lines(snapshot):
     for priority, goal in enumerate(goals, 1):
         out.append(f'{goal.get("priority", priority)}. {goal["title"]} [{goal["status"]}] (goal id {goal["id"]})')
         out.append(f'    objective: {goal.get("objective") or "unknown"}')
-        out.append(f'    target: {goal.get("target") or "none"} | due: {goal.get("due") or "none"} | {goal.get("pace") or "paused"}')
+        out.append(f'    target: {goal.get("target") or "none"} | due: {goal.get("due") or "none"} | {goal.get("pace") or "paused"} | revision: {goal.get("revision")}')
         out.append(f'    owner: {goal["owner"]} | as_of_ms: {goal.get("as_of_ms") or "unknown"}')
         out.append(f'    pass kind: {goal.get("kind", "unknown")}')
         for field in ('progress', 'evidence', 'linked_task_ids', 'source_failure', 'next_recommendation'):

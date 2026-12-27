@@ -164,7 +164,6 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
         return Err(ResourceError::Conflict("ledger_goal_paused"));
     }
     let mut state = old.clone();
-    state.aim(cmd.target.as_deref(), cmd.due.as_deref());
     if let Some(status) = cmd.status {
         state.status = status;
     }
@@ -184,14 +183,17 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
         state.evidence = canonical(evidence);
         verify_evidence(c, &ctx.owner, &conversation, &state.evidence).await?;
     }
-    let retargeted = (&state.target, &state.due) != (&old.target, &old.due);
     // A new target or date is an agreement, not progress on the goal.
-    let mut reported = state.clone();
-    reported.aim(
-        Some(old.target.as_deref().unwrap_or_default()),
-        Some(old.due.as_deref().unwrap_or_default()),
-    );
-    let updated = stored.is_none() || reported != old;
+    let updated = stored.is_none() || state != old;
+    state.aim(cmd.target.as_deref(), cmd.due.as_deref());
+    let retargeted = (&state.target, &state.due) != (&old.target, &old.due);
+    let replaces = (old.target.is_some() && state.target != old.target)
+        || (old.due.is_some() && state.due != old.due);
+    if let Some(stored) = &stored {
+        // Without a revision a replacement is refused: none is 0.
+        let base = cmd.expected_revision.or(replaces.then_some(0));
+        super::command::check_revision(base, stored.revision)?;
+    }
     let mut receipt = ctx.receipt("goal.update");
     if membership_change {
         receipt.note = Some("Use task.set_goal with each task's current expected_revision to change membership. The linked_task_ids field is accepted for compatibility.".into());

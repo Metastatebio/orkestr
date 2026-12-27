@@ -44,6 +44,7 @@ async fn goal_progress(f: &Case, c: &ConversationId, g: &str, goal_id: LedgerGoa
                     title: Some("Synthetic goal".into()),
                     target: None,
                     due: None,
+                    expected_revision: None,
                     status: None,
                     owner: None,
                     as_of_ms: None,
