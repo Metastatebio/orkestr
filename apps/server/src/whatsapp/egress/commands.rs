@@ -2097,12 +2097,14 @@ fn sentence(text: &str, rewrite: &dyn Fn(&str) -> String) -> String {
     }
 }
 
-/// At most three active goals, then the paused and done ones.
+/// At most three active goals, then the paused and done ones. Rows are whole: if
+/// the text is too long, next steps go first, then the last rows, which
+/// `+N more` counts.
 fn goals_list(rows: &[Value], rewrite: &dyn Fn(&str) -> String) -> String {
-    let mut lines = vec![format!("Goals ({})", rows.len())];
     if rows.is_empty() {
-        lines.push("To start one: /goal add <title>".into());
+        return "Goals (0)\nTo start one: /goal add <title>".into();
     }
+    let mut lines = Vec::new();
     let mut open = 0;
     let shown = rows.iter().filter(|row| {
         let active = row["status"] == "active";
@@ -2131,19 +2133,35 @@ fn goals_list(rows: &[Value], rewrite: &dyn Fn(&str) -> String) -> String {
         if let Some(due) = row["due"].as_str() {
             line.push_str(&format!(" By {}.", goal_day(due)));
         }
-        if let Some(next) = row.get("next_step").and_then(Value::as_str) {
-            if !next.is_empty() {
-                line.push_str(" Next: ");
-                line.push_str(&sentence(next, rewrite));
-            }
+        let next = row["next_step"].as_str().filter(|next| !next.is_empty());
+        let next = next.map(|next| format!(" Next: {}", sentence(next, rewrite)));
+        lines.push((line, next.unwrap_or_default()));
+    }
+    // The heading and `+N more` need less than 40.
+    let mut room = MAX_GOALS_REPLY_CHARS - 40;
+    let mut fits = |text: &str| {
+        let left = room.checked_sub(char_len(text) + 1);
+        room = left.unwrap_or(room);
+        left.is_some()
+    };
+    let mut fitting = 0;
+    while fitting < lines.len() && fits(&lines[fitting].0) {
+        fitting += 1;
+    }
+    lines.truncate(fitting);
+    let mut reply = format!("Goals ({})", rows.len());
+    for (line, next) in &lines {
+        reply.push('\n');
+        reply.push_str(line);
+        if fits(next) {
+            reply.push_str(next);
         }
-        lines.push(line);
     }
-    let hidden = rows.len() + 1 - lines.len();
+    let hidden = rows.len() - lines.len();
     if hidden > 0 {
-        lines.push(format!("+{hidden} more"));
+        reply.push_str(&format!("\n+{hidden} more"));
     }
-    lines.join("\n")
+    reply
 }
 
 /// The UTC weekday of `due_ms`, else the task's state.
@@ -3360,6 +3378,18 @@ mod tests {
             goals_list(&rows, &|text| text.to_owned()),
             "Goals (5)\n1. Goal. Active, late. Target: 50 a week. By 5 Jan 2027.\n\
              2. Goal. Active, no date.\n3. Goal. Active.\n5. Goal. Done.\n+1 more"
+        );
+        // Long texts: rows stay whole and what is hidden is counted.
+        let long = "x".repeat(300);
+        let rows: Vec<Value> = (1..=9)
+            .map(|n| json!({"n": n, "title": long, "target": long, "next_step": long, "status": "done"}))
+            .collect();
+        let list = goals_list(&rows, &|text| text.to_owned());
+        assert!(char_len(&list) <= MAX_GOALS_REPLY_CHARS);
+        let shown = list.matches(" Target: ").count();
+        assert!(
+            shown >= 7 && list.ends_with(&format!("\n+{} more", 9 - shown)),
+            "{list}"
         );
         let refused = goals_error(Resource::Goals, None, "goal_open_limit");
         assert!(refused.starts_with("This chat already has 3 active goals."));
