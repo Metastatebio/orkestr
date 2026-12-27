@@ -522,12 +522,49 @@ mod event_triggers {
     use super::*;
 
     #[tokio::test]
+    async fn a_timer_with_an_event_field_of_a_later_release_loads_and_keeps_it() {
+        let f = setup().await;
+        let plain = || TriggerConfig {
+            sources: vec![TriggerSource::Email],
+            min_interval_s: 0,
+            other: Default::default(),
+        };
+        let mut policy = quiet();
+        policy.trigger = Some(plain());
+        let namespace = create(&f, TimerSchedule::Event, policy, "later").await;
+        sqlx::query("UPDATE timer_policies SET trigger_json=json_set(trigger_json,'$.later',json('{\"a\":1}'))")
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        let paused = f
+            .store
+            .pause_timer(&f.token, &f.owner, namespace, Some(1))
+            .await
+            .unwrap();
+        // A whole policy from a page that does not know the field.
+        let mut whole = quiet();
+        whole.trigger = Some(plain());
+        f.store
+            .set_timer_policy(&f.token, &f.owner, namespace, paused.revision, &whole)
+            .await
+            .unwrap();
+        let kept: String =
+            sqlx::query_scalar("SELECT json_extract(trigger_json,'$.later') FROM timer_policies")
+                .fetch_one(&f.store.pool)
+                .await
+                .unwrap();
+        assert_eq!(kept, r#"{"a":1}"#);
+        finish(f).await;
+    }
+
+    #[tokio::test]
     async fn event_triggers_run_on_inbound_events_and_coalesce_bursts() {
         let f = setup().await;
         let mut policy = quiet();
         policy.trigger = Some(TriggerConfig {
             sources: vec![TriggerSource::Message, TriggerSource::Email],
             min_interval_s: 3600,
+            other: Default::default(),
         });
         let namespace = create(&f, TimerSchedule::Event, policy, "events").await;
         // Never due by the clock.

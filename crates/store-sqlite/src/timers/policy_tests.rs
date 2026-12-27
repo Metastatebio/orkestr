@@ -145,6 +145,7 @@ fn update_validation_normalizes_and_refuses_bad_input() {
                 TriggerSource::Email,
             ],
             min_interval_s: 30,
+            other: Default::default(),
         }),
     };
     validate(&mut ok).unwrap();
@@ -187,12 +188,14 @@ fn update_validation_normalizes_and_refuses_bad_input() {
             u.trigger = Some(TriggerConfig {
                 sources: vec![],
                 min_interval_s: 0,
+                other: Default::default(),
             })
         },
         |u| {
             u.trigger = Some(TriggerConfig {
                 sources: vec![TriggerSource::Other],
                 min_interval_s: 90_000,
+                other: Default::default(),
             })
         },
     ] {
