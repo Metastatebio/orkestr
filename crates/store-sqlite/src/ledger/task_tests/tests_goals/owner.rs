@@ -291,7 +291,23 @@ async fn a_fourth_open_goal_is_refused_and_a_chat_with_more_keeps_them() {
     assert_eq!(lab.owner("fourth", fourth.clone()).await, full);
     let own = update(LedgerGoalId(Uuid::new_v4()), json!({"title": "Own goal"}));
     assert_eq!(lab.agent("own", own).await, full);
-    // A failed goal counts too, and WhatsApp shows it as active.
+    // A failed goal counts too, and so does one whose linked task is paused.
+    // WhatsApp shows both as active.
+    let task = lab.task("step").await;
+    let link = LedgerCommand::TaskSetGoal(TaskSetGoal {
+        task_id: task,
+        expected_revision: lab.detail(task).await.task.revision,
+        goal_id: Some(ids[0]),
+    });
+    lab.owner("link", link).await.unwrap();
+    lab.owner("pause-step", control(task, TaskControlOp::Pause, None))
+        .await
+        .unwrap();
+    assert!(page(&lab)
+        .await
+        .goals
+        .iter()
+        .any(|goal| goal.state.status == GoalStatus::Paused));
     sqlx::query("UPDATE ledger_goals SET state=json_set(state,'$.status','failed') WHERE id=?")
         .bind(ids[1].to_string())
         .execute(&lab.store().pool)

@@ -497,6 +497,11 @@ async fn replay_goal(
 }
 
 fn project_goal(n: u32, goal: LedgerGoal) -> WhatsappGoal {
+    // The limit uses the recorded status, also while a linked task is paused.
+    let status = goal
+        .recorded
+        .as_ref()
+        .map_or(goal.state.status, |recorded| recorded.status);
     let decision_ref = goal
         .pending_decision
         .filter(|request| request.state == RequestState::Open)
@@ -509,7 +514,7 @@ fn project_goal(n: u32, goal: LedgerGoal) -> WhatsappGoal {
         target: goal.state.target,
         due: goal.state.due,
         pace: goal.pace,
-        status: match goal.state.status {
+        status: match status {
             GoalStatus::Paused => WhatsappGoalStatus::Paused,
             GoalStatus::Done => WhatsappGoalStatus::Done,
             // Whatever counts against the limit is shown as active.
