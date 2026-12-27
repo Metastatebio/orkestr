@@ -86,6 +86,24 @@ impl Ctx<'_> {
         }
         Ok(())
     }
+    /// The caller is an agent of another conversation.
+    pub(super) fn outside(&self, conversation: &str) -> bool {
+        matches!(self.caller, Caller::Agent { conversation: own, .. } if own.to_string() != conversation)
+    }
+
+    /// The agent of the chat where the owner answered records it for the chat
+    /// that asked: both take part, and the message is checked with it.
+    pub async fn enter_answered(&self, c: &mut Conn, asked: &str) -> Result<()> {
+        if let Caller::Agent { conversation, .. } = self.caller {
+            self.enter(c, &conversation.to_string()).await?;
+        }
+        if enrolled(c, &self.owner, asked).await? {
+            Ok(())
+        } else {
+            Err(ResourceError::Conflict("ledger_not_enrolled"))
+        }
+    }
+
     /// An agent caller touching a task links its running Deep run to it.
     pub async fn link(&self, c: &mut Conn, task: LedgerTaskId) -> Result<()> {
         if let Some(run) = self.caller.run() {
@@ -306,6 +324,7 @@ async fn apply_validated(
                 value: &command.response,
                 source: command.source.as_ref(),
                 bound_message: None,
+                covers_several: false,
             };
             super::respond::respond(c, &ctx, answer).await
         }
@@ -316,6 +335,7 @@ async fn apply_validated(
                 value: &command.response,
                 source: None,
                 bound_message: Some(command.source_message_id),
+                covers_several: command.covers_several,
             };
             super::respond::respond(c, &ctx, answer).await
         }

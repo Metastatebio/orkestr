@@ -1,13 +1,12 @@
 //! `request.bind_message`: what an agent may bind, and what is recorded.
 //!
 //! An agent binds only a verified owner message that its running Deep turn
-//! serves, accepted after the request's current revision was opened, and
-//! never an approval (the owner approves the exact digest in the web app or
-//! with the explicit WhatsApp form). The message must name the request's
+//! serves, accepted after the request's current revision was opened. An
+//! approval has its own checks (`bind_approval.rs`). The message must name the request's
 //! `R-n`, or the request must have been the conversation's only unresolved
 //! one when the message arrived. A choice must be named in the message; a
 //! text answer is recorded as the owner's own words, never the agent's.
-use super::binding_text::{body, owner_words};
+use super::binding_text::owner_words;
 use super::command::Ctx;
 use super::*;
 
@@ -15,9 +14,13 @@ use super::*;
 pub(super) struct Recorder {
     pub channel: LedgerChannel,
     pub source_message: Option<Uuid>,
+    /// The input that carries the continuation of an accepted answer.
+    pub carrier: Option<Uuid>,
     pub binding: Option<MessageBinding>,
     /// Replaces the submitted value (a bound text answer: the message).
     pub value: Option<ResponseValue>,
+    /// `R-n` that this message settled already.
+    pub already_used: Option<i64>,
 }
 
 pub(super) async fn bind_checks(
@@ -26,9 +29,10 @@ pub(super) async fn bind_checks(
     request: &LedgerRequest,
     message: Uuid,
     value: &ResponseValue,
+    covers_several: bool,
 ) -> Result<Recorder> {
     if request.kind == RequestKind::Approval {
-        return Err(ResourceError::Conflict("ledger_approval_needs_owner_form"));
+        return super::bind_approval::check(c, ctx, request, message, value, covers_several).await;
     }
     let conversation = request.conversation_id.to_string();
     let found = relayed_message(c, ctx.caller, &conversation, message).await?;
@@ -61,7 +65,7 @@ pub(super) async fn bind_checks(
             "ledger_numbered_reply_uses_owner_binding",
         ));
     }
-    let words = body(&found.text);
+    let words = found.words();
     let revised: i64 = sqlx::query_scalar("SELECT coalesce(max(occurred_ms),?) FROM ledger_events WHERE owner_id=? AND entity='request' AND entity_id=? AND event IN ('request.opened','request.revised')")
         .bind(request.updated_ms).bind(&ctx.owner).bind(request.id.to_string())
         .fetch_one(&mut *c).await.map_err(unavailable)?;
@@ -102,16 +106,17 @@ pub(super) async fn bind_checks(
         }
         (RequestKind::Choice, _) => return Err(ResourceError::Invalid),
         (_, ResponseValue::Text { .. }) => Some(ResponseValue::Text {
-            text: owner_words(&found.text, parse_request_ref(&request.short_ref))
-                .ok_or(unsupported)?,
+            text: owner_words(words, parse_request_ref(&request.short_ref)).ok_or(unsupported)?,
         }),
         _ => return Err(ResourceError::Invalid),
     };
     Ok(Recorder {
         channel: LedgerChannel::Whatsapp,
         source_message: Some(message),
+        carrier: Some(message),
         binding: Some(MessageBinding::AgentProposed),
         value: recorded,
+        already_used: None,
     })
 }
 

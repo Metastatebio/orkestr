@@ -10,7 +10,7 @@ pub(super) async fn bind(
 ) -> Result<Link> {
     use super::super::whatsapp_binding::{form, value};
     let words = if input.edit_notice.is_some() {
-        body(&input.text)
+        input.words()
     } else {
         &evidence.text
     };

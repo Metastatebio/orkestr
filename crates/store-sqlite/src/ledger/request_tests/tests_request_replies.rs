@@ -193,6 +193,7 @@ async fn request_source_approval_requires_current_revision_and_exact_digest() {
 #[tokio::test]
 async fn request_source_whatsapp_discussion_stays_open_and_explicit_channels_work() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let request = lab
         .agent("publish", publish(ask("address", None)))
         .await
