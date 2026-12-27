@@ -45,7 +45,7 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
     state.liveChannel = createLive();
     const chat = (n, title, minutes, fields) => ({ conversation: { id: uuid(n), title }, since_ms: now - minutes * 60_000, ...fields });
     const work = { waiting_for_room: false, task: 'Check the sample list', next_step: 'Send the summary' };
-    state.taskCenter = { goalPageSize: 2, rows: [],
+    state.taskCenter = { goalPageSize: 2, rows: [], remaining: 2,
       stuck: [chat(4206, 'Broken export', 130, { kind: 'execution_failed', more: 2 })],
       // A chat with a question is not listed a second time as running.
       running: [{ ...chat(4207, 'Assistant', 5, work), conversation: { id: A, title: 'Assistant' } },
@@ -71,6 +71,7 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
     const question1 = ['Assistant', await page.$eval(`${needsYou} time`, node => node.textContent),
       question.request.question, `Next: ${question.request.after_answer}`, 'Answer'];
     assert.deepEqual(await lines(needsYou), [question1]);
+    assert.match(await page.$eval(`${needsYou} > p`, node => node.textContent), /^2 more chats have a question for you/);
     assert.deepEqual(await lines(stuck), [['Broken export', '2 h', 'The last job did not finish · 2 more',
       'Next: open the chat and start it again if you still need it']]);
     assert.deepEqual(await lines(running), [

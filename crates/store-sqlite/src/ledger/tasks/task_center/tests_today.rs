@@ -1,5 +1,6 @@
 use crate::ledger::tests_fixture::*;
 use orkestr_v2_contracts::{
+    ledger::RequestOpen,
     task_center::{SignalKind, Today},
     ConversationId, InputAuthor,
 };
@@ -15,7 +16,7 @@ async fn read(lab: &Lab) -> Today {
 fn chats(today: &Today) -> [Vec<Uuid>; 3] {
     let needs = today.needs_you.iter().flat_map(|group| &group.requests);
     [
-        needs.map(|item| item.request.conversation_id).collect(),
+        needs.map(|row| row.item.request.conversation_id).collect(),
         (today.stuck.iter().flatten())
             .map(|row| row.conversation.id.0)
             .collect(),
@@ -71,7 +72,7 @@ async fn a_question_a_failed_job_and_a_running_job_are_each_listed_once() {
     let today = read(&lab).await;
     assert_eq!(
         chats(&today),
-        [vec![asks, asks], vec![failed.0], vec![runs.0, queued.0]]
+        [vec![asks], vec![failed.0], vec![runs.0, queued.0]]
     );
     let stuck = &today.stuck.as_ref().unwrap()[0];
     assert_eq!(stuck.kind, SignalKind::ExecutionFailed);
@@ -92,9 +93,43 @@ async fn a_question_a_failed_job_and_a_running_job_are_each_listed_once() {
         .unwrap();
     let today = read(&lab).await;
     assert!(today.running.is_none());
-    assert_eq!(
-        chats(&today),
-        [vec![asks, asks], vec![failed.0], Vec::new()]
-    );
+    assert_eq!(chats(&today), [vec![asks], vec![failed.0], Vec::new()]);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn older_optional_and_expired_questions_never_hide_a_required_one() {
+    let lab = Lab::named("Asks").await;
+    let optional = RequestOpen {
+        blocking: false,
+        ..ask("optional", None)
+    };
+    let optional = lab.open("optional", optional).await;
+    // 300 older optional questions, then 300 older required ones that expired.
+    let columns: String = sqlx::query_scalar(
+        "SELECT group_concat(name) FROM pragma_table_info('ledger_requests')
+         WHERE name NOT IN ('id','number','request_key','created_ms','blocking','expires_ms')",
+    )
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    sqlx::query(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600)
+         INSERT INTO ledger_requests(id,number,request_key,created_ms,blocking,expires_ms,{columns})
+         SELECT printf('90000000-0000-4000-8000-%012d',i),1000+i,'old-'||i,i,i>300,
+           CASE WHEN i>300 THEN 1000 END,{columns} FROM ledger_requests CROSS JOIN n WHERE id=?"
+    ))
+    .bind(optional.id.to_string())
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
+    let required = lab.open("required", ask("required", None)).await;
+    lab.open("second", ask("second", None)).await;
+
+    let needs = read(&lab).await.needs_you.unwrap();
+    let shown: Vec<_> = (needs.requests.iter())
+        .map(|row| (row.item.request.id, row.more))
+        .collect();
+    assert_eq!((shown, needs.remaining), (vec![(required.id, 1)], 0));
     lab.finish().await;
 }

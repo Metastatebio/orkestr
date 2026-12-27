@@ -4,7 +4,11 @@ use super::{now_ms, signals, sql, unavailable, Conn, Result, Store};
 use crate::ledger::{needs_you_chat, query};
 use crate::production_runtime::cut_release::occurred_ms;
 use orkestr_v2_contracts::{
-    task_center::{ActionAlert, NeedsOwner, RunningChat, StuckChat, TaskCenterConversation, Today},
+    ledger::LEDGER_PAGE_MAX,
+    task_center::{
+        ActionAlert, NeedsOwner, OwnerQuestion, RunningChat, StuckChat, TaskCenterConversation,
+        Today,
+    },
     ConversationId, OwnerId,
 };
 use std::collections::{HashMap, HashSet};
@@ -26,11 +30,8 @@ impl Store {
         tx.commit().await.map_err(unavailable)?;
 
         // One line per chat: a question goes before a fault, a fault before work.
-        let mut listed: HashSet<Uuid> = needs_you
-            .iter()
-            .flat_map(|group| &group.requests)
-            .map(|item| item.request.conversation_id)
-            .collect();
+        let (needs_you, mut listed) = needs_you.unzip();
+        let listed = listed.get_or_insert_with(HashSet::new);
         let stuck = stuck.map(|chats| {
             let mut rows: Vec<_> = chats
                 .into_iter()
@@ -83,11 +84,32 @@ async fn names(c: &mut Conn, owner: &str) -> Result<HashMap<Uuid, String>> {
         .collect()
 }
 
-async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<NeedsOwner> {
+/// The questions, and every chat that has one, also the chats not shown.
+async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, HashSet<Uuid>)> {
     let answered = needs_you_chat::answered(c, owner, None).await?;
-    let mut requests = query::needs_you(c, owner, query::OLDEST_FIRST, &answered).await?;
-    requests.retain(|item| item.requires_owner(now));
-    query::fit_card_bytes(&mut requests)?;
+    let first = query::first_questions(c, owner, now, &answered).await?;
+    let ids: Vec<_> = (first.iter().take(LEDGER_PAGE_MAX as usize))
+        .map(|(id, _, _)| id)
+        .collect();
+    let ids = serde_json::to_string(&ids).map_err(unavailable)?;
+    let mut cards = query::needs_you(c, owner, query::OLDEST_FIRST, &answered, Some(&ids)).await?;
+    query::fit_card_bytes(&mut cards)?;
+    let more: HashMap<_, _> = (first.iter())
+        .map(|(id, more, _)| (id.as_str(), *more))
+        .collect();
+    let remaining = (first.len() - cards.len()) as u32;
+    let requests = (cards.into_iter())
+        .map(|item| OwnerQuestion {
+            more: more
+                .get(item.request.id.to_string().as_str())
+                .copied()
+                .unwrap_or_default(),
+            item,
+        })
+        .collect();
+    let chats = (first.iter())
+        .map(|(_, _, chat)| Uuid::parse_str(chat).map_err(unavailable))
+        .collect::<Result<_>>()?;
     let alerts: Vec<(String, String, Option<String>, i64)> = sqlx::query_as(
         "SELECT id,title,action,first_seen FROM operator_alerts
          WHERE owner_id=?1 AND state='firing' AND action_item=1 AND severity IN ('warn','crit')
@@ -99,8 +121,9 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<NeedsOwner> {
     .fetch_all(c)
     .await
     .map_err(unavailable)?;
-    Ok(NeedsOwner {
+    let needs = NeedsOwner {
         requests,
+        remaining,
         alerts: alerts
             .into_iter()
             .map(|(id, title, action, since_ms)| ActionAlert {
@@ -110,7 +133,8 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<NeedsOwner> {
                 since_ms,
             })
             .collect(),
-    })
+    };
+    Ok((needs, chats))
 }
 
 /// Chat, start, waiting for room, and the linked task with its next step.

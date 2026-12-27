@@ -62,11 +62,37 @@ pub(super) fn fit_card_bytes(items: &mut Vec<NeedsYouRequest>) -> Result<()> {
     Ok(())
 }
 
+/// The oldest required question of every chat, its further ones, and the chat.
+pub(super) async fn first_questions(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+    chat_answers: &str,
+) -> Result<Vec<(String, u32, String)>> {
+    let reminder = super::needs_you_chat::reminder_needed("?3");
+    sqlx::query_as(&format!(
+        "{UNLISTED_CONVERSATIONS}, required AS (
+           SELECT r.id,r.conversation_id,r.created_ms,r.number,
+             row_number() OVER (PARTITION BY r.conversation_id ORDER BY {OLDEST_FIRST}) AS position,
+             count(*) OVER (PARTITION BY r.conversation_id) AS total
+           FROM ledger_requests r {NEEDS_YOU} AND {reminder}
+             AND r.blocking=1 AND r.state='open' AND coalesce(r.expires_ms>?2,1))
+         SELECT id,total-1,conversation_id FROM required r WHERE position=1 ORDER BY {OLDEST_FIRST}"
+    ))
+    .bind(owner)
+    .bind(now)
+    .bind(chat_answers)
+    .fetch_all(c)
+    .await
+    .map_err(unavailable)
+}
+
 pub(super) async fn needs_you(
     c: &mut Conn,
     owner: &str,
     order: &str,
     chat_answers: &str,
+    only: Option<&str>,
 ) -> Result<Vec<NeedsYouRequest>> {
     let reminder = super::needs_you_chat::reminder_needed("?3");
     let rows = sqlx::query(&format!(
@@ -77,11 +103,14 @@ pub(super) async fn needs_you(
          LEFT JOIN ledger_tasks t ON t.id=r.task_id AND t.owner_id=r.owner_id
          LEFT JOIN conversation_directory d ON d.conversation_id=r.conversation_id AND d.owner_id=r.owner_id
          {GOAL_REVIEW_JOIN}
-         {NEEDS_YOU} AND {reminder} ORDER BY {order} LIMIT ?2"
+         {NEEDS_YOU} AND {reminder}
+           AND (?4 IS NULL OR r.id IN (SELECT value FROM json_each(?4)))
+         ORDER BY {order} LIMIT ?2"
     ))
         .bind(owner)
         .bind(i64::from(LEDGER_PAGE_MAX))
         .bind(chat_answers)
+        .bind(only)
         .fetch_all(&mut *c)
         .await
         .map_err(unavailable)?;
@@ -188,7 +217,7 @@ impl Store {
         let mut tx = self.ledger_owner_scope(credential, owner, false).await?;
         let me = owner.to_string();
         let chat_answers = super::needs_you_chat::answered(&mut tx, &me, None).await?;
-        let mut items = needs_you(&mut tx, &me, OLDEST_FIRST, &chat_answers).await?;
+        let mut items = needs_you(&mut tx, &me, OLDEST_FIRST, &chat_answers, None).await?;
         attach_question_anchors(&mut tx, &me, &mut items).await?;
         fit_card_bytes(&mut items)?;
         let reminder = super::needs_you_chat::reminder_needed("?2");
@@ -235,7 +264,7 @@ impl Store {
         let me = owner.to_string();
         let now = now_ms();
         let chat_answers = super::needs_you_chat::answered(c, &me, None).await?;
-        let needs_you = needs_you(c, &me, PRIORITY_FIRST, &chat_answers)
+        let needs_you = needs_you(c, &me, PRIORITY_FIRST, &chat_answers, None)
             .await?
             .into_iter()
             .map(|item| NeedsYouItem {

@@ -11,7 +11,7 @@ use orkestr_v2_contracts::{
 use orkestr_v2_ui::{
     ledger, message_time,
     route::{Route, Tab},
-    task_center::{stuck_text, today_requests},
+    task_center::stuck_text,
 };
 
 /// Read again this long after the last answer, while the page is visible.
@@ -94,7 +94,8 @@ pub fn TodayList() -> Element {
     let groups = groups.read();
     let now = (ledger.clock)().max(groups.needs_you.read_ms);
     let needs_you = groups.needs_you.rows.as_ref();
-    let requests = needs_you.map_or_else(Vec::new, |rows| today_requests(&rows.requests, now));
+    let requests = needs_you.map_or(&[][..], |rows| &rows.requests);
+    let remaining = needs_you.map_or(0, |rows| rows.remaining);
     let alerts = needs_you.map_or(&[][..], |rows| &rows.alerts);
     let stuck = groups.stuck.rows.as_deref().unwrap_or_default();
     let running = groups.running.rows.as_deref().unwrap_or_default();
@@ -104,9 +105,10 @@ pub fn TodayList() -> Element {
             GroupState { read_ms: groups.needs_you.read_ms, failed: groups.needs_you.failed, now,
                 empty: needs_you.is_some() && requests.is_empty() && alerts.is_empty(),
                 nothing: "Nothing needs you" }
+            if remaining > 0 { p { "{remaining} more chats have a question for you. They appear when these are answered." } }
             ul {
-                for (first, more) in requests {
-                    Question { key: "{first.request.id}", item: first.clone(), more, now }
+                for row in requests {
+                    Question { key: "{row.item.request.id}", item: row.item.clone(), more: row.more, now }
                 }
                 for alert in alerts {
                     li { key: "{alert.id}", class: "today-row",
