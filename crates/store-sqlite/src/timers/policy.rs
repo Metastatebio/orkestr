@@ -62,11 +62,13 @@ impl TriggerSource {
 /// Run on inbound events instead of (or as well as) the clock. Events inside
 /// `min_interval_s` of the previous trigger run are coalesced into it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TriggerConfig {
     pub sources: Vec<TriggerSource>,
     #[serde(default)]
     pub min_interval_s: u32,
+    /// Fields of a later release. After going back, this one keeps them.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -223,6 +225,11 @@ pub(super) async fn write_in(
         trigger: old.trigger.clone(),
     };
     change(&mut update, &old);
+    if let (Some(new), Some(old)) = (&mut update.trigger, &old.trigger) {
+        for (field, value) in &old.other {
+            new.other.entry(field).or_insert_with(|| value.clone());
+        }
+    }
     validate(&mut update)?;
     // A new or changed digest only covers runs from now on.
     let digest_since = match (&update.digest, &old.digest) {
