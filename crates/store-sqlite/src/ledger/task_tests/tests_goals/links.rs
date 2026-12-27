@@ -309,11 +309,14 @@ async fn the_agent_sets_target_and_date_without_goal_tracking() {
     let agreed = authored(&lab, "agreed").await;
     lab.agent(
         "aim-agreed",
-        update(agreed.id, json!({"target":"One report","due":"2027-02-28"})),
+        update(
+            agreed.id,
+            json!({"target":"One report","due":"2027-02-28","expected_revision":1}),
+        ),
     )
     .await
     .unwrap();
-    // A set date changes only from the revision it was read at.
+    // A date changes only from the revision it was read at.
     for (key, revision) in [("no-revision", None), ("old-revision", Some(9))] {
         let stale = update(id, json!({"due":"", "expected_revision": revision}));
         assert!(matches!(
@@ -329,11 +332,25 @@ async fn the_agent_sets_target_and_date_without_goal_tracking() {
         .await
         .unwrap();
     assert_eq!(cleared.goal_event_sequence, None);
+    // A command that was under way does not bring the cleared date back.
+    for (key, revision) in [("late-no-revision", None), ("late-revision", Some(1))] {
+        let late = update(
+            id,
+            json!({"due":"2027-01-31", "expected_revision": revision}),
+        );
+        assert!(matches!(
+            lab.agent(key, late).await,
+            Err(ResourceError::Conflict("ledger_revision_conflict"))
+        ));
+    }
     // Progress together with a date: the receipt names the progress event.
     let both = lab
         .agent(
             "progress-and-date",
-            update(id, json!({"due":"2027-03-31","progress":"Half done"})),
+            update(
+                id,
+                json!({"due":"2027-03-31","progress":"Half done","expected_revision":2}),
+            ),
         )
         .await
         .unwrap();

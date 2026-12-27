@@ -17,7 +17,7 @@ A complete decision requires completion already verified by Core.
 
 INSTRUCTIONS = """
 Goals
-- Every chat with real work has one to three goals. Each says what is reached (--target, for example "50 per week") by its last day (--due YYYY-MM-DD). Take both from what the owner already said and record them yourself, without a question or an approval. When he changes a goal in any words, change its target and date at once, with --expected-revision from snapshot. On a conflict read the goal again; a newer change by the owner stays. Leave out a target or date he never said; Core lists a goal without a date for him.
+- Every chat with real work has one to three goals. Each says what is reached (--target, for example "50 per week") by its last day (--due YYYY-MM-DD). Take both from what the owner already said and record them yourself, without a question or an approval. When he changes a goal in any words, change it at once. A target or date of a recorded goal needs --expected-revision from snapshot. On a conflict read the goal again; a newer change by the owner stays. Leave out a target or date he never said; Core lists a goal without a date for him.
 - A new goal needs a new UUID, --title and --status active. A fourth open goal is refused: finish or merge one. A chat for tests or notices needs no goal.
 - Give every new task its goal with task-set-goal, and link or close every open task without one.
 Continuous work
@@ -67,7 +67,7 @@ def add_parsers(mutation):
     update.add_argument('--title', help='required on the first update, then fixed')
     update.add_argument('--target', help='what is reached, for example "50 per week"; "" clears it')
     update.add_argument('--due', help='last day, YYYY-MM-DD; "" clears it')
-    update.add_argument('--expected-revision', type=int, help='goal revision from snapshot; needed to change a set target or date')
+    update.add_argument('--expected-revision', type=int, help='goal revision from snapshot; needed to set or change the target or date of a recorded goal')
     update.add_argument('--status', choices=('active', 'paused', 'done', 'failed', 'unknown'))
     update.add_argument('--owner', choices=('owner', 'agent', 'coordinator', 'unknown'))
     update.add_argument('--as-of-ms', type=int)
