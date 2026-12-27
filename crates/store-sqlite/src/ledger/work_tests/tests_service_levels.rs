@@ -1,7 +1,6 @@
 //! Service levels: what one answer and one event change, and the inbox entry
 //! of a broken level.
 use super::tests_fixture::*;
-use super::*;
 use orkestr_v2_contracts::task_center::ServiceLevels;
 
 async fn read(lab: &Lab) -> ServiceLevels {
