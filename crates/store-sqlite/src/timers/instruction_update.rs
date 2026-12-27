@@ -27,6 +27,28 @@ pub(super) async fn effective_in(
     Ok(text)
 }
 
+/// The text under the timer's latest durable grant, also while it is off.
+pub(super) async fn latest_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    namespace: Uuid,
+) -> Result<Option<String>> {
+    let latest: Option<(String, i64)> = sqlx::query_as(
+        "SELECT instruction,generation FROM durable_timer_authorities WHERE owner_id=? AND namespace=? ORDER BY generation DESC LIMIT 1",
+    )
+    .bind(owner.to_string())
+    .bind(namespace.to_string())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    match latest {
+        Some((granted, generation)) => effective_in(tx, owner, namespace, generation, granted)
+            .await
+            .map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Record `instruction` as what this generation's next firing receives.
 pub(super) async fn record_in(
     tx: &mut Transaction<'_, Sqlite>,

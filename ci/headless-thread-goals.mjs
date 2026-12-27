@@ -8,12 +8,7 @@ export async function currentWork({ page, state, origin, phone }) {
     owner: 'owner', owner_authored: true, objective: 'Two audited reports are published', status: 'active',
     target: 'Two reports', due: '2027-01-31', pace: 'on_time',
     as_of_ms: Date.now(), progress: 'One report published', next_recommendation: 'Verify the second report',
-    priority: 1, revision: 1,
-    continuous: { task_id: '00000000-0000-4000-8000-000000000082', policy_revision: 1, max_wakes: 3, wakes_used: 1,
-      hold: null, next_ms: Date.now() + 3 * 86400000, latest: { evidence_id: '00000000-0000-4000-8000-000000000083',
-        result: 'The first report was checked', outcome: 'progress', recorded_ms: Date.now(), continuation_id: null,
-        continuation_state: null, run_id: null,
-        decision: { state: 'continue', action: 'Check the second report', reason: 'It is ready', alternatives: [] } } }, evidence: [], blockers: [], linked_task_ids: [], last_actor: 'owner' };
+    priority: 1, revision: 1, work_fields: { next_check: { kind: 'date', date: '2027-01-15', timezone: 'Europe/Berlin' } }, evidence: [], blockers: [], linked_task_ids: [], last_actor: 'owner' };
   state.taskCenter = { rows: [], threads: [{ conversation: { id: A, title: 'Assistant' }, enrolled: true,
     goals_enabled: false, goals: [goal], brief: { state: 'Working', attention: false,
       goal: goal.objective, result: goal.progress, next: goal.next_recommendation, check: 'After the sample arrives' } }] };
@@ -45,9 +40,7 @@ export async function currentWork({ page, state, origin, phone }) {
   await text('.current-work', goal.title);
   await text('.current-work', 'Two reports · by 2027-01-31 · on time');
   await text('.current-work', 'Planned next step');
-  await text('.current-work', 'Last step: The first report was checked');
-  await text('.current-work', 'Next step: Check the second report');
-  await text('.current-work', 'Next session: ');
+  await text('.current-work', 'Next check: 2027-01-15');
   await text('.current-work', goal.next_recommendation);
   await text('.current-work', 'Reported result; verification time unavailable.');
   assert.equal(await page.$('.current-work input, .current-work textarea, .current-work select'), null);

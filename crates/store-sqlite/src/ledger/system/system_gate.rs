@@ -4,12 +4,11 @@
 // A deferral keeps the row scheduled with a retry time; a closure cancels it; otherwise the
 // system input is admitted (`system_admit.rs`).
 
-use super::continuous::session::GOAL_WORK;
 use super::rows::load_task;
 use super::system_admit::{render, system_event, Due, SYSTEM_INPUT_KEY};
 use super::system_limits::{
-    chain, limits_for_deadline, limits_for_goals, limits_in, needs_direction, next_step,
-    open_direction, waits_for_owner, RAN_OR_MAY_RUN,
+    chain, limits_for_deadline, limits_in, needs_direction, next_step, open_direction,
+    waits_for_owner, RAN_OR_MAY_RUN,
 };
 use super::*;
 use crate::timers::input::stop_revoked;
@@ -32,8 +31,6 @@ pub(crate) struct Facts {
     pub held_by_cut: bool,
     pub goal_completion_enabled: bool,
     pub now: i64,
-    /// Whether goals may have more than one session today.
-    pub sessions: super::continuous::GoalSessions,
 }
 
 /// The visible event of a deferral for a release cut's held inputs; the
@@ -81,15 +78,12 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
             return Ok(Gate::Closed);
         }
     }
-    let iteration = super::continuous::admission(c, &me, &due.id, now).await?;
-    let session = iteration != super::continuous::Admission::Unrelated;
-    let limits = if session {
-        limits_for_goals(c, &me, &conversation).await?
-    } else if deadline.is_some() {
+    let limits = if deadline.is_some() {
         limits_for_deadline(c, &me, &conversation).await?
     } else {
         limits_in(c, &me, &conversation).await?.0
     };
+    let iteration = super::continuous::admission(c, &me, &due.id, now).await?;
     if iteration == super::continuous::Admission::Stale {
         close(c, &me, due, SystemClosed::Replaced, now).await?;
         return Ok(Gate::Closed);
@@ -144,19 +138,11 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
         defer(c, &me, due, (deferral, event), retry.max(now + 1), now).await?;
         return Ok(Gate::Deferred);
     }
-    if session {
-        let spare = facts.sessions;
-        if let Some((why, retry)) =
-            super::continuous::session::not_yet(c, &me, &conversation, &due.id, now, spare).await?
-        {
-            defer(c, &me, due, (why, DEFERRED), retry.max(now + 1), now).await?;
-            return Ok(Gate::Deferred);
-        }
-    }
-    // A session of a goal has its own daily number and rests by itself.
-    let asked = if session {
-        false
-    } else if deadline.is_some() {
+    // Both kinds of continuation share the owner's conversation limits.
+    // Continuous work records a hold at the hop limit. Ordinary waits use
+    // the existing direction request path.
+    let continuous = iteration == super::continuous::Admission::Ready;
+    let asked = if deadline.is_some() {
         sqlx::query_scalar(&format!("SELECT {}", waits_for_owner("?1", "?2", "?3")))
             .bind(&me)
             .bind(task.id.to_string())
@@ -167,7 +153,14 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
     } else {
         needs_direction(c, &me, task.id).await?
     };
-    if asked || !session && chain(c, &me, &conversation).await? >= i64::from(limits.max_hops) {
+    if asked || chain(c, &me, &conversation).await? >= i64::from(limits.max_hops) {
+        if continuous {
+            sqlx::query("UPDATE ledger_goal_iterations SET recovery_hold='continuous_conversation_hop_limit'
+                WHERE owner_id=?1 AND (execution_id=?2 OR planning_id=?2)")
+                .bind(&me).bind(&due.id).execute(&mut *c).await.map_err(unavailable)?;
+            close(c, &me, due, SystemClosed::Replaced, now).await?;
+            return Ok(Gate::Closed);
+        }
         // A deadline asks nothing: the task shows that its start is held back.
         if deadline.is_some() {
             let held = (SystemDeferral::NeedsDirection, DEFERRED);
@@ -191,12 +184,14 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
     }
     let deferral = if carried(c, &me, task.id).await? {
         Some((SystemDeferral::Carried, now + MINUTE_MS))
-    } else if let Some(retry) =
-        limited(c, &me, &conversation, now, &limits, deadline.is_some()).await?
-    {
+    } else if let Some(retry) = limited(c, &me, &conversation, now, &limits).await? {
         Some(retry)
     } else if facts.queue_full {
         Some((SystemDeferral::QueueFull, now + 30_000))
+    } else if continuous
+        && super::continuous::fuse::held(c, &me, &conversation, &due.id, now).await?
+    {
+        Some((SystemDeferral::NeedsDirection, now + 5_000))
     } else {
         None
     };
@@ -206,7 +201,7 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
     }
     Ok(Gate::Admit(MessageInput {
         client_message_id: format!("{SYSTEM_INPUT_KEY}{}", due.id),
-        text: render(c, &me, due, &task, (!session).then_some(limits.max_hops)).await?,
+        text: render(c, &me, due, &task, limits.max_hops).await?,
     }))
 }
 
@@ -330,21 +325,19 @@ async fn carried(c: &mut Conn, owner: &str, task: LedgerTaskId) -> Result<bool> 
 
 /// The hourly or daily cap of the conversation, with when it frees up. A
 /// continuation passed over at a release cut never ran and is not counted.
-/// The small allowance of deadlines (`alone`) is not used up by goal sessions.
 async fn limited(
     c: &mut Conn,
     owner: &str,
     conversation: &str,
     now: i64,
     limits: &LedgerSystemLimits,
-    alone: bool,
 ) -> Result<Option<(SystemDeferral, i64)>> {
     for (window, max, deferral) in [
         (HOUR_MS, limits.per_hour, SystemDeferral::HourlyLimit),
         (DAY_MS, limits.per_day, SystemDeferral::DailyLimit),
     ] {
-        let (count, oldest): (i64, Option<i64>) = sqlx::query_as(&format!("SELECT count(*),min(s.admitted_ms) FROM ledger_system_continuations s WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms>? AND {RAN_OR_MAY_RUN} AND NOT (? AND {GOAL_WORK})"))
-            .bind(owner).bind(conversation).bind(now - window).bind(alone)
+        let (count, oldest): (i64, Option<i64>) = sqlx::query_as(&format!("SELECT count(*),min(s.admitted_ms) FROM ledger_system_continuations s WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms>? AND {RAN_OR_MAY_RUN}"))
+            .bind(owner).bind(conversation).bind(now - window)
             .fetch_one(&mut *c).await.map_err(unavailable)?;
         if count >= i64::from(max) {
             return Ok(Some((deferral, oldest.unwrap_or(now) + window + 1)));

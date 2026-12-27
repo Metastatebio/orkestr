@@ -45,7 +45,6 @@ pub use disposition_rollback::*;
 mod continue_web;
 #[path = "work_flow/continuous.rs"]
 pub(crate) mod continuous;
-pub use continuous::GoalSessions;
 mod control;
 mod coordinator;
 #[path = "work_flow/current_work.rs"]
@@ -63,6 +62,7 @@ pub(crate) mod goal_recovery;
 mod goal_recovery_evidence;
 #[path = "goal_tracking/goals.rs"]
 mod goals;
+pub(crate) use goals::session as goal_session;
 #[path = "requests/needs_you_chat.rs"]
 mod needs_you_chat;
 mod observe;

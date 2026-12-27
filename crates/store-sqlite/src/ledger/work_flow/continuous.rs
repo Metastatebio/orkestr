@@ -3,7 +3,6 @@
 use super::command::Ctx;
 use super::goals::LINKED_PAUSE;
 use super::rows::{load_task, ref_of_request, ref_of_task};
-use super::system_limits::RAN_OR_MAY_RUN;
 use super::wait::{agent, schedule_with_log, serving, Schedule};
 use super::*;
 
@@ -13,19 +12,19 @@ mod actions;
 mod evidence;
 #[path = "continuous/follow_up.rs"]
 mod follow_up;
+#[path = "continuous/fuse.rs"]
+pub(super) mod fuse;
 #[path = "continuous/score.rs"]
 mod score;
-#[path = "continuous/session.rs"]
-pub(crate) mod session;
 #[path = "continuous/view.rs"]
 mod view;
 #[path = "continuous/waiting.rs"]
 pub(super) mod waiting;
 pub(super) use follow_up::{admission, decide, render, Admission};
 pub(crate) use follow_up::{admitted_is_current, recover, recovery_needed};
-pub use session::GoalSessions;
-pub(crate) use session::GOAL_WORK;
 pub(super) use view::read;
+
+const BUDGET_EXHAUSTED: &str = "continuous_budget_exhausted";
 
 #[derive(sqlx::FromRow)]
 struct Scope {
@@ -38,10 +37,9 @@ struct Scope {
     eligible: bool,
 }
 
-/// The standing task is Core's own, the owner's, or one with a current owner
-/// message checked and cited as its source. Eligibility only makes the task a
-/// candidate for a session and grants no authority. Spending, outreach, and
-/// credential use stay gated.
+/// A mandate can be any current owner message checked and cited as the task's
+/// source. Eligibility only makes the task a candidate for bounded continuation
+/// and grants no authority. Spending, outreach, and credential use stay gated.
 fn eligible() -> String {
     let revoked = crate::timers::input::owner_stopped_after(
         "t.owner_id",
@@ -50,11 +48,11 @@ fn eligible() -> String {
     );
     format!(
         "json_extract(g.state,'$.status')='active'
-         AND g.source_failure IS NULL
+         AND json_extract(g.state,'$.owner_authored')=1 AND g.source_failure IS NULL
          AND t.lifecycle='active' AND t.control='enabled'
          AND EXISTS (SELECT 1 FROM ledger_task_goal_links l
            WHERE l.owner_id=g.owner_id AND l.task_id=t.id AND l.goal_id=g.id
-             AND (t.created_by='system' OR (t.created_by='owner' AND l.set_by='owner')
+             AND ((t.created_by='owner' AND l.set_by='owner')
               OR (t.created_by='agent' AND EXISTS (
                SELECT 1 FROM ledger_work_authority_sources a
                JOIN events accepted ON accepted.message_id=a.message_id
@@ -92,20 +90,17 @@ impl Scope {
     }
 }
 
-/// Sessions of the goal since midnight.
-async fn used(c: &mut Conn, owner: &str, conversation: &str, goal: &str, now: i64) -> Result<i64> {
-    sqlx::query_scalar(&format!(
-        "SELECT count(*) FROM ledger_system_continuations s
-         LEFT JOIN ledger_dependencies d ON d.id=s.dependency_id
-         WHERE s.owner_id=?1 AND s.conversation_id=?4 AND s.admitted_ms>=?3 AND {RAN_OR_MAY_RUN}
-           AND (EXISTS(SELECT 1 FROM ledger_goal_iterations i WHERE i.owner_id=s.owner_id
-               AND i.goal_id=?2 AND s.id IN (i.planning_id,i.execution_id))
-             OR (d.satisfied_by='system' AND d.dependency_key='session:'||?2))"
-    ))
+async fn used(c: &mut Conn, owner: &str, goal: &str) -> Result<i64> {
+    // Admission spends the goal's allowance, including cancelled or abandoned
+    // runs. Policy edits, replacement tasks and fuse resets retain that history.
+    sqlx::query_scalar(
+        "SELECT count(DISTINCT s.id) FROM ledger_goal_iterations i
+         JOIN ledger_system_continuations s ON s.owner_id=i.owner_id
+           AND s.id IN (i.planning_id,i.execution_id)
+         WHERE i.owner_id=? AND i.goal_id=? AND s.state='admitted'",
+    )
     .bind(owner)
     .bind(goal)
-    .bind(session::midnight(now)?)
-    .bind(conversation)
     .fetch_one(c)
     .await
     .map_err(unavailable)
@@ -146,8 +141,8 @@ pub(super) async fn configure(
     let goal = command.goal_id.to_string();
     let task = command.task_id.to_string();
     let (conversation, goal_revision, active): (String, i64, bool) = sqlx::query_as(
-        "SELECT conversation_id,revision,COALESCE(json_extract(state,'$.status')='active'
-           AND source_failure IS NULL,0)
+        "SELECT conversation_id,revision,COALESCE(json_extract(state,'$.owner_authored')=1
+           AND json_extract(state,'$.status')='active' AND source_failure IS NULL,0)
          FROM ledger_goals WHERE id=? AND owner_id=?",
     )
     .bind(&goal)
@@ -172,11 +167,7 @@ pub(super) async fn configure(
         let linked = standing_tasks(c, owner, command.goal_id)
             .await?
             .contains(&command.task_id);
-        // Switched on again with the task it has. Core replaces one that is closed.
-        let same = previous
-            .as_ref()
-            .is_some_and(|row| row.task_id == task && row.max_wakes == 0);
-        if !active || !(linked || same) || !goals::enabled(c, owner, &conversation).await? {
+        if !active || !linked || !goals::enabled(c, owner, &conversation).await? {
             return Err(ResourceError::Conflict(
                 "continuous_goal_requires_standing_task",
             ));
@@ -290,8 +281,11 @@ pub(super) async fn result(
     if let Some(held) = prior_hold {
         score.alternate_action = held.alternate_action;
     }
-    let (decision_request, hold) =
-        score::stop(c, &log, &task, evidence, &mut score, already_held).await?;
+    let (decision_request, hold) = if used(c, owner, &goal).await? >= i64::from(policy.max_wakes) {
+        (None, Some(BUDGET_EXHAUSTED))
+    } else {
+        score::stop(c, &log, &task, evidence, &mut score, already_held).await?
+    };
     let decision = score::owner_decision(decision_request.as_ref())?;
     receipt.request = decision_request.as_ref().map(ref_of_request);
     let outcome = serde_json::to_string(&score).map_err(unavailable)?;

@@ -15,6 +15,8 @@ mod order;
 mod owner;
 #[path = "goals/read.rs"]
 mod read;
+#[path = "goals/session.rs"]
+pub(crate) mod session;
 #[path = "goals/sidebar.rs"]
 mod sidebar;
 #[path = "goals/weekly.rs"]

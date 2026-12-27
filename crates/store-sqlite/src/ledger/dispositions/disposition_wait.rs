@@ -1,7 +1,7 @@
 use super::*;
 
 /// SQL: the work fields record a wait whose date, if it has one, has not come (`now`).
-/// The day changes in UTC: goal sessions start in the morning, when it is the same everywhere near.
+/// The day changes in UTC.
 pub(in crate::ledger) fn waits(now: &str) -> String {
     format!(
         "(json_extract(fields,'$.wait.kind')='conditions' AND json_array_length(fields,'$.wait.conditions')>0

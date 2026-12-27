@@ -6,7 +6,6 @@
 //! direction request that replaces a continuation past the chain limit
 //! (`cut_pass.rs` asks through the same request when a release cut passed
 //! a ledger input over).
-use super::continuous::session::GOAL_WORK;
 use super::rows::load_request;
 use super::*;
 
@@ -36,75 +35,46 @@ pub(crate) async fn limits_in(
 /// input a release cut did not pass over (`cut-pass:`, ORK-902): one passed
 /// over never runs, so it counts neither against the caps nor in the chain.
 /// Migration 0110 has no closed reason for it, so the row stays `admitted`.
-/// The same for one that Core took back before it started (`source-superseded:`).
-pub(super) const RAN_OR_MAY_RUN: &str = "NOT EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.message_id=s.message_id AND (substr(r.request_key,1,9)='cut-pass:' OR substr(r.request_key,1,18)='source-superseded:'))";
+pub(super) const RAN_OR_MAY_RUN: &str = "NOT EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.message_id=s.message_id AND substr(r.request_key,1,9)='cut-pass:')";
 
 /// Deadline starts per day in a chat whose limits nobody chose to be 0.
 const DEADLINE_ALLOWANCE: u32 = 2;
 
-/// SQL: the row `lim` of `ledger_system_limits` is nobody's wish. A chat gets zeros when it joins
-/// the list: `updated_ms` 0, or in older rows the second before the joining.
-pub(super) const NOBODYS_LIMITS: &str =
-    "(lim.updated_ms=0 OR EXISTS(SELECT 1 FROM ledger_enrollments n
-    WHERE n.owner_id=lim.owner_id AND n.conversation_id=lim.conversation_id
-      AND lim.updated_ms BETWEEN n.enrolled_ms-1000 AND n.enrolled_ms))";
-
-/// The limits in force, or `allowance` where nobody chose the zeros. Zeros the owner set later stay.
-async fn limits_or(
-    c: &mut Conn,
-    owner: &str,
-    conversation: &str,
-    allowance: LedgerSystemLimits,
-) -> Result<LedgerSystemLimits> {
-    let (limits, _) = limits_in(c, owner, conversation).await?;
-    let nobodys: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT 1 FROM ledger_system_limits lim
-             WHERE lim.owner_id=? AND lim.conversation_id=? AND {NOBODYS_LIMITS})"
-    ))
-    .bind(owner)
-    .bind(conversation)
-    .fetch_one(c)
-    .await
-    .map_err(unavailable)?;
-    Ok(if nobodys && limits.disabled() {
-        allowance
-    } else {
-        limits
-    })
-}
-
-/// The limits for a deadline start.
+/// The limits for a deadline start. A chat gets zeros with `updated_ms` 0 when it joins the list.
+/// Those are nobody's wish and leave a small allowance. Zeros with a time are the owner's.
 pub(super) async fn limits_for_deadline(
     c: &mut Conn,
     owner: &str,
     conversation: &str,
 ) -> Result<LedgerSystemLimits> {
-    let allowance = LedgerSystemLimits {
+    let (limits, _) = limits_in(c, owner, conversation).await?;
+    let nobodys: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM ledger_system_limits
+             WHERE owner_id=? AND conversation_id=? AND updated_ms=0)",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .fetch_one(c)
+    .await
+    .map_err(unavailable)?;
+    if !(nobodys && limits.disabled()) {
+        return Ok(limits);
+    }
+    Ok(LedgerSystemLimits {
         per_hour: DEADLINE_ALLOWANCE,
         per_day: DEADLINE_ALLOWANCE,
         ..LedgerSystemLimits::DEFAULT
-    };
-    limits_or(c, owner, conversation, allowance).await
-}
-
-/// The limits for the sessions of goals, which have their own daily number.
-pub(super) async fn limits_for_goals(
-    c: &mut Conn,
-    owner: &str,
-    conversation: &str,
-) -> Result<LedgerSystemLimits> {
-    limits_or(c, owner, conversation, LedgerSystemLimits::DEFAULT).await
+    })
 }
 
 /// Consecutive automatic continuations of the conversation: those admitted
 /// after the owner's last own input and after his last accepted answer.
 /// Follow-up turns (thread-ask returns, other system inputs) never reset it.
-/// Sessions of goals do not count: they have their own daily number.
 /// Bounded: only the latest few admissions are read (no limit exceeds 5),
 /// and only messages from the oldest of them on are searched for the
 /// owner's last input (the conversation's sequence index).
 pub(crate) async fn chain(c: &mut Conn, owner: &str, conversation: &str) -> Result<i64> {
-    let latest: Vec<(i64, i64)> = sqlx::query_as(&format!("SELECT m.sequence,s.admitted_ms FROM ledger_system_continuations s JOIN messages m ON m.id=s.message_id AND m.owner_id=s.owner_id WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms IS NOT NULL AND {RAN_OR_MAY_RUN} AND NOT {GOAL_WORK} ORDER BY s.admitted_ms DESC LIMIT ?"))
+    let latest: Vec<(i64, i64)> = sqlx::query_as(&format!("SELECT m.sequence,s.admitted_ms FROM ledger_system_continuations s JOIN messages m ON m.id=s.message_id AND m.owner_id=s.owner_id WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms IS NOT NULL AND {RAN_OR_MAY_RUN} ORDER BY s.admitted_ms DESC LIMIT ?"))
         .bind(owner).bind(conversation).bind(i64::from(LEDGER_SYSTEM_HOP_CEILING) + 1)
         .fetch_all(&mut *c).await.map_err(unavailable)?;
     let (Some(oldest), Some(earliest)) = (

@@ -58,7 +58,7 @@ async fn schedule_next(lab: &Lab, goal: LedgerGoalId, task: LedgerTaskId, key: &
 #[tokio::test]
 async fn bounded_follow_up_accepts_an_agent_task_with_a_current_owner_mandate() {
     let mut lab = Lab::new().await;
-    let (goal, _) = setup(&lab, 3).await;
+    let (goal, _) = setup(&lab, 5).await;
     mandate_turn(&mut lab).await;
     let mandate = lab.input;
     let task = mandated_task(&lab, goal).await;
@@ -72,7 +72,7 @@ async fn bounded_follow_up_accepts_an_agent_task_with_a_current_owner_mandate() 
     .unwrap();
     assert_eq!(authors, ("agent".into(), "agent".into()));
 
-    let rule = policy(goal, task, 1, 3);
+    let rule = policy(goal, task, 1, 5);
     assert_eq!(
         lab.agent("agent-cannot-enable", rule.clone()).await,
         Err(ResourceError::Unauthorized)
@@ -90,7 +90,7 @@ async fn bounded_follow_up_accepts_an_agent_task_with_a_current_owner_mandate() 
         Some("standing_work_ineligible")
     );
     assert_eq!(
-        lab.owner("old-mandate-cannot-be-reused", policy(goal, task, 2, 2))
+        lab.owner("old-mandate-cannot-be-reused", policy(goal, task, 2, 6))
             .await,
         Err(ResourceError::Conflict(
             "continuous_goal_requires_standing_task"
@@ -118,7 +118,7 @@ async fn bounded_follow_up_accepts_an_agent_task_with_a_current_owner_mandate() 
     let command = follow_on(&lab, goal, replacement, lab.input).await;
     let fresh = lab.agent("new-mandate", command).await.unwrap();
     let task = fresh.changes[0].task.as_ref().unwrap().id;
-    lab.owner("opt-in-after-stop", policy(goal, task, 2, 2))
+    lab.owner("opt-in-after-stop", policy(goal, task, 2, 6))
         .await
         .unwrap();
     lab.finish().await;
@@ -134,7 +134,7 @@ async fn assert_ineligible(lab: &Lab, goal: LedgerGoalId, task: LedgerTaskId, re
     assert!(row.state.linked_task_ids.contains(&task));
     assert!(!row.continuous_task_options.contains(&task));
     assert_eq!(
-        lab.owner("reject-ineligible", policy(goal, task, revision, 2))
+        lab.owner("reject-ineligible", policy(goal, task, revision, 6))
             .await,
         Err(ResourceError::Conflict(
             "continuous_goal_requires_standing_task"
@@ -150,7 +150,7 @@ async fn agent_relayed_and_delegated_inputs_cannot_make_a_task_eligible() {
         ("delegated", None),
     ] {
         let mut lab = Lab::new().await;
-        let (goal, _) = setup(&lab, 3).await;
+        let (goal, _) = setup(&lab, 5).await;
         let source = if let Some(author) = author {
             lab.message(
                 key,
@@ -212,10 +212,10 @@ async fn agent_relayed_and_delegated_inputs_cannot_make_a_task_eligible() {
 async fn editing_or_retiring_the_mandate_removes_eligibility() {
     for edited in [true, false] {
         let mut lab = Lab::new().await;
-        let (goal, _) = setup(&lab, 3).await;
+        let (goal, _) = setup(&lab, 5).await;
         mandate_turn(&mut lab).await;
         let task = mandated_task(&lab, goal).await;
-        lab.owner("opt-in-mandate", policy(goal, task, 1, 3))
+        lab.owner("opt-in-mandate", policy(goal, task, 1, 5))
             .await
             .unwrap();
         if edited {
@@ -269,9 +269,9 @@ async fn editing_or_retiring_the_mandate_removes_eligibility() {
 }
 
 #[tokio::test]
-async fn a_goal_written_by_the_chat_can_have_a_standing_task_too() {
+async fn a_current_owner_mandate_does_not_make_an_agent_goal_eligible() {
     let mut lab = Lab::new().await;
-    setup(&lab, 3).await;
+    setup(&lab, 5).await;
     mandate_turn(&mut lab).await;
     let goal = LedgerGoalId(Uuid::new_v4());
     lab.agent(
@@ -289,20 +289,21 @@ async fn a_goal_written_by_the_chat_can_have_a_standing_task_too() {
     .unwrap();
     let task = mandated_task(&lab, goal).await;
     let mut conn = lab.store().pool.acquire().await.unwrap();
-    assert_eq!(
+    assert!(
         continuous::standing_tasks(&mut conn, &lab.case.owner().to_string(), goal)
             .await
-            .unwrap(),
-        [task]
+            .unwrap()
+            .is_empty()
     );
     drop(conn);
+    assert_ineligible(&lab, goal, task, 0).await;
     lab.finish().await;
 }
 
 #[tokio::test]
 async fn mandate_commit_replays_without_duplicating_receipts_or_membership() {
     let mut lab = Lab::new().await;
-    let (goal, _) = setup(&lab, 3).await;
+    let (goal, _) = setup(&lab, 5).await;
     mandate_turn(&mut lab).await;
     let command = follow_on(&lab, goal, active_task("replayed-task"), lab.input).await;
     let first = lab.agent("commit-once", command.clone()).await.unwrap();
@@ -327,7 +328,7 @@ async fn mandate_commit_replays_without_duplicating_receipts_or_membership() {
 #[tokio::test]
 async fn mandated_attachment_links_once_after_a_second_authority_row_is_rejected() {
     let mut lab = Lab::new().await;
-    let (goal, _) = setup(&lab, 3).await;
+    let (goal, _) = setup(&lab, 5).await;
     mandate_turn(&mut lab).await;
     let original_source = lab.input;
     let task = mandated_task(&lab, goal).await;
@@ -388,23 +389,25 @@ async fn mandated_attachment_links_once_after_a_second_authority_row_is_rejected
 #[tokio::test]
 async fn mandate_backed_follow_ups_respect_conversation_limits_and_owner_stop() {
     for (key, expected_hold, closed, deferred) in [
-        ("same-day", None, 0, 1),
-        (
-            "disabled",
-            Some("continuous_conversation_limits_disabled"),
-            0,
-            1,
-        ),
-        ("stop", Some("standing_work_ineligible"), 1, 0),
+        ("hop", "continuous_conversation_hop_limit", 1, 0),
+        ("hourly", "hourly_limit", 0, 1),
+        ("disabled", "continuous_conversation_limits_disabled", 0, 1),
+        ("stop", "standing_work_ineligible", 1, 0),
     ] {
         let mut lab = Lab::new().await;
-        let (goal, _) = setup(&lab, 3).await;
+        let (goal, _) = setup(&lab, 24).await;
         mandate_turn(&mut lab).await;
         let task = mandated_task(&lab, goal).await;
-        lab.owner("opt-in-mandate", policy(goal, task, 1, 3))
+        lab.owner("opt-in-mandate", policy(goal, task, 1, 24))
             .await
             .unwrap();
         let mut limits = LedgerSystemLimits::DEFAULT;
+        if key == "hop" {
+            limits.max_hops = 1;
+        } else if key == "hourly" {
+            limits.per_hour = 1;
+        }
+        set_limits(&lab, limits).await;
         schedule_next(&lab, goal, task, "first-check").await;
         follow_up(&lab, "first-check").await;
         schedule_next(&lab, goal, task, "second-check").await;
@@ -413,7 +416,6 @@ async fn mandate_backed_follow_ups_respect_conversation_limits_and_owner_stop() 
         } else {
             if key == "disabled" {
                 limits.per_hour = 0;
-                joined_long_ago(&lab).await;
                 set_limits(&lab, limits).await;
             }
             finish(&lab, "second-check").await;
@@ -423,15 +425,14 @@ async fn mandate_backed_follow_ups_respect_conversation_limits_and_owner_stop() 
             .authorize_timer_supervisor(lab.case.token())
             .await
             .unwrap();
-        let tick = day_pass(&supervisor, true).await.unwrap();
+        let tick = supervisor.advance_ledger_system(true, &[]).await.unwrap();
         assert_eq!(
             (tick.admitted, tick.closed, tick.deferred),
             (0, closed, deferred),
             "{key}"
         );
         let result = status(&lab).await;
-        assert_eq!(result.hold.as_deref(), expected_hold, "{key}");
-        assert_eq!(result.next_ms.is_some(), expected_hold.is_none(), "{key}");
+        assert_eq!(result.hold.as_deref(), Some(expected_hold), "{key}");
         assert_eq!(result.wakes_used, 1, "{key}");
         supervisor.retire_timer_supervisor().await.unwrap();
         lab.finish().await;

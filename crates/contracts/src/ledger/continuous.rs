@@ -1,8 +1,7 @@
-//! Work sessions of a goal through one standing task.
+//! Owner-authorized bounded continuation of one standing task.
 use super::*;
 
-/// Sessions a chat has on one day at most.
-pub const CONTINUOUS_SESSIONS_PER_DAY: u8 = 3;
+pub const CONTINUOUS_MAX_WAKES: u8 = 24;
 pub const CONTINUOUS_NO_PROGRESS: &str = "continuous_no_progress";
 pub const CONTINUOUS_NO_PROGRESS_LINE: &str =
     "No progress: 2 passes, same priorities, outcome unchanged";
@@ -15,7 +14,7 @@ pub struct ContinuousGoalPolicy {
     pub task_id: LedgerTaskId,
     pub expected_goal_revision: i64,
     pub expected_policy_revision: i64,
-    /// Sessions of this goal per day, at most `CONTINUOUS_SESSIONS_PER_DAY`. Zero turns them off.
+    /// Lifetime allowance for this goal. Zero disables it; edits never reset usage.
     pub max_wakes: u8,
 }
 
@@ -25,7 +24,7 @@ impl ContinuousGoalPolicy {
             && !self.task_id.0.is_nil()
             && self.expected_goal_revision > 0
             && self.expected_policy_revision >= 0
-            && self.max_wakes <= CONTINUOUS_SESSIONS_PER_DAY
+            && self.max_wakes <= CONTINUOUS_MAX_WAKES
     }
 }
 
@@ -262,7 +261,6 @@ pub struct ContinuousGoalStatus {
     pub task_id: LedgerTaskId,
     pub policy_revision: i64,
     pub max_wakes: u8,
-    /// Sessions of the goal since midnight.
     pub wakes_used: u32,
     pub hold: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -270,9 +268,6 @@ pub struct ContinuousGoalStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_question: Option<String>,
     pub latest: Option<ContinuousIteration>,
-    /// When the goal is worked on next; `None` while it rests or runs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

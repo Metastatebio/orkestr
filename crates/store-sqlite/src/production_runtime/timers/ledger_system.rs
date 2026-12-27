@@ -19,7 +19,7 @@
 
 use super::*;
 use crate::ledger::system_admit::{self, Facts, Gate, SYSTEM_WINDOW_KEY};
-use crate::ledger::{continuous::session, system_deadline, GoalSessions};
+use crate::ledger::system_deadline;
 use crate::ResourceError;
 use orkestr_v2_contracts::{ConversationId, EventId, MessageId, MAX_QUEUED_WINDOW_REQUESTS};
 
@@ -61,14 +61,11 @@ impl Store {
     /// refused before any read. `release_cuts`: the Stop boundaries of the
     /// release cuts this process accepted and still works on (apps/server
     /// `CutReleases::accepted_cuts`); a conversation one of them still holds
-    /// inputs of admits nothing meanwhile. `sessions`: the providers whose
-    /// allowance has room for more than one goal session a day.
-    pub async fn advance_ledger(
+    /// inputs of admits nothing meanwhile.
+    pub async fn advance_ledger_system(
         &self,
         queue_window: bool,
         release_cuts: &[String],
-        sessions: GoalSessions,
-        now: i64,
     ) -> Result<LedgerSystemTick> {
         let context = self.context()?;
         context.require_timer_supervisor()?;
@@ -94,8 +91,7 @@ impl Store {
                 },
             }
         }
-        // What the recovery above just scheduled is due in this pass.
-        let now = now.max(crate::conversation_resources::now_ms());
+        let now = crate::conversation_resources::now_ms();
         match self.recover_continuous_goals(&owner, now).await {
             Ok(recovered) => tick.recovered += recovered,
             Err(
@@ -134,7 +130,7 @@ impl Store {
         tx.commit().await.map_err(db)?;
         for id in due {
             match self
-                .admit_ledger_system(&owner, &id, queue_window, release_cuts, sessions, now)
+                .admit_ledger_system(&owner, &id, queue_window, release_cuts, now)
                 .await
             {
                 Ok(Step::Admitted) => tick.admitted += 1,
@@ -166,17 +162,6 @@ impl Store {
         Ok(tick)
     }
 
-    #[cfg(test)]
-    pub(crate) async fn advance_ledger_system(
-        &self,
-        queue_window: bool,
-        release_cuts: &[String],
-    ) -> Result<LedgerSystemTick> {
-        let now = crate::conversation_resources::now_ms();
-        self.advance_ledger(queue_window, release_cuts, GoalSessions::default(), now)
-            .await
-    }
-
     async fn schedule_deadline_starts(&self, owner: &OwnerId, now: i64) -> Result<()> {
         let owner = owner.to_string();
         let context = self.context()?;
@@ -192,28 +177,6 @@ impl Store {
         let mut tx = self.begin_writer().await?;
         context.validate(&mut tx).await?;
         system_deadline::schedule_near(&mut tx, &owner, now)
-            .await
-            .map_err(runtime)?;
-        tx.commit().await.map_err(db)
-    }
-
-    /// Give every open goal that does not rest its next start. Only the timer supervisor may.
-    pub async fn schedule_goal_sessions(&self, now: i64) -> Result<()> {
-        let context = self.context()?;
-        context.require_timer_supervisor()?;
-        let owner = context.owner.to_string();
-        let mut read = self.pool.begin().await.map_err(db)?;
-        context.validate(&mut read).await?;
-        let needed = session::needed(&mut read, &owner, now)
-            .await
-            .map_err(runtime)?;
-        read.commit().await.map_err(db)?;
-        if !needed {
-            return Ok(());
-        }
-        let mut tx = self.begin_writer().await?;
-        context.validate(&mut tx).await?;
-        session::schedule_starts(&mut tx, &owner, now)
             .await
             .map_err(runtime)?;
         tx.commit().await.map_err(db)
@@ -292,7 +255,6 @@ impl Store {
         id: &str,
         queue_window: bool,
         release_cuts: &[String],
-        sessions: GoalSessions,
         now: i64,
     ) -> Result<Step> {
         let context = self.context()?;
@@ -323,7 +285,6 @@ impl Store {
             goal_completion_enabled: self.goal_completion_pilot.as_deref()
                 == Some(&due.conversation),
             now,
-            sessions,
         };
         let input = match system_admit::gate(&mut tx, owner, &due, &facts)
             .await

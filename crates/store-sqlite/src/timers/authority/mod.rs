@@ -196,14 +196,16 @@ pub(crate) async fn admit_in_transaction(
     {
         return Err(HistoryError::Conflict);
     }
+    let (text, goal) =
+        goal_sessions::occurrence(tx, owner, namespace, &conversation, instruction, now_ms).await?;
     let request = TimerInputRequest {
         claim: TimerClaimRequest {
             namespace,
             generation: timer.generation,
             due_ms: due,
-            request_key: format!("durable:{}:{}", timer.generation, due),
+            request_key: format!("durable:{}:{}{goal}", timer.generation, due),
         },
-        text: instruction,
+        text,
     };
     // Existing sole writer rechecks current Stop watermark, claims/cadence, target
     // ownership and ordinary dedupe in this same issuer-authenticated transaction.

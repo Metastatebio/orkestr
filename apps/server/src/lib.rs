@@ -440,14 +440,12 @@ impl AppState {
         let window = self.window_controller.as_ref().map(Arc::downgrade);
         let home = self.weekly_overview_home.clone();
         let origin = self.origin.clone();
-        let quota = self.provider_quota.clone();
         move |supervisor| {
             let drain = drain.clone();
             // A deploy drain defers fires: due occurrences stay due in Core.
             let mut controller = timer_http::durable::DurableTimerController::new(supervisor)
                 .with_pause(Arc::new(move || drain.is_draining()))
                 .with_tracker_mail(tracker_mail.clone())
-                .with_provider_quota(quota.clone())
                 .with_weekly_overview(home.as_deref().map(|home| {
                     timer_http::weekly_overview::WeeklyOverviewCheck::at(home, &origin)
                 }))

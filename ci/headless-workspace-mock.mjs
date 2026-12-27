@@ -180,9 +180,10 @@ async function api(state, req, res, url) {
           command.expected_policy_revision !== (prior?.policy_revision ?? 0)) {
         return json(res, 409, { code: 'ledger_revision_conflict', message: 'Continuous work changed' });
       }
-      const valid = Number.isInteger(command.max_wakes) && command.max_wakes >= 0 && command.max_wakes <= 3 &&
+      const valid = Number.isInteger(command.max_wakes) && command.max_wakes >= 0 && command.max_wakes <= 24 &&
         (command.max_wakes === 0 ? prior?.task_id === command.task_id
-          : thread.goals_enabled && goal.status === 'active' && prior?.task_id === command.task_id);
+          : thread.goals_enabled && goal.owner_authored && goal.status === 'active' &&
+            goal.continuous_task_options.includes(command.task_id));
       if (!valid) return json(res, 409, { code: 'ledger_scope_conflict', message: 'Continuous work is unavailable' });
       goal.continuous = { ...prior, task_id: command.task_id, max_wakes: command.max_wakes,
         policy_revision: (prior?.policy_revision ?? 0) + 1, wakes_used: prior?.wakes_used ?? 0,

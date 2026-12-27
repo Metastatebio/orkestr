@@ -4,12 +4,11 @@ use crate::{
 };
 use dioxus::prelude::*;
 use orkestr_v2_contracts::ledger::{
-    GoalFields, GoalPace, GoalPage, GoalReview, GoalSet, GoalSetTarget, GoalStatus,
-    IterationDecision, LedgerCommand, LedgerGoal, NeedsYouRequest, RequestState, ThreadBrief,
-    OPEN_GOALS_MAX,
+    AdvisoryCheck, GoalFields, GoalPace, GoalPage, GoalReview, GoalSet, GoalSetTarget, GoalStatus,
+    LedgerCommand, LedgerGoal, NeedsYouRequest, RequestState, ThreadBrief, OPEN_GOALS_MAX,
 };
 use orkestr_v2_ui::{
-    ledger, message_time,
+    ledger,
     route::{Route, Tab},
     task_center::requires_owner,
 };
@@ -108,7 +107,6 @@ fn Goals(conversation: String, goals: Vec<LedgerGoal>) -> Element {
         .iter()
         .filter(|goal| goal.state.status == GoalStatus::Paused)
         .collect();
-    let now = (use_context::<LedgerState>().clock)();
     rsx! {
         dl { class: "current-work-facts",
             dt { "Goals" }
@@ -120,8 +118,8 @@ fn Goals(conversation: String, goals: Vec<LedgerGoal>) -> Element {
                         if let Some(due) = &goal.state.due { "by {due} · " }
                         {goal.pace.map(|pace| pace.label())}
                     }
-                    for (label, text) in goal_steps(goal, now) {
-                        p { key: "{label}", class: "ledger-meta", "{label}: {text}" }
+                    if let AdvisoryCheck::Date { date, .. } = &goal.work_fields.next_check {
+                        p { class: "ledger-meta", "Next check: {date}" }
                     }
                     GoalStatusButton { conversation: conversation.clone(), goal: goal.clone() }
                 }
@@ -140,34 +138,6 @@ fn Goals(conversation: String, goals: Vec<LedgerGoal>) -> Element {
             }
         }
     }
-}
-
-/// What a goal's sessions did last, do next and when.
-fn goal_steps(goal: &LedgerGoal, now: i64) -> Vec<(&'static str, String)> {
-    let mut steps = Vec::new();
-    let sessions = goal.continuous.as_ref();
-    if let Some(latest) = sessions.and_then(|sessions| sessions.latest.as_ref()) {
-        steps.push(("Last step", latest.result.clone()));
-        if let Some(IterationDecision::Continue { action, .. }) = &latest.decision {
-            steps.push(("Next step", action.clone()));
-        }
-    }
-    let Some(sessions) = sessions else {
-        return steps;
-    };
-    let session = match (sessions.next_ms, sessions.hold.as_deref()) {
-        (Some(at), _) if at <= now => "in a few minutes".into(),
-        (Some(at), _) => message_time::short(at, now),
-        (None, Some("disabled")) => "off in the chat settings".into(),
-        (None, Some(_)) => sessions
-            .status_line
-            .clone()
-            .unwrap_or_else(|| "resting".into()),
-        (None, None) if sessions.wakes_used > 0 => "running, or resting until you write".into(),
-        (None, None) => "resting until you write".into(),
-    };
-    steps.push(("Next session", session));
-    steps
 }
 
 /// One tap pauses the goal, or takes it up again.

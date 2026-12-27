@@ -44,23 +44,22 @@ A wait for another system is a dependency, not a request to a person.
   ones per hour. Its credential cannot open a browser session.
 - **WhatsApp service.** Commands that the verified owner sent in that chat.
 
-A chat takes part only after it is enrolled. Goal proposals and goal sessions need
-goal tracking, which the owner can switch off. Switching off keeps all records.
+A chat takes part only after it is enrolled. Goal proposals and continuous work are off
+until the owner switches goal tracking on. Switching off keeps all records.
 
 The agent gives each task its goal. It cannot move a task that the owner linked.
 
 ## Automatic continuation
 
-Core can start a follow-up run without a new message in four cases: a scheduled wait
-is over, a dependency is satisfied, the deadline of an open task is near, or an open
-goal is due for a session.
+Core can start a follow-up run without a new message in three cases: a scheduled wait
+is over, a dependency is satisfied, or the deadline of an open task is near.
 
 - Such a run has the same standing rights as the chat's timers. It is never an owner
   message and never counts as an approval.
 - Default limits per chat: 6 per hour, 24 per day, and 3 in a row. The owner can
   change them up to 12, 48 and 5; 0 switches automatic runs off.
 - At the hourly or daily limit the run waits for a free place. At the limit for runs
-  in a row Core asks the owner for direction. Goal sessions do not count for that one.
+  in a row Core asks the owner for direction; a continuous goal is held instead.
 - A deadline gives one start: a day before it, or halfway when less than a day was left
   when it was set. The setting plans the start as a `task.deadline_start:<ms>` event;
   dates saved before that existed, or in a turn that another person of a group started,
@@ -76,50 +75,38 @@ goal is due for a session.
 
 ### Goal sessions
 
-A chat works on its open goals by itself, whoever wrote them. Core gives a goal one
-standing task ("Work on: ...") and one scheduled start. In a session the agent reads the
-goal, its target, date and blockers, takes the next useful step and records a result and
-one decision.
+A chat works on its active goals by itself, whoever wrote them. Core gives every chat with
+an active goal one ordinary [timer](thread-timers.md), "Work on goals": once a day at the
+chat's own minute between 07:00 and 20:00 Berlin time. The usual timer rules apply.
 
-- **When.** Between 07:00 and 22:00 Berlin time, one session a day per chat. A second and
-  a third follow only after checked progress of the session before, at least 4 hours after
-  it, and while
-  the provider's weekly allowance is at least 20 % and no smaller than the part of the
-  week that is left. Without a reading there is one a day. Goals of a chat take turns;
-  two sessions of a chat never run together. A turn that only plans the next step counts
-  as a session. All chats together start one session per 5 minutes.
-- **The owner first.** A session gets in line only while the chat is idle. If the owner
-  writes before it starts, or it waits for more than 15 minutes or into the night, Core
-  takes it back and plans it again. It does not count as a session then.
-- **What it may do.** The same as any automatic run: outside actions keep their
-  approvals. A session is never an owner message and approves nothing.
-- **When it rests.** While a question to the owner is open, or a wait until its date; after
-  a decision to stop, two passes without verified progress, or two sessions that failed or
-  had no result, until the owner writes in the chat or changes the goal, or 7 days have
-  passed; after a Stop or a question that expired, until the owner writes there again or
-  changes the goal.
-- **Switching off.** Pausing the goal, its switch in the chat settings (0 sessions a day),
-  goal tracking, and limits that the owner set to 0. Limits a chat joined the list with
-  do not count.
-- A goal that the chat wrote is first checked for whether it still makes sense.
-- **Going back** to a release before goal sessions (same schema): that release would run a
-  waiting start as an ordinary follow-up. With Core stopped, first take them out (an input
-  without its place in the queue is not started again):
+- **What a run does.** Core adds the goal that is due to the timer's text: the one longest
+  without a session, then the owner's order. A goal whose check date has not come is passed
+  over. The run records its result, next step and blockers in the goal. When more is
+  possible today, it may plan one more run with a one-time timer.
+- **When a run is left out.** No goal is due, or it is more than two hours late. One that
+  waits in line is withdrawn when the owner writes or its goal is paused. The next run
+  comes at its usual time.
+- **Switching off.** Pause the goal, or switch the timer off. The owner can also change the
+  rhythm. Core never undoes either. After a Stop Core switches the timer off, and on again
+  when the owner writes in that chat.
+- **What it may do.** Actions outside the chat keep their approvals. A run is never an
+  owner message and approves nothing.
+- **Going back** to a release before goal sessions: it would send only the timer's own
+  text. To switch the timers off as well, with Core stopped:
 
 ```sql
-CREATE TEMP TABLE goal_starts AS SELECT s.id,s.message_id FROM ledger_system_continuations s
- JOIN ledger_dependencies d ON d.id=s.dependency_id
- WHERE d.satisfied_by='system' AND d.dependency_key GLOB 'session:*';
-UPDATE ledger_system_continuations SET state='cancelled',closed='replaced',deferral=NULL,retry_ms=NULL
- WHERE state='scheduled' AND id IN (SELECT id FROM goal_starts);
-UPDATE ledger_continuations SET state='cancelled',hold=NULL WHERE state IN ('pending','queued')
- AND id IN (SELECT id FROM goal_starts) AND message_id IN (SELECT message_id FROM reasoning_inbox WHERE state='queued');
-UPDATE execution_window_queue SET state='withdrawn',withdrawal='input_unavailable'
- WHERE state='queued' AND message_id IN (SELECT message_id FROM goal_starts);
+UPDATE dormant_timers SET state='disabled',generation=generation+1,revision=revision+1,next_due_ms=NULL
+ WHERE state='enabled' AND namespace IN (SELECT namespace FROM dormant_timer_targets WHERE source_thread_id='orkestr:goals');
 ```
 
-After two passes in a row without verified progress Core takes the next allowed action,
-or asks the owner once if it needs a decision.
+### Continuous goals
+
+The owner can let one standing task of a goal continue by itself. After each pass the
+agent records a result. Two passes in a row without verified progress end that path;
+Core then takes the next allowed action, or asks the owner once if it needs a
+decision. After 8 follow-ups in an hour or 24 in a day the next one is held until the
+owner writes **continue**. The number of runs the owner allowed for a goal is a
+lifetime limit, and restarts do not reset it.
 
 ## Task Center
 

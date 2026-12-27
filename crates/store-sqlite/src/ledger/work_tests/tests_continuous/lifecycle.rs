@@ -26,9 +26,15 @@ async fn finish_without_decision(open_approval: bool) {
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    let tick = day_pass(&sup, false).await.unwrap();
+    let tick = sup.advance_ledger_system(false, &[]).await.unwrap();
     assert_eq!((tick.recovered, tick.admitted), (1, 1));
-    assert_eq!(day_pass(&sup, false).await.unwrap().admitted, 0);
+    assert_eq!(
+        sup.advance_ledger_system(false, &[])
+            .await
+            .unwrap()
+            .admitted,
+        0
+    );
     sup.retire_timer_supervisor().await.unwrap();
 
     let planning: String = sqlx::query_scalar(
@@ -57,8 +63,20 @@ async fn finish_without_decision(open_approval: bool) {
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    assert_eq!(day_pass(&sup, false).await.unwrap().admitted, 0);
-    assert_eq!(day_pass(&sup, false).await.unwrap().admitted, 0);
+    assert_eq!(
+        sup.advance_ledger_system(false, &[])
+            .await
+            .unwrap()
+            .admitted,
+        0
+    );
+    assert_eq!(
+        sup.advance_ledger_system(false, &[])
+            .await
+            .unwrap()
+            .admitted,
+        0
+    );
     sup.retire_timer_supervisor().await.unwrap();
     assert_eq!(
         lab.count("SELECT count(*) FROM ledger_system_continuations")
@@ -174,7 +192,14 @@ async fn continuous_stop_disable_and_explicit_wait_do_not_admit() {
             .authorize_timer_supervisor(lab.case.token())
             .await
             .unwrap();
-        assert_eq!(day_pass(&sup, false).await.unwrap().admitted, 0, "{case}");
+        assert_eq!(
+            sup.advance_ledger_system(false, &[])
+                .await
+                .unwrap()
+                .admitted,
+            0,
+            "{case}"
+        );
         sup.retire_timer_supervisor().await.unwrap();
         lab.finish().await;
     }
@@ -201,14 +226,19 @@ async fn queued_goal_withdrawal_rechecks_expired_blocker_and_persistent_revocati
         .await
         .unwrap();
         lab.agent("select", next(&result)).await.unwrap();
-        close_question(&lab, gate.ends_with("blocker"), task).await;
-        lab.case.finish_turn(&lab.c, "finish-score").await;
         let supervisor = lab
             .store()
             .authorize_timer_supervisor(lab.case.token())
             .await
             .unwrap();
-        assert_eq!(day_pass(&supervisor, true).await.unwrap().admitted, 1);
+        assert_eq!(
+            supervisor
+                .advance_ledger_system(true, &[])
+                .await
+                .unwrap()
+                .admitted,
+            1
+        );
         supervisor.retire_timer_supervisor().await.unwrap();
 
         let queue = lab
@@ -240,8 +270,16 @@ async fn queued_goal_withdrawal_rechecks_expired_blocker_and_persistent_revocati
                     .await
                     .unwrap();
             }
-            _ => reopen_question(&lab).await,
+            _ => {
+                lab.agent(
+                    "new-blocker",
+                    LedgerCommand::RequestOpen(ask("new-blocker", Some(task))),
+                )
+                .await
+                .unwrap();
+            }
         }
+        lab.case.finish_turn(&lab.c, "finish-score").await;
         assert!(
             matches!(
                 lab.store()
@@ -384,7 +422,7 @@ async fn later_wait_supersedes_continuous_action_without_a_task_revision_change(
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    let tick = day_pass(&supervisor, false).await.unwrap();
+    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
     assert_eq!((tick.admitted, tick.closed), (0, 1));
     let state: String =
         sqlx::query_scalar("SELECT state FROM ledger_system_continuations WHERE id=?")
@@ -398,7 +436,14 @@ async fn later_wait_supersedes_continuous_action_without_a_task_revision_change(
         .execute(&lab.store().pool)
         .await
         .unwrap();
-    assert_eq!(day_pass(&supervisor, false).await.unwrap().admitted, 1);
+    assert_eq!(
+        supervisor
+            .advance_ledger_system(false, &[])
+            .await
+            .unwrap()
+            .admitted,
+        1
+    );
     supervisor.retire_timer_supervisor().await.unwrap();
     lab.finish().await;
 }

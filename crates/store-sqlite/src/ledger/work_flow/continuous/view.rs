@@ -34,7 +34,7 @@ pub(in crate::ledger) async fn read(
     let Some(policy) = scope(c, owner, &goal).await? else {
         return Ok(None);
     };
-    let wakes_used = used(c, owner, &policy.conversation_id, &goal, now).await?;
+    let wakes_used = used(c, owner, &goal).await?;
     let latest: Option<Latest> = sqlx::query_as(concat!(
         "SELECT i.evidence_id,coalesce(p.summary,e.reason) AS summary,i.outcome,i.recorded_ms,i.decision,
           (SELECT source.id FROM ledger_system_continuations source
@@ -96,15 +96,6 @@ pub(in crate::ledger) async fn read(
         .as_ref()
         .map(|row| score::Score::decode(&row.outcome))
         .transpose()?;
-    let next_ms: Option<i64> = sqlx::query_scalar(
-        "SELECT min(max(due_ms,coalesce(retry_ms,0))) FROM ledger_system_continuations
-         WHERE owner_id=? AND task_id=? AND state='scheduled'",
-    )
-    .bind(owner)
-    .bind(&policy.task_id)
-    .fetch_one(&mut *c)
-    .await
-    .map_err(unavailable)?;
     let mut status_line = None;
     let mut held_alternate = None;
     let mut owner_question = latest.as_ref().and_then(|row| row.owner_question.clone());
@@ -115,14 +106,12 @@ pub(in crate::ledger) async fn read(
         Some("continuous_done".into())
     } else if !policy.eligible || !goals::enabled(c, owner, &policy.conversation_id).await? {
         Some("standing_work_ineligible".into())
-    } else if super::super::system_limits::limits_for_goals(c, owner, &policy.conversation_id)
+    } else if super::super::system_limits::limits_in(c, owner, &policy.conversation_id)
         .await?
+        .0
         .disabled()
     {
         Some("continuous_conversation_limits_disabled".into())
-    } else if next_ms.is_some() && session::started(c, owner, &policy.task_id).await? {
-        // A rest has ended: what held the goal before no longer does.
-        None
     } else if let Some(active) = score::active_hold(c, owner, &goal, policy.revision).await? {
         let active_score = score::Score::decode(&active.outcome)?;
         held_alternate = active_score.alternate_action;
@@ -137,7 +126,7 @@ pub(in crate::ledger) async fn read(
         });
         Some(CONTINUOUS_NO_PROGRESS.into())
     } else {
-        let (reason, line) = outcome(latest.as_ref(), decision.as_ref())?;
+        let (reason, line) = outcome(c, owner, &policy, latest.as_ref(), decision.as_ref()).await?;
         status_line = line.or_else(|| {
             Some(if latest.as_ref().is_some_and(|row| row.result_missing) {
                 "Unknown".into()
@@ -148,7 +137,10 @@ pub(in crate::ledger) async fn read(
                     .into()
             })
         });
-        if reason.is_none() && follow_up::held(c, owner, &policy, &goal, now, None).await? {
+        if reason.is_none() && wakes_used >= i64::from(policy.max_wakes) {
+            status_line = Some("The goal's authorized follow-up allowance is exhausted.".into());
+            Some(BUDGET_EXHAUSTED.into())
+        } else if reason.is_none() && follow_up::held(c, owner, &policy, &goal, now, None).await? {
             Some("continuous_work_waiting".into())
         } else {
             reason
@@ -157,15 +149,8 @@ pub(in crate::ledger) async fn read(
     Ok(Some(ContinuousGoalStatus {
         task_id: LedgerTaskId(policy.task_id.parse().map_err(unavailable)?),
         policy_revision: policy.revision,
-        max_wakes: policy.max_wakes.min(CONTINUOUS_SESSIONS_PER_DAY),
+        max_wakes: policy.max_wakes,
         wakes_used: wakes_used.min(i64::from(u32::MAX)) as u32,
-        // A wait keeps the time of its check.
-        next_ms: next_ms.filter(|_| {
-            matches!(
-                hold.as_deref(),
-                None | Some("continuous_waiting" | "continuous_work_waiting")
-            )
-        }),
         hold,
         status_line,
         owner_question,
@@ -213,13 +198,36 @@ pub(in crate::ledger) async fn read(
     }))
 }
 
-fn outcome(
+async fn outcome(
+    c: &mut Conn,
+    owner: &str,
+    policy: &Scope,
     latest: Option<&Latest>,
     decision: Option<&IterationDecision>,
 ) -> Result<(Option<String>, Option<String>)> {
     let Some(row) = latest else {
         return Ok((None, None));
     };
+    if row.recovery_hold.as_deref() == Some("continuous_conversation_hop_limit") {
+        return Ok((row.recovery_hold.clone(), Some(
+            "Automatic follow-ups reached the conversation’s consecutive-run limit. A new task turn can record the next step.".into(),
+        )));
+    }
+    if matches!(
+        row.deferral.as_deref(),
+        Some("hourly_limit" | "daily_limit")
+    ) {
+        return Ok((row.deferral.clone(), Some(
+            "Waiting for room under the conversation’s automatic follow-up limit. The supervisor will retry.".into(),
+        )));
+    }
+    if row.continuation_state.as_deref() == Some("scheduled") {
+        if let Some(id) = row.continuation_id.as_deref() {
+            if let Some(notice) = fuse::notice(c, owner, &policy.conversation_id, id).await? {
+                return Ok((Some(fuse::HOLD.into()), Some(notice)));
+            }
+        }
+    }
     let (reason, message) = match decision {
         Some(IterationDecision::Stop { reason }) => (
             "continuous_stopped",
@@ -249,11 +257,14 @@ fn outcome(
                 .map_or_else(String::new, |date| format!(" Next check {date}."));
             ("continuous_waiting", format!("Waiting for {actor} · {condition}.{check}"))
         }
+        _ if row.recovery_hold.as_deref() == Some(BUDGET_EXHAUSTED) => (
+            BUDGET_EXHAUSTED,
+            "The goal's authorized follow-up allowance is exhausted.".into(),
+        ),
         _ => return Ok((
             if row.result_missing { Some("continuous_execution_result_missing".into()) }
             else { row.recovery_hold.clone().filter(|reason| reason != CONTINUOUS_NO_PROGRESS && reason != "continuous_result_unknown")
-                .or_else(|| row.closed.clone()).or_else(|| row.deferral.clone().filter(|why|
-                    !matches!(why.as_str(), "daily_limit" | "hourly_limit" | "carried"))) },
+                .or_else(|| row.closed.clone()).or_else(|| row.deferral.clone()) },
             None,
         )),
     };

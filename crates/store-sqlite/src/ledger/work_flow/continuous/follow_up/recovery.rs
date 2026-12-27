@@ -1,5 +1,4 @@
 use super::*;
-use crate::ledger::system_limits::NOBODYS_LIMITS;
 
 #[derive(sqlx::FromRow)]
 struct Missing {
@@ -91,7 +90,12 @@ async fn record_missing(c: &mut Conn, owner: &str, now: i64) -> Result<()> {
             evidence,
         )
         .await?;
-        let (request, hold) = score::stop(c, &log, &task, evidence, &mut score, false).await?;
+        let (request, hold) = if used(c, owner, &row.goal_id).await? >= i64::from(policy.max_wakes)
+        {
+            (None, Some(BUDGET_EXHAUSTED))
+        } else {
+            score::stop(c, &log, &task, evidence, &mut score, false).await?
+        };
         let decision = score::owner_decision(request.as_ref())?;
         sqlx::query("INSERT INTO ledger_goal_iterations
             (owner_id,conversation_id,goal_id,evidence_id,task_id,policy_revision,goal_revision,task_revision,
@@ -126,8 +130,7 @@ pub(crate) async fn recover(c: &mut Conn, owner: &str, now: i64) -> Result<u32> 
                AND r.state IN ('succeeded','failed','cancelled','blocked'))
            AND NOT EXISTS (SELECT 1 FROM ledger_system_limits lim
              WHERE lim.owner_id=i.owner_id AND lim.conversation_id=i.conversation_id
-               AND (lim.per_hour=0 OR lim.per_day=0 OR lim.max_hops=0)
-               AND NOT {NOBODYS_LIMITS})
+               AND (lim.per_hour=0 OR lim.per_day=0 OR lim.max_hops=0))
            AND NOT EXISTS (SELECT 1 FROM ledger_system_continuations s WHERE s.owner_id=i.owner_id
              AND s.task_id=i.task_id AND s.state='scheduled')
            AND NOT EXISTS (SELECT 1 FROM ledger_continuations q
@@ -141,8 +144,10 @@ pub(crate) async fn recover(c: &mut Conn, owner: &str, now: i64) -> Result<u32> 
              AND (q.task_id=i.task_id OR EXISTS (SELECT 1 FROM ledger_goal_proposals p
                WHERE p.goal_id=i.goal_id AND p.request_id=q.id)))
            AND NOT EXISTS (SELECT 1 FROM ledger_work_fields w WHERE w.owner_id=i.owner_id
-             AND (w.goal_id=i.goal_id OR w.task_id=i.task_id) AND {})
-         ORDER BY i.recorded_ms,i.evidence_id LIMIT 4", waits("?2")))
+             AND (w.goal_id=i.goal_id OR w.task_id=i.task_id)
+             AND ((json_extract(w.fields,'$.wait.kind')='conditions' AND json_array_length(w.fields,'$.wait.conditions')>0)
+               OR json_extract(w.fields,'$.next_check.kind')='date'))
+         ORDER BY i.recorded_ms,i.evidence_id LIMIT 4"))
          .bind(owner).bind(now).fetch_all(&mut *c).await.map_err(unavailable)?;
     let mut recovered = 0;
     for iteration in waiting {

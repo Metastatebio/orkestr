@@ -39,7 +39,7 @@ pub(super) async fn pass(
 #[tokio::test]
 async fn audit_second_unchanged_pass_schedules_the_authorized_alternate_without_an_owner_card() {
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 3).await;
+    let (goal, task) = setup(&lab, 24).await;
     let first_action = "Check the sample manifest";
     let second_action = "Validate the clean synthetic dataset";
     let sensitive = "Buy access to the reference run";
@@ -107,7 +107,7 @@ async fn audit_second_unchanged_pass_schedules_the_authorized_alternate_without_
 #[tokio::test]
 async fn audit_second_unchanged_pass_requires_exact_spending_approval() {
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 3).await;
+    let (goal, task) = setup(&lab, 24).await;
     let first_action = "Check the sample manifest";
     let second_action = "Validate the clean synthetic dataset";
     let alternate = "Buy access to the reference run";
@@ -335,7 +335,7 @@ async fn audit_second_unchanged_pass_requires_exact_spending_approval() {
 #[tokio::test]
 async fn audit_same_metric_and_priority_claims_do_not_count_as_progress() {
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 3).await;
+    let (goal, task) = setup(&lab, 24).await;
     for (index, kind) in [
         IterationKind::OutcomeDelta,
         IterationKind::OutcomeDelta,
@@ -374,7 +374,7 @@ async fn audit_same_metric_and_priority_claims_do_not_count_as_progress() {
 async fn audit_action_gates_require_a_reason_and_leave_other_actions_available() {
     use serde_json::json;
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 3).await;
+    let (goal, task) = setup(&lab, 24).await;
     let gated_action = "Import the damaged sample";
     let update = |gates, revision| {
         serde_json::from_value::<LedgerCommand>(json!({

@@ -1,0 +1,86 @@
+//! Which goal a chat works on when its goals timer fires, and what the chat is told.
+//! When it fires is the timer engine's business (`timers/goal_sessions.rs`).
+use super::*;
+use crate::ledger::disposition_wait::waits;
+use std::fmt::Write as _;
+
+/// SQL: active goals `g` of chats that keep goals and let their agent work.
+pub(crate) const WORKED_ON: &str = "ledger_goals g
+    JOIN ledger_goal_settings USING(owner_id,conversation_id)
+    JOIN ledger_enrollments USING(owner_id,conversation_id)
+    JOIN agent_timer_grants w ON w.owner_id=g.owner_id AND w.conversation_id=g.conversation_id
+      AND w.grant_hash IS NOT NULL
+    WHERE json_extract(g.state,'$.status')='active' AND g.source_failure IS NULL";
+
+const RULES: &str = "Read the goal and its open tasks in the ledger, take the one next step that helps most, and finish it.
+- Actions outside this chat keep their approval rules. This turn approves nothing.
+- If only the owner can decide, ask him once and set the goal to waiting: work-fields for the goal with --next-check and the date to look again. Do the same when somebody else must act first. A question that is already open is not asked again.
+- At the end record with goal-update what came out, the next step, and each blocker with who can solve it and since when.
+- If the next step is clear, possible today and really moves the goal, you may plan ONE more session for today with a one-time timer of this chat. Its text says that no further session follows from it.";
+
+#[derive(FromRow)]
+struct Next {
+    id: String,
+    state: String,
+    worked: bool,
+}
+
+/// The goal that is due next and the text for its session: the one longest without a session, then
+/// the owner's order. One that waits until a later date is passed over. `None`: nothing to do.
+pub(crate) async fn session(
+    c: &mut Conn,
+    owner: &str,
+    conversation: &str,
+    timer: &str,
+    now: i64,
+) -> Result<Option<(String, String)>> {
+    let next: Option<Next> = sqlx::query_as(&format!(
+        "SELECT g.id,g.state,s.last IS NOT NULL AS worked FROM (SELECT g.* FROM {WORKED_ON}) g
+         LEFT JOIN (SELECT substr(k.request_key,-36) AS goal,max(k.due_ms) AS last
+             FROM dormant_timer_claims k JOIN dormant_timer_inputs i ON i.claim_id=k.claim_id
+             JOIN production_runs r ON r.message_id=i.message_id
+             WHERE k.owner_id=?1 AND k.namespace=?3 GROUP BY 1) s ON s.goal=g.id
+         WHERE g.owner_id=?1 AND g.conversation_id=?2 AND NOT ({LINKED_PAUSE})
+           AND NOT EXISTS(SELECT 1 FROM ledger_work_fields
+             WHERE owner_id=?1 AND goal_id=g.id AND {})
+         ORDER BY coalesce(s.last,0),{} LIMIT 1",
+        waits("?4"),
+        order::ORDER
+    ))
+    .bind(owner)
+    .bind(conversation)
+    .bind(timer)
+    .bind(now)
+    .fetch_optional(c)
+    .await
+    .map_err(unavailable)?;
+    let Some(next) = next else {
+        return Ok(None);
+    };
+    let goal: GoalState = serde_json::from_str(&next.state).map_err(unavailable)?;
+    let mut text = format!(
+        "[Goal session, started by Core at its daily time. Not a message from the owner.]\n\
+         Work on this goal of the chat: \"{}\" ({})",
+        goal.title, next.id
+    );
+    let by = goal.due.map(|due| format!("by {due}"));
+    for (label, value) in [
+        ("Objective", goal.objective),
+        ("Target", goal.target),
+        ("Date", by),
+        ("Last result", goal.progress),
+        ("Next step so far", goal.next_recommendation),
+    ] {
+        if let Some(value) = value {
+            let _ = write!(text, "\n{label}: {value}");
+        }
+    }
+    for blocker in &goal.blockers {
+        let _ = write!(text, "\nBlocker: {}", blocker.text());
+    }
+    if !next.worked && !goal.owner_authored {
+        text.push_str("\nThis chat wrote the goal itself. First check whether it still makes sense. If not, pause it, say why in its progress and end here.");
+    }
+    let _ = write!(text, "\n\n{RULES}");
+    Ok(Some((next.id, text)))
+}

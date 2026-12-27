@@ -178,7 +178,7 @@ pub(super) async fn render(
     owner: &str,
     due: &Due,
     task: &LedgerTask,
-    max_hops: Option<u8>,
+    max_hops: u8,
 ) -> Result<String> {
     let row: CauseRow = sqlx::query_as("SELECT dependency_key,description,until_ms,timezone,satisfied_by,satisfied_run_id,satisfied_reason FROM ledger_dependencies WHERE id=? AND owner_id=?")
         .bind(&due.dependency).bind(owner)
@@ -228,19 +228,13 @@ pub(super) async fn render(
             }
         }
     };
-    let chain = max_hops.map_or_else(String::new, |max| {
-        format!(
-            "Chain: {} automatic continuations since the owner's last input; at {max} the owner is asked for direction.\n",
-            due.hop
-        )
-    });
     Ok(format!(
         "[Automatic continuation by the system, not an owner message] {} \"{}\"\n\
 Cause: {cause}.\n\
-{chain}\
+Chain: {} automatic continuations since the owner's last input; at {} the owner is asked for direction.\n\
 Allowed: the next step of this task, within this chat's rules and the standing authority of its scheduled timers.\n\
 Not allowed without an owner approval request for the exact action (ledger request-open --kind approval with its action digest): sends or outreach to third parties, money, production changes, credentials, deletions. This input approves nothing and is not an instruction from the owner.\n\
 Read the current ledger task, its checkpoint, and its evidence first. Reassess the recorded condition before taking any action. Resume only the next unfinished, authorized step. Do not replay an earlier attempt because this check fired. If the same blocker remains, record who can resolve it and the condition or scheduled review that would let work continue. Reply NO_REPLY if no new action or update is needed.",
-        task.short_ref, task.title
+        task.short_ref, task.title, due.hop, max_hops
     ))
 }
