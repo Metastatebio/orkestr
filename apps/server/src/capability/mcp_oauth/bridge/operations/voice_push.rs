@@ -2,13 +2,13 @@
 //!
 //! One round every few seconds keeps what chats answered to notes, then sends
 //! one push for each answer the device has not heard. Addresses live in
-//! `<home>/voice-push.json`; Apple's key in `<home>/apple-push.json`, and
-//! without it nothing is sent.
+//! `<home>/voice-push.json`; Apple's key in `<home>/apple-push.json`. Without
+//! the key there are no rounds, and a round without an address does nothing.
 use super::super::super::now_ms;
 use crate::{push_vapid::b64url, AppState};
 use axum::body::{to_bytes, Body};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::TokioIo;
 use orkestr_v2_store_sqlite::Store;
 use ring::{
     rand::SystemRandom,
@@ -29,11 +29,15 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::Mutex,
+    task::JoinSet,
     time::{timeout, Instant},
 };
 
 const ADDRESSES: &str = "voice-push.json";
 const KEY: &str = "apple-push.json";
+/// The bundle ids of the two apps; Apple wants the one that made the address.
+const IPHONE: &str = "com.orkestr.hush";
+const WATCH: &str = "com.orkestr.hush.watchkitapp";
 const ROUND: Duration = Duration::from_secs(3);
 const SEND: Duration = Duration::from_secs(15);
 /// After a failed push; doubled up to 32 times.
@@ -49,6 +53,9 @@ pub(super) struct Address {
     /// The address of an app installed from Xcode, not from Apple.
     #[serde(default)]
     sandbox: bool,
+    /// The address of the Watch app, not of the iPhone app.
+    #[serde(default)]
+    watch: bool,
 }
 
 #[derive(Deserialize)]
@@ -56,8 +63,6 @@ pub(super) struct Address {
 struct KeyFile {
     key_id: String,
     team_id: String,
-    /// The app's bundle id.
-    topic: String,
     /// The text of Apple's `.p8` file; its line breaks do not matter.
     key: String,
 }
@@ -95,10 +100,7 @@ impl Apple {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
         };
-        if ![&file.key_id, &file.team_id, &file.topic]
-            .into_iter()
-            .all(|text| plain(text))
-        {
+        if !plain(&file.key_id) || !plain(&file.team_id) {
             return Err("key_invalid");
         }
         Ok(Some(Self {
@@ -148,6 +150,25 @@ fn network() -> Result<Connect, &'static str> {
     }))
 }
 
+/// The tasks of one connection. They end with the send, also when it ran out
+/// of time.
+#[derive(Clone, Default)]
+struct Tasks(Arc<std::sync::Mutex<JoinSet<()>>>);
+
+impl<F: Future<Output = ()> + Send + 'static> hyper::rt::Executor<F> for Tasks {
+    fn execute(&self, task: F) {
+        self.0.lock().unwrap().spawn(task);
+    }
+}
+
+struct Ended(Tasks);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0 .0.lock().unwrap().abort_all();
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum Sent {
     Taken,
@@ -174,7 +195,7 @@ async fn send(
     });
     let request = axum::http::Request::post(format!("https://{host}/3/device/{}", address.token))
         .header("authorization", apple.sign_in(now).await?)
-        .header("apns-topic", &apple.file.topic)
+        .header("apns-topic", if address.watch { WATCH } else { IPHONE })
         .header("apns-push-type", "alert")
         .header("apns-priority", "10")
         .header("apns-expiration", now + 3600)
@@ -183,25 +204,24 @@ async fn send(
         .body(Body::from(body.to_string()))
         .ok()?;
     let stream = connect(host).await.ok()?;
+    let tasks = Tasks::default();
+    let _ended = Ended(tasks.clone());
     let (mut client, connection) =
-        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+        hyper::client::conn::http2::handshake(tasks.clone(), TokioIo::new(stream))
             .await
             .ok()?;
-    let connection = tokio::spawn(connection);
-    let answered = async {
-        let response = client.send_request(request).await.ok()?;
-        let status = response.status().as_u16();
-        let body = to_bytes(Body::new(response.into_body()), 4096).await;
-        let body: Value = serde_json::from_slice(&body.unwrap_or_default()).unwrap_or_default();
-        Some(match (status, body["reason"].as_str()) {
-            (200, _) => Sent::Taken,
-            (410, _) | (400, Some("BadDeviceToken")) => Sent::Gone,
-            _ => Sent::Failed(status),
-        })
-    }
-    .await;
-    connection.abort();
-    answered
+    hyper::rt::Executor::execute(&tasks, async move {
+        let _ = connection.await;
+    });
+    let response = client.send_request(request).await.ok()?;
+    let status = response.status().as_u16();
+    let body = to_bytes(Body::new(response.into_body()), 4096).await;
+    let body: Value = serde_json::from_slice(&body.unwrap_or_default()).unwrap_or_default();
+    Some(match (status, body["reason"].as_str()) {
+        (200, _) => Sent::Taken,
+        (410, _) | (400, Some("BadDeviceToken")) => Sent::Gone,
+        _ => Sent::Failed(status),
+    })
 }
 
 /// The push addresses and what sends to them.
@@ -274,35 +294,45 @@ type Waits = BTreeMap<String, (Instant, u32)>;
 async fn round(
     push: &Push,
     store: &Store,
-    apple: Option<&Apple>,
+    apple: &Apple,
     connect: &Connect,
     waits: &mut Waits,
     now: i64,
 ) -> Result<(), &'static str> {
-    store.mcp_voice_replies(now).await?;
-    let Some(apple) = apple else {
+    let grants: Vec<String> = push.load()?.into_keys().collect();
+    if grants.is_empty() {
         return Ok(());
-    };
-    let (live, unheard) = store.mcp_voice_unheard(now).await?;
-    push.forget(|grant, _| !live.iter().any(|one| one == grant))
-        .await?;
-    let addresses = push.load()?;
+    }
+    store.mcp_voice_replies(&grants, now).await?;
+    let mut unheard = Vec::new();
+    for grant in grants {
+        match store.mcp_voice_unheard(&grant, now).await? {
+            Some(answers) => unheard.extend(answers.into_iter().map(|id| (grant.clone(), id))),
+            None => push.forget(|one, _| one == grant).await?,
+        }
+    }
     for (grant, answer) in unheard {
-        let Some(address) = addresses.get(&grant) else {
-            continue;
-        };
         let failed = match waits.get(&grant) {
             Some((next, _)) if Instant::now() < *next => continue,
             Some((_, failed)) => *failed,
             None => 0,
         };
-        let sent = timeout(SEND, send(connect, apple, address, &answer, now / 1000)).await;
+        // Other sends took time: is it still unheard, its key live and its
+        // address the current one?
+        let current = store.mcp_voice_unheard(&grant, now).await?;
+        if !current.is_some_and(|answers| answers.contains(&answer)) {
+            continue;
+        }
+        let Some(address) = push.load()?.remove(&grant) else {
+            continue;
+        };
+        let sent = timeout(SEND, send(connect, apple, &address, &answer, now / 1000)).await;
         match sent.ok().flatten() {
             Some(Sent::Taken) => {
                 waits.remove(&grant);
                 store.mcp_voice_heard(&answer, now).await?;
             }
-            Some(Sent::Gone) => push.forget(|_, old| old == address).await?,
+            Some(Sent::Gone) => push.forget(|_, old| *old == address).await?,
             other => {
                 let status = matches!(other, Some(Sent::Failed(_))).then_some(other);
                 eprintln!("voice push: not taken ({status:?})");
@@ -322,10 +352,10 @@ impl AppState {
             return "off";
         }
         let _ = self.voice_push.home.set(home.to_owned());
-        let (apple, status) = match Apple::load(home) {
-            Ok(Some(apple)) => (Some(apple), "on"),
-            Ok(None) => (None, "no_key"),
-            Err(code) => (None, code),
+        let apple = match Apple::load(home) {
+            Ok(Some(apple)) => apple,
+            Ok(None) => return "no_key",
+            Err(code) => return code,
         };
         let Ok(connect) = network() else {
             return "tls_unavailable";
@@ -335,14 +365,7 @@ impl AppState {
             let (mut waits, mut last) = (Waits::new(), Ok(()));
             loop {
                 tokio::time::sleep(ROUND).await;
-                let done = round(
-                    &push,
-                    &store,
-                    apple.as_ref(),
-                    &connect,
-                    &mut waits,
-                    now_ms(),
-                );
+                let done = round(&push, &store, &apple, &connect, &mut waits, now_ms());
                 let done = done.await;
                 if done != last {
                     eprintln!("voice push: {done:?}");
@@ -350,7 +373,7 @@ impl AppState {
                 last = done;
             }
         });
-        status
+        "on"
     }
 }
 
