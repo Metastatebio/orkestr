@@ -92,6 +92,9 @@ pub struct Edit {
     pub schedule: NativeSchedule,
     #[serde(default)]
     pub text: Option<String>,
+    /// Saved in the same step, so a refused filter leaves the old text.
+    #[serde(default)]
+    pub policy: Option<PolicyPut>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -204,6 +207,9 @@ pub(super) async fn edit(
             body.expected_revision,
             &body.schedule.into_schedule()?,
             body.text.as_deref(),
+            body.policy
+                .as_ref()
+                .map(|put| (put.expected_revision, &put.policy)),
         )
         .await
         .map_err(error)?;

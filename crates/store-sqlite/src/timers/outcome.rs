@@ -49,6 +49,10 @@ pub struct RunStats {
     /// Silent runs since the last delivered result.
     pub silent_runs: i64,
     pub total_runs: i64,
+    /// Arrival of the oldest event that has not started a run yet.
+    pub waiting_since_ms: Option<i64>,
+    /// It waits because the timer had its mail starts of 24 hours.
+    pub mail_limit: bool,
 }
 
 fn excerpt(text: &str) -> String {
@@ -77,6 +81,9 @@ pub(super) async fn stats_in(
     let mut stats = RunStats {
         silent_runs: counts.get("quiet"),
         total_runs: counts.get("total"),
+        waiting_since_ms: sqlx::query_scalar("SELECT min(received_ms) FROM timer_trigger_events INDEXED BY timer_trigger_events_pending WHERE owner_id=? AND namespace=? AND state='pending'")
+            .bind(owner.to_string()).bind(namespace.to_string())
+            .fetch_one(&mut **tx).await.map_err(unavailable)?,
         ..RunStats::default()
     };
     if let Some(row) = last {

@@ -141,17 +141,17 @@ fn event_timers_need_something_that_starts_them() {
     assert!(form.build().unwrap_err().contains("mailbox"));
     form.mail_account = " Work ".into();
     assert!(form.build().unwrap_err().contains("every mail"));
-    form.mail_subject = "loan, offer,".into();
+    form.mail_subject = "loan, offer\n\n this loan \n".into();
     let built = form.build().unwrap();
     assert_eq!(built.schedule, json!({"kind":"event"}));
     assert_eq!(
         built.policy["trigger"],
         json!({"sources":["email"],"min_interval_s":300,
-            "mail":{"account":"Work","from":null,"subject":["loan","offer"]}})
+            "mail":{"account":"Work","from":null,"subject":["loan, offer","this loan"]}})
     );
     assert_eq!(
         built.summary,
-        "Runs on mail in Work with \"loan\" and \"offer\" in the subject"
+        "Runs on mail in Work with \"loan, offer\" and \"this loan\" in the subject"
     );
 }
 
@@ -160,7 +160,7 @@ fn editing_round_trips_and_only_changed_parts_are_sent() {
     let value = listed(
         calendar_schedule(),
         policy(
-            json!({"trigger": {"sources":["other","email"],"min_interval_s":120,"mail":{"account":"Work","from":"bank.example","subject":["loan"],"since_ms":5}}}),
+            json!({"trigger": {"sources":["other","email"],"min_interval_s":120,"mail":{"account":"Work","from":"bank.example","subject":["loan, offer"],"since_ms":5}}}),
         ),
     );
     let row = full_listing(&value, CONVERSATION).unwrap().rows.remove(0);
@@ -180,23 +180,24 @@ fn editing_round_trips_and_only_changed_parts_are_sent() {
         ("2026-12-25", "120")
     );
     // Untouched: the policy is saved, the schedule is not re-sent.
-    let (schedule, policy) = form.edit_bodies().unwrap();
-    assert!(schedule.is_none());
+    let (method, action, policy) = form.edit_request().unwrap();
+    assert_eq!((method, action), ("PUT", "policy"));
     assert_eq!(policy["expected_revision"], 2);
     assert_eq!(policy["policy"]["skip_dates"], json!(["2026-12-25"]));
     assert_eq!(policy["policy"]["pause_until_ms"], Value::Null);
     assert_eq!(
         policy["policy"]["trigger"],
         json!({"sources":["other","email"],"min_interval_s":120,
-            "mail":{"account":"Work","from":"bank.example","subject":["loan"]}})
+            "mail":{"account":"Work","from":"bank.example","subject":["loan, offer"]}})
     );
-    // A changed window is sent with the timer's revision.
+    // A changed window is sent with the timer's revision, and the policy with it.
     form.end = "19:00".into();
-    let (schedule, _) = form.edit_bodies().unwrap();
-    let schedule = schedule.unwrap();
+    let (method, action, schedule) = form.edit_request().unwrap();
+    assert_eq!((method, action), ("POST", "schedule"));
+    assert_eq!(schedule["policy"], policy);
     assert_eq!(schedule["expected_revision"], 3);
     assert_eq!(schedule["schedule"]["end_minute"], 1140);
-    assert!(RuleForm::default().edit_bodies().is_err());
+    assert!(RuleForm::default().edit_request().is_err());
 }
 
 #[test]
@@ -206,14 +207,14 @@ fn instruction_edits_reuse_the_timer_revision_without_another_timer() {
     row.detail.instruction = Some("Check the recorded result.".into());
     let mut form = RuleForm::from_listed(&row);
     assert_eq!(form.instruction, "Check the recorded result.");
-    assert!(form.edit_bodies().unwrap().0.is_none());
+    assert_eq!(form.edit_request().unwrap().1, "policy");
     form.instruction = "Check once for the revised result.".into();
-    let edit = form.edit_bodies().unwrap().0.unwrap();
+    let edit = form.edit_request().unwrap().2;
     assert_eq!(edit["expected_revision"], row.detail.revision);
     assert_eq!(edit["text"], form.instruction);
     assert!(edit.get("namespace").is_none());
     form.instruction.clear();
-    assert!(form.edit_bodies().is_err());
+    assert!(form.edit_request().is_err());
 }
 
 #[test]
@@ -227,9 +228,9 @@ fn full_week_edits_normalise_to_every_day() {
         .remove(0);
     let form = RuleForm::from_listed(&row);
     assert_eq!(form.weekdays, [true; 7]);
-    let (changed, _) = form.edit_bodies().unwrap();
-    assert!(
-        changed.is_none(),
+    assert_eq!(
+        form.edit_request().unwrap().1,
+        "policy",
         "an unchanged every-day rule is not re-sent"
     );
 }
@@ -248,6 +249,6 @@ fn an_edit_keeps_an_active_pause() {
         policy(json!({"pause_until_ms": 1792700000000_i64})),
     );
     let row = full_listing(&value, CONVERSATION).unwrap().rows.remove(0);
-    let (_, policy) = RuleForm::from_listed(&row).edit_bodies().unwrap();
+    let (_, _, policy) = RuleForm::from_listed(&row).edit_request().unwrap();
     assert_eq!(policy["policy"]["pause_until_ms"], 1792700000000_i64);
 }

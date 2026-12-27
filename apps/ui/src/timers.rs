@@ -103,6 +103,9 @@ pub struct Stats {
     pub last_at_ms: Option<i64>,
     pub silent_runs: i64,
     pub total_runs: i64,
+    pub waiting_since_ms: Option<i64>,
+    #[serde(default)]
+    pub mail_limit: bool,
 }
 /// Server-formatted local times (the timer's own zone), so the page never
 /// computes zone arithmetic.

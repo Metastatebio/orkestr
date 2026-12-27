@@ -77,7 +77,7 @@ fn invalid() -> Error {
 }
 fn failure(error: HistoryError) -> Error {
     match error {
-        HistoryError::Invalid => invalid(),
+        HistoryError::Invalid | HistoryError::UnknownMailbox => invalid(),
         HistoryError::Unauthorized => unauthorized(),
         HistoryError::NotFound => {
             Error(StatusCode::NOT_FOUND, "not_found", "Conversation not found")

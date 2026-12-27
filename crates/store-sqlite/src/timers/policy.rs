@@ -37,6 +37,8 @@ impl SilentMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TriggerSource {
+    /// Only read from older timers: it starts nothing and cannot be set.
+    Message,
     /// Copied mail that fits `TriggerConfig::mail`.
     Email,
     Other,
@@ -44,6 +46,7 @@ pub enum TriggerSource {
 impl TriggerSource {
     pub(super) fn text(self) -> &'static str {
         match self {
+            Self::Message => "message",
             Self::Email => "email",
             Self::Other => "other",
         }
@@ -119,13 +122,19 @@ fn validate(update: &mut PolicyUpdate, old: Option<&TriggerConfig>, now_ms: i64)
     }
     update.skip_dates.sort_unstable();
     update.skip_dates.dedup();
+    // What an older version stored stays as it is until it is changed.
+    if update.trigger.as_ref() == old {
+        return Ok(());
+    }
     if let Some(trigger) = &mut update.trigger {
         trigger.sources.sort_by_key(|s| s.text());
         trigger.sources.dedup();
         if trigger.sources.is_empty() || trigger.min_interval_s > 86_400 {
             return Err(HistoryError::Invalid);
         }
-        if trigger.sources.contains(&TriggerSource::Email) != trigger.mail.is_some() {
+        if trigger.sources.contains(&TriggerSource::Message)
+            || trigger.sources.contains(&TriggerSource::Email) != trigger.mail.is_some()
+        {
             return Err(HistoryError::Invalid);
         }
         if let Some(mail) = &mut trigger.mail {
@@ -200,16 +209,17 @@ pub(super) async fn write_in(
     };
     change(&mut update, &old);
     validate(&mut update, old.trigger.as_ref(), now_ms)?;
-    // Mail that waits under the old filter must not start the timer under the new one.
     let mail = |trigger: &Option<TriggerConfig>| trigger.as_ref().and_then(|t| t.mail.clone());
-    if mail(&old.trigger) != mail(&update.trigger) {
+    let (old_mail, new_mail) = (mail(&old.trigger), mail(&update.trigger));
+    if old_mail != new_mail {
+        // Mail that waits under the old filter must not start the timer under the new one.
         super::trigger::drop_mail(tx, owner, namespace).await?;
-    }
-    // A misspelt mailbox would never start anything.
-    if let Some(new) = mail(&update.trigger).filter(|new| Some(new) != mail(&old.trigger).as_ref())
-    {
-        if !super::mail_start::known(tx, &owner.to_string(), &new.account).await? {
-            return Err(HistoryError::Invalid);
+        // A misspelt mailbox would never start anything. One in use is not checked again.
+        let used = old_mail.map(|mail| mail.account);
+        if let Some(new) = new_mail.filter(|new| used.as_ref() != Some(&new.account)) {
+            if !super::mail_start::known(tx, &owner.to_string(), &new.account).await? {
+                return Err(HistoryError::UnknownMailbox);
+            }
         }
     }
     let revision = old.revision.checked_add(1).ok_or(HistoryError::Conflict)?;

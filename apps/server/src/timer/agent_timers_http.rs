@@ -111,7 +111,11 @@ pub(crate) fn failure(error: ResourceError) -> Error {
                 ),
                 "agent_timer_mail_account" => (
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    "No new mail is copied from a mailbox with that name; the timer list names them",
+                    "No mail was copied from a mailbox with this name yet. The timer list names the mailboxes. A new one works after its first copied mail.",
+                ),
+                "agent_timer_mail_owner_only" => (
+                    StatusCode::FORBIDDEN,
+                    "Another person started this turn. Only the owner can ask for a start on mail",
                 ),
                 "agent_timer_pause_invalid" => (
                     StatusCode::UNPROCESSABLE_ENTITY,

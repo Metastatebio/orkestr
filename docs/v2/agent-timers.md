@@ -166,7 +166,8 @@ create check previews only the next 20 runs).
 `--mail` runs the timer when a fitting [mail](calendar-timers.md#mail) comes, at most every
 10 minutes. It needs `--sender` (address or domain) or `--subject` (repeatable; all must
 be in the subject); without both every mail would fit, and that is refused. `list` names
-the mailboxes in `mail_accounts`. A turn started by a timer cannot create one.
+the mailboxes in `mail_accounts`. A turn started by a timer cannot create one. A
+turn that another person of a group started sees no mailbox and cannot create one either.
 
 When the conversation has no installed grant file the tool stops with
 `grant_file_missing` (a file that is present but unusable stays

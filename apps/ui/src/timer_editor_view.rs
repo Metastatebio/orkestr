@@ -42,24 +42,12 @@ pub fn TimerEditor(
         spawn(async move {
             let outcome: Result<(), String> = async {
                 if let Some(editing) = snapshot.editing.clone() {
-                    let (schedule, policy) = snapshot.edit_bodies()?;
-                    if let Some(body) = schedule {
-                        let reply = timer_bridge::call(
-                            "POST",
-                            &format!("/api/v2/timers/{}/schedule", editing.namespace),
-                            &csrf,
-                            body,
-                        )
-                        .await?;
-                        if !reply.ok() {
-                            return Err(reply.failure());
-                        }
-                    }
+                    let (method, action, body) = snapshot.edit_request()?;
                     let reply = timer_bridge::call(
-                        "PUT",
-                        &format!("/api/v2/timers/{}/policy", editing.namespace),
+                        method,
+                        &format!("/api/v2/timers/{}/{action}", editing.namespace),
                         &csrf,
-                        policy,
+                        body,
                     )
                     .await?;
                     if !reply.ok() {
@@ -141,7 +129,7 @@ pub fn TimerEditor(
                     select { id: "timer-kind", disabled: is_edit,
                         onchange: move |e| form.write().kind = if e.value() == "event" { Kind::Event } else { Kind::Schedule },
                         option { value: "schedule", selected: kind == Kind::Schedule, "On a schedule" }
-                        option { value: "event", selected: kind == Kind::Event, "When a message or email arrives" }
+                        option { value: "event", selected: kind == Kind::Event, "When matching mail arrives" }
                     }
                 }
                 div {
@@ -181,8 +169,8 @@ pub fn TimerEditor(
                 input { id: "timer-mail-account", value: "{current.mail_account}", oninput: move |e| form.write().mail_account = e.value() }
                 label { r#for: "timer-mail-from", "Sender (address or domain)" }
                 input { id: "timer-mail-from", value: "{current.mail_from}", placeholder: "bank.example", oninput: move |e| form.write().mail_from = e.value() }
-                label { r#for: "timer-mail-subject", "In the subject (comma separated, all must fit)" }
-                input { id: "timer-mail-subject", value: "{current.mail_subject}", oninput: move |e| form.write().mail_subject = e.value() }
+                label { r#for: "timer-mail-subject", "In the subject (one phrase per line, all must fit)" }
+                textarea { id: "timer-mail-subject", rows: 2, value: "{current.mail_subject}", oninput: move |e| form.write().mail_subject = e.value() }
                 p { class: "field-help", "Only mail that the Inbox copies counts. In Gmail that is the inbox, category Primary." }
             }
             if current.on_email || current.on_other {

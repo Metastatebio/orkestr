@@ -3,6 +3,7 @@ use dioxus::prelude::*;
 use orkestr_v2_ui::{
     timer_labels::{
         last_result_label, run_status, schedule_label, silent_runs_label, trigger_label, utc_time,
+        waiting_label,
     },
     timers::{Listed, State},
 };
@@ -44,6 +45,7 @@ pub fn TimerCard(
     };
     let last = last_result_label(row.stats.as_ref(), row.local.last_result.as_deref());
     let quiet = silent_runs_label(row.stats.as_ref());
+    let waiting = waiting_label(row.stats.as_ref(), now_ms);
     let silent_mode = row
         .policy
         .as_ref()
@@ -66,6 +68,7 @@ pub fn TimerCard(
                 }
                 div { dt { "Last result" } dd { if let Some(text) = last.clone() { "{text}" } else { "No result yet" } } }
                 if let Some(text) = quiet.clone() { div { dt { "Quiet" } dd { "{text}" } } }
+                if let Some(text) = waiting { div { dt { "Event waiting" } dd { "{text}" } } }
             }
             div { class: "timer-tags",
                 if silent_mode { span { class: "source-badge", "Silent unless new" } }

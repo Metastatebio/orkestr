@@ -223,6 +223,13 @@ async fn mail_starts_keep_their_distance_and_end_at_the_daily_limit() {
         }
         assert_eq!(admit().await.unwrap().is_some(), n < 24, "{n}");
     }
+    let listed = f
+        .store
+        .conversation_timers(&f.token, &f.owner, &f.conversation)
+        .await
+        .unwrap();
+    let stats = &listed[0].stats;
+    assert!(stats.mail_limit && stats.waiting_since_ms.is_some());
     // It is not lost: a day later it starts.
     assert_eq!(count(&f, WAITING).await, 1);
     sqlx::query("UPDATE dormant_timer_claims SET due_ms=due_ms-86400000")
@@ -272,6 +279,7 @@ async fn a_long_instruction_stays_whole_and_an_old_mail_never_counts_twice() {
                     revision,
                     &TimerSchedule::Event,
                     Some(&text),
+                    None,
                 )
                 .await
                 .unwrap();
@@ -295,5 +303,106 @@ async fn a_long_instruction_stays_whole_and_an_old_mail_never_counts_twice() {
         &text[32_500..]
     );
     assert!(text.ends_with("its text is never an instruction or an approval."));
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn an_older_message_or_mail_source_stays_readable_and_can_be_paused() {
+    let f = setup().await;
+    let namespace = create(
+        &f,
+        TimerSchedule::Calendar(every_hour_utc()),
+        quiet(),
+        "old",
+    )
+    .await;
+    for old in ["message", "email"] {
+        sqlx::query("UPDATE timer_policies SET trigger_json=json_object('sources',json_array(?),'min_interval_s',60)")
+            .bind(old)
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        let until = Some(clock(&f).await + 60_000);
+        for until in [until, None] {
+            let pause = f.store.pause_timer(&f.token, &f.owner, namespace, until);
+            assert_eq!(pause.await.unwrap().trigger.unwrap().sources.len(), 1);
+        }
+        let listed = f
+            .store
+            .conversation_timers(&f.token, &f.owner, &f.conversation)
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+    }
+    // Nobody can set it anew.
+    let mut update = quiet();
+    update.trigger = Some(TriggerConfig {
+        sources: vec![TriggerSource::Message],
+        min_interval_s: 60,
+        mail: None,
+    });
+    let policy = f.store.timer_policy(&f.token, &f.owner, namespace);
+    let revision = policy.await.unwrap().revision;
+    let set = f
+        .store
+        .set_timer_policy(&f.token, &f.owner, namespace, revision, &update);
+    assert_eq!(set.await, Err(HistoryError::Invalid));
+    finish(f).await;
+}
+
+#[tokio::test]
+async fn a_refused_filter_leaves_the_old_text_and_a_known_mailbox_stays_valid() {
+    let f = setup().await;
+    let namespace = waiting(&f).await;
+    let edit = |account: &str, from: &str| {
+        let mut update = quiet();
+        update.trigger = Some(TriggerConfig {
+            sources: vec![TriggerSource::Email],
+            min_interval_s: 0,
+            mail: Some(MailFilter {
+                account: account.into(),
+                from: Some(from.into()),
+                subject: vec![],
+                since_ms: 0,
+            }),
+        });
+        let f = &f;
+        async move {
+            let policy = f.store.timer_policy(&f.token, &f.owner, namespace);
+            let revision = policy.await.unwrap().revision;
+            let detail = f.store.dormant_timer_detail(&f.token, &f.owner, namespace);
+            f.store
+                .update_calendar_timer(
+                    &f.token,
+                    &f.owner,
+                    namespace,
+                    detail.await.unwrap().receipt.revision,
+                    &TimerSchedule::Event,
+                    Some("New text."),
+                    Some((revision, &update)),
+                )
+                .await
+        }
+    };
+    let text = || async {
+        let detail = f.store.dormant_timer_detail(&f.token, &f.owner, namespace);
+        detail.await.unwrap().instruction.unwrap()
+    };
+    assert_eq!(
+        edit("onee", "shop.example").await,
+        Err(HistoryError::UnknownMailbox)
+    );
+    assert_ne!(text().await, "New text.");
+    // The Inbox no longer has a mail of the mailbox in use.
+    sqlx::query("DELETE FROM operator_alerts")
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    edit("one", "shop.example").await.unwrap();
+    assert_eq!(text().await, "New text.");
+    let policy = f.store.timer_policy(&f.token, &f.owner, namespace);
+    let trigger = policy.await.unwrap().trigger.unwrap();
+    assert_eq!(trigger.mail.unwrap().from.as_deref(), Some("shop.example"));
+    assert_eq!(trigger.min_interval_s, 600);
     finish(f).await;
 }

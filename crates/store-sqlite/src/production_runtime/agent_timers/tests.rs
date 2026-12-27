@@ -761,6 +761,40 @@ async fn an_agent_sets_changes_and_cancels_a_mail_start() {
     assert_eq!(cancelled.timer.state, "disabled");
 }
 
+/// Another person of a group started the turn: the owner's mailboxes are not theirs.
+#[tokio::test]
+async fn a_members_turn_neither_sees_the_mailboxes_nor_sets_a_mail_start() {
+    let f = setup().await;
+    let c = f.conversation.clone();
+    let g = grant(&f, &c).await;
+    copied_mail(&f).await;
+    let (_, owners) = asking_turn(&f, &c, "owner").await;
+    let set = on_mail("set", "Work", Some("bank.example"), &[]);
+    let made = f.store.create_agent_timer(&g, &c, &set).await.unwrap();
+    super::super::thread_asks::tests::finish(&f, &c, &owners, "Set.", "owner").await;
+
+    let member = Some(orkestr_v2_contracts::InputAuthor::Member);
+    super::super::thread_asks::tests::input_by(&f, &c, "member", member).await;
+    next_turn(&f, &c, "member").await;
+    let listed = f.store.agent_timers(&g, &c).await.unwrap();
+    assert!(listed.mail_accounts.is_empty());
+    assert_eq!(listed.timers[0].schedule, "on mail");
+    let other = on_mail("other", "Work", Some("shop.example"), &[]);
+    for result in [
+        f.store.create_agent_timer(&g, &c, &other).await,
+        f.store.upsert_agent_timer(&g, &c, &other).await,
+    ] {
+        assert_eq!(result, refused("agent_timer_mail_owner_only"));
+    }
+    let paused = control("pause", AgentTimerOperation::Pause, Some(now_ms() + DAY));
+    let paused = f
+        .store
+        .control_agent_timer(&g, &c, made.timer.namespace, &paused)
+        .await
+        .unwrap();
+    assert_eq!(paused.timer.schedule, "on mail");
+}
+
 #[tokio::test]
 async fn a_timer_turn_creates_one_shots_but_never_recurring_timers() {
     let f = setup().await;

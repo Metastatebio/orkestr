@@ -113,7 +113,8 @@ rule of a natively created timer (not an imported V1 one) and replans it.
 The Timers tab of a chat lists its timers as cards: the rule in plain words
 (the server's wording), status (Running, Paused until ..., Chat paused until ...,
 Disabled), next run and last result in the timer's own zone, the silent-run
-count since the last delivered message, and the policy tags (silent,
+count since the last delivered message, an event that has waited over 15 minutes or for the
+daily limit, and the policy tags (silent,
 skipped dates). Each timer can be paused (1 hour, tomorrow 09:00, next week, until
 resumed, or an exact local date and time) and resumed; the whole chat can be
 paused the same way. "New timer" and "Edit" open one form (days, window, hours
