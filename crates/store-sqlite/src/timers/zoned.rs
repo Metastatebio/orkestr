@@ -28,7 +28,7 @@ pub(super) fn valid_zone(name: &str) -> bool {
 /// the gap (02:30 becomes 03:30). A repeated local time resolves to its first
 /// instant; because the next occurrence is always computed from the time of the
 /// previous claim, the repeated hour can never fire twice.
-pub(super) fn next(
+pub(crate) fn next(
     name: &str,
     weekday: Option<u8>,
     minute_of_day: u16,

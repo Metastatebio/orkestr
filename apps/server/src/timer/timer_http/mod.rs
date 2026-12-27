@@ -5,6 +5,7 @@ pub(crate) use conversation::inputs_document as timer_inputs_document;
 pub mod durable;
 mod ledger_inputs;
 mod owner_controller;
+pub(crate) mod weekly_overview;
 pub use owner_controller::DurableOwnerController;
 pub mod dto;
 use crate::{AppState, Error};

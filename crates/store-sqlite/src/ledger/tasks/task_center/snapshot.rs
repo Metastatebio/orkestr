@@ -184,6 +184,13 @@ pub(super) async fn walk_tasks(
     }
 }
 
+/// Open questions of the owner, as in the counters.
+pub(in crate::ledger) async fn open_questions(c: &mut Conn, owner: &str, now: i64) -> Result<u64> {
+    let mut counters = exact_counters();
+    requests(c, owner, now, &mut Sha256::new(), &mut counters).await?;
+    Ok(counters.needs_you)
+}
+
 async fn requests(
     c: &mut Conn,
     owner: &str,

@@ -29,6 +29,41 @@ impl Store {
         Ok(created)
     }
 
+    /// Write this week's goals overview into its chat when it is due. True
+    /// when this call wrote it; a second call or a restart adds nothing.
+    pub async fn post_weekly_overview(
+        &self,
+        setting: &crate::ledger::WeeklyOverview,
+        list_link: &str,
+    ) -> Result<bool> {
+        use crate::{conversation_resources::ResourceError, ledger};
+        // A wrong setting or an unknown chat is a conflict.
+        let refused = |error| match error {
+            ResourceError::Unavailable => RuntimeStoreError::Unavailable,
+            _ => RuntimeStoreError::Conflict,
+        };
+        let context = self.context()?;
+        let owner = &context.owner;
+        let now = crate::conversation_resources::now_ms();
+        // Read before taking the writer lock; the write checks the week again.
+        let mut read = self.pool.begin().await.map_err(db)?;
+        let draft = ledger::draft_weekly_overview(&mut read, owner, setting, list_link, now)
+            .await
+            .map_err(refused)?;
+        drop(read);
+        let Some(draft) = draft else {
+            return Ok(false);
+        };
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        context.validate(&mut tx).await?;
+        let chat = &setting.conversation;
+        let written = ledger::write_weekly_overview(&mut tx, owner, chat, &draft, now)
+            .await
+            .map_err(refused)?;
+        tx.commit().await.map_err(db)?;
+        Ok(written)
+    }
+
     /// Timers that have recorded trigger events waiting to run.
     pub async fn pending_timer_trigger_namespaces(
         &self,

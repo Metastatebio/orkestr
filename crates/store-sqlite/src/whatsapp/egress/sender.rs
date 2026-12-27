@@ -150,7 +150,7 @@ impl Store {
         })
     }
 
-    /// Withdraw this and later unsent parts of an expired work export, of a
+    /// Withdraw this and later unsent parts of an expired work export or weekly overview, of a
     /// status line that is no longer true, or of an answer to a host result
     /// the chat may no longer get.
     pub async fn refuse_whatsapp_work_send(
@@ -166,7 +166,7 @@ impl Store {
         if !parse_effect(effect).is_some_and(|(kind, _)| {
             matches!(
                 kind,
-                "work_notice" | "post_work_status" | HOST_RESULT_ANSWER
+                "work_notice" | "post_work_status" | "post_weekly_overview" | HOST_RESULT_ANSWER
             ) || STATUS_LINES.contains(&kind)
         }) {
             return Err(RuntimeStoreError::Fenced);

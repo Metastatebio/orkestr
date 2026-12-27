@@ -121,7 +121,7 @@ impl GoalRead {
 }
 
 /// Today for the owner, as YYYY-MM-DD.
-fn owner_date(now: i64) -> String {
+pub(super) fn owner_date(now: i64) -> String {
     jiff::Timestamp::from_millisecond(now)
         .and_then(|at| at.in_tz("Europe/Berlin"))
         .map(|at| at.date().to_string())
