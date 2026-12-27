@@ -329,6 +329,10 @@ pub struct LedgerAgentSnapshot {
     pub tasks: Vec<LedgerTask>,
     /// Unresolved requests plus requests answered since they were last seen.
     pub requests: Vec<LedgerRequest>,
+    /// Open approvals of the owner's other chats that the current input names
+    /// (`R-n`): the owner may have answered them here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_elsewhere: Vec<LedgerRequest>,
     pub snapshot_sequence: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_work: Option<CurrentWork>,

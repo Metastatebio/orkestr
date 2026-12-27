@@ -557,6 +557,67 @@ mod event_triggers {
         finish(f).await;
     }
 
+    /// One mail waits for 1000 minutes; it is late only while its timer may start.
+    #[tokio::test]
+    async fn events_of_a_resting_timer_are_not_late() {
+        let f = setup().await;
+        let mut policy = quiet();
+        policy.trigger = Some(TriggerConfig {
+            sources: vec![TriggerSource::Email],
+            min_interval_s: 0,
+            other: Default::default(),
+        });
+        let namespace = create(&f, TimerSchedule::Event, policy, "resting").await;
+        let now = clock(&f).await;
+        let came = now - 1000 * 60_000;
+        sqlx::query("INSERT INTO timer_trigger_events(owner_id,namespace,event_key,source,received_ms,state) VALUES(?,?,'mail','email',?,'pending')")
+            .bind(f.owner.to_string())
+            .bind(namespace.to_string())
+            .bind(came)
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        let levels = |change: String| {
+            let store = &f.store;
+            async move {
+                sqlx::raw_sql(&change).execute(&store.pool).await.unwrap();
+                let read = store.check_service_levels().await.unwrap().unwrap();
+                let value = |name| read.levels.iter().find(|l| l.name == name).unwrap().value;
+                (value("events_waiting"), value("mail_started"))
+            }
+        };
+        let late = (Some(1.0), Some(0.0));
+        let set = |change: &str| format!("UPDATE timer_policies SET {change}");
+        assert_eq!(levels(String::new()).await, late);
+        for until in [now + 60_000, now - 60_000] {
+            let paused = set(&format!("pause_until_ms={until}"));
+            assert_eq!(levels(paused).await, (Some(0.0), None));
+        }
+        // Long after the pause it should have started; the mail is still no miss.
+        let ended = set(&format!("pause_until_ms={}", now - 30 * 60_000));
+        assert_eq!(levels(ended).await, (Some(1.0), None));
+        assert_eq!(levels(set("pause_until_ms=NULL")).await, late);
+
+        let skipped =
+            "skip_timezone='UTC',skip_dates_json=json_array(date('now','-1 day'),date('now'))";
+        assert_eq!(levels(set(skipped)).await, (Some(0.0), None));
+        assert_eq!(levels(set("skip_dates_json='[]'")).await, late);
+
+        let starts = format!("INSERT INTO dormant_timer_claims(owner_id,namespace,request_key,generation,due_ms,claim_id,conversation_id,source_digest)
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<24)
+            SELECT owner_id,namespace,'event:'||i,generation,{came}-i,'claim-'||i,conversation_id,source_digest FROM dormant_timers,n");
+        assert_eq!(
+            levels(starts).await,
+            late,
+            "only mail starts have this limit"
+        );
+        let mail = set("trigger_json=json_set(trigger_json,'$.mail',json('{}'))");
+        assert_eq!(levels(mail).await, (Some(0.0), None));
+        let fewer = "UPDATE dormant_timer_claims SET due_ms=1 WHERE request_key='event:1'";
+        assert_eq!(levels(fewer.into()).await, late);
+        finish(f).await;
+    }
+
     #[tokio::test]
     async fn event_triggers_run_on_inbound_events_and_coalesce_bursts() {
         let f = setup().await;
@@ -684,11 +745,15 @@ mod event_triggers {
         }
         assert!(read.levels.iter().all(|level| level.met() != Some(false)));
 
+        sqlx::query("UPDATE timer_policies SET pause_until_ms=NULL")
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
         // A claim is no start: both events stay late until the Deep run starts.
         let levels = |minutes: i64| {
             let store = &f.store;
             async move {
-                sqlx::query("UPDATE timer_trigger_events SET received_ms=(julianday('now')-2440587.5)*86400000-60000*?")
+                sqlx::query("UPDATE timer_trigger_events SET received_ms=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)-60000*?")
                     .bind(minutes)
                     .execute(&store.pool)
                     .await
