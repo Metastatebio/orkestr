@@ -471,7 +471,7 @@ async fn coordinator_post_footer_is_explicit_adapter_delivery_metadata() {
         .unwrap()
         .contains("asked by coordinator"));
     let text = footer["text"].as_str().unwrap();
-    assert!(text.contains("Reply 2 a (Short) / 2 b (Detailed)"));
+    assert!(text.contains("Reply R-2 a (Short) / R-2 b (Detailed)"));
     assert!(text.contains("All open:"));
     assert!(posts
         .iter()

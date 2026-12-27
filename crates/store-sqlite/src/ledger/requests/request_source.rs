@@ -21,12 +21,7 @@ pub(super) async fn source(
     row.map(|(kind, id, digest)| {
         Ok(RequestSource {
             reference: RequestSourceRef {
-                kind: match kind.as_str() {
-                    "post" => RequestSourceKind::Post,
-                    "result" => RequestSourceKind::Result,
-                    "update" => RequestSourceKind::Update,
-                    _ => return Err(ResourceError::Unavailable),
-                },
+                kind: self::kind(&kind)?,
                 id: Uuid::parse_str(&id).map_err(unavailable)?,
             },
             request_revision: request.revision,
@@ -34,6 +29,15 @@ pub(super) async fn source(
         })
     })
     .transpose()
+}
+
+pub(super) fn kind(kind: &str) -> Result<RequestSourceKind> {
+    match kind {
+        "post" => Ok(RequestSourceKind::Post),
+        "result" => Ok(RequestSourceKind::Result),
+        "update" => Ok(RequestSourceKind::Update),
+        _ => Err(ResourceError::Unavailable),
+    }
 }
 
 /// A canonical accepted-result source points to that exact transcript row,

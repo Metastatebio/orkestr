@@ -49,6 +49,7 @@ async fn state(lab: &Lab, request: LedgerRequestId) -> String {
 #[tokio::test]
 async fn an_edit_before_the_pass_answers_with_the_corrected_words_and_a_removal_with_none() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let edited = lab.open("appr-1", approval("send", None, 'a')).await;
     let removed = lab.open("appr-2", approval("publish", None, 'b')).await;
     let owner = Some(InputAuthor::Owner);

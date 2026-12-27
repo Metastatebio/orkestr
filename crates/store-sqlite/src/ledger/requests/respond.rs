@@ -21,6 +21,8 @@ pub(super) struct Answer<'a> {
     pub source: Option<&'a QuestionAnchor>,
     /// `request.bind_message`: the owner's message the agent binds.
     pub bound_message: Option<Uuid>,
+    /// The agent says that this message clearly answers several requests.
+    pub covers_several: bool,
 }
 
 /// Largest stored response value (the column's CHECK).
@@ -46,7 +48,14 @@ pub(super) async fn respond(
 ) -> Result<LedgerReceipt> {
     let request = load_request(c, &ctx.owner, answer.request.0).await?;
     let conversation = request.conversation_id.to_string();
-    ctx.enter(c, &conversation).await?;
+    let elsewhere = answer.bound_message.is_some()
+        && request.kind == RequestKind::Approval
+        && ctx.outside(&conversation);
+    if elsewhere {
+        ctx.enter_answered(c, &conversation).await?;
+    } else {
+        ctx.enter(c, &conversation).await?;
+    }
     let browser_answer = matches!(
         ctx.caller,
         Caller::Owner {
@@ -91,12 +100,22 @@ pub(super) async fn respond(
             Recorder {
                 channel: *channel,
                 source_message: *source_message,
+                carrier: *source_message,
                 binding: *binding,
                 value: None,
+                already_used: None,
             },
         ),
         (Caller::Agent { .. }, Some(message)) => {
-            let recorder = bind_checks(c, ctx, &request, message, answer.value).await?;
+            let recorder = bind_checks(
+                c,
+                ctx,
+                &request,
+                message,
+                answer.value,
+                answer.covers_several,
+            )
+            .await?;
             // The reply binder already answered this request with this
             // message: the agent's binding is that answer, not a new one.
             if let Some(response) = bound_answer(c, &ctx.owner, message, request.id).await? {
@@ -106,9 +125,17 @@ pub(super) async fn respond(
                 receipt.response = Some(response);
                 receipt.continuation = applied_continuation(c, &ctx.owner, &request).await?;
                 if let Some(task) = request.task_id {
-                    ctx.link(c, task).await?;
+                    if !elsewhere {
+                        ctx.link(c, task).await?;
+                    }
                     receipt.task = Some(ref_of_task(&load_task(c, &ctx.owner, task.0).await?));
                 }
+                receipt.request = Some(ref_of_request(&request));
+                return Ok(receipt);
+            }
+            if let Some(number) = recorder.already_used {
+                let mut receipt = ctx.receipt("request.bind_message");
+                receipt.note = Some(format!("already_used_for_R-{number}"));
                 receipt.request = Some(ref_of_request(&request));
                 return Ok(receipt);
             }
@@ -227,9 +254,8 @@ pub(super) async fn respond(
                     ResponseValue::Text { text } => refuses_action(text),
                     ResponseValue::Approval {
                         decision: ApprovalDecision::Decline,
-                        note,
                         ..
-                    } => note.is_none(),
+                    } => true,
                     _ => false,
                 };
             let (continuation, remaining) = if goal_decision {
@@ -244,7 +270,7 @@ pub(super) async fn respond(
                     &request,
                     task.as_ref(),
                     response_id,
-                    recorder.source_message,
+                    recorder.carrier,
                     &mut receipt.note,
                 )
                 .await?
@@ -259,7 +285,9 @@ pub(super) async fn respond(
         _ => {}
     }
     if let Some(task) = request.task_id {
-        ctx.link(c, task).await?;
+        if !elsewhere {
+            ctx.link(c, task).await?;
+        }
         receipt.task = Some(ref_of_task(&load_task(c, &ctx.owner, task.0).await?));
     }
     let request = load_request(c, &ctx.owner, request.id.0).await?;
@@ -393,16 +421,24 @@ async fn continue_after(
                 }
             }
             // Reuse only a continuation nothing has taken over yet (pending
-            // or held). The owner's own message takes a pending one over:
-            // his turn carries it. Queued, carried or started ones are in
+            // or held). The owner's own message takes it over, unless the task
+            // is paused: his turn carries it. Queued, carried or started ones are in
             // the runtime's hands: the next epoch gets its own.
             let open = sqlx::query("SELECT * FROM ledger_continuations WHERE task_id=? AND owner_id=? AND state IN ('pending','held') ORDER BY created_ms LIMIT 1")
                 .bind(task.id.to_string()).bind(log.owner)
                 .fetch_optional(&mut *c).await.map_err(unavailable)?;
             if let Some(open) = open {
                 let mut open = continuation(&open)?;
-                if let (ContinuationState::Pending, Some(message)) = (open.state, carrier) {
-                    sqlx::query("UPDATE ledger_continuations SET state='carried',message_id=?,updated_ms=? WHERE id=?")
+                // A newer answer in the owner's own message carries what a
+                // held one could not: its notice no longer applies.
+                if open.state == ContinuationState::Held && carrier.is_some() {
+                    let (conversation, id) =
+                        (request.conversation_id.to_string(), open.id.to_string());
+                    super::answer_notice::close_answer_notice(c, log, &conversation, &id).await?;
+                }
+                let paused = open.hold == Some(ContinuationHold::Paused);
+                if let (false, Some(message)) = (paused, carrier) {
+                    sqlx::query("UPDATE ledger_continuations SET state='carried',hold=NULL,message_id=?,updated_ms=? WHERE id=?")
                         .bind(message.to_string()).bind(log.now).bind(open.id.to_string())
                         .execute(&mut *c).await.map_err(unavailable)?;
                     let id = open.id.to_string();
@@ -417,14 +453,8 @@ async fn continue_after(
                     )
                     .await?;
                     open.state = ContinuationState::Carried;
+                    open.hold = None;
                     open.message_id = Some(message);
-                }
-                // A newer answer in the owner's own message carries what a
-                // held one could not: its notice no longer applies.
-                if open.state == ContinuationState::Held && carrier.is_some() {
-                    let (conversation, id) =
-                        (request.conversation_id.to_string(), open.id.to_string());
-                    super::answer_notice::close_answer_notice(c, log, &conversation, &id).await?;
                 }
                 return Ok((Some(ref_of_continuation(&open)), Vec::new()));
             }
