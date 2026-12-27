@@ -11,16 +11,25 @@ pub(crate) fn worked_on() -> String {
     let archived = archived_sql("g.owner_id", "g.conversation_id");
     format!(
         "ledger_goals g
-         JOIN ledger_goal_settings USING(owner_id,conversation_id)
          JOIN ledger_enrollments n USING(owner_id,conversation_id)
          JOIN agent_timer_grants w ON w.owner_id=g.owner_id AND w.conversation_id=g.conversation_id
            AND w.grant_hash IS NOT NULL
          WHERE json_extract(g.state,'$.status')='active' AND g.source_failure IS NULL
-           AND {PARTICIPATING} AND NOT {archived} AND NOT ({LINKED_PAUSE})
+           AND NOT {} AND {PARTICIPATING} AND NOT {archived} AND NOT ({LINKED_PAUSE})
            AND NOT EXISTS(SELECT 1 FROM restricted_threads
              WHERE conversation_id=g.conversation_id AND enabled=1)
            AND NOT EXISTS(SELECT 1 FROM ledger_continuous_goals
-             WHERE owner_id=g.owner_id AND goal_id=g.id AND max_wakes>0)"
+             WHERE owner_id=g.owner_id AND goal_id=g.id AND max_wakes>0)",
+        switched_off("g.owner_id", "g.conversation_id")
+    )
+}
+
+/// SQL: goals were switched off in the chat. Where nobody ever set it, they are on.
+pub(super) fn switched_off(owner: &str, conversation: &str) -> String {
+    format!(
+        "coalesce((SELECT e.event FROM ledger_goal_events e WHERE e.owner_id={owner}
+           AND e.conversation_id={conversation} AND e.event IN ('goals.enabled','goals.disabled')
+           ORDER BY e.sequence DESC LIMIT 1),'')='goals.disabled'"
     )
 }
 

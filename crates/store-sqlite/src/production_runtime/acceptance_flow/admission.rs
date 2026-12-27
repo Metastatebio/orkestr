@@ -4,7 +4,6 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::runtime::envelope::run_state;
 use crate::runtime::ledger::{hash, secret};
-use crate::timers::goal_sessions::withdraw_outdated;
 pub(super) fn envelope(row: &SqliteRow) -> Result<ProviderAdmission> {
     let kind = match row.get::<&str, _>("provider_kind") {
         "codex" => ProviderKind::Codex,
@@ -113,13 +112,6 @@ impl Store {
             return Ok(result);
         }
         c.validate(&mut tx).await?;
-        // `retire_superseded_source_claim` then settles it.
-        if withdraw_outdated(&mut tx, &c.owner, &claim.conversation_id)
-            .await
-            .map_err(db)?
-        {
-            return Err(RuntimeStoreError::Fenced);
-        }
         // A decision may wait behind another admitted input. Recheck its exact
         // originating binding immediately before creating any new run.
         crate::source_continuation::validate(

@@ -16,7 +16,6 @@ use super::{
     cut_release::{host_results::HOST_RESULT, release_stop},
     *,
 };
-use crate::timers::goal_sessions::withdraw_outdated;
 use orkestr_v2_contracts::{
     ConversationId, EventId, ExecutionWindowRequest, MessageId, OwnerInputRetirementReceipt,
     OwnerInputRetirementState,
@@ -42,6 +41,17 @@ const CONTINUOUS_INPUT: &str = "EXISTS(
     WHERE ls.message_id=m.id AND ls.owner_id=m.owner_id
       AND ls.conversation_id=m.conversation_id AND ls.state='admitted')";
 
+/// The inputs whose fence is not a source session: a continuous goal's, and a session of the goals
+/// timer, which starts only while its goal is the same (`goal_sessions::outdated`).
+fn own_fence() -> String {
+    format!(
+        "({CONTINUOUS_INPUT} OR EXISTS(SELECT 1 FROM dormant_timer_inputs gt
+           JOIN dormant_timer_targets gn ON gn.owner_id=gt.owner_id AND gn.namespace=gt.namespace
+           WHERE gt.message_id=m.id AND gn.source_thread_id='{}'))",
+        crate::timers::goal_sessions::SOURCE_THREAD
+    )
+}
+
 // Deep and fixture runs copy the inbox's unique conversation sequence.
 // Fast validates the exact message-accepted event for its message, and each
 // Worker uses its Deep parent's source, which the first probe already covers.
@@ -57,7 +67,7 @@ const NO_PRIOR_RUN: &str = "
 
 impl Store {
     /// Retire the exact live claim for an automatic result when its source
-    /// continuation fence no longer holds, or an outdated goal session. `Ok(true)`: retired now, and the
+    /// continuation fence no longer holds. `Ok(true)`: retired now, and the
     /// caller may claim the next input. `Ok(false)`: the input has no fence,
     /// its fence still holds, or the claim is no longer exactly this one; the
     /// caller's own refusal stands and nothing changed.
@@ -70,16 +80,9 @@ impl Store {
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
         crate::runtime::scope(&mut tx, &c.owner, &claim.conversation_id).await?;
-        if withdraw_outdated(&mut tx, &c.owner, &claim.conversation_id)
-            .await
-            .map_err(db)?
-        {
-            tx.commit().await.map_err(db)?;
-            return Ok(true);
-        }
         // This claim, still held by the same consumer and claim generation,
         // never admitted, with no run of any kind, and fenced to a source run.
-        let claimed: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN source_admission_fences f ON f.message_id=m.id LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id WHERE i.conversation_id=? AND i.sequence=? AND i.message_id=? AND i.event_id=? AND i.state='claimed' AND i.claimant_session_id=? AND i.claim_generation=? AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND m.owner_id=? AND m.conversation_id=i.conversation_id AND (f.message_id IS NOT NULL OR {CONTINUOUS_INPUT}) AND {AUTOMATIC_SOURCE} AND {NO_PRIOR_RUN}"))
+        let claimed: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN source_admission_fences f ON f.message_id=m.id LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id WHERE i.conversation_id=? AND i.sequence=? AND i.message_id=? AND i.event_id=? AND i.state='claimed' AND i.claimant_session_id=? AND i.claim_generation=? AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND m.owner_id=? AND m.conversation_id=i.conversation_id AND (f.message_id IS NOT NULL OR {}) AND {AUTOMATIC_SOURCE} AND {NO_PRIOR_RUN}", own_fence()))
             .bind(claim.conversation_id.to_string()).bind(claim.scope_sequence)
             .bind(claim.message_id.to_string()).bind(claim.event_id.to_string())
             .bind(claim.consumer_session_id.to_string()).bind(claim_generation)
@@ -182,11 +185,11 @@ pub(crate) async fn retire_superseded_queued_in(
     retire_queued_in(tx, owner, conversation, event, true).await
 }
 
-/// Keep an exact continuous-goal intent if its full source is now eligible.
+/// Keep an exact intent with its own fence if its full source is now eligible.
 /// Otherwise retire the fenced inbox input and ledger receipt in the same
 /// writer transaction as the caller's withdrawal. Unrelated or already held
 /// inputs follow the ordinary withdrawal path.
-pub(super) async fn keep_or_retire_continuous_queued_in(
+pub(super) async fn keep_or_retire_fenced_queued_in(
     tx: &mut SqliteConnection,
     owner: &OwnerId,
     conversation: &ConversationId,
@@ -198,12 +201,13 @@ pub(super) async fn keep_or_retire_continuous_queued_in(
          LEFT JOIN message_authors a ON a.message_id=m.id
          LEFT JOIN message_request_sources s ON s.message_id=m.id
          WHERE i.conversation_id=? AND i.event_id=? AND i.message_id=? AND m.owner_id=?
-           AND m.conversation_id=i.conversation_id AND {CONTINUOUS_INPUT} AND {AUTOMATIC_SOURCE}
+           AND m.conversation_id=i.conversation_id AND {} AND {AUTOMATIC_SOURCE}
            AND i.state='queued' AND i.claimant_session_id IS NULL
            AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL
            AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
            AND NOT EXISTS(SELECT 1 FROM execution_window_inputs w WHERE w.event_id=i.event_id)
-           AND {NO_PRIOR_RUN}"
+           AND {NO_PRIOR_RUN}",
+        own_fence()
     ))
     .bind(conversation.to_string())
     .bind(input.input_event_id.to_string())

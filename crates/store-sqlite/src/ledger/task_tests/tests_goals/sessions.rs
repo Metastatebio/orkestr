@@ -196,7 +196,8 @@ async fn a_late_run_is_left_out_and_a_waiting_one_gives_way() {
     assert_eq!(pass(&lab, next).await.len(), 1);
     owner_writes(&lab).await;
     lab.case.finish_turn(&lab.c, "turn-1").await;
-    assert_eq!(lab.case.claim(&lab.c).await, None);
+    let claim = lab.case.claim(&lab.c).await.unwrap();
+    lab.case.assert_fenced(&claim).await;
     assert_eq!(lab.count(held).await, 1);
     lab.case.run_queued_turn(&lab.c, "owner").await;
     let last = "SELECT text='Go on.' FROM messages m JOIN production_runs r ON r.message_id=m.id
@@ -240,9 +241,18 @@ async fn only_a_chat_that_takes_part_has_sessions() {
     let create = LedgerCommand::GoalSet(set.clone());
     let id = lab.owner("create", create).await.unwrap().goal.unwrap().id;
     assert!(page(&lab).await.goals_enabled);
+    // A goal from before the switch existed: nobody ever set it, so the chat takes part.
+    for sql in [
+        "DELETE FROM ledger_goal_settings",
+        "DROP TRIGGER ledger_goal_events_kept",
+        "DELETE FROM ledger_goal_events WHERE event='goals.enabled'",
+    ] {
+        set_sql(&lab, sql).await;
+    }
     let start = lab_now();
     pass(&lab, start).await;
     let (first, _) = planned(&lab).await;
+    assert!(page(&lab).await.goals_enabled);
 
     let owner = "(SELECT owner_id FROM ledger_enrollments LIMIT 1),(SELECT conversation_id FROM ledger_enrollments LIMIT 1)";
     let opted_out =
@@ -280,6 +290,63 @@ async fn only_a_chat_that_takes_part_has_sessions() {
     enabled(&lab, true).await.unwrap();
     let (due, _) = planned(&lab).await;
     assert_eq!(pass(&lab, due).await.len(), 1);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn an_outdated_session_never_touches_another_input() {
+    let lab = Lab::new().await;
+    goal(&lab, "Goal").await;
+    pass(&lab, lab_now()).await;
+    let (due, _) = planned(&lab).await;
+    lab.case.finish_turn(&lab.c, "turn-1").await;
+
+    // The owner's message is taken from the line, then a session comes behind it and gets outdated.
+    owner_writes(&lab).await;
+    let claim = lab.case.claim(&lab.c).await.unwrap();
+    assert_eq!(pass(&lab, due).await.len(), 1);
+    let paused = "UPDATE ledger_goals SET state=json_set(state,'$.status','paused')";
+    set_sql(&lab, paused).await;
+    assert!(!lab.case.retire(&claim).await, "not this input");
+    let states = "SELECT count(*) FROM reasoning_inbox WHERE state='claimed'";
+    assert_eq!(lab.count(states).await, 1);
+    lab.case.admit(&claim, "owner").await.unwrap();
+    lab.finish().await;
+}
+
+/// A session whose window is not open yet: the dispatcher drops the intent, and the input with it.
+#[tokio::test]
+async fn an_outdated_session_leaves_the_queue_with_its_input() {
+    let lab = Lab::new().await;
+    let id = goal(&lab, "Goal").await;
+    pass(&lab, lab_now()).await;
+    let (due, _) = planned(&lab).await;
+    assert_eq!(pass(&lab, due).await.len(), 1);
+    let key: String = sqlx::query_scalar(
+        "SELECT request_key FROM execution_window_queue WHERE request_key GLOB 'timer-window:*'",
+    )
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    let withdraw = async || {
+        let reason = orkestr_v2_contracts::QueuedWindowWithdrawal::InputUnavailable;
+        let store = lab.store();
+        store
+            .withdraw_queued_execution_window_authenticated(
+                lab.case.browser(),
+                &lab.c,
+                &key,
+                reason,
+            )
+            .await
+            .unwrap();
+        lab.count("SELECT count(*) FROM owner_input_retirements")
+            .await
+    };
+    assert_eq!(withdraw().await, 0, "still wanted");
+    let change = json!({"title": "Goal", "status": "paused"});
+    lab.agent("pause", update(id, change)).await.unwrap();
+    assert_eq!(withdraw().await, 1);
     lab.finish().await;
 }
 

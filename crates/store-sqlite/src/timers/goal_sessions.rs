@@ -11,10 +11,11 @@ use super::input::{owner_stopped_after, owner_wrote_after, stop_revoked};
 use super::policy::SilentMode;
 use super::*;
 use crate::ledger::goal_session::{session, worked_on};
+use orkestr_v2_contracts::MessageId;
 use sqlx::SqliteConnection;
 
 /// `source_thread_id` of the timer.
-pub(super) const SOURCE_THREAD: &str = "orkestr:goals";
+pub(crate) const SOURCE_THREAD: &str = "orkestr:goals";
 /// Only the goals timer repeats under this name.
 pub(super) const LABEL: &str = "Work on goals";
 /// Sensible alone too: a release without goal sessions sends just this.
@@ -160,37 +161,41 @@ pub(super) async fn occurrence(
     Ok((format!("{text}\n\n{instruction}"), format!(":{id}")))
 }
 
-/// Before an input starts: a session whose goal changed since, or after which the owner wrote, is
-/// withdrawn. Whether there was one.
-pub(crate) async fn withdraw_outdated(
+/// Whether this message is a session that must not start any more: its goal changed since it was put
+/// in line, or the owner wrote after it. Every other message, also of another timer, is `false`.
+pub(crate) async fn outdated(
     c: &mut SqliteConnection,
     owner: &OwnerId,
     conversation: &ConversationId,
+    message: &MessageId,
 ) -> sqlx::Result<bool> {
-    let waiting: Vec<(String, i64, String)> = sqlx::query_as(
-        "SELECT k.claim_id,r.sequence,k.request_key FROM reasoning_inbox r
-         JOIN dormant_timer_inputs i ON i.event_id=r.event_id
-         JOIN dormant_timer_claims k ON k.claim_id=i.claim_id AND k.cancelled=0
-           AND k.request_key GLOB 'durable:*:*:*:*'
-         WHERE r.conversation_id=? AND r.state IN ('queued','claimed') AND r.admitted_run_id IS NULL",
+    let session: Option<(String, i64, String)> = sqlx::query_as(
+        "SELECT i.namespace,i.scope_sequence,k.request_key FROM dormant_timer_inputs i
+         JOIN dormant_timer_claims k ON k.claim_id=i.claim_id
+         WHERE i.message_id=? AND k.request_key GLOB 'durable:*:*:*:*'",
     )
-    .bind(conversation.to_string())
-    .fetch_all(&mut *c)
+    .bind(message.to_string())
+    .fetch_optional(&mut *c)
     .await?;
-    let mut withdrawn = 0;
-    for (claim, sequence, key) in waiting {
-        let sql = format!(
-            "UPDATE dormant_timer_claims SET cancelled=1 WHERE claim_id=?1 AND ({} OR NOT EXISTS(
-               SELECT 1 FROM {} AND g.owner_id=?4 AND g.id=substr(?5,-36)
-                 AND ?5 GLOB '*:'||g.revision||':'||g.id))",
-            owner_wrote_after("?2", "?3"),
-            worked_on()
-        );
-        let done = sqlx::query(&sql).bind(claim).bind(conversation.to_string());
-        let done = done.bind(sequence).bind(owner.to_string()).bind(key);
-        withdrawn += done.execute(&mut *c).await?.rows_affected();
-    }
-    Ok(withdrawn > 0)
+    let Some((timer, sequence, key)) = session else {
+        return Ok(false);
+    };
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM dormant_timer_targets
+             WHERE owner_id=?3 AND namespace=?5 AND source_thread_id=?6)
+           AND ({} OR NOT EXISTS(SELECT 1 FROM {} AND g.owner_id=?3 AND g.id=substr(?4,-36)
+             AND ?4 GLOB '*:'||g.revision||':'||g.id))",
+        owner_wrote_after("?1", "?2"),
+        worked_on()
+    ))
+    .bind(conversation.to_string())
+    .bind(sequence)
+    .bind(owner.to_string())
+    .bind(key)
+    .bind(timer)
+    .bind(SOURCE_THREAD)
+    .fetch_one(c)
+    .await
 }
 
 async fn enable(
@@ -221,6 +226,13 @@ async fn create(
     conversation: &ConversationId,
     now: i64,
 ) -> Result<()> {
+    // A goal from before the switch existed: its chat must be able to record what it did.
+    sqlx::query("INSERT OR IGNORE INTO ledger_goal_settings(owner_id,conversation_id) VALUES(?,?)")
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .execute(&mut **tx)
+        .await
+        .map_err(unavailable)?;
     let namespace = agent::agent_namespace(owner, conversation, SOURCE_THREAD);
     // An own minute for every chat, from 07:01 to 19:59 and never on the hour.
     let place = (namespace.as_u128() % (13 * 59)) as u16;

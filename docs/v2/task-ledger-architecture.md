@@ -82,8 +82,7 @@ runs by the clock only and never on mail.
 
 - **Who takes part.** Every chat in the ledger. Not one whose goals are switched off, that
   opted out, or that is restricted or archived: it gets no timer, and one it has starts
-  nothing. A goal from the owner switches the goals of its chat on, unless he had switched
-  them off.
+  nothing. Where nobody ever switched goals on or off, a goal of the chat is enough.
   A goal that runs by the continuous policy below has no sessions.
 - **What a run does.** Core adds the goal that is due to the timer's text: the one longest
   without a session, then the owner's order. A goal whose check date has not come is passed

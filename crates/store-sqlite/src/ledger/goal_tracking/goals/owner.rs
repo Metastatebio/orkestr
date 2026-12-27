@@ -176,15 +176,12 @@ async fn record(
     tell_thread: bool,
 ) -> Result<LedgerReceipt> {
     // Goals are on for a chat the owner gives one, unless he switched them off.
-    let off: bool = sqlx::query_scalar(
-        "SELECT coalesce((SELECT event FROM ledger_goal_events WHERE owner_id=? AND conversation_id=?
-           AND event IN ('goals.enabled','goals.disabled') ORDER BY sequence DESC LIMIT 1),'')='goals.disabled'",
-    )
-    .bind(&ctx.owner)
-    .bind(conversation)
-    .fetch_one(&mut *c)
-    .await
-    .map_err(unavailable)?;
+    let off: bool = sqlx::query_scalar(&format!("SELECT {}", session::switched_off("?", "?")))
+        .bind(&ctx.owner)
+        .bind(conversation)
+        .fetch_one(&mut *c)
+        .await
+        .map_err(unavailable)?;
     if !off {
         read::write_setting(c, ctx, conversation, true).await?;
     }

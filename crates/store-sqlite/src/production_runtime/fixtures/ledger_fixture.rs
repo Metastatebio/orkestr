@@ -108,15 +108,26 @@ impl LedgerCase {
         let claim = handle.claim_next(owner, c, &deep.session_id, minute);
         claim.await.unwrap()
     }
-    /// Real provider admission refuses this claimed input, then the runtime settles it.
-    pub(crate) async fn assert_fenced(&self, claim: &InboxClaim) {
+    pub(crate) async fn admit(
+        &self,
+        claim: &InboxClaim,
+        key: &str,
+    ) -> Result<(), RuntimeStoreError> {
         let (handle, c) = (&self.case.handle, &claim.conversation_id);
         let roles = handle.ensure_role_bindings(&self.case.owner, c).await;
         let deep = roles.unwrap().deep;
-        let run = handle.admit_run(claim, &deep.session_id, deep.generation, "fenced");
-        assert_eq!(run.await.unwrap_err(), RuntimeStoreError::Fenced);
-        let retired = handle.retire_superseded_source_claim(claim).await;
-        assert!(retired.unwrap());
+        let run = handle.admit_run(claim, &deep.session_id, deep.generation, key);
+        run.await.map(|_| ())
+    }
+    pub(crate) async fn retire(&self, claim: &InboxClaim) -> bool {
+        let retired = self.case.handle.retire_superseded_source_claim(claim).await;
+        retired.unwrap()
+    }
+    /// Real provider admission refuses this claimed input, then the runtime settles it.
+    pub(crate) async fn assert_fenced(&self, claim: &InboxClaim) {
+        let refused = self.admit(claim, "fenced").await;
+        assert_eq!(refused.unwrap_err(), RuntimeStoreError::Fenced);
+        assert!(self.retire(claim).await);
     }
     /// The next queued input is refused.
     pub(crate) async fn assert_queued_turn_fenced(&self, c: &ConversationId, message: Uuid) {
