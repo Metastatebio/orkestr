@@ -74,7 +74,7 @@ pub(super) async fn limits_for_deadline(
 /// and only messages from the oldest of them on are searched for the
 /// owner's last input (the conversation's sequence index).
 pub(crate) async fn chain(c: &mut Conn, owner: &str, conversation: &str) -> Result<i64> {
-    let latest: Vec<(i64, i64)> = sqlx::query_as(&format!("SELECT m.sequence,s.admitted_ms FROM ledger_system_continuations s JOIN messages m ON m.id=s.message_id AND m.owner_id=s.owner_id WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms IS NOT NULL AND {RAN_OR_MAY_RUN} ORDER BY s.admitted_ms DESC LIMIT ?"))
+    let latest: Vec<(i64, i64)> = sqlx::query_as(&format!("SELECT m.sequence,s.admitted_ms FROM ledger_system_continuations s JOIN messages m ON m.id=s.message_id AND m.owner_id=s.owner_id WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms IS NOT NULL AND {RAN_OR_MAY_RUN} AND NOT {} ORDER BY s.admitted_ms DESC LIMIT ?", super::alert_start::dropped()))
         .bind(owner).bind(conversation).bind(i64::from(LEDGER_SYSTEM_HOP_CEILING) + 1)
         .fetch_all(&mut *c).await.map_err(unavailable)?;
     let (Some(oldest), Some(earliest)) = (

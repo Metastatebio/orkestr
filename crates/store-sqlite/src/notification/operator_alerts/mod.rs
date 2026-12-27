@@ -290,18 +290,13 @@ async fn upsert(
         if opened {
             seen::open(tx, owner, &id, now).await?;
         }
+        if before.is_none_or(|before| !before.1) {
+            named::forget(tx, owner, &id).await?;
+        }
         if counts && event.severity.is_problem() {
-            let began = before.is_none_or(|before| !before.1);
-            named::write(
-                tx,
-                owner,
-                &id,
-                event.chat.as_ref(),
-                event.name_only,
-                began,
-                now,
-            )
-            .await?;
+            if let Some(chat) = &event.chat {
+                named::write(tx, owner, &id, chat, event.name_only, now).await?;
+            }
             alert_start::start(tx, owner, &id, now).await;
         }
     }

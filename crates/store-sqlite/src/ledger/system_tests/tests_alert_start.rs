@@ -84,6 +84,24 @@ async fn tasks(lab: &Lab) -> (i64, i64) {
     (lab.count(all).await, lab.count(&open).await)
 }
 
+/// `values`: per hour, per day, in a chain, when they were chosen (0: nobody chose them).
+async fn set_limits(lab: &Lab, values: &str) {
+    let sql = format!(
+        "INSERT INTO ledger_system_limits(owner_id,conversation_id,per_hour,per_day,max_hops,updated_ms)
+         SELECT owner_id,conversation_id,{values} FROM ledger_enrollments"
+    );
+    let pool = &lab.store().pool;
+    sqlx::query(&sql).execute(pool).await.unwrap();
+}
+
+async fn chain(lab: &Lab) -> i64 {
+    let store = lab.store();
+    let mut db = store.pool.acquire().await.unwrap();
+    let (owner, chat) = (lab.case.owner().to_string(), lab.c.to_string());
+    let count = super::system_limits::chain(&mut db, &owner, &chat);
+    count.await.unwrap()
+}
+
 async fn later(lab: &Lab, ms: i64) {
     let pool = &lab.store().pool;
     for sql in [
@@ -139,6 +157,9 @@ async fn a_problem_starts_its_chat_once_and_says_who_is_on_it() {
     let other = lab.case.conversation("Other").await;
     named(&lab, "monitors", Severity::Warn, Some(&other), false).await;
     assert_eq!(tasks(&lab).await, (2, 1), "one start for one opening");
+    let shown = lab.store().operator_alerts(lab.case.browser()).await;
+    let fixing = shown.unwrap().alerts.pop().unwrap().fixing;
+    assert_eq!(fixing.unwrap().id, lab.c, "the chat stays the same");
     lab.finish().await;
 }
 
@@ -180,34 +201,23 @@ async fn a_start_belongs_to_one_opening_and_one_chat() {
 }
 
 #[tokio::test]
-async fn a_start_in_line_gives_way_and_a_worse_alert_is_no_new_one() {
-    let (lab, supervisor) = lab().await;
+async fn a_worse_alert_is_no_new_one_and_a_closed_one_leaves_the_line() {
+    let (mut lab, supervisor) = lab().await;
+    // The first report that names a chat sets it.
+    named(&lab, "monitors", Severity::Warn, None, false).await;
+    assert_eq!(tasks(&lab).await, (0, 0));
+    disk(&lab, Severity::Warn).await;
     let other = lab.case.conversation("Other").await;
-    let store = lab.store();
-    let enroll = store.ledger_enroll(lab.case.browser(), lab.case.owner(), &other, true);
-    enroll.await.unwrap();
-    lab.case.grant(&other).await;
-    assert!(disk(&lab, Severity::Warn).await.fixing.is_some());
-    assert_eq!(pass(&supervisor).await.admitted, 1);
-    // It waits in line, then the alert names another chat.
-    named(&lab, "monitors", Severity::Warn, Some(&other), false).await;
-    let shown = store.operator_alerts(lab.case.browser()).await.unwrap();
-    assert_eq!(shown.alerts[0].fixing.as_ref().unwrap().id, other);
-    let claim = lab.case.claim(&lab.c).await.unwrap();
-    lab.case.assert_fenced(&claim).await;
+    named(&lab, "monitors", Severity::Warn, Some(&other), true).await;
+    pass(&supervisor).await;
+    lab.next_turn("start").await;
     lab.store().ledger_observe(64).await.unwrap();
-    assert_eq!(pass(&supervisor).await.admitted, 1);
-    assert_eq!(tasks(&lab).await, (2, 1));
-
-    // This one runs. Two days later the same problem gets worse.
-    lab.case.run_queued_turn(&other, "other").await;
-    lab.store().ledger_observe(64).await.unwrap();
-    lab.case.finish_turn(&other, "other").await;
+    lab.case.finish_turn(&lab.c, "start").await;
     lab.store().ledger_observe(64).await.unwrap();
     pass(&supervisor).await;
     later(&lab, 2 * DAY).await;
-    named(&lab, "monitors", Severity::Crit, Some(&other), false).await;
-    assert_eq!(tasks(&lab).await, (2, 0));
+    disk(&lab, Severity::Crit).await;
+    assert_eq!(tasks(&lab).await, (1, 0));
     // Closed while the start is in line.
     disk(&lab, Severity::Ok).await;
     disk(&lab, Severity::Warn).await;
@@ -215,6 +225,67 @@ async fn a_start_in_line_gives_way_and_a_worse_alert_is_no_new_one() {
     disk(&lab, Severity::Ok).await;
     let claim = lab.case.claim(&lab.c).await.unwrap();
     lab.case.assert_fenced(&claim).await;
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_dropped_start_counts_for_no_limit() {
+    let (mut lab, supervisor) = lab().await;
+    // Zeros that nobody chose: two starts a day.
+    set_limits(&lab, "0,0,0,0").await;
+    for source in ["a", "b"] {
+        report(&lab, source, Severity::Warn).await;
+        assert_eq!(pass(&supervisor).await.admitted, 1);
+        assert_eq!(chain(&lab).await, 1, "in line");
+        report(&lab, source, Severity::Ok).await;
+        assert_eq!(chain(&lab).await, 0, "closed, not dropped yet");
+        if source == "a" {
+            let claim = lab.case.claim(&lab.c).await.unwrap();
+            lab.case.assert_fenced(&claim).await;
+            assert_eq!(chain(&lab).await, 0, "dropped");
+        }
+    }
+    // One still waits in line for its end, one is dropped: the two starts of the day are left.
+    report(&lab, "c", Severity::Warn).await;
+    assert_eq!(pass(&supervisor).await.admitted, 1);
+    let claim = lab.case.claim(&lab.c).await.unwrap();
+    lab.case.assert_fenced(&claim).await;
+    lab.next_turn("start").await;
+    report(&lab, "c", Severity::Ok).await;
+    assert_eq!(chain(&lab).await, 1, "what ran counts");
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_in_line_does_not_run_once_the_chat_may_not_start() {
+    let (lab, supervisor) = lab().await;
+    let set_grant = async |value: &str| {
+        let sql = format!("UPDATE agent_timer_grants SET grant_hash={value}");
+        let pool = &lab.store().pool;
+        sqlx::query(&sql).execute(pool).await.unwrap();
+    };
+    for source in ["no permission", "zero"] {
+        report(&lab, source, Severity::Warn).await;
+        assert_eq!(pass(&supervisor).await.admitted, 1);
+        let claim = lab.case.claim(&lab.c).await.unwrap();
+        let fixing = async || {
+            let shown = lab.store().operator_alerts(lab.case.browser());
+            let shown = shown.await.unwrap().alerts;
+            shown.iter().filter(|alert| alert.fixing.is_some()).count()
+        };
+        assert_eq!(fixing().await, 1);
+        if source == "zero" {
+            set_limits(&lab, "0,0,0,1").await;
+        } else {
+            set_grant("NULL").await;
+        }
+        assert_eq!(fixing().await, 0);
+        lab.case.assert_fenced(&claim).await;
+        lab.store().ledger_observe(64).await.unwrap();
+        pass(&supervisor).await;
+        assert_eq!(tasks(&lab).await.1, 0, "nobody works on it");
+        set_grant("lower(hex(zeroblob(32)))").await;
+    }
     lab.finish().await;
 }
 
@@ -286,11 +357,8 @@ async fn strangers_notices_and_warnings_about_one_message_start_nothing() {
 #[tokio::test]
 async fn a_chat_without_automatic_starts_is_never_said_to_fix_it() {
     let (lab, supervisor) = lab().await;
-    let zeros = "INSERT INTO ledger_system_limits(owner_id,conversation_id,per_hour,per_day,max_hops,updated_ms)
-         SELECT owner_id,conversation_id,0,0,0,1 FROM ledger_enrollments";
-    let pool = &lab.store().pool;
     disk(&lab, Severity::Warn).await;
-    sqlx::query(zeros).execute(pool).await.unwrap();
+    set_limits(&lab, "0,0,0,1").await;
     assert_eq!(pass(&supervisor).await.deferred, 1);
     assert_eq!(disk(&lab, Severity::Warn).await.fixing, None, "held");
     disk(&lab, Severity::Ok).await;
@@ -313,11 +381,23 @@ async fn a_chat_that_is_only_named_is_not_started() {
         assert_eq!(shown().await, (false, Some(lab.c.clone())));
     }
     assert_eq!(tasks(&lab).await, (0, 0));
-    // The last event counts.
+    // It stays the same until the alert is closed.
     let other = lab.case.conversation("Other").await;
     named(&lab, "monitors", Severity::Warn, Some(&other), true).await;
-    assert_eq!(shown().await, (false, Some(other)));
     named(&lab, "monitors", Severity::Warn, None, false).await;
+    assert_eq!(shown().await, (false, Some(lab.c.clone())));
+    named(&lab, "monitors", Severity::Ok, None, false).await;
+    named(&lab, "monitors", Severity::Warn, Some(&other), true).await;
+    assert_eq!(shown().await, (false, Some(other.clone())));
+    // One that is archived or hidden is not named.
+    sqlx::query(
+        "INSERT INTO sidebar_hidden_entries(owner_id,entry_key,hidden_at_ms) VALUES(?,?,1)",
+    )
+    .bind(lab.case.owner().to_string())
+    .bind(format!("v2:{other}"))
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
     assert_eq!(shown().await, (false, None));
     lab.finish().await;
 }
