@@ -1,5 +1,6 @@
 """The spoken question's model process. ORKESTR_PINNED_CLAUDE names the pinned
-CLI for the one test that needs it; its API is a local fake."""
+CLI for the one test that needs it; its API is a local fake.
+ORKESTR_BROKER_PACKAGE names a built package to test in place of this source."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -15,7 +16,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, os.environ.get('ORKESTR_BROKER_PACKAGE') or str(Path(__file__).resolve().parent))
 
 from codex_bounded.trust import process
 from codex_service import voice_ask
@@ -105,11 +106,11 @@ class ServeTests(Fixture):
         core, thread, done = self.serve(seconds=.5)
         self.assertEqual(core.recv(1), b'')
         thread.join(5)
-        self.assertEqual(done, [-9])
+        self.assertEqual(done, [-15])
         core, thread, done = self.serve()
         core.close()
         thread.join(5)
-        self.assertEqual(done, [-9])
+        self.assertEqual(done, [-15])
         self.assertLess(time.monotonic() - started, 10)
 
 
@@ -192,6 +193,7 @@ class IsolationTests(Fixture):
         finally:
             core.close()
             self.assertEqual(os.waitpid(child, 0)[1], 0)
+        self.assertEqual(list(Path(self.config['account']).glob('sessions/*')), [])
         self.assertEqual(os.listdir(managed), ['managed-settings.json'])
         self.assertEqual(os.listdir(self.config['temporary']), ['CLAUDE.md'])
 
@@ -204,7 +206,7 @@ class IsolationTests(Fixture):
 
     @unittest.skipUnless(os.environ.get('ORKESTR_PINNED_CLAUDE'), 'the pinned Claude CLI')
     def test_pinned_cli_loads_nothing_that_was_planted(self):
-        requests = []
+        requests, third = [], threading.Event()
 
         class Api(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -212,6 +214,9 @@ class IsolationTests(Fixture):
 
             def do_POST(self):
                 requests.append(self.rfile.read(int(self.headers['content-length'])).decode())
+                if '"three"' in requests[-1]:
+                    third.set()
+                    time.sleep(3)
                 self.send_response(200)
                 self.send_header('content-type', 'text/event-stream')
                 self.end_headers()
@@ -253,6 +258,9 @@ class IsolationTests(Fixture):
                 while not events or events[-1]['type'] != 'result' or text == 'two' and sum(
                         event['type'] == 'result' for event in events) < 2:
                     events.append(json.loads(stream.readline()))
+            # Core hangs up in the middle of an answer.
+            core.sendall(line('three'))
+            self.assertTrue(third.wait(10))
         with patch.object(voice_ask, 'environment', environment):
             self.isolated(exchange, machine=True)
         start = next(event for event in events if event.get('subtype') == 'init')
@@ -262,7 +270,7 @@ class IsolationTests(Fixture):
         self.assertEqual(start['model'], 'claude-haiku-5-5')
         self.assertEqual([event['result'] for event in events if event['type'] == 'result'], ['answer'] * 2)
         asked = [json.loads(request) for request in requests if '"messages"' in request]
-        self.assertEqual(len(asked), 2)
+        self.assertEqual(len(asked), 3)
         self.assertFalse(any(request.get('tools') for request in asked))
         self.assertNotIn(PLANTED, ''.join(requests))
         self.assertFalse(touched.exists())

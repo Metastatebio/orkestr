@@ -10,6 +10,7 @@ use super::{
         admit_on, send_key, send_room, unrestricted, SendError, ToolResult, FAILED, THREAD_MISSING,
     },
     listed_conversations_on, principal_on, random_secret, scopes_json, secret_hash, upsert_grant,
+    voice_context::{clean, safe},
     BridgeConversation, FilePermission, Grant, Permission, NO_END_MS,
 };
 use crate::{
@@ -31,20 +32,14 @@ const QUESTIONS: i64 = 60;
 const NOTES: i64 = 10;
 /// The longest text of a note, short enough to be read out whole.
 const NOTE_LENGTH: usize = 400;
+/// Kept in place of an answer with something like a password.
+const LEFT_OUT: &str = "The answer may hold a password. Please look in the app.";
 
 /// A live key: its grant, its device and its own chat.
 pub struct VoiceKey {
     pub(super) grant: Grant,
     pub conversation: String,
     device: String,
-}
-
-/// A question as it is stored.
-pub struct Asked {
-    pub id: String,
-    /// The same question has the same key.
-    pub key: String,
-    pub created: bool,
 }
 
 pub fn question_key(request_id: &str) -> String {
@@ -88,49 +83,46 @@ pub(super) async fn voice_on(
     })
 }
 
-/// The listed, unrestricted chats of the owner, without the voice chat itself.
+/// The listed, unrestricted chats of the owner, without any voice chat.
 pub(super) async fn reachable(
     conn: &mut SqliteConnection,
-    voice: &VoiceKey,
+    owner: &str,
 ) -> ToolResult<Vec<BridgeConversation>> {
-    let restricted: Vec<String> = sqlx::query_scalar(
-        "SELECT conversation_id FROM restricted_threads WHERE owner_id=? AND enabled=1",
+    let closed: Vec<String> = sqlx::query_scalar(
+        "SELECT conversation_id FROM restricted_threads WHERE owner_id=?1 AND enabled=1
+         UNION SELECT conversation_id FROM conversation_directory
+          WHERE owner_id=?1 AND request_key GLOB 'voice-chat:*'",
     )
-    .bind(&voice.grant.owner_id)
+    .bind(owner)
     .fetch_all(&mut *conn)
     .await
     .map_err(|_| FAILED)?;
-    let mut chats = listed_conversations_on(conn, &voice.grant.owner_id)
+    let mut chats = listed_conversations_on(conn, owner)
         .await
         .map_err(|_| FAILED)?;
-    chats.retain(|chat| {
-        chat.conversation_id != voice.conversation && !restricted.contains(&chat.conversation_id)
-    });
+    chats.retain(|chat| !closed.contains(&chat.conversation_id));
     Ok(chats)
 }
 
-/// The only reachable chat called `name`, first exactly, then in any case.
-pub(super) async fn named(
+/// `chat` as the model was told of it, if it is still reachable under its
+/// name and no other chat sounds the same.
+pub(super) async fn still(
     conn: &mut SqliteConnection,
     voice: &VoiceKey,
-    name: &str,
-) -> ToolResult<BridgeConversation> {
-    let chats = reachable(conn, voice).await?;
-    let small = name.trim().to_lowercase();
-    for same in [
-        (|chat: &str, name: &str, _: &str| chat == name) as fn(&str, &str, &str) -> bool,
-        |chat, _, small| chat.to_lowercase() == small,
-    ] {
-        let mut found = chats
-            .iter()
-            .filter(|chat| same(chat.name.trim(), name.trim(), &small));
-        match (found.next(), found.next()) {
-            (Some(chat), None) => return Ok(chat.clone()),
-            (Some(_), Some(_)) => return Err("several_chats_have_this_name"),
-            _ => (),
-        }
+    chat: &BridgeConversation,
+) -> ToolResult<()> {
+    let chats = reachable(conn, &voice.grant.owner_id).await?;
+    if !chats.contains(chat) {
+        return Err("this_chat_changed");
     }
-    Err("no_chat_has_this_name")
+    let spoken = |name: &str| name.trim().to_lowercase();
+    let same = chats
+        .iter()
+        .filter(|c| spoken(&c.name) == spoken(&chat.name));
+    match same.count() {
+        1 => Ok(()),
+        _ => Err("several_chats_have_this_name_ask_which_one"),
+    }
 }
 
 /// Keeps one line of the voice chat. The app shows it as a post; nothing runs.
@@ -178,6 +170,35 @@ async fn keep(
     Ok(kept)
 }
 
+/// The id of the question kept as `key`; for a new one, whether the key may
+/// ask one more in this hour.
+async fn known(
+    conn: &mut SqliteConnection,
+    voice: &VoiceKey,
+    key: &str,
+    text: &str,
+    now_ms: i64,
+) -> ToolResult<Option<String>> {
+    let (id, kept, recent): (Option<String>, Option<String>, i64) = sqlx::query_as(
+        "SELECT max(CASE WHEN request_key=?3 THEN id END),
+                max(CASE WHEN request_key=?3 THEN text END),count(CASE WHEN created_ms>?4 THEN 1 END)
+           FROM conversation_posts
+          WHERE owner_id=?1 AND conversation_id=?2 AND request_key GLOB 'voice-q:*'",
+    )
+    .bind(&voice.grant.owner_id)
+    .bind(&voice.conversation)
+    .bind(key)
+    .bind(now_ms - 3_600_000)
+    .fetch_one(conn)
+    .await
+    .map_err(|_| FAILED)?;
+    match kept {
+        Some(kept) if kept != text => Err("bridge_request_conflict"),
+        None if recent >= QUESTIONS => Err("too_many"),
+        _ => Ok(id),
+    }
+}
+
 impl Store {
     /// The live key and its chat.
     pub async fn mcp_voice(&self, key: &str, resource: &str, now_ms: i64) -> ToolResult<VoiceKey> {
@@ -185,7 +206,8 @@ impl Store {
         voice_on(&mut tx, key, resource, now_ms).await
     }
 
-    /// Keeps a question once. `room` says whether it can be worked on now.
+    /// Keeps a question once, and gives its id and whether it is new. `room`
+    /// says whether it can be worked on now.
     pub async fn mcp_voice_ask(
         &self,
         key: &str,
@@ -194,41 +216,32 @@ impl Store {
         text: &str,
         room: bool,
         now_ms: i64,
-    ) -> ToolResult<Asked> {
-        let begun = self.pool.begin_with("BEGIN IMMEDIATE").await;
-        let mut tx = begun.map_err(|_| FAILED)?;
-        let voice = voice_on(&mut tx, key, resource, now_ms).await?;
+    ) -> ToolResult<(String, bool)> {
         let text = text.trim();
         if !super::valid_bridge_id(request_id) || text.is_empty() || text.len() > 4000 {
             return Err("bridge_message_invalid");
         }
-        let key = question_key(request_id);
-        let kept = keep(&mut tx, &voice, key.clone(), None, text, now_ms).await?;
-        if kept.created {
-            if !room {
-                return Err("busy");
-            }
-            let questions: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM conversation_posts
-                  WHERE owner_id=? AND conversation_id=? AND created_ms>?
-                    AND request_key GLOB 'voice-q:*'",
-            )
-            .bind(&voice.grant.owner_id)
-            .bind(&voice.conversation)
-            .bind(now_ms - 3_600_000)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| FAILED)?;
-            if questions > QUESTIONS {
-                return Err("too_many");
-            }
+        let text = safe(text).ok_or("secret")?;
+        let asked = question_key(request_id);
+        // Repeats and refusals never take the writer.
+        let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
+        let voice = voice_on(&mut tx, key, resource, now_ms).await?;
+        if let Some(id) = known(&mut tx, &voice, &asked, &text, now_ms).await? {
+            return Ok((id, false));
         }
+        if !room {
+            return Err("busy");
+        }
+        drop(tx);
+        let begun = self.pool.begin_with("BEGIN IMMEDIATE").await;
+        let mut tx = begun.map_err(|_| FAILED)?;
+        let voice = voice_on(&mut tx, key, resource, now_ms).await?;
+        if let Some(id) = known(&mut tx, &voice, &asked, &text, now_ms).await? {
+            return Ok((id, false));
+        }
+        let kept = keep(&mut tx, &voice, asked, None, &text, now_ms).await?;
         tx.commit().await.map_err(|_| FAILED)?;
-        Ok(Asked {
-            id: kept.post.id.to_string(),
-            key,
-            created: kept.created,
-        })
+        Ok((kept.post.id.to_string(), true))
     }
 
     /// Keeps the answer to a question.
@@ -245,11 +258,12 @@ impl Store {
         let mut tx = begun.map_err(|_| FAILED)?;
         let voice = voice_on(&mut tx, key, resource, now_ms).await?;
         let answer = answer_key(question);
-        keep(&mut tx, &voice, answer, Some(model), text, now_ms).await?;
+        let text = safe(text).unwrap_or_else(|| LEFT_OUT.into());
+        keep(&mut tx, &voice, answer, Some(model), &text, now_ms).await?;
         tx.commit().await.map_err(|_| FAILED)
     }
 
-    /// Puts a note into the chat called `name`, together with the answer that
+    /// Puts a note into `chat`, together with the answer that
     /// says so, or neither. `sentence` words that answer from the chat's name.
     #[allow(clippy::too_many_arguments)] // One closed request.
     pub async fn mcp_voice_note(
@@ -258,7 +272,7 @@ impl Store {
         resource: &str,
         question: &str,
         model: &str,
-        (name, text): (&str, &str),
+        (chat, text): (&BridgeConversation, &str),
         sentence: impl FnOnce(&str) -> String,
         now_ms: i64,
     ) -> ToolResult<()> {
@@ -271,14 +285,17 @@ impl Store {
         {
             return Err("note_must_be_one_short_line");
         }
-        let chat = named(&mut tx, &voice, name).await?;
+        if safe(text).is_none() {
+            return Err("note_must_not_hold_a_secret");
+        }
+        still(&mut tx, &voice, chat).await?;
         send_room(&mut tx, &voice.grant, &chat.conversation_id, now_ms, NOTES)
             .await
             .map_err(|error| match error {
                 SendError::Code(code) => code,
                 SendError::RateLimited { .. } => "note_limit_of_this_hour_reached",
             })?;
-        let answer = sentence(&chat.name);
+        let answer = sentence(&clean(&chat.name, 80));
         let kept = keep(
             &mut tx,
             &voice,
@@ -375,7 +392,11 @@ impl Store {
     ) -> Result<String> {
         let device = device.trim();
         let plain = |c: char| c.is_control() || "[]<>".contains(c);
-        if device.is_empty() || device.len() > 24 || device.contains(plain) {
+        if device.is_empty()
+            || device.len() > 24
+            || device.contains(plain)
+            || safe(device).is_none()
+        {
             return Err(StoreError::Invalid);
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
@@ -407,7 +428,7 @@ impl Store {
               WHERE conversation_id=? AND owner_id=?",
         )
         .bind(&name)
-        .bind(&client)
+        .bind(format!("voice-chat:{client}"))
         .bind(crate::digest(&name))
         .bind(&chat)
         .bind(owner_id)

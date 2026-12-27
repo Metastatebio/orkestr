@@ -197,12 +197,13 @@ is reported as `not_configured` and offers no actions.
 fixed command: no tools, MCP servers, skills, memory, settings or saved session.
 In the anchor's own mount namespace the home is an empty tmpfs, and the
 machine's `/etc/claude-code`, which even `--safe-mode` applies, is hidden. The
-process ends with the socket, after 60 seconds, or with the manager; at most two
+process ends with the socket (first asked to, so that it removes its session
+file, then killed), after 60 seconds, or with the manager; at most two
 run at a time. Core writes and reads stream-JSON on the socket itself, so no
-question or answer passes the manager. To check a new pinned Claude, run as
-root: `ORKESTR_PINNED_CLAUDE=<path> python3 -I -S -B
-provider-broker/test_codex_service_managed_voice_ask.py`; its API is a local
-fake.
+question or answer passes the manager. CI has no pinned Claude, so whoever
+releases a package runs as root: `ORKESTR_PINNED_CLAUDE=<path>
+ORKESTR_BROKER_PACKAGE=<package> PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B
+provider-broker/test_codex_service_managed_voice_ask.py`. Its API is a local fake.
 
 ### Worker role transport metadata
 

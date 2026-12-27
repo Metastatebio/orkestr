@@ -57,7 +57,6 @@ impl Lab {
             whatsapp_account_id: None,
             whatsapp_ref_key: None,
             german_whatsapp: None,
-            voice_model: super::default_voice_model(),
         };
         Self::with_config(enabled, document, |_| config).await
     }
@@ -1204,7 +1203,6 @@ fn redirect_rules_follow_v1() {
         whatsapp_account_id: None,
         whatsapp_ref_key: None,
         german_whatsapp: None,
-        voice_model: super::default_voice_model(),
     };
     assert!(super::redirect_allowed("https://chatgpt.com/cb", &config));
     assert!(super::redirect_allowed(

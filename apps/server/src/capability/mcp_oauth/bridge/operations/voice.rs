@@ -6,7 +6,8 @@ use super::super::super::{base, now_ms, runtime};
 use super::super::bearer;
 use crate::AppState;
 use axum::{
-    extract::{rejection::JsonRejection, DefaultBodyLimit, Path, State},
+    body::{to_bytes, Body},
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -49,6 +50,7 @@ const ASKED: usize = 2;
 const AT_DATABASE: usize = 2;
 /// One question: its rounds with the model and the time of all of them.
 const ROUNDS: usize = 3;
+const MODEL: &str = "claude-haiku-5-5";
 const WORK: Duration = Duration::from_secs(50);
 /// The most a model may write for one question.
 const OUTPUT: u64 = 1024 * 1024;
@@ -77,7 +79,6 @@ pub(crate) fn router() -> Router<AppState> {
         .route(TURN, post(turn))
         .route(ANSWER, get(answer))
         .route(LATEST, get(latest))
-        .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
 #[derive(Deserialize)]
@@ -125,6 +126,11 @@ fn refusal(code: &str) -> Response {
             StatusCode::TOO_MANY_REQUESTS,
             "too_many",
             "That were many questions. Please try again in a few minutes.",
+        ),
+        "secret" => say(
+            StatusCode::BAD_REQUEST,
+            "invalid",
+            "I take no passwords or secrets by voice. Please use the app.",
         ),
         "bridge_message_invalid" => say(
             StatusCode::BAD_REQUEST,
@@ -299,16 +305,14 @@ impl Voice {
     }
 }
 
-async fn turn(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Result<Json<Turn>, JsonRejection>,
-) -> Response {
+async fn turn(State(state): State<AppState>, headers: HeaderMap, body: Body) -> Response {
     let (voice, _place) = match open(state, &headers).await {
         Ok(opened) => opened,
         Err(code) => return refusal(code),
     };
-    let Ok(Json(turn)) = body else {
+    // Only a live key's words are read at all.
+    let body = to_bytes(body, 64 * 1024).await.unwrap_or_default();
+    let Ok(turn) = serde_json::from_slice::<Turn>(&body) else {
         return refusal("bridge_message_invalid");
     };
     let state = &voice.state;
@@ -320,13 +324,13 @@ async fn turn(
     let (id, text, room) = (&turn.request_id, &turn.text, work.is_some());
     let ask = (state.store).mcp_voice_ask(&voice.token, &voice.resource, id, text, room, now_ms());
     match voice.store(ask).await {
-        Ok(asked) => {
-            if let (true, Some(work)) = (asked.created, work) {
-                let (voice, id) = (voice.clone(), asked.id.clone());
+        Ok((asked, new)) => {
+            if let (true, Some(work)) = (new, work) {
+                let (voice, id) = (voice.clone(), asked.clone());
                 // Goes on when the device hangs up; it can ask for the answer.
                 tokio::spawn(async move { voice.work(&*model, &id, &turn.text, work).await });
             }
-            voice.follow(&asked.id).await
+            voice.follow(&asked).await
         }
         Err(code) => refusal(code),
     }
@@ -367,14 +371,15 @@ async fn latest(State(state): State<AppState>, headers: HeaderMap) -> Response {
     }
 }
 
+const NO_CHAT: &str = "no_chat_has_this_id";
 const TASK: &str = r#"The owner of Orkestr asks you something by voice. Orkestr has many chats, each \
 with its own assistant. Answer with exactly one JSON object and nothing else, one of:
 {"say":"..."} - your answer, read aloud: one to three short sentences in the language of the question, \
 without Markdown, links or ids.
-{"read":"<chat name>"} - to get the last messages of a chat before you answer.
-{"note":"<chat name>","text":"...","lang":"de|tr|en"} - only when the owner asks you to tell, ask or send a \
+{"read":"<chat id>"} - to get the last messages of a chat before you answer.
+{"note":"<chat id>","text":"...","lang":"de|tr|en"} - only when the owner asks you to tell, ask or send a \
 chat something. The text is one short line in the owner's words. The system reports what was sent.
-Use chat names exactly as in the list. Say only what the data shows; say so if you do not know. You cannot do \
+Take chat ids only from the list. If several chats fit the spoken name, do not choose: ask which one. Say only what the data shows; say so if you do not know. You cannot do \
 or approve anything else: never say that you sent, changed, started or approved something. Approvals are \
 given only in the app or in the chat itself."#;
 
@@ -384,35 +389,30 @@ fn data(value: &Value) -> String {
     format!("<data>{value}</data>")
 }
 
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
 enum Reply {
-    Say(String),
-    Read(String),
+    Say {
+        say: String,
+    },
+    Read {
+        read: String,
+    },
     Note {
-        chat: String,
+        note: String,
         text: String,
         lang: String,
     },
 }
 
-/// What the model asks for. Words that are not the asked object are an answer.
-fn reply(text: &str) -> Reply {
-    let object = text.find('{').zip(text.rfind('}'));
-    let value: Value = object
-        .and_then(|(from, to)| serde_json::from_str(text.get(from..=to)?).ok())
-        .unwrap_or_default();
-    let field = |name: &str| value[name].as_str().unwrap_or_default().trim().to_owned();
-    if value["note"].is_string() {
-        return Reply::Note {
-            chat: field("note"),
-            text: field("text"),
-            lang: field("lang"),
-        };
+/// What the model asks for: exactly one closed object and nothing around it.
+/// Plain words are an answer; anything between the two is neither.
+fn reply(text: &str) -> Option<Reply> {
+    let text = text.trim();
+    if text.contains('{') {
+        return serde_json::from_str(text).ok();
     }
-    match (&value["read"], &value["say"]) {
-        (Value::String(_), _) => Reply::Read(field("read")),
-        (_, Value::String(_)) => Reply::Say(field("say")),
-        _ => Reply::Say(text.trim().to_owned()),
-    }
+    Some(Reply::Say { say: text.into() })
 }
 
 /// What the device says after Core accepted a note: where and exactly what.
@@ -472,11 +472,15 @@ impl Voice {
 
     async fn rounds(&self, model: &dyn Model, id: &str, question: &str) -> Option<()> {
         let (store, key, resource) = (&self.state.store, &self.token, &self.resource);
-        let name = &runtime(&self.state)?.config.voice_model;
+        let name = MODEL;
         let context = store.mcp_voice_context(key, resource, id, now_ms());
-        let known = self.store(context).await.ok()?;
+        let (known, chats) = self.store(context).await.ok()?;
         let now = jiff::Timestamp::now().strftime("%Y-%m-%d %H:%M UTC");
         let mut stream = BufReader::new(model.open(name).await.ok()?);
+        let told = |id: &str| {
+            let at: usize = id.strip_prefix('c')?.parse().ok()?;
+            chats.get(at)
+        };
         let mut content = format!(
             "{TASK}\n\nIt is {now}.\n{}\n\nThe question:\n{question}",
             data(&known)
@@ -484,31 +488,39 @@ impl Voice {
         let mut looked = false;
         for left in (0..ROUNDS).rev() {
             let result = match reply(&round(&mut stream, &content).await?) {
-                Reply::Say(text) => {
-                    let text: String = text.chars().take(4000).collect();
+                None => Err("answer_with_exactly_one_json_object"),
+                Some(Reply::Say { say }) => {
+                    let text: String = say.chars().take(3999).collect();
                     let answer = store.mcp_voice_answer(key, resource, id, name, &text, now_ms());
                     return self.store(answer).await.ok();
                 }
-                Reply::Read(chat) => {
-                    looked = true;
-                    let read = store.mcp_voice_read(key, resource, &chat, now_ms());
-                    self.store(read).await
-                }
+                Some(Reply::Read { read }) => match told(&read) {
+                    Some(chat) => {
+                        looked = true;
+                        let read = store.mcp_voice_read(key, resource, chat, now_ms());
+                        self.store(read).await
+                    }
+                    None => Err(NO_CHAT),
+                },
                 // Words of a chat never lead to a note.
-                Reply::Note { .. } if looked => Err("no_note_after_reading_a_chat"),
+                Some(Reply::Note { .. }) if looked => Err("no_note_after_reading_a_chat"),
                 // What is spoken is exactly what was sent.
-                Reply::Note { text, .. } if spoken(&text) != (text.clone(), false) => {
+                Some(Reply::Note { text, .. }) if spoken(&text) != (text.clone(), false) => {
                     Err("note_must_be_plain_words")
                 }
-                Reply::Note { chat, text, lang } => {
-                    let say = |chat: &str| sent(&lang, chat, &text);
-                    let note = (chat.as_str(), text.as_str());
-                    let note = store.mcp_voice_note(key, resource, id, name, note, say, now_ms());
-                    match self.store(note).await {
-                        Ok(()) => return Some(()),
-                        Err(code) => Err(code),
+                Some(Reply::Note { note, text, lang }) => match told(&note) {
+                    Some(chat) => {
+                        let say = |chat: &str| sent(&lang, chat, &text);
+                        let note = (chat, text.as_str());
+                        let note =
+                            store.mcp_voice_note(key, resource, id, name, note, say, now_ms());
+                        match self.store(note).await {
+                            Ok(()) => return Some(()),
+                            Err(code) => Err(code),
+                        }
                     }
-                }
+                    None => Err(NO_CHAT),
+                },
             };
             content = data(&result.unwrap_or_else(|code| json!({"refused":code})));
             if left == 1 {

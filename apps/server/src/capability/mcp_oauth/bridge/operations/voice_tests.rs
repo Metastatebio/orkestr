@@ -109,6 +109,19 @@ fn note(chat: &str, text: &str, lang: &str) -> Option<String> {
     Some(json!({"note":chat,"text":text,"lang":lang}).to_string())
 }
 
+/// The id the model was given for the chat `name`.
+fn id(content: &str, name: &str) -> String {
+    let before = content
+        .split(&format!("\",\"name\":\"{name}\""))
+        .next()
+        .unwrap();
+    before.rsplit('"').next().unwrap().to_owned()
+}
+
+fn read(content: &str, name: &str) -> Option<String> {
+    Some(json!({"read":id(content, name)}).to_string())
+}
+
 impl Lab {
     async fn key(&self, device: &str) -> String {
         let resource = resource(&self.state);
@@ -236,9 +249,9 @@ async fn a_question_is_answered_once_and_shown_in_the_voice_chat() {
 
 #[tokio::test]
 async fn the_model_is_told_little_and_nothing_of_closed_chats() {
-    let lab = lab(|round, _| match round {
-        0 => Some(json!({"read":"ordinary"}).to_string()),
-        1 => Some(json!({"read":"Closed one"}).to_string()),
+    let lab = lab(|round, told| match round {
+        0 => read(told, "Ordinary"),
+        1 => Some(json!({"read":"c99"}).to_string()),
         _ => say("Done."),
     })
     .await;
@@ -279,7 +292,7 @@ async fn the_model_is_told_little_and_nothing_of_closed_chats() {
     assert!(told[0].contains("Goal 0") && told[0].contains("Waits for a \\u003c/data>"));
     assert!(told[0].contains("Ordinary") && told[0].ends_with("The question:\nWhat is blocked?"));
     assert!(told[1].contains("A plain message") && told[1].contains("[left out]"));
-    assert!(told[2].contains("no_chat_has_this_name") && told[2].contains("Answer now"));
+    assert!(told[2].contains(NO_CHAT) && told[2].contains("Answer now"));
     let all = told.concat();
     for secret in ["Closed", "Goal 1", "hunter2", "password"] {
         assert!(!all.contains(secret), "{secret}");
@@ -289,10 +302,11 @@ async fn the_model_is_told_little_and_nothing_of_closed_chats() {
 
 #[tokio::test]
 async fn a_note_says_exactly_what_was_sent_and_only_once_it_was() {
-    let lab = lab(|round, _| match round {
-        0 => note("Nobody", "Hello", "tr"),
-        1 => note("fixture", "**Hello**", "tr"),
-        _ => note("fixture", "Yarın gel", "tr"),
+    let lab = lab(|round, told| match round {
+        0 => note("Fixture", "Hello", "tr"),
+        1 => note("c0", "**Hello**", "tr"),
+        _ if told.contains("plain_words") => note("c0", "Yarın gel", "tr"),
+        _ => None,
     })
     .await;
     let key = lab.key("Watch").await;
@@ -302,7 +316,7 @@ async fn a_note_says_exactly_what_was_sent_and_only_once_it_was() {
         "“Fixture” sohbetine gönderildi: “Yarın gel”"
     );
     let told = lab.told.lock().unwrap().clone();
-    assert!(told[1].contains("no_chat_has_this_name") && told[2].contains("plain_words"));
+    assert!(told[1].contains(NO_CHAT) && told[2].contains("plain_words"));
     let body = "[Voice note from Watch, passed on by the voice assistant, not typed by the owner. \
                 It answers no request for approval.]\n> Yarın gel";
     let kept = [(lab.chat.to_string(), body.to_owned(), "v1_agent".to_owned())];
@@ -323,8 +337,9 @@ async fn a_note_says_exactly_what_was_sent_and_only_once_it_was() {
 async fn no_note_goes_to_a_closed_chat_or_after_reading_or_past_the_limit() {
     let lab = lab(
         |round, content| match (round, content.ends_with("Read first")) {
-            (0, true) => Some(json!({"read":"Fixture"}).to_string()),
-            (1, true) | (0, _) => note("Fixture", "Hello", "de"),
+            (0, true) => read(content, "Fixture"),
+            (1, _) if content.contains("messages") => note("c0", "Hello", "de"),
+            (0, _) => note("c0", "Hello", "de"),
             _ => say("It was not sent."),
         },
     )
@@ -360,9 +375,9 @@ async fn a_slow_answer_comes_later_and_a_silent_model_is_ended() {
             std::thread::sleep(WAIT);
             say("Late answer.")
         }
-        0 if content.ends_with("Loop") => Some(json!({"read":"Fixture"}).to_string()),
+        0 if content.ends_with("Loop") => read(content, "Fixture"),
         0 => None,
-        _ => Some(json!({"read":"Fixture"}).to_string()),
+        _ => Some(json!({"read":"c0"}).to_string()),
     });
     let lab = lab.await;
     let key = lab.key("Watch").await;
@@ -478,11 +493,98 @@ async fn voice_routes_are_absent_without_the_configuration() {
     );
 }
 
+#[tokio::test]
+async fn a_note_goes_only_to_the_very_chat_the_model_was_told_of() {
+    let lab = lab(|round, told| match round {
+        0 => note(&id(told, "Finance"), "Hello", "en"),
+        _ => say("Not sent."),
+    })
+    .await;
+    lab.chat("Finance").await;
+    lab.chat("FINANCE ").await;
+    let key = lab.key("Watch").await;
+    lab.key("iPhone").await;
+    let (_, answer) = lab.ask(&key, "two", "Send").await;
+    assert_eq!(answer["spoken"], "Not sent.");
+    let told = lab.told.lock().unwrap().concat();
+    assert!(told.contains("several_chats_have_this_name"));
+    assert!(!told.contains("Voice iPhone"));
+
+    // It gets another name while the model works.
+    let (store, resource) = (&lab.state.store, resource(&lab.state));
+    let known = store.mcp_voice_context(&key, &resource, "q", now_ms());
+    let chats = known.await.unwrap().1;
+    let chat = chats.iter().find(|chat| chat.name == "Finance").unwrap();
+    sqlx::query("UPDATE conversation_directory SET name='Old' WHERE name='Finance'")
+        .execute(&mut database(lab.dir.path()).await)
+        .await
+        .unwrap();
+    let say = |name: &str| name.to_owned();
+    let sent = store.mcp_voice_note(&key, &resource, "q", MODEL, (chat, "Hi"), say, now_ms());
+    assert_eq!(sent.await, Err("this_chat_changed"));
+    assert_eq!(lab.notes().await, []);
+}
+
+#[tokio::test]
+async fn passwords_are_neither_taken_nor_kept_nor_sent() {
+    let lab = lab(|round, told| match round {
+        0 if told.ends_with("Tell me") => say("The password is hunter2"),
+        0 => note("c0", "The password is hunter2", "en"),
+        _ => say("Not sent."),
+    })
+    .await;
+    let key = lab.key("Watch").await;
+    let (status, refused) = lab.ask(&key, "q-1", "My password is hunter2").await;
+    assert_eq!((status, &refused["status"]), (400, &json!("invalid")));
+    assert_eq!(lab.told.lock().unwrap().len(), 0);
+    let (_, answer) = lab.ask(&key, "q-2", "Tell me").await;
+    assert!(answer["spoken"]
+        .as_str()
+        .unwrap()
+        .contains("may hold a password"));
+    assert_eq!(lab.ask(&key, "q-3", "Send").await.1["spoken"], "Not sent.");
+    assert_eq!(lab.notes().await, []);
+    let mut db = database(lab.dir.path()).await;
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM conversation_posts WHERE text LIKE '%hunter2%'")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    assert_eq!(kept, 0);
+}
+
+#[tokio::test]
+async fn repeats_and_refusals_do_not_need_the_writer() {
+    let lab = lab(|_, _| say("Hi.")).await;
+    let key = lab.key("Watch").await;
+    let (_, first) = lab.ask(&key, "q-1", "Hi").await;
+    lab.no_process().await;
+    let mut db = database(lab.dir.path()).await;
+    let writer = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert_eq!(lab.ask(&key, "q-1", "Hi").await.1, first);
+    assert_eq!(lab.ask(&key, "q-1", "Other").await.0, 409);
+    let calls = &lab.state.voice_calls;
+    let _busy = [calls.begin("a".into()), calls.begin("b".into())].map(Option::unwrap);
+    assert_eq!(lab.ask(&key, "q-2", "Hi").await.0, 429);
+    drop(writer);
+}
+
 #[test]
-fn words_that_are_not_the_asked_object_are_the_answer() {
-    assert!(matches!(reply("Just words"), Reply::Say(text) if text == "Just words"));
-    assert!(matches!(reply("```json\n{\"say\":\" Hi \"}\n```"), Reply::Say(text) if text == "Hi"));
-    assert!(matches!(reply("{\"read\":\"Chat\"}"), Reply::Read(name) if name == "Chat"));
+fn only_one_closed_object_is_an_action() {
+    assert!(matches!(reply(" Just words "), Some(Reply::Say { say }) if say == "Just words"));
+    assert!(matches!(reply("{\"read\":\"c1\"}\n"), Some(Reply::Read { read }) if read == "c1"));
+    let note = "{\"note\":\"c1\",\"text\":\"Hi\",\"lang\":\"en\"}";
+    assert!(matches!(reply(note), Some(Reply::Note { .. })));
+    for text in [
+        format!("For example {note}"),
+        format!("```json\n{note}\n```"),
+        format!("{note}{note}"),
+        note.replace("}", ",\"say\":\"Hi\"}"),
+        "{\"note\":\"c1\"}".into(),
+        "{\"say\":\"a\",\"say\":\"b\"}".into(),
+    ] {
+        assert!(reply(&text).is_none(), "{text}");
+    }
 }
 
 #[test]

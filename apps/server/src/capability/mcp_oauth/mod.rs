@@ -147,13 +147,6 @@ pub(crate) struct Config {
     pub whatsapp_ref_key: Option<String>,
     #[serde(default)]
     pub german_whatsapp: Option<bridge::GermanConfig>,
-    /// The Claude model that answers spoken questions.
-    #[serde(default = "default_voice_model")]
-    pub voice_model: String,
-}
-
-fn default_voice_model() -> String {
-    "claude-haiku-5-5".into()
 }
 
 fn default_hosts() -> Vec<String> {
@@ -225,7 +218,6 @@ impl Slot {
                         .german_whatsapp
                         .as_ref()
                         .is_none_or(bridge::GermanConfig::valid)
-                    && config.voice_model.starts_with("claude-")
                     && config.whatsapp_ref_key.as_ref().is_none_or(|key| {
                         key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
                     }) =>
