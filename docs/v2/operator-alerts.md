@@ -6,6 +6,8 @@ Open **Inbox** (Posteingang) at `#ledger/alerts` from Today. It is passive: entr
 
 The **Needs you** tab at `#ledger` lists unresolved Task Ledger requests. Its Task Center counter and the global header badge add the exact count of firing warn or crit alerts marked as action items to the exact unresolved request count. Chat badges show their own unresolved request counts. The Task Center task total still counts tasks.
 
+**Service levels** at the end of the page shows how well answers, event starts and mail starts worked in the last 28 days. Core measures them once a minute from what it already stores and opens one entry with the source `core:service-levels` for a level that is missed. The entry closes when the level is met again. `GET /api/v2/task-center/service-levels` returns the last measurement, or `null` while it is unknown. The local metrics listener has the same numbers as `orkestr_v2_service_level{name}` and `orkestr_v2_service_count{what,outcome}`, without texts, chats or ids; `orkestr_v2_service_levels_known` is 0 when the last measurement failed.
+
 ## API
 
 `POST /api/v2/operator-alerts` takes one JSON object or a JSON array containing up to 50 events. Use one `Authorization: Bearer …` header with an active service credential issued for `purpose: "alerts"`. Issue it through `POST /api/v2/browser/service-credentials` with the owner's current password, browser session, Origin and CSRF token. Omit `conversation_scope`. The alert writer refuses cookies, agent grant headers, Origin and other credential purposes. The credential cannot exchange for a service-browser cookie or use Task Ledger routes.

@@ -274,7 +274,7 @@ async fn close_quiet(
     sqlx::query(
         "UPDATE operator_alerts SET state='resolved',severity='ok',resolved_at=?1
          WHERE owner_id=?2 AND state='firing' AND severity<>'crit' AND action_item=0
-           AND updated_ms<?3 AND source NOT LIKE 'capability:%'",
+           AND updated_ms<?3 AND source NOT LIKE 'capability:%' AND source NOT LIKE 'core:%'",
     )
     .bind(now)
     .bind(owner)

@@ -88,6 +88,7 @@ mod retire;
 mod rollback;
 mod rows;
 mod satisfy;
+mod service_levels;
 mod source;
 #[path = "requests/staged_question.rs"]
 pub(crate) mod staged_question;
@@ -202,6 +203,9 @@ mod tests_request_sources;
 #[cfg(test)]
 #[path = "request_tests/tests_respond.rs"]
 mod tests_respond;
+#[cfg(test)]
+#[path = "work_tests/tests_service_levels.rs"]
+mod tests_service_levels;
 #[cfg(test)]
 #[path = "request_tests/tests_stranded_answer.rs"]
 mod tests_stranded_answer;

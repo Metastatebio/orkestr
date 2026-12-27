@@ -634,6 +634,13 @@ mod event_triggers {
             .await
             .unwrap()
             .is_empty());
+        let read = f.store.check_service_levels().await.unwrap().unwrap();
+        for (outcome, value) in [("admitted", 1), ("coalesced", 1), ("suppressed", 1)] {
+            let counted = read.counts.iter();
+            let mut counted = counted.filter(|c| c.what == "events" && c.outcome == outcome);
+            assert_eq!(counted.next().map(|c| c.value), Some(value), "{outcome}");
+        }
+        assert!(read.levels.iter().all(|level| level.met() != Some(false)));
         finish(f).await;
     }
 }

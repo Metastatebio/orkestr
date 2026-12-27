@@ -119,6 +119,23 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     await page.keyboard.press('Enter');
     await page.waitForSelector('.operator-alerts-resolved[open] h4', { visible: true });
 
+    // Service levels: read once when opened. A failed measurement says so.
+    const openLevels = async () => {
+      await page.waitForFunction(() => [...document.querySelectorAll('.operator-alerts-resolved > summary')].at(-1)?.textContent === 'Service levels');
+      await page.evaluate(() => [...document.querySelectorAll('.operator-alerts-resolved > summary')].at(-1).click());
+    };
+    await openLevels();
+    await page.waitForFunction(() => document.querySelector('.operator-alerts').textContent.includes('Unknown. The service levels could not be read.'));
+    const level = (name, value, limit, percent) => ({ name, title: name, value, limit, percent });
+    state.serviceLevels = { read_ms: now, counts: [], levels: [
+      level('Answers', 98.97, 99, true), level('Open', 0, 0, false), level('Mail', null, 95, true)] };
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openLevels();
+    await page.waitForSelector('.service-levels li', { visible: true });
+    assert.deepEqual(await page.$$eval('.service-levels li', nodes => nodes.map(node => node.textContent)),
+      ['Answers · missed: 98.9 %, at least 99 %', 'Open · met: 0, at most 0', 'Mail · nothing to measure yet']);
+    if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/levels-${phone ? 'phone' : 'desktop'}.png`, fullPage: true });
+
     // Send to chat fills that chat's message box and sends nothing. The list is
     // the sidebar's own: opening it reads nothing.
     const sidebarReads = () => state.requests.filter(request => request.startsWith('GET /api/v2/sidebar')).length;

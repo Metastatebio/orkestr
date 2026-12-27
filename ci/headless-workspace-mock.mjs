@@ -92,6 +92,7 @@ async function api(state, req, res, url) {
     return json(res, 200, { schema_version: 1, conversation_id: id, provider: 'codex', role: 'deep',
       controls: { stop: true, steer: true, accept: true }, limits: LIMITS, window: state.window[id] });
   }
+  if (path === '/api/v2/task-center/service-levels') return json(res, 200, state.serviceLevels ?? null);
   if (path === '/api/v2/operator-alerts' && req.method === 'GET') {
     res.setHeader('etag', snapshotTag(state, path));
     return json(res, 200, state.operatorAlerts);

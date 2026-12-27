@@ -64,6 +64,13 @@ async fn goal_routes_share_owner_visibility_and_the_authenticated_agent_snapshot
     assert_eq!(goals.1["goals"][0]["id"], id.to_string());
     assert_eq!(goals.1["goals"][0]["status"], "unknown");
     assert_eq!(goals.1["goals"], snapshot.1["goals"]);
+    // Service levels: the owner's own read, answered from the last measurement.
+    let levels = "/api/v2/task-center/service-levels";
+    assert_eq!(send(&case.state, "GET", levels, &[&grant], "").await.0, 401);
+    crate::status::service_levels::measure(&case.state.store).await;
+    let (status, read) = send(&case.state, "GET", levels, &owner, "").await;
+    assert_eq!(status, 200);
+    assert_eq!(read["levels"].as_array().unwrap().len(), 4);
     let counters = "/api/v2/task-center/counters";
     let before = send(&case.state, "GET", counters, &owner, "").await.1;
     let unchanged = json!({"command_id":"goal-no-op","command":{
