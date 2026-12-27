@@ -219,8 +219,8 @@ fn use_action(csrf: String, ondone: EventHandler<()>) -> Action {
                 Err(error) if error.status == 401 => access.onexpired.call(()),
                 Err(error) => {
                     notice.set(format!("Not done. {}", error.message));
-                    if error.status == 409 {
-                        // The line is out of date: no second press, read the list again.
+                    if error.status == 409 && path.ends_with("/start-again") {
+                        // The turn went on elsewhere: no second press, read the list again.
                         gone.set(path);
                         ondone.call(());
                     }
