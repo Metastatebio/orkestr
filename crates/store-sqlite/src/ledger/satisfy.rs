@@ -92,8 +92,9 @@ pub(super) async fn satisfy(
         return Ok(receipt);
     }
     // Already carried: this turn continues the task, or an owner/system
-    // continuation of it is pending, queued or scheduled and will see it.
-    let carried: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ledger_continuations k WHERE k.task_id=?1 AND k.owner_id=?2 AND (k.state IN ('pending','queued') OR (k.state IN ('carried','started') AND (k.run_id=?3 OR k.message_id=?4)))) OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.task_id=?1 AND s.owner_id=?2 AND s.state='scheduled' AND s.cause='dependency_satisfied')")
+    // continuation of it is pending, queued or scheduled and will see it. A
+    // deadline start does not count: it ends when the deadline moves or passes.
+    let carried: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ledger_continuations k WHERE k.task_id=?1 AND k.owner_id=?2 AND (k.state IN ('pending','queued') OR (k.state IN ('carried','started') AND (k.run_id=?3 OR k.message_id=?4)))) OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.task_id=?1 AND s.owner_id=?2 AND s.state='scheduled' AND s.cause='dependency_satisfied' AND NOT EXISTS(SELECT 1 FROM ledger_dependencies d WHERE d.id=s.dependency_id AND d.satisfied_by='system' AND d.dependency_key GLOB 'deadline:*'))")
         .bind(task.id.to_string()).bind(&ctx.owner).bind(run.to_string()).bind(input.to_string())
         .fetch_one(&mut *c).await.map_err(unavailable)?;
     if carried && continuous.is_none() {

@@ -126,6 +126,11 @@ Waits, dependencies and automatic continuations
   agent timer for the same action. Use standalone timers for explicit
   reminders or independent recurring work, with a stable purpose and review
   or stop condition. Verify the actual pending continuation before retrying.
+- When the owner names a date for a task, record it: task-create with
+  --deadline ISO-TIME --timezone ZONE, or task-set-deadline TASK_ID
+  --expected-revision REV with the same two options. The system starts the
+  task once before the deadline (a day before, or halfway when less is
+  left). Add no wait or timer for that.
 - dependency-record TASK_ID --key KEY --kind task_outcome --upstream TASK_ID
   (or --kind fact) --description TEXT records what a task waits for;
   dependency-satisfy TASK_ID --key KEY --evidence KIND:REFERENCE:VALIDATION
@@ -149,7 +154,8 @@ Waits, dependencies and automatic continuations
   unchanged checks in a loop or cancel explicit user reminders on your own.
 """
 
-TASK_ACTIONS = ('task-not-a-task', 'task-link-message', 'task-unlink-message', 'task-set-goal')
+TASK_ACTIONS = ('task-not-a-task', 'task-link-message', 'task-unlink-message', 'task-set-goal',
+                'task-set-deadline')
 ACTIONS = ('wait', 'dependency-record', 'dependency-satisfy', *TASK_ACTIONS)
 DEPENDENCY_KINDS = ('task_outcome', 'fact')
 
@@ -248,6 +254,9 @@ def add_parsers(mutation):
             p.add_argument('--source-message')
         if action == 'task-set-goal':
             p.add_argument('--goal-id')
+        if action == 'task-set-deadline':
+            p.add_argument('--deadline', help='ISO 8601 with an offset; leave out to remove the deadline')
+            p.add_argument('--timezone', help='IANA zone of the deadline')
     p = mutation('wait', 'The task waits until a time, its next automatic check. The system then continues it '
                  'once as a system turn (never an owner message). Replaces the task\'s open wait.')
     p.add_argument('task_id')
@@ -281,6 +290,11 @@ def build(args, uuid_arg, instant_ms, parse_evidence, error):
             command['source_message_id'] = uuid_arg(args.source_message, 'invalid_message_id')
         if action == 'set_goal':
             command['goal_id'] = uuid_arg(args.goal_id, 'invalid_goal_id') if args.goal_id else None
+        if action == 'set_deadline':
+            if (args.deadline is None) != (args.timezone is None):
+                raise error(0, 'deadline_needs_timezone')
+            command['deadline_ms'] = None if args.deadline is None else instant_ms(args.deadline)
+            command['deadline_timezone'] = args.timezone
         return command
     if args.action == 'wait':
         return {'kind': 'task.wait', 'task_id': task, 'until_ms': instant_ms(args.until),

@@ -193,8 +193,14 @@ pub(super) async fn render(
         satisfied_reason: reason,
     } = row;
     let iteration = super::continuous::render(c, owner, &due.id).await?;
+    let deadline = super::system_deadline::of(c, owner, &due.dependency).await?;
     let cause = if let Some(iteration) = iteration {
         iteration
+    } else if let Some(at) = deadline {
+        let zone = task.deadline_timezone.as_deref().unwrap_or("UTC");
+        let label = crate::timers::local_time_label(zone, at);
+        let at = label.unwrap_or_else(|| format!("{at} ms UTC"));
+        format!("the task is due {at} ({zone}); finish it, or say briefly what is missing")
     } else {
         match (due.cause, until, zone) {
             (SystemCause::WaitElapsed, Some(until), Some(zone)) => {

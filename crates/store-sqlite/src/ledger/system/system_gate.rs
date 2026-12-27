@@ -70,6 +70,11 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
     }
     let (limits, _) = limits_in(c, &me, &conversation).await?;
     let now = facts.now;
+    let deadline = super::system_deadline::of(c, &me, &due.dependency).await?;
+    if deadline.is_some_and(|at| at <= now || task.deadline_ms != Some(at)) {
+        close(c, &me, due, SystemClosed::Replaced, now).await?;
+        return Ok(Gate::Closed);
+    }
     let iteration = super::continuous::admission(c, &me, &due.id, now).await?;
     if iteration == super::continuous::Admission::Stale {
         close(c, &me, due, SystemClosed::Replaced, now).await?;
@@ -138,6 +143,12 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
                 .bind(&me).bind(&due.id).execute(&mut *c).await.map_err(unavailable)?;
             close(c, &me, due, SystemClosed::Replaced, now).await?;
             return Ok(Gate::Closed);
+        }
+        // A deadline asks nothing: the task shows that its start is held back.
+        if deadline.is_some() {
+            let held = (SystemDeferral::NeedsDirection, DEFERRED);
+            defer(c, &me, due, held, now + 5 * MINUTE_MS, now).await?;
+            return Ok(Gate::Deferred);
         }
         open_direction(
             c,

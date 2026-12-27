@@ -284,6 +284,29 @@ pub(super) async fn set_goal(
     Ok(receipt)
 }
 
+pub(super) async fn set_deadline(
+    c: &mut Conn,
+    ctx: &Ctx<'_>,
+    cmd: &TaskSetDeadline,
+) -> Result<LedgerReceipt> {
+    let mut task = load_for_change(c, ctx, cmd.task_id, cmd.expected_revision).await?;
+    let mut receipt = ctx.receipt("task.set_deadline");
+    receipt.applied =
+        task.deadline_ms != cmd.deadline_ms || task.deadline_timezone != cmd.deadline_timezone;
+    if receipt.applied {
+        sqlx::query("UPDATE ledger_tasks SET deadline_ms=?,deadline_timezone=? WHERE id=?")
+            .bind(cmd.deadline_ms)
+            .bind(&cmd.deadline_timezone)
+            .bind(task.id.to_string())
+            .execute(&mut *c)
+            .await
+            .map_err(unavailable)?;
+        task = record_change(c, ctx, &task, "task.deadline_set").await?;
+    }
+    receipt.task = Some(ref_of_task(&task));
+    Ok(receipt)
+}
+
 pub(super) async fn link_message(
     c: &mut Conn,
     ctx: &Ctx<'_>,

@@ -23,6 +23,11 @@ pub(super) use current_wait;
 macro_rules! task_wait_label {
     () => {
         concat!("coalesce(
+            (SELECT 'Deadline near, not started yet' FROM ledger_system_continuations s
+             JOIN ledger_dependencies w ON w.id=s.dependency_id
+             WHERE s.owner_id=t.owner_id AND s.task_id=t.id AND s.state='scheduled'
+               AND s.deferral IS NOT NULL AND w.satisfied_by='system'
+               AND w.dependency_key='deadline:'||t.deadline_ms),
             (SELECT CASE WHEN w.kind='scheduled_time' THEN
                'Waiting until ' || strftime('%Y-%m-%d %H:%M UTC',w.until_ms/1000,'unixepoch') || ' · ' || w.description
                ELSE w.description END
