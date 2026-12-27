@@ -9,9 +9,10 @@ use super::{
     bridge_tools::{
         admit_on, send_key, send_room, unrestricted, SendError, ToolResult, FAILED, THREAD_MISSING,
     },
-    listed_conversations_on, principal_on, random_secret, scopes_json, secret_hash, upsert_grant,
+    issue_code, listed_conversations_on, principal_on, random_secret, scopes_json, secret_hash,
+    upsert_grant,
     voice_context::{clean, safe},
-    BridgeConversation, FilePermission, Grant, Permission, NO_END_MS,
+    BridgeConversation, CodeRecord, FilePermission, Grant, Permission, NO_END_MS,
 };
 use crate::{
     conversation_posts::{insert_operator_or_coordinator_post, PostReceipt, VOICE_PREFIX},
@@ -426,84 +427,125 @@ impl Store {
         resource: &str,
         now_ms: i64,
     ) -> Result<String> {
-        let device = device.trim();
-        let plain = |c: char| c.is_control() || "[]<>".contains(c);
-        if device.is_empty()
-            || device.len() > 24
-            || device.contains(plain)
-            || safe(device).is_none()
-        {
-            return Err(StoreError::Invalid);
-        }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let keys: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM delegated_agent_grants
+        let grant = new_grant(&mut tx, owner_id, device, resource, now_ms).await?;
+        let key = new_key(&mut tx, &grant.grant_id, resource).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(key)
+    }
+
+    /// The owner lets the app sign in: a device with its chat, but without a
+    /// key, and the code of `asked` to fetch the key with.
+    pub async fn mcp_approve_voice(
+        &self,
+        owner_id: &str,
+        device: &str,
+        mut asked: CodeRecord,
+        now_ms: i64,
+    ) -> Result<String> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let grant = new_grant(&mut tx, owner_id, device, &asked.resource, now_ms).await?;
+        (asked.client_id, asked.grant_id) = (grant.client_id, grant.grant_id);
+        let code = issue_code(&mut tx, &asked, now_ms).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(code)
+    }
+
+    /// The key for a code that was taken and checked.
+    pub async fn mcp_voice_key_for(&self, code: &CodeRecord) -> Result<String> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let key = new_key(&mut tx, &code.grant_id, &code.resource).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(key)
+    }
+}
+
+/// A device with its own voice chat. It has no key yet.
+async fn new_grant(
+    tx: &mut SqliteConnection,
+    owner_id: &str,
+    device: &str,
+    resource: &str,
+    now_ms: i64,
+) -> Result<Grant> {
+    let device = device.trim();
+    let plain = |c: char| c.is_control() || "[]<>".contains(c);
+    if device.is_empty() || device.len() > 24 || device.contains(plain) || safe(device).is_none() {
+        return Err(StoreError::Invalid);
+    }
+    let keys: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM delegated_agent_grants
               WHERE owner_id = ? AND revoked_at_ms IS NULL AND EXISTS (
                 SELECT 1 FROM mcp_oauth_tokens t
                  WHERE t.grant_id = delegated_agent_grants.grant_id AND t.resource = ?)",
-        )
-        .bind(owner_id)
-        .bind(resource)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db)?;
-        if keys >= MAX_KEYS {
-            return Err(StoreError::Conflict);
-        }
-        let client = random_secret("voice")?;
-        let chat = Uuid::new_v4().to_string();
-        let name = format!("Voice {device}");
-        sqlx::query("INSERT INTO conversations(id,owner_id,standalone) VALUES(?,?,1)")
-            .bind(&chat)
-            .bind(owner_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-        sqlx::query(
-            "UPDATE conversation_directory SET name=?,request_key=?,payload_digest=?
-              WHERE conversation_id=? AND owner_id=?",
-        )
-        .bind(&name)
-        .bind(format!("voice-chat:{client}"))
-        .bind(crate::digest(&name))
+    )
+    .bind(owner_id)
+    .bind(resource)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if keys >= MAX_KEYS {
+        return Err(StoreError::Conflict);
+    }
+    let client = random_secret("voice")?;
+    let chat = Uuid::new_v4().to_string();
+    let name = format!("Voice {device}");
+    sqlx::query("INSERT INTO conversations(id,owner_id,standalone) VALUES(?,?,1)")
         .bind(&chat)
         .bind(owner_id)
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-        let grant = Grant {
-            grant_id: super::grant_id_for_agent(&client),
-            owner_id: owner_id.into(),
-            agent_id: client.clone(),
-            client_id: client,
-            client_name: format!("{device} voice key"),
-            observe: Permission::Threads(vec![chat]),
-            reply: Permission::Threads(Vec::new()),
-            message: Permission::Threads(Vec::new()),
-            files: FilePermission::None,
-            whatsapp_read: Vec::new(),
-            created_at_ms: now_ms,
-        };
-        upsert_grant(&mut tx, &grant).await?;
-        let key = random_secret("ovk")?;
-        let hash = secret_hash(&key);
-        sqlx::query(
-            "INSERT INTO mcp_oauth_tokens
-                (token_hash, kind, client_id, grant_id, resource, scopes, origin, expires_at_ms, family_id)
-             VALUES (?1, 'access', ?2, ?3, ?4, ?5, 'issued', ?6, ?1)",
-        )
-        .bind(&hash)
-        .bind(&grant.client_id)
-        .bind(&grant.grant_id)
-        .bind(resource)
-        .bind(scopes_json(&["threads:read".into()])?)
-        .bind(NO_END_MS)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-        tx.commit().await.map_err(db)?;
-        Ok(key)
+    sqlx::query(
+        "UPDATE conversation_directory SET name=?,request_key=?,payload_digest=?
+              WHERE conversation_id=? AND owner_id=?",
+    )
+    .bind(&name)
+    .bind(format!("voice-chat:{client}"))
+    .bind(crate::digest(&name))
+    .bind(&chat)
+    .bind(owner_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    let grant = Grant {
+        grant_id: super::grant_id_for_agent(&client),
+        owner_id: owner_id.into(),
+        agent_id: client.clone(),
+        client_id: client,
+        client_name: format!("{device} voice key"),
+        observe: Permission::Threads(vec![chat]),
+        reply: Permission::Threads(Vec::new()),
+        message: Permission::Threads(Vec::new()),
+        files: FilePermission::None,
+        whatsapp_read: Vec::new(),
+        created_at_ms: now_ms,
+    };
+    upsert_grant(tx, &grant).await?;
+    Ok(grant)
+}
+
+/// The key of a live device; only its hash is kept.
+async fn new_key(tx: &mut SqliteConnection, grant_id: &str, resource: &str) -> Result<String> {
+    let key = random_secret("ovk")?;
+    let made = sqlx::query(
+        "INSERT INTO mcp_oauth_tokens
+            (token_hash, kind, client_id, grant_id, resource, scopes, origin, expires_at_ms, family_id)
+         SELECT ?1, 'access', client_id, grant_id, ?3, ?4, 'issued', ?5, ?1
+           FROM delegated_agent_grants WHERE grant_id = ?2 AND revoked_at_ms IS NULL",
+    )
+    .bind(secret_hash(&key))
+    .bind(grant_id)
+    .bind(resource)
+    .bind(scopes_json(&["threads:read".into()])?)
+    .bind(NO_END_MS)
+    .execute(tx)
+    .await
+    .map_err(db)?;
+    if made.rows_affected() != 1 {
+        return Err(StoreError::NotFound);
     }
+    Ok(key)
 }
 
 /// The last lines of the voice chat, oldest first. What chats answered to a

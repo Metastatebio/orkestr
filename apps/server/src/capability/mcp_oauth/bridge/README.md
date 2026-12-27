@@ -118,6 +118,12 @@ Each answer has a `status` (`answered`, `working`, `failed`, `none`) and
 `spoken`, up to 600 characters without Markdown; `more` says that the voice chat
 has the rest. Refusals carry a `spoken` sentence too.
 
+The app can sign in instead of asking for a pasted key: the same consent flow with
+PKCE, one of the fixed clients `orkestr-voice-iphone` and `orkestr-voice-watch`,
+the return address `com.orkestr.hush:/signed-in` and the resource `/mcp/voice`.
+The code gives a voice key like the one above: no end date, no refresh token, one
+key and one chat for each sign-in. `/mcp-oauth/revoke` with the key signs out.
+
 An answer the device did not fetch within a few seconds is announced by one push
 within the hour. What a chat answers to a note within a day becomes such an
 answer too; it is kept out of what the model is told. The push says only that
