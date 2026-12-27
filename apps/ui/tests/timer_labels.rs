@@ -110,7 +110,7 @@ mod calendar_labels {
         full_listing(&value, ID).unwrap().rows.remove(0)
     }
     fn policy(extra: serde_json::Value) -> serde_json::Value {
-        let mut base = json!({"revision":1,"silent_mode":"off","pause_until_ms":null,"skip_dates":[],"skip_timezone":null,"digest":null,"trigger":null});
+        let mut base = json!({"revision":1,"silent_mode":"off","pause_until_ms":null,"skip_dates":[],"skip_timezone":null,"trigger":null});
         base.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
@@ -190,9 +190,6 @@ mod calendar_labels {
                 .unwrap()
                 .starts_with("Silent: no news (")
         );
-        assert!(last_result_label(Some(&stats("digest", "promo", 1)), None)
-            .unwrap()
-            .starts_with("Held for digest: promo"));
         assert!(last_result_label(
             Some(&Stats {
                 last_kind: None,

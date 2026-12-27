@@ -6,7 +6,7 @@ A conversation post is an assistant-side message written into a V2
 conversation from outside any run: an external coordinator session, or
 operator alert tooling. It shows in the V2 chat view and is delivered to a
 bound WhatsApp group through the V1 runtime adapter
-(`compat/v1_runtime`), the same way timer digests are.
+(`compat/v1_runtime`).
 
 A post records one row and nothing else. It never creates an input, never
 wakes or steers a provider and never starts execution.
@@ -113,7 +113,7 @@ It then acknowledges with `POST …/posts/{post}/delivered`. Ids are
 deterministic, so a lost acknowledgement or a restart adopts nothing new. A post
 never waits behind a running input. While a binding is paused
 (`enabled: false`) the adapter does not poll; posts stay pending and are
-delivered after it is enabled again, like digests.
+delivered after it is enabled again.
 
 ## Chat view
 

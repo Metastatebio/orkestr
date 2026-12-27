@@ -1,6 +1,6 @@
 //! Adapter export stage for outputs without a WhatsApp input of their own.
 //!
-//! Conversation posts, timer digests, web-UI mirrors, their answers and
+//! Conversation posts, web-UI mirrors, their answers and
 //! progress notes, and returned thread-ask answers reach the group under a
 //! pseudo timer parent. This module reproduces the parent label, source ID,
 //! post author, export ID and export text the Python adapter lists for them
@@ -29,7 +29,6 @@ pub const WEB_LABEL: &str = "\u{1f5a5}\u{fe0f} (web)";
 pub mod source {
     pub const POST: &str = "post";
     pub const WORK_STATUS: &str = "work-status";
-    pub const DIGEST: &str = "digest";
     pub const WEB: &str = "web";
     pub const WEB_PROGRESS: &str = "web-progress";
     pub const TASK_UPDATE: &str = "task-update";
@@ -225,36 +224,6 @@ pub fn post(
         source: "rust-v2-pilot",
         identity: export_identity,
     }
-}
-
-/// `Ledger.enqueue_digest` and `Worker.finish_digest`. `rendered` is the
-/// digest text after Core's reply settings; `None` (silent) exports nothing.
-pub fn digest(
-    digest_id: &str,
-    rendered: Option<&str>,
-    audience: Audience,
-    routine: bool,
-    goals: Option<&str>,
-    agent: ExportIdentity,
-) -> Option<PseudoExport> {
-    let rendered = rendered?;
-    let mut text = scrub_twice(rendered, audience);
-    if routine {
-        append_goals(&mut text, goals);
-    }
-    Some(PseudoExport {
-        id: uuid5(identity::DIGEST, digest_id),
-        parent: Parent {
-            remote_id: uuid5(identity::TIMER, &format!("digest:{digest_id}")),
-            label: "Scheduled digest".to_owned(),
-            timer_source_id: source::DIGEST.to_owned(),
-            post_author: None,
-        },
-        text,
-        notice: false,
-        source: "rust-v2-pilot",
-        identity: agent,
-    })
 }
 
 static APP_FILES: LazyLock<Regex> = LazyLock::new(|| {

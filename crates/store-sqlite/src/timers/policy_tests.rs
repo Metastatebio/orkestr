@@ -134,10 +134,6 @@ fn update_validation_normalizes_and_refuses_bad_input() {
             "2026-12-25".into(),
         ],
         skip_timezone: None,
-        digest: Some(DigestConfig {
-            timezone: "Europe/Istanbul".into(),
-            minutes: vec![540, 540, 60],
-        }),
         trigger: Some(TriggerConfig {
             sources: vec![
                 TriggerSource::Email,
@@ -150,7 +146,6 @@ fn update_validation_normalizes_and_refuses_bad_input() {
     };
     validate(&mut ok).unwrap();
     assert_eq!(ok.skip_dates, ["2026-12-25", "2026-12-26"]);
-    assert_eq!(ok.digest.as_ref().unwrap().minutes, [60, 540]);
     assert_eq!(
         ok.trigger.as_ref().unwrap().sources,
         [TriggerSource::Email, TriggerSource::Message]
@@ -166,24 +161,6 @@ fn update_validation_normalizes_and_refuses_bad_input() {
         |u| u.pause_until_ms = Some(-1),
         |u| u.pause_until_ms = Some(FOREVER_MS + 1),
         |u| u.skip_timezone = Some("Mars/Olympus".into()),
-        |u| {
-            u.digest = Some(DigestConfig {
-                timezone: "UTC".into(),
-                minutes: vec![],
-            })
-        },
-        |u| {
-            u.digest = Some(DigestConfig {
-                timezone: "UTC".into(),
-                minutes: vec![1440],
-            })
-        },
-        |u| {
-            u.digest = Some(DigestConfig {
-                timezone: "Nowhere/Zone".into(),
-                minutes: vec![0],
-            })
-        },
         |u| {
             u.trigger = Some(TriggerConfig {
                 sources: vec![],

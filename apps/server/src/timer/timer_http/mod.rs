@@ -262,14 +262,6 @@ pub fn routes(controller: DurableOwnerController) -> Router<AppState> {
             "/api/v2/conversations/{id}/timer-outcomes",
             post(calendar::outcome),
         )
-        .route(
-            "/api/v2/conversations/{id}/timer-digests",
-            get(calendar::digests),
-        )
-        .route(
-            "/api/v2/conversations/{id}/timer-digests/{digest}/delivered",
-            post(calendar::digest_delivered),
-        )
         .layer(Extension(controller))
 }
 

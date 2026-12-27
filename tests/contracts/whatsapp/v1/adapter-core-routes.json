@@ -13,7 +13,6 @@
       {"method": "GET", "path": "/timer-inputs", "query": "after_sequence=0&limit=10&include=ledger"},
       {"method": "GET", "path": "/settings", "query": "include_goal_footer=true", "core_fields": {"goal_footer": true}, "core_omits": ["default_model"]},
       {"method": "GET", "path": "/settings", "query": "include_default_model=true", "core_omits": ["goal_footer"]},
-      {"method": "GET", "path": "/timer-digests", "query": "limit=1"},
       {"method": "GET", "path": "/posts", "query": "pending=true&limit=2"},
       {"method": "GET", "path": "/thread-ask-inputs", "query": "after_sequence=0&limit=10"}
     ],
@@ -52,7 +51,6 @@
     {"method": "GET", "path": "/posts"},
     {"method": "GET", "path": "/settings"},
     {"method": "GET", "path": "/thread-ask-inputs"},
-    {"method": "GET", "path": "/timer-digests"},
     {"method": "GET", "path": "/timer-inputs"},
     {"method": "GET", "path": "/window"},
     {"method": "GET", "path": "/window/queue"},
@@ -75,8 +73,7 @@
     {"method": "GET", "path": "/steering/{key}"},
     {"method": "POST", "path": "/inputs/{uuid}/retire"},
     {"method": "POST", "path": "/messages/{uuid}/revisions"},
-    {"method": "POST", "path": "/posts/{uuid}/delivered"},
-    {"method": "POST", "path": "/timer-digests/{uuid}/delivered"}
+    {"method": "POST", "path": "/posts/{uuid}/delivered"}
   ],
   "wrong_method_routes": [
     {"method": "POST", "path": "/ledger/whatsapp/goals"},

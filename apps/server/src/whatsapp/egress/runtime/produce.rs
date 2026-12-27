@@ -8,7 +8,7 @@
 //! sources. Only a binding whose fingerprint changed, or that is due, gets a
 //! pass. A pass runs the observer slices (command answers, run replies,
 //! in-run updates, notices, work notices, acknowledgements), then the
-//! conversation posts and timer digests. The route check and every read are
+//! conversation posts. The route check and every read are
 //! read transactions, so a write transaction is opened only to enqueue an
 //! output or apply a Core decision.
 //!
@@ -40,7 +40,6 @@
 use super::authority::{short, EgressAuthority};
 use super::footer::{self, Telemetry};
 use super::EgressHandle;
-use crate::whatsapp::egress::adapter_exports::ExportIdentity;
 use crate::whatsapp::egress::observer::{
     self, apply_core::CoreEffects, store_view::StoreView, BindingPolicy, ObserverState,
 };
@@ -84,7 +83,6 @@ pub(crate) struct Produced {
     /// Outputs the observer queued.
     pub observed: usize,
     pub posts: usize,
-    pub digests: usize,
     /// Core decisions the observer applied (accept, re-admit, retire).
     pub core: usize,
     /// Slices that failed this pass.
@@ -100,7 +98,7 @@ pub(crate) struct Produced {
 
 impl Produced {
     fn progressed(&self) -> bool {
-        self.observed + self.posts + self.digests + self.core > 0
+        self.observed + self.posts + self.core > 0
     }
 }
 
@@ -524,12 +522,6 @@ impl Producer {
                 audience,
                 routine: policy.routine_footer(settings.goal_footer),
                 goals: sources::GoalsLine::ledger(),
-                agent: ExportIdentity {
-                    provider: Some(settings.provider.as_str().to_owned()),
-                    model: settings.model.clone(),
-                    ..ExportIdentity::default()
-                },
-                settings,
                 relay: policy.relay.clone(),
                 footer: debug_footer,
                 attachment_export: app
@@ -599,15 +591,6 @@ impl Producer {
                     refused |= report.fenced;
                 }
                 Err(error) => failed.push(("posts", format!("{error:?}"))),
-            }
-        }
-        if !refused {
-            match binding.drive_digests_report().await {
-                Ok(report) => {
-                    done.digests = report.taken;
-                    refused |= report.fenced;
-                }
-                Err(error) => failed.push(("digests", format!("{error:?}"))),
             }
         }
         // A refusal in any stage leaves that stage's sources pending.

@@ -21,7 +21,7 @@ fn filled() -> RuleForm {
     }
 }
 fn listed(schedule: Value, policy: Value) -> Value {
-    json!({"conversation_id": CONVERSATION, "pause_until_ms": null, "digests": [], "timers": [{
+    json!({"conversation_id": CONVERSATION, "pause_until_ms": null, "timers": [{
         "namespace": ID, "source_digest": "d", "schedule": schedule, "conversation_id": CONVERSATION,
         "state": "enabled", "dormant_reason": null, "revision": 3, "generation": 1, "next_due_ms": 1792652400000_i64,
         "controller_armed": true, "controller_hold": null, "label": "Jobs triage", "source_thread_id": "orkestr:calendar",
@@ -35,7 +35,7 @@ fn calendar_schedule() -> Value {
 }
 fn policy(extra: Value) -> Value {
     let mut base = json!({"revision":2,"silent_mode":"unless_changed","pause_until_ms":null,"skip_dates":["2026-12-25"],
-                          "skip_timezone":null,"digest":null,"digest_since_ms":null,"trigger":null,"updated_ms":1});
+                          "skip_timezone":null,"trigger":null,"updated_ms":1});
     base.as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
@@ -71,12 +71,6 @@ fn the_form_reads_the_rule_in_plain_words_before_anything_is_sent() {
         istanbul.build().unwrap().summary,
         "Hourly at :37, every day, 09:00–23:00 Europe/Istanbul"
     );
-    istanbul.digest_on = true;
-    istanbul.digest_times = "09:00, 18:30".into();
-    assert_eq!(
-        istanbul.build().unwrap().policy["digest"],
-        json!({"timezone":"Europe/Istanbul","minutes":[540,1110]})
-    );
 }
 
 #[test]
@@ -91,26 +85,16 @@ fn bad_input_is_explained_not_sent() {
         (|f| f.every_hours = "30".into(), "Schedule"),
         (|f| f.start = "21:00".into(), "Schedule"),
         (|f| f.timezone = " ".into(), "time zone"),
-        (|f| f.digest_on = true, ""),
     ];
     for (mutate, expected) in cases {
         let mut form = filled();
         mutate(&mut form);
-        if expected.is_empty() {
-            // Digest on with the default time is fine.
-            assert!(form.build().is_ok());
-            continue;
-        }
         let message = form.build().unwrap_err();
         assert!(
             message.contains(expected),
             "{message} should mention {expected}"
         );
     }
-    let mut digest = filled();
-    digest.digest_on = true;
-    digest.digest_times = "soon".into();
-    assert!(digest.build().is_err());
     let mut gap = filled();
     gap.on_message = true;
     gap.min_interval_s = "-5".into();
@@ -172,10 +156,7 @@ fn event_timers_need_something_that_starts_them() {
 fn editing_round_trips_and_only_changed_parts_are_sent() {
     let value = listed(
         calendar_schedule(),
-        policy(
-            json!({"digest": {"timezone":"Europe/Berlin","minutes":[540]},
-        "trigger": {"sources":["message"],"min_interval_s":120}}),
-        ),
+        policy(json!({"trigger": {"sources":["message"],"min_interval_s":120}})),
     );
     let row = full_listing(&value, CONVERSATION).unwrap().rows.remove(0);
     let mut form = RuleForm::from_listed(&row);
@@ -188,14 +169,10 @@ fn editing_round_trips_and_only_changed_parts_are_sent() {
         ("09:00", "20:00", "0")
     );
     assert_eq!(form.weekdays, [true, true, true, true, true, false, false]);
-    assert!(form.silent && form.digest_on && form.on_message && !form.on_email);
+    assert!(form.silent && form.on_message && !form.on_email);
     assert_eq!(
-        (
-            form.digest_times.as_str(),
-            form.skip_dates.as_str(),
-            form.min_interval_s.as_str()
-        ),
-        ("09:00", "2026-12-25", "120")
+        (form.skip_dates.as_str(), form.min_interval_s.as_str()),
+        ("2026-12-25", "120")
     );
     // Untouched: the policy is saved, the schedule is not re-sent.
     let (schedule, policy) = form.edit_bodies().unwrap();
