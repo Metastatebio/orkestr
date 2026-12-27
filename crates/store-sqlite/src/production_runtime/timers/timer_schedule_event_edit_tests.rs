@@ -8,6 +8,7 @@ async fn editing_queued_event_text_waits_for_a_new_real_trigger() {
     policy.trigger = Some(TriggerConfig {
         sources: vec![TriggerSource::Message],
         min_interval_s: 0,
+        other: Default::default(),
     });
     let namespace = create(&f, TimerSchedule::Event, policy, "event-edit").await;
     let horizon = next_due(&f, namespace).await;
