@@ -38,7 +38,7 @@ const ledger = (input.method === "PUT" && input.path === "/api/v2/operator-alert
         /^\/api\/v2\/ledger\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/tasks-for-messages$/.test(input.path)));
 // Task Center reads use bounded query fields in the order the UI emits them.
 const taskCenter = input.method === "GET" && (
-    input.path === "/api/v2/task-center/counters" ||
+    ["/api/v2/task-center/counters", "/api/v2/task-center/service-levels"].includes(input.path) ||
     /^\/api\/v2\/task-center\/tasks(?:\?(?:status=(?:needs_you|working|waiting|ready_for_review|stalled|completed|unknown)&)?(?:conversation=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}&)?(?:cursor=[A-Za-z0-9%._~-]{1,2048}&)?limit=[0-9]{1,3})?$/.test(input.path) ||
     /^\/api\/v2\/task-center\/threads(?!.*[?&]$)(?:\?(?:without_goals=true(?:&|$))?(?:goals=(?:all|with_goals|decision_needed|no_goal_yet)(?:&|$))?(?:search=[A-Za-z0-9%._~-]{0,600}(?:&|$))?(?:cursor=[A-Za-z0-9%._~-]{1,2048}(?:&|$))?(?:limit=[0-9]{1,3})?)?$/.test(input.path)
 );
