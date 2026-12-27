@@ -128,6 +128,8 @@ pub use parallel_deep::MAX_PARALLEL_DEEP_SLOTS;
 #[path = "production_runtime/deep_lane/parallel_deep_turns.rs"]
 mod parallel_deep_turns;
 pub use parallel_deep_turns::{PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER};
+#[path = "production_runtime/release_cut/broken_turn.rs"]
+pub(crate) mod broken_turn;
 #[path = "production_runtime/release_cut/cut_release.rs"]
 pub(crate) mod cut_release;
 #[path = "production_runtime/release_cut/cut_release_note.rs"]

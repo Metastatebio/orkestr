@@ -33,6 +33,24 @@ bounded delegation lifetime; renewing a parent does not extend a child. Complete
 proposals await explicit owner acceptance. Long budgets do not authorize tools,
 new provider accounts, new filesystem access or network capabilities.
 
+## Turns that broke
+
+A turn that broke for a technical reason goes on once by itself: any turn that ran into
+the time limit of its window, and the turn of a timer, an event or a task follow-up that
+lost its process or was cut by a server shutdown. The continuation repeats the request in
+the same session, five minutes to six hours after the break, under a note: read what the
+earlier steps did, check at the receiver what went out, do only the rest, and when in
+doubt do nothing. WhatsApp messages have their own recovery.
+
+- Nothing goes on after a Stop, a newer message of the owner, a disabled or paused timer,
+  or when the broken turn was itself a continuation.
+- Nothing goes on that may have acted outside unseen: the chat held a desk during the
+  turn, a host command of the turn names a desk or browser, or its result never came
+  back. Such a turn is left to the owner.
+- When the provider was down or its quota used up, the turn waits until another turn on
+  that provider was accepted. It gets three tries within a day.
+- Continuations count towards the chat's [automatic limits](task-ledger-architecture.md#automatic-continuation).
+
 The ordinary HTTP regression uses a fixed synthetic provider and natural elapsed
 time: the original turn and externally observed host process remain alive beyond
 60 seconds, multiple immutable lease generations exist, and one Stop using the

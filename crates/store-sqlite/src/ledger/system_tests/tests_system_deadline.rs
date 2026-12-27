@@ -246,7 +246,7 @@ async fn only_a_date_the_owner_side_set_starts_and_a_stop_after_it_holds() {
 }
 
 #[tokio::test]
-async fn zeros_of_the_take_in_leave_two_starts_a_day_and_zeros_of_the_owner_none() {
+async fn zeros_from_joining_the_list_leave_two_starts_a_day_and_zeros_of_the_owner_none() {
     let mut lab = Lab::new().await;
     let sup = supervisor(&lab).await;
     write_limits(&lab, [0, 0, 0, 0]).await;
@@ -262,7 +262,22 @@ async fn zeros_of_the_take_in_leave_two_starts_a_day_and_zeros_of_the_owner_none
     assert_eq!((tick.admitted, tick.deferred), (2, 1));
     lab.next_turn("starts").await;
 
-    write_limits(&lab, [0, 0, 0, 1]).await;
+    let joined = lab
+        .count("SELECT enrolled_ms FROM ledger_enrollments")
+        .await;
+    let allowance = |lab: &Lab| {
+        let (owner, chat) = (lab.case.owner().to_string(), lab.c.to_string());
+        let pool = lab.store().pool.clone();
+        async move {
+            let mut db = pool.acquire().await.unwrap();
+            let limits = super::system_limits::limits_with_allowance(&mut db, &owner, &chat);
+            limits.await.unwrap().1
+        }
+    };
+    write_limits(&lab, [0, 0, 0, joined + 59_000]).await;
+    assert!(allowance(&lab).await, "written while it joined");
+    write_limits(&lab, [0, 0, 0, joined + 61_000]).await;
+    assert!(!allowance(&lab).await, "set by the owner later");
     let four = lab.task("four").await;
     let saved = deadline(&lab, "four", four, Some(at)).await;
     assert_eq!(saved.note.as_deref(), Some("deadline_starts_off"));

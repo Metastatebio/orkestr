@@ -11,7 +11,7 @@
 
 use super::command::Ctx;
 use super::rows::load_task;
-use super::system_limits::{chain, limits_for_deadline, waits_for_owner};
+use super::system_limits::{chain, limits_with_allowance, waits_for_owner};
 use super::wait::{schedule_with_log, Schedule};
 use super::*;
 use crate::production_runtime::{cut_release::occurred_ms, member_turn};
@@ -46,8 +46,9 @@ pub(super) async fn plan(c: &mut Conn, ctx: &Ctx<'_>, task: &LedgerTask) -> Resu
     ctx.log()
         .append(c, &conversation, "task", &id, task.revision, &event)
         .await?;
-    let off = limits_for_deadline(c, &ctx.owner, &conversation)
+    let off = limits_with_allowance(c, &ctx.owner, &conversation)
         .await?
+        .0
         .disabled();
     Ok(off.then(|| "deadline_starts_off".into()))
 }

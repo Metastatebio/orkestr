@@ -37,33 +37,38 @@ pub(crate) async fn limits_in(
 /// Migration 0110 has no closed reason for it, so the row stays `admitted`.
 pub(super) const RAN_OR_MAY_RUN: &str = "NOT EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.message_id=s.message_id AND substr(r.request_key,1,9)='cut-pass:')";
 
-/// Deadline starts per day in a chat that the automatic take-in switched to 0.
-const DEADLINE_ALLOWANCE: u32 = 2;
+/// Deadline starts, and as many retries of broken turns, per day in a chat that the automatic
+/// take-in switched to 0.
+const ALLOWANCE: u32 = 2;
 
-/// The limits for a deadline start. The take-in of every chat into the list writes zeros with
-/// `updated_ms` 0; those are nobody's wish and leave a small allowance. Zeros the owner set stay.
-pub(super) async fn limits_for_deadline(
+/// The limits for a deadline start or a retry, and whether they are the allowance. A chat gets
+/// zeros when it joins the list: `updated_ms` 0, or a time within a minute of the joining. Those
+/// are nobody's wish and leave a small allowance of each. Zeros the owner set later stay.
+pub(super) async fn limits_with_allowance(
     c: &mut Conn,
     owner: &str,
     conversation: &str,
-) -> Result<LedgerSystemLimits> {
+) -> Result<(LedgerSystemLimits, bool)> {
     let (limits, _) = limits_in(c, owner, conversation).await?;
-    let taken_in: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM ledger_system_limits WHERE owner_id=? AND conversation_id=? AND updated_ms=0)",
+    let nobodys: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM ledger_system_limits l LEFT JOIN ledger_enrollments n
+             USING(owner_id,conversation_id) WHERE l.owner_id=? AND l.conversation_id=?
+             AND (l.updated_ms=0 OR abs(l.updated_ms-n.enrolled_ms)<=60000))",
     )
     .bind(owner)
     .bind(conversation)
     .fetch_one(c)
     .await
     .map_err(unavailable)?;
-    if !(taken_in && limits.disabled()) {
-        return Ok(limits);
+    if !(nobodys && limits.disabled()) {
+        return Ok((limits, false));
     }
-    Ok(LedgerSystemLimits {
-        per_hour: DEADLINE_ALLOWANCE,
-        per_day: DEADLINE_ALLOWANCE,
+    let allowance = LedgerSystemLimits {
+        per_hour: ALLOWANCE,
+        per_day: ALLOWANCE,
         ..LedgerSystemLimits::DEFAULT
-    })
+    };
+    Ok((allowance, true))
 }
 
 /// Consecutive automatic continuations of the conversation: those admitted

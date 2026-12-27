@@ -7,10 +7,11 @@
 use super::rows::load_task;
 use super::system_admit::{render, system_event, Due, SYSTEM_INPUT_KEY};
 use super::system_limits::{
-    chain, limits_for_deadline, limits_in, needs_direction, next_step, open_direction,
+    chain, limits_in, limits_with_allowance, needs_direction, next_step, open_direction,
     waits_for_owner, RAN_OR_MAY_RUN,
 };
 use super::*;
+use crate::production_runtime::broken_turn::continued_since;
 use crate::timers::input::stop_revoked;
 use orkestr_v2_contracts::MessageInput;
 
@@ -78,10 +79,10 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
             return Ok(Gate::Closed);
         }
     }
-    let limits = if deadline.is_some() {
-        limits_for_deadline(c, &me, &conversation).await?
+    let (limits, allowance) = if deadline.is_some() {
+        limits_with_allowance(c, &me, &conversation).await?
     } else {
-        limits_in(c, &me, &conversation).await?.0
+        (limits_in(c, &me, &conversation).await?.0, false)
     };
     let iteration = super::continuous::admission(c, &me, &due.id, now).await?;
     if iteration == super::continuous::Admission::Stale {
@@ -184,7 +185,7 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
     }
     let deferral = if carried(c, &me, task.id).await? {
         Some((SystemDeferral::Carried, now + MINUTE_MS))
-    } else if let Some(retry) = limited(c, &me, &conversation, now, &limits).await? {
+    } else if let Some(retry) = limited(c, &me, &conversation, now, &limits, !allowance).await? {
         Some(retry)
     } else if facts.queue_full {
         Some((SystemDeferral::QueueFull, now + 30_000))
@@ -323,6 +324,28 @@ async fn carried(c: &mut Conn, owner: &str, task: LedgerTaskId) -> Result<bool> 
         .fetch_one(c).await.map_err(unavailable)
 }
 
+/// Whether a broken turn of the conversation may not be retried now: automatic runs are off, or
+/// a cap is reached. Under the allowance retries have their own count.
+pub(crate) async fn at_limit(
+    c: &mut Conn,
+    owner: &str,
+    conversation: &str,
+    now: i64,
+) -> Result<bool> {
+    let (limits, allowance) = limits_with_allowance(c, owner, conversation).await?;
+    if limits.disabled() {
+        return Ok(true);
+    }
+    if allowance {
+        let (retries, _) = continued_since(c, owner, conversation, now - DAY_MS)
+            .await
+            .map_err(unavailable)?;
+        return Ok(retries >= i64::from(limits.per_day));
+    }
+    let held = limited(c, owner, conversation, now, &limits, true).await?;
+    Ok(held.is_some())
+}
+
 /// The hourly or daily cap of the conversation, with when it frees up. A
 /// continuation passed over at a release cut never ran and is not counted.
 async fn limited(
@@ -331,6 +354,7 @@ async fn limited(
     conversation: &str,
     now: i64,
     limits: &LedgerSystemLimits,
+    with_retries: bool,
 ) -> Result<Option<(SystemDeferral, i64)>> {
     for (window, max, deferral) in [
         (HOUR_MS, limits.per_hour, SystemDeferral::HourlyLimit),
@@ -339,7 +363,15 @@ async fn limited(
         let (count, oldest): (i64, Option<i64>) = sqlx::query_as(&format!("SELECT count(*),min(s.admitted_ms) FROM ledger_system_continuations s WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms>? AND {RAN_OR_MAY_RUN}"))
             .bind(owner).bind(conversation).bind(now - window)
             .fetch_one(&mut *c).await.map_err(unavailable)?;
-        if count >= i64::from(max) {
+        let (retries, first) = if with_retries {
+            continued_since(c, owner, conversation, now - window)
+                .await
+                .map_err(unavailable)?
+        } else {
+            (0, None)
+        };
+        if count + retries >= i64::from(max) {
+            let oldest = oldest.into_iter().chain(first).min();
             return Ok(Some((deferral, oldest.unwrap_or(now) + window + 1)));
         }
     }

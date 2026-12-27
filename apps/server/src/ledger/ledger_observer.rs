@@ -17,6 +17,8 @@ use tokio::{sync::watch, task::JoinHandle};
 
 const PERIOD: Duration = Duration::from_secs(5);
 const HOST_RESULT_SWEEP_PERIOD: Duration = Duration::from_secs(60);
+/// How often broken turns are looked for.
+const BROKEN_TURNS_PERIOD: Duration = Duration::from_secs(60);
 /// Continuations moved per pass; a full pass is followed by another one at
 /// once, at most `PASSES` times before the next tick.
 const BATCH: u32 = 64;
@@ -55,6 +57,7 @@ pub fn start_waking(
     let (stop, mut stopped) = watch::channel(false);
     let handle = tokio::spawn(async move {
         let mut next_host_result_sweep = Instant::now();
+        let mut next_broken_turns = Instant::now();
         loop {
             for _ in 0..PASSES {
                 if *stopped.borrow() {
@@ -78,6 +81,20 @@ pub fn start_waking(
                 Some(cuts) => cuts.pass(&store, now_ms()).await,
                 None => 0,
             };
+            let mut continued = 0;
+            if Instant::now() >= next_broken_turns {
+                next_broken_turns = Instant::now() + BROKEN_TURNS_PERIOD;
+                match store.continue_broken_turns(now_ms()).await {
+                    Ok(0) => {}
+                    Ok(turns) => {
+                        continued = turns;
+                        eprintln!("orkestr-v2-server broken_turns_continued count={turns}");
+                    }
+                    Err(error) => {
+                        eprintln!("orkestr-v2-server broken_turns_failed error={error:?}");
+                    }
+                }
+            }
             if Instant::now() >= next_host_result_sweep {
                 match store.retire_deferred_host_results(BATCH).await {
                     Ok(moved) if moved == BATCH as usize => {}
@@ -97,7 +114,7 @@ pub fn start_waking(
                     0
                 }
             };
-            if released > 0 || rebound > 0 {
+            if released > 0 || rebound > 0 || continued > 0 {
                 if let Some(wake) = &wake {
                     wake();
                 }

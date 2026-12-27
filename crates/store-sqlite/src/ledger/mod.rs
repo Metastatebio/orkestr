@@ -96,7 +96,7 @@ pub(crate) mod system_admit;
 #[path = "system/system_deadline.rs"]
 pub(crate) mod system_deadline;
 #[path = "system/system_gate.rs"]
-mod system_gate;
+pub(crate) mod system_gate;
 #[path = "system/system_inputs.rs"]
 mod system_inputs;
 #[path = "system/system_limits.rs"]
