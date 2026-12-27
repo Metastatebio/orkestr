@@ -325,6 +325,7 @@ async fn apply_validated(
             owner_edit_effect = effect;
             Ok(receipt)
         }
+        C::TaskSetDeadline(command) => super::task_links::set_deadline(c, &ctx, command).await,
         C::TaskSetGoal(command) => super::task_links::set_goal(c, &ctx, command).await,
         C::TaskLinkMessage(command) => {
             super::task_links::link_message(c, &ctx, command, true).await

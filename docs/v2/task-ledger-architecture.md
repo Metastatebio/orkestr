@@ -51,8 +51,8 @@ The agent gives each task its goal. It cannot move a task that the owner linked.
 
 ## Automatic continuation
 
-Core can start a follow-up run without a new message in two cases: a scheduled wait
-is over, or a dependency is satisfied.
+Core can start a follow-up run without a new message in three cases: a scheduled wait
+is over, a dependency is satisfied, or the deadline of an open task is near.
 
 - Such a run has the same standing rights as the chat's timers. It is never an owner
   message and never counts as an approval.
@@ -60,6 +60,10 @@ is over, or a dependency is satisfied.
   change them up to 12, 48 and 5; 0 switches automatic runs off.
 - At the hourly or daily limit the run waits for a free place. At the limit for runs
   in a row Core asks the owner for direction; a continuous goal is held instead.
+- A deadline gives one start: a day before it, or halfway when less than a day was left
+  at the task's last change. A moved deadline gives a new start, a closed, paused or
+  overdue task none. A task that waits for the owner's answer is not started. At a
+  limit the task shows "Deadline near, not started yet" and Core asks nothing.
 - A wait can be at most 90 days ahead. Dependencies cannot form a loop.
 - Before the run starts, Core checks the task, the last Stop, the limits, pauses,
   enrollment and open direction requests again, in one transaction.

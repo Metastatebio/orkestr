@@ -93,6 +93,8 @@ mod source;
 pub(crate) mod staged_question;
 #[path = "system/system_admit.rs"]
 pub(crate) mod system_admit;
+#[path = "system/system_deadline.rs"]
+pub(crate) mod system_deadline;
 #[path = "system/system_gate.rs"]
 mod system_gate;
 #[path = "system/system_inputs.rs"]
@@ -214,6 +216,9 @@ mod tests_system_cut;
 #[cfg(test)]
 #[path = "system_tests/tests_system_cut_order.rs"]
 mod tests_system_cut_order;
+#[cfg(test)]
+#[path = "system_tests/tests_system_deadline.rs"]
+mod tests_system_deadline;
 #[cfg(test)]
 #[path = "system_tests/tests_system_rules.rs"]
 mod tests_system_rules;
