@@ -1,7 +1,7 @@
 use crate::ledger::tests_fixture::*;
 use crate::production_runtime::ledger_fixture::Cut;
 use orkestr_v2_contracts::{
-    ledger::RequestOpen,
+    ledger::{BlockedOn, LedgerCommand, RequestOpen},
     task_center::{SignalKind, Today},
     ConversationId, InputAuthor, MessageId,
 };
@@ -252,5 +252,104 @@ async fn a_message_the_owner_stop_holds_is_listed_at_once_and_can_only_be_droppe
     let drop = store.drop_input_for_browser(browser, &chat, &row.message_id, &row.attempt);
     assert!(drop.await.unwrap());
     assert!(read(&lab).await.not_started.unwrap().is_empty());
+    lab.finish().await;
+}
+
+const GOAL: &str = "90000000-0000-4000-8000-000000000001";
+
+/// The chat records what blocks its goal.
+async fn record_blockers(lab: &Lab, key: &str, blockers: serde_json::Value) {
+    let command = serde_json::json!({"kind": "goal.update", "goal_id": GOAL,
+        "title": "Pay on time", "status": "active", "blockers": blockers});
+    let command: LedgerCommand = serde_json::from_value(command).unwrap();
+    lab.agent(key, command).await.unwrap();
+}
+
+/// Text, who must act, and whether it was checked, in the order of the list.
+async fn blockers(lab: &Lab) -> Vec<(String, Option<BlockedOn>, bool)> {
+    let rows = read(lab).await.blocked.unwrap().into_iter();
+    rows.map(|row| (row.text, row.on, row.checked)).collect()
+}
+
+#[tokio::test]
+async fn each_blocker_says_who_must_act_until_nobody_checks_it_for_a_week() {
+    let lab = Lab::named("Invoices").await;
+    lab.store()
+        .set_task_center_goals(lab.case.browser(), lab.case.owner(), &lab.c, true)
+        .await
+        .unwrap();
+    let all = serde_json::json!([
+        {"text": "a", "owner": "owner", "since_ms": 1}, {"text": "b", "owner": "chat:Grants", "since_ms": 2},
+        {"text": "c", "owner": "person:Supplier", "since_ms": 3}, {"text": "d", "owner": "machine:Export", "since_ms": 4},
+        "old text", {"text": "new", "owner": "person:Bank"}]);
+    record_blockers(&lab, "first", all.clone()).await;
+    let named = |text: &str, on| (text.to_owned(), Some(on), true);
+    let others = [
+        named("b", BlockedOn::Chat("Grants".into())),
+        named("c", BlockedOn::Person("Supplier".into())),
+        named("d", BlockedOn::Machine("Export".into())),
+        named("new", BlockedOn::Person("Bank".into())),
+    ];
+    let unsaid = [("old text".to_owned(), None, false)];
+    let on_owner = [named("a", BlockedOn::Owner)];
+    let listed = [&unsaid[..], &on_owner, &others].concat();
+    assert_eq!(blockers(&lab).await, listed);
+    let since = read(&lab).await.blocked.unwrap()[5].since_ms;
+    assert!(since.is_some(), "Core dates a new blocker");
+
+    // An open question of the chat stands for its blocker on the owner. His
+    // answer clears it, until the chat looks again.
+    let request = lab.open("ask-1", ask("first", None)).await;
+    let without = [&unsaid[..], &others].concat();
+    assert_eq!(blockers(&lab).await, without);
+    lab.owner("answer", respond(request.id, 1, text("Yes")))
+        .await
+        .unwrap();
+    assert!(read(&lab).await.needs_you.unwrap().requests.is_empty());
+    assert_eq!(blockers(&lab).await, without);
+
+    // A week without a check. The same list again is a check, and keeps the dates.
+    let week = "UPDATE ledger_goals SET state=json_set(state,'$.blockers_checked_ms',?)";
+    let old = lab_now() - 7 * 24 * 60 * 60 * 1000;
+    sqlx::query(week)
+        .bind(old)
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    assert!(blockers(&lab).await.iter().all(|row| !row.2));
+    record_blockers(&lab, "again", all).await;
+    assert_eq!(blockers(&lab).await, listed);
+    assert_eq!(read(&lab).await.blocked.unwrap()[5].since_ms, since);
+
+    record_blockers(&lab, "over", serde_json::json!([])).await;
+    assert!(blockers(&lab).await.is_empty());
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_fact_a_task_waits_for_is_listed_unless_the_chat_says_who_must_act() {
+    let lab = Lab::named("Invoices").await;
+    let task = lab.task("task").await;
+    lab.agent("wait", record(task, "offer", None))
+        .await
+        .unwrap();
+    assert_eq!(
+        blockers(&lab).await,
+        [("The synthetic condition offer holds".into(), None, true)]
+    );
+    lab.store()
+        .set_task_center_goals(lab.case.browser(), lab.case.owner(), &lab.c, true)
+        .await
+        .unwrap();
+    let supplier = serde_json::json!([{"text": "No offer yet", "owner": "person:Supplier"}]);
+    record_blockers(&lab, "goal", supplier).await;
+    assert_eq!(
+        blockers(&lab).await,
+        [(
+            "No offer yet".into(),
+            Some(BlockedOn::Person("Supplier".into())),
+            true
+        )]
+    );
     lab.finish().await;
 }

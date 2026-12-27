@@ -1,13 +1,15 @@
 //! The owner's one list. All groups come from one read snapshot; a group that
 //! fails is `None`, so the page never shows it as empty.
 use super::{now_ms, signals, sql, unavailable, Conn, Result, Store};
-use crate::ledger::{enrollment, needs_you_chat, query};
+use crate::ledger::{
+    enrollment, goals::LINKED_PAUSE, needs_you_chat, query, task_wait_label::current_wait,
+};
 use crate::production_runtime::{broken_turn, cut_release::occurred_ms, not_started};
 use orkestr_v2_contracts::{
-    ledger::LEDGER_PAGE_MAX,
+    ledger::{BlockedOn, GoalBlocker, GoalState, LEDGER_PAGE_MAX},
     task_center::{
-        ActionAlert, BrokenRun, NeedsOwner, NotInList, NotStarted, OwnerQuestion, RunningChat,
-        SignalKind, StuckChat, TaskCenterConversation, Today,
+        ActionAlert, Blocked, BrokenRun, NeedsOwner, NotInList, NotStarted, OwnerQuestion,
+        RunningChat, SignalKind, StuckChat, TaskCenterConversation, Today,
     },
     ConversationId, MessageId, OwnerId,
 };
@@ -15,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 const ALERTS: i64 = 20;
+/// A blocker nobody looked at for this long may be over.
+const CHECKED_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 impl Store {
     pub async fn today(&self, credential: &str, owner: &OwnerId, cuts: &[String]) -> Result<Today> {
@@ -29,12 +33,20 @@ impl Store {
         let stuck = stuck(c, &me, now, &cuts, &names).await.ok();
         let running = running(c, &me, &names).await.ok();
         let not_in_list = not_in_list(c, &me).await.ok();
+        let blocked = blocked(c, &me, now, &names).await.ok();
         tx.commit().await.map_err(unavailable)?;
 
         // One line per chat: a question goes before a message that never started,
         // that before a fault, a fault before work.
         let (needs_you, mut listed) = needs_you.unzip();
         let listed = listed.get_or_insert_with(HashSet::new);
+        // The open question of a chat stands for what blocks it on the owner.
+        let blocked = blocked.map(|mut rows| {
+            rows.retain(|row| {
+                row.on != Some(BlockedOn::Owner) || !listed.contains(&row.conversation.id.0)
+            });
+            rows
+        });
         let not_started = not_started.map(|mut rows| {
             rows.retain(|row| !listed.contains(&row.conversation.id.0));
             rows
@@ -55,6 +67,7 @@ impl Store {
                 rows.retain(|row| !listed.contains(&row.conversation.id.0));
                 rows
             }),
+            blocked,
             not_in_list,
         })
     }
@@ -135,6 +148,92 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, H
             .collect(),
     };
     Ok((needs, chats))
+}
+
+/// What blocks each active goal, and the facts its tasks wait for. A wait past
+/// its date is in `stuck`; a chat that says who must act has said what it waits for.
+async fn blocked(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+    names: &HashMap<Uuid, String>,
+) -> Result<Vec<Blocked>> {
+    let goals: Vec<(String, String, Option<i64>)> = sqlx::query_as(&format!(
+        "SELECT g.conversation_id,g.state,
+           (SELECT max(a.created_ms) FROM ledger_requests r
+              JOIN ledger_responses a ON a.request_id=r.id AND a.actor='owner'
+              WHERE r.owner_id=g.owner_id AND r.conversation_id=g.conversation_id)
+         FROM ledger_goals g JOIN ledger_enrollments USING(owner_id,conversation_id)
+         WHERE g.owner_id=? AND json_extract(g.state,'$.status')='active'
+           AND json_array_length(g.state,'$.blockers')>0 AND NOT ({LINKED_PAUSE})"
+    ))
+    .bind(owner)
+    .fetch_all(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let mut rows = Vec::new();
+    let mut said = HashSet::new();
+    for (id, state, answered_ms) in goals {
+        let id = Uuid::parse_str(&id).map_err(unavailable)?;
+        let Some(name) = names.get(&id) else { continue };
+        let state: GoalState = serde_json::from_str(&state).map_err(unavailable)?;
+        let checked_ms = state.blockers_checked_ms.unwrap_or_default();
+        for blocker in state.blockers {
+            let (on, since_ms) = match &blocker {
+                GoalBlocker::Named(note) => (note.on(), note.since_ms),
+                GoalBlocker::Legacy(_) => (None, None),
+            };
+            // He answered this chat since, and it has not looked again yet.
+            if on == Some(BlockedOn::Owner) && answered_ms > Some(checked_ms) {
+                continue;
+            }
+            let checked = on.is_some() && now - checked_ms < CHECKED_MS;
+            if checked {
+                said.insert(id);
+            }
+            rows.push(Blocked {
+                conversation: conversation(id, name),
+                title: state.title.clone(),
+                text: blocker.text().to_owned(),
+                on,
+                since_ms,
+                until_ms: None,
+                checked,
+            });
+        }
+    }
+    let waits: Vec<(String, String, String, i64, i64, Option<i64>)> = sqlx::query_as(concat!(
+        "SELECT t.conversation_id,t.title,w.description,w.created_ms,w.updated_ms,w.until_ms
+         FROM ledger_dependencies w JOIN ledger_tasks t ON t.id=w.task_id AND t.owner_id=w.owner_id
+         JOIN ledger_enrollments n ON n.owner_id=t.owner_id AND n.conversation_id=t.conversation_id
+         WHERE w.owner_id=?1 AND w.state='waiting' AND w.kind<>'task_outcome'
+           AND t.lifecycle IN ('active','planned') AND t.control<>'paused' AND t.created_by<>'system'
+           AND (w.until_ms IS NULL OR w.until_ms>?2) AND ",
+        current_wait!()
+    ))
+    .bind(owner)
+    .bind(now)
+    .fetch_all(c)
+    .await
+    .map_err(unavailable)?;
+    for (id, title, text, since_ms, updated_ms, until_ms) in waits {
+        let id = Uuid::parse_str(&id).map_err(unavailable)?;
+        let Some(name) = names.get(&id) else { continue };
+        if said.contains(&id) {
+            continue;
+        }
+        rows.push(Blocked {
+            conversation: conversation(id, name),
+            title,
+            text,
+            on: None,
+            since_ms: Some(since_ms),
+            until_ms,
+            checked: now - updated_ms < CHECKED_MS,
+        });
+    }
+    rows.sort_by(|a, b| (a.since_ms, &a.text).cmp(&(b.since_ms, &b.text)));
+    Ok(rows)
 }
 
 async fn not_in_list(c: &mut Conn, owner: &str) -> Result<Vec<NotInList>> {

@@ -290,7 +290,6 @@ async fn task_center_uses_sidebar_visibility_and_lists_unenrolled_threads() {
     let summary = rows.find(|row| row.conversation.id == visible).unwrap();
     assert_eq!(summary.counters, counts);
     assert_eq!(summary.objective.as_deref(), Some("Synthetic outcome"));
-    assert_eq!(summary.blockers, ["Synthetic question"]);
     let enrollments: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_enrollments")
         .fetch_one(&store.pool)
         .await

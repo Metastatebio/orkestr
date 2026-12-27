@@ -1,6 +1,9 @@
 //! The owner's one list: what needs him, what is stuck and what is running.
 use super::{SignalKind, TaskCenterConversation};
-use crate::{ledger::NeedsYouRequest, MessageId, RunId};
+use crate::{
+    ledger::{BlockedOn, NeedsYouRequest},
+    MessageId, RunId,
+};
 use serde::{Deserialize, Serialize};
 
 pub const TODAY_PATH: &str = "/api/v2/task-center/today";
@@ -16,6 +19,9 @@ pub struct Today {
     pub not_started: Option<Vec<NotStarted>>,
     pub stuck: Option<Vec<StuckChat>>,
     pub running: Option<Vec<RunningChat>>,
+    /// What blocks the goals, oldest first. Its chat can be in a group too.
+    #[serde(default)]
+    pub blocked: Option<Vec<Blocked>>,
     /// Active chats whose tasks and questions Core does not follow.
     #[serde(default)]
     pub not_in_list: Option<Vec<NotInList>>,
@@ -103,6 +109,23 @@ pub struct RunningChat {
     pub task: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_step: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Blocked {
+    pub conversation: TaskCenterConversation,
+    /// The goal, or the task that waits.
+    pub title: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<BlockedOn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<i64>,
+    /// The day the wait ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<i64>,
+    /// The chat looked at it in the last week and said who must act.
+    pub checked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
