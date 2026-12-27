@@ -9,7 +9,7 @@ const WATCH = '/api/v2/ledger/needs-you';
 // stored, stays with its text when it is not, and goes when he answers elsewhere.
 export async function answerInList({ page, state, origin, phone, screenshot }) {
   const approve = request(51, A, 'Assistant', 'approval', 'Send the sample report?', {
-    action: { digest: 'e'.repeat(64), summary: 'Send version 2 to the sample list' } });
+    context: 'It goes to 12 sample readers.', action: { digest: 'e'.repeat(64), summary: 'Send version 2 to the sample list' } });
   const second = request(52, A, 'Assistant', 'choice', 'Which sample format?', {
     options: [{ key: 'plain', label: 'Plain text' }, { key: 'table', label: 'Table' }] });
   const words = request(53, B, 'Research notes', 'information', 'What is the sample title?');
@@ -30,6 +30,7 @@ export async function answerInList({ page, state, origin, phone, screenshot }) {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector(`${line(approve)} .ledger-actions button`, { visible: true });
   assert.match(await page.$eval(line(approve), node => node.textContent), /Send version 2 to the sample list/, 'the exact action is on the line');
+  assert.match(await page.$eval(line(approve), node => node.textContent), /It goes to 12 sample readers/, 'and what the decision depends on');
   assert.equal(await page.$(`${line(elsewhere)} :is(button, textarea)`), null, 'a review needs its result, so it is answered in the chat');
   assert.equal(await page.$eval('.ledger-today', view => view.scrollWidth <= view.clientWidth + 1), true);
   if (phone) assert.ok(await page.$$eval('.ledger-today .ledger-actions button', nodes => nodes.every(node => node.getBoundingClientRect().height >= 40)));
@@ -59,7 +60,14 @@ export async function answerInList({ page, state, origin, phone, screenshot }) {
   // A changed question is shown first and needs a second look; the text stays.
   words.request.revision = 2;
   words.request.question = 'What is the new sample title?';
+  words.request.delivery = 'in_reply';
   await changed();
+  await page.waitForFunction(selector => !document.querySelector(selector), {}, `${line(words)} textarea`);
+  // Its original message is known now: the text and the second look are still there.
+  words.request.delivery = 'web_only';
+  await changed();
+  await page.waitForSelector(`${line(words)} textarea`);
+  assert.equal(await page.$eval(`${line(words)} textarea`, node => node.value), 'Sample title');
   await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('What is the new sample title?'), {}, line(words));
   assert.equal(await page.$eval(`${line(words)} [type=submit]`, node => node.disabled), true);
   await press(words, 'I have read the changed request');
