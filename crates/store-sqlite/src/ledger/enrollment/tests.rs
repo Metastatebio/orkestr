@@ -141,11 +141,20 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
     assert!(outside().await.contains(&("New".into(), false)));
 
     assert_eq!(
-        store.ledger_take_in_chats().await.unwrap(),
+        store
+            .ledger_take_in_chats(&Default::default())
+            .await
+            .unwrap(),
         3,
         "New, Old and the owner's own chat"
     );
-    assert_eq!(store.ledger_take_in_chats().await.unwrap(), 0);
+    assert_eq!(
+        store
+            .ledger_take_in_chats(&Default::default())
+            .await
+            .unwrap(),
+        0
+    );
     let mut out = outside().await;
     out.sort();
     assert_eq!(out, [("Left".into(), true), ("Opted-out".into(), true)]);
@@ -186,10 +195,83 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
     }
 
     update(&case, &opted_out, Some(true), None).await;
-    assert_eq!(store.ledger_take_in_chats().await.unwrap(), 1);
+    assert_eq!(
+        store
+            .ledger_take_in_chats(&Default::default())
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(outside().await, [("Left".into(), true)]);
     let lifted = store.task_center_enrollment_policy(case.browser(), owner, &opted_out);
     assert_eq!(lifted.await.unwrap().footer_mode, FooterMode::Off);
+    case.finish().await;
+}
+
+async fn joined(case: &LedgerCase, chat: &ConversationId) -> bool {
+    let joined = case
+        .store()
+        .ledger_enrollment(case.browser(), case.owner(), chat);
+    joined.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_whatsapp_chat_joins_with_its_owner_binding_and_a_reserved_chat_never() {
+    let case = LedgerCase::new().await;
+    let (store, owner) = (case.store(), case.owner().to_string());
+    let chat = case.conversation("Group").await;
+    let reserved = case.conversation("Reserved").await;
+    let pool = [reserved.0].into();
+    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,
+        remote_thread_id,stage,created_at_ms,updated_at_ms) VALUES(?,?,?,'Group','synthetic-thread',?,0,1,1)")
+        .bind(&owner).bind(Uuid::new_v4().to_string()).bind(chat.to_string()).bind(Uuid::new_v4().to_string())
+        .execute(&store.pool).await.unwrap();
+    store.ledger_take_in_chats(&pool).await.unwrap();
+    assert!(!joined(&case, &chat).await, "no binding yet");
+    for sql in [
+        "INSERT INTO whatsapp_transport_accounts(account_id,peer_id) VALUES('account','peer')",
+        "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,pending_limit)
+         SELECT 'binding','account','chat','group',owner_id,conversation_id,1 FROM whatsapp_chat_provisions",
+        "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label)
+         VALUES('binding','sender','participant','owner','Owner')",
+    ] {
+        sqlx::query(sql).execute(&store.pool).await.unwrap();
+    }
+    store.ledger_take_in_chats(&pool).await.unwrap();
+    assert!(!joined(&case, &chat).await, "the binding is paused");
+    sqlx::query("UPDATE whatsapp_ingress_bindings SET state='enabled'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(store.ledger_take_in_chats(&pool).await.unwrap(), 1);
+    assert!(joined(&case, &chat).await, "before its first message");
+    assert!(!joined(&case, &reserved).await);
+    case.finish().await;
+}
+
+/// The owner decides between the scan and the write.
+#[tokio::test]
+async fn a_chat_that_stopped_qualifying_after_the_scan_is_not_taken_in() {
+    let case = LedgerCase::new().await;
+    let (store, owner) = (case.store(), case.owner());
+    let opted_out = case.conversation("Opted-out").await;
+    let hidden = case.conversation("Hidden").await;
+    update(&case, &opted_out, Some(false), None).await;
+    let key = SidebarKey::V2(hidden.clone());
+    store
+        .set_sidebar_hidden(case.browser(), owner, &key, true, None)
+        .await
+        .unwrap();
+    for chat in [&opted_out, &hidden] {
+        let (me, id) = (owner.to_string(), chat.to_string());
+        assert!(!store.take_in_chat(&me, &id).await.unwrap());
+        assert!(!joined(&case, chat).await);
+    }
+    let limits: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_system_limits")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(limits, 0);
     case.finish().await;
 }
 
@@ -200,7 +282,10 @@ async fn limits_nobody_chose_are_told_apart_from_the_owners_own() {
     let (store, owner, browser) = (case.store(), case.owner(), case.browser());
     let chat = case.conversation("New").await;
     case.running_turn(&chat, "first").await;
-    store.ledger_take_in_chats().await.unwrap();
+    store
+        .ledger_take_in_chats(&Default::default())
+        .await
+        .unwrap();
     let saved = async || -> (i64, i64) {
         sqlx::query_as(
             "SELECT per_hour,updated_ms FROM ledger_system_limits WHERE conversation_id=?",
@@ -219,7 +304,10 @@ async fn limits_nobody_chose_are_told_apart_from_the_owners_own() {
             .await
             .unwrap();
     }
-    store.ledger_take_in_chats().await.unwrap();
+    store
+        .ledger_take_in_chats(&Default::default())
+        .await
+        .unwrap();
     assert_eq!(saved().await, (0, 0));
     let zeros = LedgerSystemLimits {
         per_hour: 0,
@@ -237,7 +325,10 @@ async fn limits_nobody_chose_are_told_apart_from_the_owners_own() {
         .execute(&store.pool)
         .await
         .unwrap();
-    store.ledger_take_in_chats().await.unwrap();
+    store
+        .ledger_take_in_chats(&Default::default())
+        .await
+        .unwrap();
     assert_eq!(saved().await, (0, chosen));
     case.finish().await;
 }
@@ -268,7 +359,10 @@ async fn passes(case: &LedgerCase) {
     let store = case.store();
     for _ in 0..3 {
         store.ledger_observe(50).await.unwrap();
-        store.ledger_take_in_chats().await.unwrap();
+        store
+            .ledger_take_in_chats(&Default::default())
+            .await
+            .unwrap();
         store.ledger_reconcile_turns(50).await.unwrap();
         store.ledger_bind_owner_messages(50).await.unwrap();
         store.ledger_rebind(50).await.unwrap();

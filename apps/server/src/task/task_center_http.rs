@@ -1,5 +1,5 @@
 //! Task Center owner-browser reads. Task Ledger keeps its existing authority.
-use crate::*;
+use crate::{task::reserved_pool, *};
 use axum::extract::{
     rejection::{JsonRejection, PathRejection, QueryRejection},
     Path, Query,
@@ -158,7 +158,12 @@ async fn today(State(state): State<AppState>, headers: HeaderMap) -> Result<Resp
         .store
         .today(&credential, &owner, &state.cut_releases.accepted_cuts())
         .await
-        .map(output)
+        .map(|mut today| {
+            if let (Some(rows), Some(pool)) = (&mut today.not_in_list, reserved_pool::get()) {
+                rows.retain(|row| !pool.contains(&row.conversation.id.0));
+            }
+            output(today)
+        })
         .map_err(failure)
 }
 

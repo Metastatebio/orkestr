@@ -199,7 +199,10 @@ async fn a_chat_that_joins_later_gets_no_notice_about_an_earlier_answer() {
     let original = strand(&lab, &r).await;
     not_in_list(lab.store(), &lab.c).await;
     observe_aged(&lab, original).await;
-    lab.store().ledger_take_in_chats().await.unwrap();
+    lab.store()
+        .ledger_take_in_chats(&Default::default())
+        .await
+        .unwrap();
     let joined = lab
         .store()
         .ledger_enrollment(lab.case.browser(), lab.case.owner(), &lab.c);

@@ -81,7 +81,10 @@ class Case:
             return reply.status, json.loads(raw) if raw else None, reply.headers
 
     def start(self, configured=False, refused=False, config_set=False):
-        environment = {"PATH": "/usr/local/bin:/usr/bin:/bin", "ORKESTR_V2_HOME": str(self.home),
+        # The scripts check exact provider input, and a chat in the list gets work
+        # context with its turns. With a reserved pool that is not usable none joins.
+        environment = {"ORKESTR_V2_TASK_CENTER_REQUIRED_RESERVED": "none",
+                       "PATH": "/usr/local/bin:/usr/bin:/bin", "ORKESTR_V2_HOME": str(self.home),
                        "ORKESTR_V2_BIND": f"127.0.0.1:{self.port}", "ORKESTR_V2_ORIGIN": self.origin,
                        "ORKESTR_V2_BOOTSTRAP_TOKEN": self.bootstrap}
         if configured:
