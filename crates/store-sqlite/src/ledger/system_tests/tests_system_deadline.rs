@@ -246,10 +246,16 @@ async fn only_a_date_the_owner_side_set_starts_and_a_stop_after_it_holds() {
 }
 
 #[tokio::test]
-async fn zeros_of_the_take_in_leave_two_starts_a_day_and_zeros_of_the_owner_none() {
+async fn zeros_from_joining_the_list_leave_two_starts_a_day_and_zeros_of_the_owner_none() {
     let mut lab = Lab::new().await;
     let sup = supervisor(&lab).await;
-    write_limits(&lab, [0, 0, 0, 0]).await;
+    // The list takes this chat and the home chat in by itself, with limits of 0.
+    let pool = &lab.store().pool;
+    let leave = "DELETE FROM ledger_enrollments";
+    sqlx::query(leave).execute(pool).await.unwrap();
+    assert_eq!(lab.store().ledger_take_in_chats().await.unwrap(), 2);
+    let zeros = "SELECT count(*) FROM ledger_system_limits WHERE per_day=0";
+    assert_eq!(lab.count(zeros).await, 2);
     let at = lab_now() + 10 * MINUTE;
     let mut tasks = Vec::new();
     for key in ["one", "two", "three"] {
@@ -262,7 +268,18 @@ async fn zeros_of_the_take_in_leave_two_starts_a_day_and_zeros_of_the_owner_none
     assert_eq!((tick.admitted, tick.deferred), (2, 1));
     lab.next_turn("starts").await;
 
-    write_limits(&lab, [0, 0, 0, 1]).await;
+    let joined = lab
+        .count("SELECT enrolled_ms FROM ledger_enrollments")
+        .await;
+    let allowed = async |updated: i64| {
+        write_limits(&lab, [0, 0, 0, updated]).await;
+        let mut db = lab.store().pool.acquire().await.unwrap();
+        let (owner, chat) = (lab.case.owner().to_string(), lab.c.to_string());
+        let limits = super::system_limits::limits_for_deadline(&mut db, &owner, &chat);
+        limits.await.unwrap().per_day
+    };
+    assert_eq!(allowed(joined + 59_000).await, 2, "written as it joined");
+    assert_eq!(allowed(joined + 61_000).await, 0, "set by the owner later");
     let four = lab.task("four").await;
     let saved = deadline(&lab, "four", four, Some(at)).await;
     assert_eq!(saved.note.as_deref(), Some("deadline_starts_off"));

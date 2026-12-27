@@ -221,7 +221,8 @@ def deadline(args, instant_ms, error):
         local = given.astimezone(zoneinfo.ZoneInfo(args.timezone))
     except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
         raise error(0, 'invalid_timezone') from None
-    if local.utcoffset() != given.utcoffset():
+    # A time in UTC is an exact moment in every zone.
+    if given.utcoffset() and local.utcoffset() != given.utcoffset():
         raise error(0, 'deadline_offset_wrong')
     return {'deadline_ms': at, 'deadline_timezone': args.timezone}
 
