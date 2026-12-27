@@ -6,7 +6,7 @@ use crate::{
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
     ledger::NeedsYouRequest,
-    task_center::{NeedsOwner, NotStarted, RunningChat, StuckChat, Today, TODAY_PATH},
+    task_center::{NeedsOwner, NotInList, NotStarted, RunningChat, StuckChat, Today, TODAY_PATH},
     OwnerInputRetirementRequest,
 };
 use orkestr_v2_ui::{
@@ -53,6 +53,7 @@ struct Groups {
     not_started: Group<Vec<NotStarted>>,
     stuck: Group<Vec<StuckChat>>,
     running: Group<Vec<RunningChat>>,
+    not_in_list: Group<Vec<NotInList>>,
 }
 
 #[component]
@@ -84,6 +85,7 @@ pub fn TodayList(csrf: String) -> Element {
                 groups.not_started.update(read.read_ms, read.not_started);
                 groups.stuck.update(read.read_ms, read.stuck);
                 groups.running.update(read.read_ms, read.running);
+                groups.not_in_list.update(read.read_ms, read.not_in_list);
             });
             transport::sleep(EVERY_MS).await;
             while document::eval("return document.hidden === true;")
@@ -104,6 +106,7 @@ pub fn TodayList(csrf: String) -> Element {
     let not_started = groups.not_started.rows.as_deref().unwrap_or_default();
     let stuck = groups.stuck.rows.as_deref().unwrap_or_default();
     let running = groups.running.rows.as_deref().unwrap_or_default();
+    let not_in_list = groups.not_in_list.rows.as_deref().unwrap_or_default();
     rsx! {
         section { "aria-labelledby": "today-needs-you",
             h3 { id: "today-needs-you", "Needs you" }
@@ -159,6 +162,24 @@ pub fn TodayList(csrf: String) -> Element {
                         } else {
                             p { {row.task.as_deref().unwrap_or("Working on the last message")} }
                             if let Some(next) = &row.next_step { p { class: "today-next", "Next: {next}" } }
+                        }
+                    }
+                }
+            }
+        }
+        if groups.not_in_list.failed || !not_in_list.is_empty() {
+            section { "aria-labelledby": "today-not-in-list",
+                h3 { id: "today-not-in-list", "Not in the list" }
+                GroupState { read_ms: groups.not_in_list.read_ms, failed: groups.not_in_list.failed, now,
+                    empty: false, nothing: "" }
+                ul {
+                    for row in not_in_list {
+                        li { key: "{row.conversation.id}", class: "today-row", "data-thread": "{row.conversation.id}",
+                            a { href: chat(&row.conversation.id.to_string()), {chat_title(&row.conversation)} }
+                            p {
+                                if row.opted_out { "You left it out in the settings of this chat" }
+                                else { "It could not be taken in yet. Orkestr tries again by itself" }
+                            }
                         }
                     }
                 }

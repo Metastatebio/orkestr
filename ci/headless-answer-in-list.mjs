@@ -100,4 +100,11 @@ export async function startOrDrop({ page, state, origin, phone, screenshot }) {
   await page.waitForFunction(selector => !document.querySelector(selector), {}, line(held));
   assert.deepEqual(state.inputPosts.splice(0), [[lost.message_id, 'start'], [held.message_id, 'retire']]);
   await page.waitForFunction(() => document.querySelector('[aria-labelledby="today-stuck"]').textContent.includes('Nothing is stuck'));
+
+  // Every active chat is in the list. One that is not says why.
+  assert.equal(await page.$('#today-not-in-list'), null);
+  state.taskCenter.notInList = [{ conversation: { id: C, title: 'Queued errands' }, opted_out: true }];
+  await page.waitForFunction(() => document.querySelector('[aria-labelledby="today-not-in-list"]')?.textContent
+    .includes('Queued errandsYou left it out in the settings of this chat'), { timeout: 10000 });
+  state.taskCenter.notInList = [];
 }

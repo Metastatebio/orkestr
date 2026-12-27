@@ -16,6 +16,9 @@ pub struct Today {
     pub not_started: Option<Vec<NotStarted>>,
     pub stuck: Option<Vec<StuckChat>>,
     pub running: Option<Vec<RunningChat>>,
+    /// Active chats whose tasks and questions Core does not follow.
+    #[serde(default)]
+    pub not_in_list: Option<Vec<NotInList>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -67,4 +70,11 @@ pub struct RunningChat {
     pub task: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_step: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotInList {
+    pub conversation: TaskCenterConversation,
+    /// The owner switched it off; otherwise Core could not take it in yet.
+    pub opted_out: bool,
 }

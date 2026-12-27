@@ -71,6 +71,9 @@ pub fn start_waking(
                     }
                 }
             }
+            if let Err(error) = store.ledger_take_in_chats().await {
+                eprintln!("orkestr-v2-server ledger_take_in pass_failed error={error:?}");
+            }
             // Work-accountability recovery is independent of continuation admission.
             // A missing disposition is visible, but never launches a repair loop.
             if let Err(error) = store.ledger_reconcile_turns(BATCH).await {

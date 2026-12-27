@@ -41,17 +41,3 @@ async fn task_center_policy_is_browser_only_and_keeps_legacy_enrollment() {
     .await;
     assert_eq!(legacy, json!({"enrolled": true}));
 }
-
-#[tokio::test]
-async fn task_center_preview_never_changes_enrollment_and_apply_defaults_off() {
-    let case = fixture::running(false).await;
-    let (status, response) = owner_post(&case, "/api/v2/task-center/enrollment-plan", "{}").await;
-    assert_eq!(status, 200, "{response}");
-    assert_eq!(response["coverage"]["pending"], 0);
-    assert!(response["plan_token"].is_null());
-    let body = json!({"plan": {}, "conversations": [case.conversation], "plan_token": "fixture"})
-        .to_string();
-    let (status, info) = owner_post(&case, "/api/v2/task-center/enrollment-apply", &body).await;
-    assert_eq!(status, 409, "{info}");
-    assert_eq!(info["code"], "enrollment_apply_disabled");
-}

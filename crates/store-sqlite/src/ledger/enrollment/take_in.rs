@@ -1,0 +1,109 @@
+//! Every active chat takes part: not archived, not hidden and not restricted.
+//! Core takes it in by itself; only the owner's opt-out keeps one out.
+use super::policy::Policy;
+use super::*;
+use crate::ledger::{system_limits::write_limits, task_center::visible};
+
+/// A chat this young keeps its first messages: they came with the chat, not
+/// before the list knew it.
+const NEW_MS: i64 = 60 * 60 * 1000;
+
+/// The conversations of `?1` that take no part, and whether that is his choice.
+const OUTSIDE: &str = "SELECT v.conversation_id,v.name,coalesce(p.opted_out,0) AS opted_out
+ FROM visible v
+ LEFT JOIN ledger_enrollments n ON n.owner_id=?1 AND n.conversation_id=v.conversation_id
+ LEFT JOIN ledger_enrollment_policy p ON p.owner_id=?1 AND p.conversation_id=v.conversation_id
+ WHERE (n.conversation_id IS NULL OR p.opted_out=1)
+   AND NOT EXISTS(SELECT 1 FROM restricted_threads r WHERE r.owner_id=?1
+     AND r.conversation_id=v.conversation_id AND r.enabled=1)
+ ORDER BY v.conversation_id";
+
+/// Id, name and whether the owner opted out.
+pub(in crate::ledger) async fn outside(
+    c: &mut Conn,
+    owner: &str,
+) -> Result<Vec<(String, String, bool)>> {
+    sqlx::query_as(&visible(OUTSIDE))
+        .bind(owner)
+        .fetch_all(c)
+        .await
+        .map_err(unavailable)
+}
+
+impl Store {
+    /// Take in every chat that is still missing (internal background pass).
+    /// One that fails does not keep the others out; it stays in `outside`.
+    pub async fn ledger_take_in_chats(&self) -> Result<u32> {
+        if self.authority.is_some() {
+            return Err(ResourceError::Unauthorized);
+        }
+        let mut read = self.pool.begin().await.map_err(unavailable)?;
+        let owners: Vec<String> = sqlx::query_scalar("SELECT id FROM owners")
+            .fetch_all(&mut *read)
+            .await
+            .map_err(unavailable)?;
+        let mut missing = Vec::new();
+        for owner in owners {
+            for (conversation, _, opted_out) in outside(&mut read, &owner).await? {
+                if !opted_out {
+                    missing.push((owner.clone(), conversation));
+                }
+            }
+        }
+        read.commit().await.map_err(unavailable)?;
+        let mut taken = 0;
+        for (owner, conversation) in missing {
+            let mut tx = self
+                .pool
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(unavailable)?;
+            match take_in(&mut tx, &owner, &conversation, now_ms()).await {
+                Ok(()) => {
+                    tx.commit().await.map_err(unavailable)?;
+                    taken += 1;
+                }
+                Err(error) => eprintln!(
+                    "orkestr-v2-server ledger_take_in failed conversation={conversation} error={error:?}"
+                ),
+            }
+        }
+        Ok(taken)
+    }
+}
+
+/// Without automatic continuations and without a footer under its messages:
+/// being in the list changes nothing in the chat itself.
+async fn take_in(c: &mut Conn, owner: &str, conversation: &str, now: i64) -> Result<()> {
+    let first: Option<i64> = sqlx::query_scalar(
+        "SELECT CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) FROM events e
+         WHERE e.conversation_id=? AND e.kind='message_accepted' ORDER BY e.sequence LIMIT 1",
+    )
+    .bind(conversation)
+    .fetch_optional(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let new = first.filter(|first| now - first < NEW_MS);
+    // A question binds only answers that came after this time.
+    let since = new.map_or(now, |first| first - 1);
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO ledger_enrollments(owner_id,conversation_id,enrolled_ms) VALUES(?,?,?)",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .bind(since)
+    .execute(&mut *c)
+    .await
+    .map_err(unavailable)?
+    .rows_affected();
+    if inserted == 0 {
+        return Ok(());
+    }
+    Policy::taken_in(c, owner, conversation, new.is_some(), now).await?;
+    let none = LedgerSystemLimits {
+        per_hour: 0,
+        per_day: 0,
+        max_hops: 0,
+    };
+    write_limits(c, owner, conversation, Some(&none), now).await
+}

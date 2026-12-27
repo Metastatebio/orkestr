@@ -52,21 +52,24 @@ impl Policy {
         Ok(())
     }
 
-    pub(super) async fn begin_enrollment(
-        previous: Option<Self>,
+    pub(super) async fn taken_in(
         c: &mut Conn,
         owner: &str,
         conversation: &str,
-        source: &str,
+        new: bool,
         now: i64,
-    ) -> Result<Self> {
-        let mut policy = previous.unwrap_or_default();
-        policy.source = Some(source.into());
+    ) -> Result<()> {
+        let mut policy = Self::read(c, owner, conversation).await?.unwrap_or(Self {
+            footer_mode: "off".into(),
+            ..Self::default()
+        });
+        policy.source = Some("import".into());
         policy.caps_zero = true;
-        policy.binding_floor = watermark(c, owner, conversation).await?;
+        if !new {
+            policy.binding_floor = watermark(c, owner, conversation).await?;
+        }
         policy.revise(now);
-        policy.write(c, owner, conversation).await?;
-        Ok(policy)
+        policy.write(c, owner, conversation).await
     }
 
     fn revise(&mut self, now: i64) {
@@ -160,8 +163,8 @@ impl Store {
         Ok(Policy::view(policy, conversation.clone(), enrollment))
     }
 
-    /// The enrollment field on the policy route controls the opt-out. Only
-    /// apply can add a new enrollment through Task Center.
+    /// The enrollment field on the policy route controls the opt-out. Core
+    /// takes a chat in by itself once it is not opted out.
     pub async fn update_task_center_enrollment_policy(
         &self,
         credential: &str,

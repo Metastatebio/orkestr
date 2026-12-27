@@ -489,7 +489,6 @@ test('Task Center and the task ledger allow scoped paths and retain mutation CSR
         ['PUT', `/api/v2/conversations/${id}/ledger/system-limits`],
         ['PUT', `/api/v2/task-center/goals/${id}`],
         ['GET', `/api/v2/task-center/goals/${id}/history?before=42`],
-        ['POST', '/api/v2/task-center/enrollment-plan'],
         ['GET', `/api/v2/task-center/enrollment-policy?conversation=${id}`],
         ['PUT', `/api/v2/task-center/enrollment-policy?conversation=${id}`],
     ]) {
@@ -548,8 +547,7 @@ test('Task Center and the task ledger allow scoped paths and retain mutation CSR
         ['PUT', '/api/v2/task-center/service-levels'],
         ['PUT', '/api/v2/task-center/tasks'],
         ['POST', '/api/v2/task-center/threads'],
-        ['POST', '/api/v2/task-center/enrollment-apply'],
-        ['POST', '/api/v2/task-center/enrollment-undo'],
+        ['POST', '/api/v2/task-center/enrollment-plan'],
     ]) {
         await assert.rejects(execute({recv: async () => ({...base, method, path})}, () => assert.fail('fetch must not run')), /Invalid API path/, `${method} ${path}`);
     }

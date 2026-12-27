@@ -3,14 +3,11 @@
 use super::*;
 use orkestr_v2_contracts::task_center::*;
 
-mod batch;
-mod plan;
 mod policy;
+mod take_in;
 #[cfg(test)]
 mod tests;
-mod token;
-
-pub use plan::{EnrollmentClassification, EnrollmentRules};
 
 pub(crate) use policy::PARTICIPATING;
 pub(super) use policy::{enrollment_time, footer_enabled};
+pub(super) use take_in::outside;
