@@ -78,6 +78,8 @@ automatic start runs at a time. Events that arrive together give one start. The
   collected-results option of timers, and the WhatsApp start option.
 - The way back is the previous release. The list release already tolerates the
   new event fields, so the way back from the last part is one release too.
+  A goal that is changed on the previous release loses its target and date; the
+  chat fills them in again after the next update.
 
 ## Steps
 
