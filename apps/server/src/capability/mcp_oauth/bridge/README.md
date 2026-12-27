@@ -85,6 +85,26 @@ Disconnect; it has no end date. It is an access token for the resource
 files and WhatsApp refuse it. Its input has the author `v1_agent`: a spoken
 "yes" is not the owner's answer to an approval.
 
+A lost device must not reach a chat with a shell. So a key can be made, and
+works, only for a chat listed in the package's `beta.json`:
+`"voice_conversations": ["<conversation id>"]`. Such a chat reads other chats
+and sends notes, nothing else. It needs the `claude` and `managed_host`
+profiles and Claude as the chat's provider; Codex is refused, because its
+native has no start without a shell. The chat has no Fast lane and no Workers.
+
+| Layer | Limit |
+| --- | --- |
+| Claude start (`codex_service/voice_chat.py`) | No built-in tools, no settings files, no `@file` reading; only three Root tools |
+| Root manager | Refuses other launchers, tools and requests before it records them |
+| Core (`window_runtime/voice_chat.rs`) | Refuses every request but the list, read and note commands |
+
+The vault tool is one of the refused requests, so the rule that every chat may
+give itself a vault entry does not reach this chat.
+
+Each note starts with a line that says it is dictated and not an approval. A
+broken `beta.json` stops the package; a chat that is no longer listed answers
+no voice key.
+
 - `POST /mcp/voice/turn` with `{"request_id":"...","text":"..."}` waits up to
   20 seconds. A repeated `request_id` answers for the first question; with
   another text it is refused with 409.

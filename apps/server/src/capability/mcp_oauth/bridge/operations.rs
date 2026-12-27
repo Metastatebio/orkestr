@@ -9,7 +9,7 @@ pub(crate) use files::{Download, DOWNLOAD, DOWNLOADS};
 pub(crate) use links::Links;
 pub(crate) use send_file::{page_origin, Link as Upload, UPLOAD, UPLOADS, UPLOAD_LIMIT};
 pub(crate) use voice::{
-    resource as voice_resource, Calls as VoiceCalls, ANSWER as VOICE_ANSWER,
+    is_voice_chat, resource as voice_resource, Calls as VoiceCalls, ANSWER as VOICE_ANSWER,
     LATEST as VOICE_LATEST, LIMIT as VOICE_LIMIT, PREFIX as VOICE, TURN as VOICE_TURN,
 };
 pub(crate) use whatsapp::GermanConfig;

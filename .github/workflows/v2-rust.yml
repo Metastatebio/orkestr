@@ -196,6 +196,7 @@ jobs:
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_ledger.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_launch_retention.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_conversations.py -v
+          python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_voice_chat.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_readmission.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_windows.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_service_clock.py -v

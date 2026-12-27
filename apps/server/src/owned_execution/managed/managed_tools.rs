@@ -243,6 +243,16 @@ impl ManagedTools {
                 return Ok(());
             };
             self.pending_pace.found(Instant::now());
+            if self.context.voice
+                && !crate::window_runtime::voice_chat::allowed(
+                    &request.request.operation,
+                    &request.request.arguments,
+                )
+            {
+                return self
+                    .refuse(request.request_id, "voice_chat_operation")
+                    .await;
+            }
             if request.request.is_native_worker() {
                 self.begin_native_worker(request).await?;
                 return self.poll_native_worker().await;

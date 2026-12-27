@@ -1441,6 +1441,7 @@ async fn voice_key_section(
     let chats = state.store.chats(&credential, owner).await.ok()?;
     let options: String = chats
         .iter()
+        .filter(|chat| bridge::is_voice_chat(state, &chat.conversation_id))
         .map(|chat| {
             format!(
                 "<option value=\"{}\">{}</option>",
@@ -1449,10 +1450,13 @@ async fn voice_key_section(
             )
         })
         .collect();
+    if options.is_empty() {
+        return None;
+    }
     Some(format!(
         "<h2>Phone or watch</h2><p>A voice key lets one device ask one chat and hear its \
-answers. Whoever has the key can use it, with everything that chat can do, until you \
-disconnect it. It opens no other chat.</p>\
+answers. Whoever has the key can use it until you disconnect it. The chat can read your \
+other chats and send them notes, nothing else.</p>\
 <form method=\"post\" action=\"{VOICE_KEY_FORM}\">\
 <input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
 <p><label>Device <input name=\"device\" value=\"iPhone\" maxlength=\"24\" required></label></p>\
@@ -1482,6 +1486,9 @@ async fn voice_key_form(
     };
     if !crate::browser::form_token_matches(&headers, field(&form, "csrf_token")) {
         return refuse(StatusCode::FORBIDDEN, "Make the key on the Orkestr page.");
+    }
+    if !bridge::is_voice_chat(&state, field(&form, "conversation")) {
+        return refuse(StatusCode::BAD_REQUEST, "Choose a voice chat.");
     }
     let key = state
         .store

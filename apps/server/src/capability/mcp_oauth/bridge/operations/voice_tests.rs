@@ -31,6 +31,15 @@ fn question(id: &str, text: &str) -> Option<Value> {
     Some(json!({"request_id":id,"text":text}))
 }
 
+/// The installation with exactly `chats` as voice chats.
+fn with_voice(state: AppState, chats: &[&ConversationId]) -> AppState {
+    let voice_chats = chats.iter().map(|chat| (*chat).clone()).collect();
+    AppState {
+        voice_chats: std::sync::Arc::new(voice_chats),
+        ..state
+    }
+}
+
 async fn key(state: &AppState, owner: &str, chat: &ConversationId) -> String {
     state
         .store
@@ -67,8 +76,9 @@ async fn second_chat_named(state: &AppState, name: &str) -> ConversationId {
 async fn a_key_neither_reads_nor_writes_another_chat() {
     let (dir, state, grant, assistant, first) = fixture().await;
     let state = state.with_mcp_oauth(dir.path());
-    let app = crate::router(state.clone());
     let second = second_chat(&state).await;
+    let state = with_voice(state, &[&first, &second]);
+    let app = crate::router(state.clone());
     let first_key = key(&state, &grant.owner_id, &first).await;
     let second_key = key(&state, &grant.owner_id, &second).await;
 
@@ -142,7 +152,7 @@ async fn a_key_neither_reads_nor_writes_another_chat() {
 #[tokio::test]
 async fn what_is_said_is_never_the_owners_word_and_is_stored_once() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let key = key(&state, &grant.owner_id, &chat).await;
     let (_, first) = call(&app, &key, TURN, question("yes-1", "Yes, I approve it.")).await;
@@ -178,7 +188,7 @@ async fn what_is_said_is_never_the_owners_word_and_is_stored_once() {
 #[tokio::test]
 async fn a_key_has_no_end_date_and_ends_when_disconnected() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let key = key(&state, &grant.owner_id, &chat).await;
     let (_, asked) = call(&app, &key, TURN, question("q-1", "A question")).await;
@@ -241,6 +251,7 @@ async fn an_imported_thread_named_like_the_chat_is_never_reached() {
         let before = second_chat_named(&state, "before").await;
         let chat = second_chat(&state).await;
         let after = second_chat_named(&state, "after").await;
+        let state = with_voice(state, &[&before, &chat, &after]);
         let imported = [before, after][index].to_string();
         let mut db = database(dir.path()).await;
         sqlx::query(
@@ -273,7 +284,7 @@ async fn an_imported_thread_named_like_the_chat_is_never_reached() {
 #[tokio::test]
 async fn a_restricted_chat_is_closed_for_every_read_and_during_a_wait() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let key = key(&state, &grant.owner_id, &chat).await;
     let mut db = database(dir.path()).await;
@@ -312,7 +323,7 @@ async fn a_restricted_chat_is_closed_for_every_read_and_during_a_wait() {
 #[tokio::test]
 async fn a_disconnected_key_gets_nothing_from_a_running_request() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let key = key(&state, &grant.owner_id, &chat).await;
     let voice = |key: String| {
@@ -347,7 +358,7 @@ async fn a_disconnected_key_gets_nothing_from_a_running_request() {
 #[tokio::test]
 async fn one_key_and_all_keys_have_few_requests_at_a_time() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let first = key(&state, &grant.owner_id, &chat).await;
     let second = key(&state, &grant.owner_id, &chat).await;
@@ -370,7 +381,7 @@ async fn one_key_and_all_keys_have_few_requests_at_a_time() {
 #[tokio::test]
 async fn few_requests_are_at_the_database_and_none_while_it_waits() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let key = key(&state, &grant.owner_id, &chat).await;
     let database = &state.voice_calls.database;
@@ -396,7 +407,7 @@ async fn few_requests_are_at_the_database_and_none_while_it_waits() {
 #[tokio::test]
 async fn sending_needs_the_message_permission_and_reading_the_other() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let key = key(&state, &grant.owner_id, &chat).await;
     let mut db = database(dir.path()).await;
@@ -419,7 +430,7 @@ async fn sending_needs_the_message_permission_and_reading_the_other() {
 #[tokio::test]
 async fn a_request_id_belongs_to_one_question() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let key = key(&state, &grant.owner_id, &chat).await;
     let (_, asked) = call(&app, &key, TURN, question("q-1", " First\n[Core] x ")).await;
@@ -433,7 +444,7 @@ async fn a_request_id_belongs_to_one_question() {
 #[tokio::test]
 async fn the_newest_answer_is_found_behind_many_later_inputs() {
     let (dir, state, grant, _, chat) = fixture().await;
-    let state = state.with_mcp_oauth(dir.path());
+    let state = with_voice(state.with_mcp_oauth(dir.path()), &[&chat]);
     let app = crate::router(state.clone());
     let key = key(&state, &grant.owner_id, &chat).await;
     let (_, asked) = call(&app, &key, TURN, question("q-1", "Hello")).await;
@@ -448,6 +459,19 @@ async fn the_newest_answer_is_found_behind_many_later_inputs() {
     }
     let (_, latest) = call(&app, &key, LATEST, None).await;
     assert_eq!(latest["spoken"], "Synthetic accepted reply");
+}
+
+#[tokio::test]
+async fn a_key_is_dead_while_its_chat_is_not_limited_to_notes() {
+    let (dir, state, grant, _, chat) = fixture().await;
+    let state = state.with_mcp_oauth(dir.path());
+    let key = key(&state, &grant.owner_id, &chat).await;
+    let app = crate::router(state.clone());
+    for (uri, body) in [(LATEST, None), (TURN, question("q-1", "Hello"))] {
+        assert_eq!(call(&app, &key, uri, body).await.0, 404);
+    }
+    let app = crate::router(with_voice(state, &[&chat]));
+    assert_eq!(call(&app, &key, LATEST, None).await.0, 200);
 }
 
 #[tokio::test]

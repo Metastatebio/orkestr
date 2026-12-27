@@ -20,7 +20,7 @@ MODULES_SERVICE = ("__init__.py", "contract.py", "ledger.py", "budget.py", "cust
                    "password_recovery.py", "managed_resume.py", "managed_host.py", "native_io.py", "desk_operations.py", "desk_anchor.py", "provider_login.py", "provider_login_files.py", "provider_login_anchor.py",
     "workspace_custody.py", "workspace_setup.py", "workspace_environment.py", "workspace_cgroup.py", "workspace_anchor.py", "workspace_command.py", "workspace_ops.py", "workspace_acl.py",
                    "managed_ingress.py", "managed_journal.py", "managed_budget.py", "managed_workers.py", "managed_worker_reply.py", "managed_control.py", "managed_client.py", "managed_native.py", "managed_runs.py",
-                   "managed_socket_owner.py", "managed_http.py", "managed_advertisement.py", "managed_capabilities.py", "managed_context.py",
+                   "managed_socket_owner.py", "managed_http.py", "managed_advertisement.py", "managed_capabilities.py", "managed_context.py", "voice_chat.py",
                    "capability_gateway.py", "capability_dispatch.py", "model_switch_runner.py",
                    "qualification.py", "qualification_publish.py", "fast_sampler.py", "fast_sample_kernel.py", "fast_sample_evidence.py")
 # Shared with the server and packager: room for many per-conversation
@@ -344,7 +344,7 @@ class Package:
         beta = self.beta
         require(set(beta) - {"roles", "legacy_companions", "workspace_exec", "additional_workspace_exec", "max_active_windows",
                              "window_max_minutes", "conversation_window_max_minutes",
-                             "host_full_access", "managed_host", "claude", "conversation_workspaces", "provider_routing", "codex_default_model", "identity_split", "deploy_maintenance_marker",
+                             "host_full_access", "managed_host", "claude", "conversation_workspaces", "voice_conversations", "provider_routing", "codex_default_model", "identity_split", "deploy_maintenance_marker",
                              "release_interruption_dir", "native_attach_dir", "capability_registry"} == {"schema_version", "owner_id", "conversation_id", "manager_socket",
                 "launcher", "launcher_sha256", "workspace", "namespace", "supervisor_key"}
                 and type(beta["schema_version"]) is int and beta["schema_version"] == 1,
@@ -410,6 +410,8 @@ class Package:
                         r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", k)
                         for k in table), "conversation_workspaces")
             conversation_workspace_paths(beta)
+        from .voice_chat import validate as validate_voice
+        validate_voice(beta)
         additional = beta.get("additional_workspace_exec", [])
         # Further conversations' projects: same closed shape and the same
         # command profile kind (one tool schema for every Worker broker).

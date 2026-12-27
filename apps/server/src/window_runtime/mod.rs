@@ -17,6 +17,7 @@ pub(crate) mod manager_client;
 pub(crate) mod manager_stall;
 mod native_attach_gate;
 mod opening_pace;
+pub(crate) mod voice_chat;
 pub(crate) use controller::{
     Controller, HandoffError, NativeResetError, ReconcileError, WindowOutcome,
     POLICY_HANDOFF_BLOCKED,

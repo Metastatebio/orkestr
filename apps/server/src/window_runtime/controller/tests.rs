@@ -41,6 +41,61 @@ fn default_context_is_preserved_and_selected_keys_are_stable_distinct_and_bounde
 }
 
 #[test]
+fn the_voice_chat_runs_one_claude_turn_without_helpers() {
+    let voice = ConversationId(Uuid::new_v4());
+    let role = |name: &str| {
+        serde_json::json!({
+            "launcher":format!("/opt/synthetic/{name}"),
+            "launcher_sha256":"a".repeat(64), "workspace":"/srv/native-readonly"
+        })
+    };
+    let mut base = config();
+    base.voice_conversations.insert(voice.clone());
+    // The setting needs the Claude host runtime: without it nothing starts.
+    assert!(base.validate().is_err());
+    base.roles = Some(
+        serde_json::from_value(serde_json::json!({
+            "fast":role("fast"), "workers":[role("w0"),role("w1"),role("w2"),role("w3")]
+        }))
+        .unwrap(),
+    );
+    base.identity_split = Some(
+        serde_json::from_value(serde_json::json!({
+            "authority_uid":70001, "executor_uid":70002, "shared_gid":70003
+        }))
+        .unwrap(),
+    );
+    base.managed_host = Some(
+        serde_json::from_value(serde_json::json!({
+            "providers":true, "environment":{"HOME":"/home/synthetic","PATH":"/usr/bin"}
+        }))
+        .unwrap(),
+    );
+    base.claude = Some(
+        serde_json::from_value(serde_json::json!({
+            "launcher":"/opt/synthetic/claude", "launcher_sha256":"a".repeat(64),
+            "workspace":"/srv/synthetic/claude", "default":true, "fast":true
+        }))
+        .unwrap(),
+    );
+    let selected = selected_config(&base, &voice).unwrap();
+    assert!(selected.is_voice() && selected.roles.is_none());
+    assert!(!selected.claude.as_ref().unwrap().fast);
+    let mut launch = orkestr_v2_contracts::TurnLaunch {
+        settings_revision: 1,
+        provider: orkestr_v2_contracts::ConversationProvider::Codex,
+        provider_generation: 0,
+        model: None,
+        reasoning_effort: None,
+    };
+    assert!(selected.window_provider(&launch, None).is_err());
+    launch.provider = orkestr_v2_contracts::ConversationProvider::Claude;
+    assert!(selected.window_provider(&launch, None).is_ok());
+    let other = selected_config(&base, &ConversationId(Uuid::new_v4())).unwrap();
+    assert!(!other.is_voice() && other.roles.is_some() && other.claude.unwrap().fast);
+}
+
+#[test]
 fn workspace_profile_follows_only_its_exact_operator_selected_conversation() {
     let mut base = config();
     let selected = ConversationId(Uuid::new_v4());

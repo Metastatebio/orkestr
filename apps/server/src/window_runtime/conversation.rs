@@ -602,6 +602,7 @@ impl ConversationController {
             status,
             boot,
             self.config.window_max_lifetime_ms(),
+            self.config.is_voice(),
         )?);
         ConfiguredExecution::from_window(
             &self.home,

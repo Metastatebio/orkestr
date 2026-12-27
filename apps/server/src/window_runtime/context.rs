@@ -21,6 +21,8 @@ pub(crate) struct Context {
     max_lifetime_ms: i64,
     /// Set once the ceiling is reached or an extension was refused.
     extension_closed: std::sync::atomic::AtomicBool,
+    /// This window belongs to a voice chat: `voice_chat` limits its requests.
+    pub(crate) voice: bool,
     pub(crate) window: Window,
     pub(crate) boot: String,
     handles: Handles,
@@ -35,6 +37,7 @@ impl Context {
         status: &ExecutionWindowStatus,
         boot: String,
         max_lifetime_ms: i64,
+        voice: bool,
     ) -> Result<Self, &'static str> {
         let wall = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -44,6 +47,7 @@ impl Context {
         Ok(Self {
             manager,
             max_lifetime_ms,
+            voice,
             extension_closed: std::sync::atomic::AtomicBool::new(false),
             handles,
             window: Window {

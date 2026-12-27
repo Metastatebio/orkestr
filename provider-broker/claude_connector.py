@@ -138,6 +138,8 @@ class ClaudeOwnedSession:
         self._account_environment = account_environment
         self.resumed = resumed
         self.read_only = False
+        # Set before launch for the voice chat: no built-in tools at all.
+        self.voice_options = None
         self._owned_child = None
         self._retired = False
         self._launch_preferences=preference_environment(launch_preferences)
@@ -181,6 +183,10 @@ class ClaudeOwnedSession:
                     "--setting-sources", "", "--settings", FAST_SETTINGS,
                     "--disable-slash-commands", "--no-chrome",
                     "--prompt-suggestions", "false", *session]
+        if self.voice_options is not None:
+            return [str(self._config.executable), "-p", "--input-format", "stream-json",
+                    "--output-format", "stream-json", "--verbose", "--no-chrome",
+                    "--prompt-suggestions", "false", *self.voice_options, *self.managed_mcp_options, *session]
         if self.uncontained:
             return [str(self._config.executable), "-p", "--input-format", "stream-json",
                     "--output-format", "stream-json", "--verbose",

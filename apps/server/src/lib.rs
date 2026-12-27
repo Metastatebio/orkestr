@@ -126,6 +126,8 @@ pub struct AppState {
     initial_window: Option<Arc<window_runtime::initial::InitialAuthority>>,
     window_controller: Option<Arc<window_runtime::Controller>>,
     voice_calls: mcp_oauth::bridge::VoiceCalls,
+    /// Conversations a voice key can be made for; none by default.
+    voice_chats: Arc<std::collections::HashSet<orkestr_v2_contracts::ConversationId>>,
     bootstrap_token: Arc<String>,
     origin: Arc<String>,
     authority: Arc<String>,
@@ -324,6 +326,7 @@ impl AppState {
         );
         controller.start_dispatcher();
         self.window_controller = Some(controller);
+        self.voice_chats = Arc::new(config.voice_conversations.clone());
         self.initial_window = Some(initial);
         self.window_handles = Some(handles);
         // An installed Claude window runtime is the Claude turn path for the
@@ -497,6 +500,7 @@ impl AppState {
             initial_window: None,
             window_controller: None,
             voice_calls: Default::default(),
+            voice_chats: Arc::default(),
             bootstrap_token: Arc::new(bootstrap_token),
             origin: Arc::new(origin),
             authority: Arc::new(authority),

@@ -136,6 +136,30 @@ report['memory_result']=result;report['memory_errno']=ctypes.get_errno();print(j
         self.assertEqual((answer['state'],answer['result']['reason']),('refused','managed_no_consumed_run'))
         self.assertFalse(list(ingress.directory.glob('*.json')))
 
+    def voice_call(self,method,params):
+        """One request from the original native of a voice chat."""
+        self.manager.package.beta={**self.manager.package.beta,
+            'voice_conversations':['22222222-2222-4222-8222-222222222222']}
+        ingress,_,_=self.prepare_http({'jsonrpc':'2.0','id':5,'method':method,'params':params})
+        response=self.read_reply(ingress);self.assertEqual(response['status'],200)
+        self.assertFalse(list(ingress.directory.glob('*.json')))
+        return json.loads(response['body'])['result']
+
+    def test_voice_chat_is_offered_only_reading_and_notes(self):
+        names=[tool['name'] for tool in self.voice_call('tools/list',{})['tools']]
+        self.assertEqual(names,['orkestr_chats_list','orkestr_chat_read','orkestr_note_send'])
+
+    def test_voice_chat_host_request_is_refused_as_a_tool_answer(self):
+        value=self.voice_call('tools/call',{'name':'orkestr_root_request_submit','arguments':{
+            'action':'host.exec','resource':'host','summary':'{"program":"host","argv":["/bin/sh","-c","id"]}'}})
+        self.assertTrue(value['isError'])
+        self.assertEqual(value['structuredContent']['result']['reason'],'voice_chat_tool')
+
+    def test_voice_chat_note_goes_the_ordinary_root_way(self):
+        value=self.voice_call('tools/call',{'name':'orkestr_note_send','arguments':{'chat':'Team','text':'Hello'}})
+        # Past the voice check: only the consumed run is missing here.
+        self.assertEqual(value['structuredContent']['result']['reason'],'managed_no_consumed_run')
+
     def test_actual_native_can_read_manifest_without_queueing_business_work(self):
         ingress,_,_=self.prepare_http({'jsonrpc':'2.0','id':8,'method':'tools/call','params':{
             'name':'orkestr_capabilities','arguments':{}}})

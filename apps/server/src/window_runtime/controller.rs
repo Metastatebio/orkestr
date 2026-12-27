@@ -129,7 +129,10 @@ impl Controller {
     }
 
     pub(crate) fn roles_configured(&self, owner: &OwnerId, conversation: &ConversationId) -> bool {
-        owner == &self.config.owner_id && !conversation.0.is_nil() && self.config.roles.is_some()
+        owner == &self.config.owner_id
+            && !conversation.0.is_nil()
+            && self.config.roles.is_some()
+            && !self.config.voice_conversations.contains(conversation)
     }
 
     pub(crate) fn fast_configured(&self, owner: &OwnerId, conversation: &ConversationId) -> bool {
@@ -556,6 +559,15 @@ pub(super) fn selected_config(
         }
         if let Some(claude) = config.claude.as_mut() {
             claude.workspace = workspace.path().to_path_buf();
+        }
+    }
+    // The voice chat has one Deep Claude turn: no Fast, no Workers, no commands.
+    if config.is_voice() {
+        config.roles = None;
+        config.workspace_exec = None;
+        config.additional_workspace_exec.clear();
+        if let Some(claude) = config.claude.as_mut() {
+            claude.fast = false;
         }
     }
     config.validate()?;

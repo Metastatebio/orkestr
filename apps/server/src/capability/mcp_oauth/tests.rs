@@ -79,6 +79,11 @@ impl Lab {
         }
         let mut state =
             AppState::new(store.clone(), "ef".repeat(32), "http://localhost".into()).unwrap();
+        // The setup's own chat is this installation's voice chat.
+        let chats = store.chats(&format!("browser:{COOKIE}"), &owner).await;
+        let ids = chats.unwrap().into_iter().map(|chat| chat.conversation_id);
+        let ids = ids.map(|id| orkestr_v2_contracts::ConversationId(id.parse().unwrap()));
+        state.voice_chats = Arc::new(ids.collect());
         if enabled {
             state = state.with_mcp_oauth_runtime(McpOAuth::new(
                 config(&owner.to_string()),

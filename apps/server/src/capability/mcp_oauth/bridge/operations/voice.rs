@@ -40,6 +40,14 @@ pub(crate) fn resource(state: &AppState) -> String {
     format!("{}/mcp/voice", base(state))
 }
 
+/// Whether `beta.json` limits this conversation to reading chats and notes.
+pub(crate) fn is_voice_chat(state: &AppState, conversation: &str) -> bool {
+    state
+        .voice_chats
+        .iter()
+        .any(|chat| chat.to_string() == conversation)
+}
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(TURN, post(turn))
@@ -165,6 +173,10 @@ async fn open(state: AppState, headers: &HeaderMap) -> Result<Voice, &'static st
         let store = &state.store;
         store.mcp_voice_chat(&token, &resource, now_ms()).await?
     };
+    // Only a chat that is still limited to reading and notes.
+    if !is_voice_chat(&state, &chat) {
+        return Err("bridge_thread_not_found");
+    }
     let cx = Call {
         state,
         token,

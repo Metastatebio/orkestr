@@ -94,6 +94,10 @@ pub(crate) struct BetaConfig {
     #[serde(default)]
     pub conversation_workspaces:
         std::collections::HashMap<ConversationId, conversation_workspaces::ConversationWorkspace>,
+    /// Conversations that may only read chats and send notes (`voice_chat`).
+    /// Claude only; a voice key can be made for no other conversation.
+    #[serde(default)]
+    pub voice_conversations: std::collections::HashSet<ConversationId>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -274,6 +278,14 @@ impl BetaConfig {
         {
             return Err("invalid conversation workspaces");
         }
+        if !self.voice_conversations.is_empty()
+            && (self.voice_conversations.len() > 16
+                || self.managed_host.is_none()
+                || self.claude.is_none()
+                || self.voice_conversations.iter().any(|id| id.0.is_nil()))
+        {
+            return Err("invalid voice conversations");
+        }
         if let Some(claude) = &self.claude {
             if !claude.launcher.is_absolute()
                 || !claude.workspace.is_absolute()
@@ -339,6 +351,9 @@ impl BetaConfig {
             ConversationProvider::Codex => ProviderKind::Codex,
             ConversationProvider::Claude => ProviderKind::Claude,
         };
+        if selected != ProviderKind::Claude && self.is_voice() {
+            return Err("the voice chat runs on Claude only");
+        }
         if selected == ProviderKind::Claude && self.claude.is_none() {
             return Err("selected conversation provider is not configured");
         }
@@ -346,6 +361,11 @@ impl BetaConfig {
             return Err("conversation provider switch requires a handoff window");
         }
         Ok(selected)
+    }
+
+    /// Whether this conversation may only read chats and send notes.
+    pub(crate) fn is_voice(&self) -> bool {
+        self.voice_conversations.contains(&self.conversation_id)
     }
 
     /// This conversation's window lifetime ceiling in milliseconds.

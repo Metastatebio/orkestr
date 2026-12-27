@@ -12,10 +12,11 @@ from .contract import Refused,canonical,require,unique
 from .managed_budget import refusal
 from .managed_ingress import MAX_PACKET,packet,source
 from .managed_socket_owner import socket_owner
-from . import capability_gateway,managed_capabilities,managed_context
+from . import capability_gateway,managed_capabilities,managed_context,voice_chat
 from .managed_workers import NAMES,advertisements
 
 def tools(ingress,scope):
+    if voice_chat.serves(ingress,scope):return voice_chat.tools()
     result=[];desk=ingress.manager.desk
     operations=[] if desk is None else sorted(k for k,v in desk.operations.items()
         if v['conversation_id']==scope['conversation_id'])
@@ -124,6 +125,7 @@ class Peer:
         require(type(value) is dict and set(value)<={'jsonrpc','id','method','params'} and value.get('jsonrpc')=='2.0'
                 and type(value.get('method')) is str and type(value.get('params',{})) is dict,'managed_mcp_request')
         method=value['method'];params=value.get('params',{});self.call=value.get('id')
+        voice=voice_chat.serves(self.ingress,self.source)
         if method=='notifications/initialized':
             require('id' not in value,'managed_mcp_notification');self.send_http(202,b'');self.metadata_done=True;return None
         require(type(self.call) in (str,int) and not isinstance(self.call,bool)
@@ -134,7 +136,7 @@ class Peer:
             require(type(version) is str and re.fullmatch('[0-9]{4}-[0-9]{2}-[0-9]{2}',version),'managed_mcp_version')
             self.result({'protocolVersion':version,'capabilities':{'tools':{}},
                 'serverInfo':{'name':'orkestr-managed','version':'1'},
-                'instructions':canonical(discovery(self.ingress,self.source)).decode()})
+                'instructions':voice_chat.RULES if voice else canonical(discovery(self.ingress,self.source)).decode()})
             self.metadata_done=True;return None
         if method=='tools/list':
             require(set(params)<={'cursor','_meta'},'managed_mcp_list_fields')
@@ -153,6 +155,10 @@ class Peer:
                 {'name','arguments'}<=set(params),'managed_mcp_method')
         name=params['name'];arguments=params['arguments'];self.tool=name
         if self.busy is not None:raise self.busy
+        if voice:
+            return packet(canonical({'version':1,'operation':'root_request_submit',
+                'request_key':'mcp:'+hashlib.sha256(canonical([self.call,name])).hexdigest(),
+                'arguments':voice_chat.submission(name,arguments)}))
         if name==managed_capabilities.NAME:
             require(type(arguments) is dict and not arguments,'managed_capability_arguments')
             value=discovery(self.ingress,self.source)

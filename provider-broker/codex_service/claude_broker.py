@@ -102,6 +102,10 @@ def main(root):
             session.native_io = capture_native_io(package)
             from .managed_advertisement import claude_options
             session.managed_mcp_options=claude_options(package)
+            from . import voice_chat
+            if package.identity_split and voice_chat.applies(package,launch_context()['conversation_id']):
+                require(session.managed_mcp_options, "voice_chat_tools_required")
+                session.voice_options=voice_chat.native_options()
             if session.managed_mcp_options:
                 original_environment=session.environment
                 session.environment=lambda:{**original_environment(),'MCP_TOOL_TIMEOUT':'330000'}

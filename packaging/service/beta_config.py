@@ -171,7 +171,7 @@ def validate(raw):
     require(type(raw) is bytes and len(raw) <= MAX_BETA_CONFIG_BYTES, 'bounded beta config required')
     value = json.loads(raw.decode('utf-8'), object_pairs_hook=unique,
                        parse_constant=lambda _: (_ for _ in ()).throw(RuntimeError('invalid beta number')))
-    require(type(value) is dict and set(value) - {'roles', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access', 'claude', 'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing', 'codex_default_model', 'identity_split', 'managed_host', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'capability_registry'} == FIELDS, 'closed beta config fields required')
+    require(type(value) is dict and set(value) - {'roles', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access', 'claude', 'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'voice_conversations', 'provider_routing', 'codex_default_model', 'identity_split', 'managed_host', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'capability_registry'} == FIELDS, 'closed beta config fields required')
     registry = value.get('capability_registry', {})
     require(type(registry) is dict and set(registry) <= {'lock_operations', 'live_runners'}
             and type(registry.get('lock_operations', False)) is bool
@@ -231,6 +231,7 @@ def validate(raw):
         require(type(capacity) is int and 1 <= capacity <= 12, 'bounded beta window capacity required')
     window_lifetimes(value)
     conversation_workspaces(value)
+    voice_conversations(value)
     provider_routing(value)
     codex_default_model(value)
     if 'managed_host' in value:
@@ -276,6 +277,18 @@ def window_lifetimes(value):
                 raise RuntimeError('window lifetime conversation') from None
             require(str(identifier) == conversation and identifier.int != 0
                     and type(minutes) is int and 15 <= minutes <= 240, 'window lifetime ceilings')
+    return value
+
+
+def voice_conversations(value):
+    """Optional conversations that may only read chats and send notes."""
+    if 'voice_conversations' not in value:
+        return value
+    table = value['voice_conversations']
+    require(type(table) is list and 0 < len(table) <= 16 and len(set(map(str, table))) == len(table)
+            and all(type(k) is str and re.fullmatch('[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', k) for k in table)
+            and value['conversation_id'] not in table and 'managed_host' in value and 'claude' in value,
+            'voice conversations require the Claude managed host profile')
     return value
 
 

@@ -20,6 +20,7 @@ from .custody import OwnedSocket
 from .launch import atomic
 from .managed_budget import Admission,limits,refusal
 from .ownership import Process
+from . import voice_chat
 
 MAX_PACKET=16384
 # Connection slots shared by every window; `managed_budget` bounds one
@@ -151,6 +152,7 @@ class Ingress:
             self.gateway=configured(manager.package)
 
     def _record(self,peer,value):
+        voice_chat.check(self,peer.source,value)
         self.runs.attach(peer)
         # The logical source, not caller-provided conversation/PID/role, scopes
         # idempotence. A retry cannot create another Root/Core operation.

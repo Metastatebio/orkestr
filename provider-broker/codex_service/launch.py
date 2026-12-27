@@ -252,6 +252,8 @@ class Launcher:
     def launch(self,request,descriptors,register,deadline):
         setup_scope(request['setup'],request['role'],request['owner_id'],request['conversation_id'])
         preferences(request['preferences'],request['role'])
+        from .voice_chat import launch as voice_launch
+        voice_launch(self.package,request)
         workspace_worker = request.get('workspace_worker', False)
         require(type(workspace_worker) is bool and (not workspace_worker or
                 request['role'].startswith('worker-') and request['mode']=='fresh'), 'workspace_worker_launch')
