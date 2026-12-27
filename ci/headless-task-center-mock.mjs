@@ -176,13 +176,15 @@ export async function taskCenterApi(state, req, res, url, json, body) {
     // One line per chat: a question goes before a fault, a fault before work.
     case '/api/v2/task-center/today': {
       const center = state.taskCenter ?? {}, unread = state.todayUnreadable ?? [];
-      const requests = open.filter(({ request }) => request.blocking && !(request.expires_ms <= Date.now()))
+      const questions = open.filter(({ request }) => request.blocking && !(request.expires_ms <= Date.now()))
         .sort((a, b) => a.request.created_ms - b.request.created_ms || a.request.short_ref.localeCompare(b.request.short_ref));
-      const listed = new Set(requests.map(({ request }) => request.conversation_id));
+      const listed = new Set(questions.map(({ request }) => request.conversation_id));
+      const requests = [...listed].map(chat => questions.filter(({ request }) => request.conversation_id === chat))
+        .map(([item, ...more]) => ({ item, more: more.length }));
       const rest = (rows = []) => rows.filter(({ conversation }) => !listed.has(conversation.id) && listed.add(conversation.id));
       const alerts = state.operatorAlerts.alerts.filter(alert => alert.state === 'firing' && alert.action_item)
         .map(({ id, title, action, first_seen }) => ({ id, title, action, since_ms: first_seen }));
-      const groups = { needs_you: { requests, alerts }, not_started: rest(center.notStarted), stuck: rest(center.stuck), running: rest(center.running) };
+      const groups = { needs_you: { requests, remaining: center.remaining ?? 0, alerts }, not_started: rest(center.notStarted), stuck: rest(center.stuck), running: rest(center.running) };
       for (const name of unread) groups[name] = null;
       json(res, 200, { read_ms: Date.now(), ...groups });
       return true;

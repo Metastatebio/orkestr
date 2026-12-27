@@ -86,8 +86,7 @@ async fn a_warning_about_one_message_closes_when_that_message_ran() {
 
     // A producer that is late with its warning opens nothing.
     write(&case, &[about("v2-window-queue-withdrawn", &input, "2")]).await;
-    let snapshot = read(&case).await;
-    assert_eq!(snapshot.totals.firing, 2);
+    assert_eq!(open(&case).await, left);
     // An unknown end stays open whatever its age, and says so.
     sqlx::query("UPDATE operator_alerts SET updated_ms=updated_ms-?")
         .bind(QUIET_MS + 1000)
@@ -100,5 +99,39 @@ async fn a_warning_about_one_message_closes_when_that_message_ran() {
     assert_eq!(open(&case).await, left);
     let alerts = read(&case).await.alerts;
     assert!(alerts.iter().any(|a| a.name == lost && a.end_unknown()));
+    case.finish().await;
+}
+
+/// Only success or a settlement ends a message. A failed turn does not.
+#[tokio::test]
+async fn a_warning_stays_open_when_the_turn_failed_until_the_owner_settles_it() {
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    let chat = case.conversation("Fails").await;
+    case.running_turn(&chat, "fails").await;
+    let (_, message) = case.running_run(&chat).await;
+    let pool = &case.store().pool;
+    let input: String =
+        sqlx::query_scalar("SELECT event_id FROM reasoning_inbox WHERE message_id=?")
+            .bind(message.to_string())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    write(&case, &[about("v2-window-queue-withdrawn", &input, "1")]).await;
+    case.fail_turn(&chat).await;
+    assert_eq!(open(&case).await, [input.clone()]);
+
+    sqlx::query(
+        "INSERT INTO owner_input_retirements(id,owner_id,conversation_id,message_id,event_id,
+           scope_sequence,request_key,reason,retired_at_ms,receipt_json)
+         SELECT 'settled',?,conversation_id,message_id,event_id,sequence,'settled','Settled',1,'{}'
+         FROM reasoning_inbox WHERE event_id=?",
+    )
+    .bind(case.owner().to_string())
+    .bind(&input)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(open(&case).await.is_empty());
     case.finish().await;
 }

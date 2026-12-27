@@ -7,12 +7,11 @@ use dioxus::prelude::*;
 use orkestr_v2_contracts::{
     ledger::NeedsYouRequest,
     task_center::{NeedsOwner, NotStarted, RunningChat, StuckChat, Today, TODAY_PATH},
-    OwnerInputRetirementRequest,
 };
 use orkestr_v2_ui::{
     ledger, message_time,
     route::{Route, Tab},
-    task_center::{stuck_text, today_requests},
+    task_center::stuck_text,
     thread_answer::answer_in_list,
 };
 use serde_json::Value;
@@ -99,7 +98,8 @@ pub fn TodayList(csrf: String) -> Element {
     let groups = groups.read();
     let now = (ledger.clock)().max(groups.needs_you.read_ms);
     let needs_you = groups.needs_you.rows.as_ref();
-    let requests = needs_you.map_or_else(Vec::new, |rows| today_requests(&rows.requests, now));
+    let requests = needs_you.map_or(&[][..], |rows| &rows.requests);
+    let remaining = needs_you.map_or(0, |rows| rows.remaining);
     let alerts = needs_you.map_or(&[][..], |rows| &rows.alerts);
     let not_started = groups.not_started.rows.as_deref().unwrap_or_default();
     let stuck = groups.stuck.rows.as_deref().unwrap_or_default();
@@ -110,9 +110,10 @@ pub fn TodayList(csrf: String) -> Element {
             GroupState { read_ms: groups.needs_you.read_ms, failed: groups.needs_you.failed, now,
                 empty: needs_you.is_some() && requests.is_empty() && alerts.is_empty(),
                 nothing: "Nothing needs you" }
+            if remaining > 0 { p { "{remaining} more chats have a question for you. They appear when these are answered." } }
             ul {
-                for (first, more) in requests {
-                    Question { key: "{first.request.id}", item: first.clone(), more, now }
+                for row in requests {
+                    Question { key: "{row.item.request.id}", item: row.item.clone(), more: row.more, now }
                 }
                 for alert in alerts {
                     li { key: "{alert.id}", class: "today-row",
@@ -175,10 +176,7 @@ fn NotStartedRow(row: NotStarted, csrf: String, now: i64, ondone: EventHandler<(
     let mut notice = use_signal(String::new);
     let id = row.conversation.id.to_string();
     let path = format!("/api/v2/conversations/{id}/inputs/{}", row.message_id);
-    let drop = OwnerInputRetirementRequest {
-        request_key: format!("dropped-by-owner:{}", row.message_id),
-        reason: "Dropped by the owner".into(),
-    };
+    let drop = serde_json::json!({"attempt": row.attempt});
     let send = use_callback(move |(path, body): (String, Value)| {
         if busy() {
             return;
@@ -207,14 +205,16 @@ fn NotStartedRow(row: NotStarted, csrf: String, now: i64, ondone: EventHandler<(
             p { "This message never started: “{row.text}”" More { count: row.more } }
             p { class: "today-next",
                 if row.can_start { "Next: start it again, or drop it if you no longer need it" }
-                else { "Next: a stop holds it. Drop it, and send it again if you still need it" }
+                else if row.can_drop { "Next: it does not start by itself any more. Drop it, and send it again if you still need it" }
+                else { "Next: open the chat to see what holds it" }
             }
             div { class: "ledger-actions",
                 if row.can_start {
                     button { r#type: "button", disabled: busy(), onclick: move |_| send.call((start.clone(), Value::Null)), "Start again" }
                 }
-                button { r#type: "button", disabled: busy(),
-                    onclick: move |_| send.call((format!("{path}/retire"), serde_json::json!(drop))), "Drop" }
+                if row.can_drop {
+                    button { r#type: "button", disabled: busy(), onclick: move |_| send.call((format!("{path}/drop"), drop.clone())), "Drop" }
+                }
             }
             if !notice().is_empty() { p { class: "ledger-error", role: "alert", "{notice}" } }
         }
@@ -245,9 +245,10 @@ fn Question(item: NeedsYouRequest, more: u32, now: i64) -> Element {
             }
             if let Some(action) = &item.request.action { p { class: "ledger-action", strong { "Action " } "{action.summary}" } }
             if let Some(recommended) = item.request.recommended.as_deref() { p { class: "ledger-recommended", strong { "Recommended: " } "{recommended}" } }
-            if in_list {
-                AnswerControls { item: item.clone(), answerable: true, in_list: true }
-            }
+            if let Some(context) = item.request.context.as_deref() { p { class: "ledger-context", "{context}" } }
+            // Mounted also while the answer needs the chat: a changed question
+            // must not lose the draft or count as read again.
+            AnswerControls { item: item.clone(), answerable: in_list, in_list: true }
             a { class: "today-answer", href: answer.hash(), if in_list { "Open in the chat" } else { "Answer in the chat" } }
         }
     }

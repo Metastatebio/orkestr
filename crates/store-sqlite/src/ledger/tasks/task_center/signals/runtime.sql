@@ -77,7 +77,7 @@ inbox_faults AS (
         AND other.through_scope_sequence>=i.sequence AND NOT {release_stop})
    AND (disposition.event_id IS NOT NULL OR f.id IS NOT NULL OR q.state='withdrawn')
    AND NOT EXISTS(SELECT 1 FROM execution_windows w WHERE w.owner_id=?1 AND w.conversation_id=v.conversation_id
-     AND w.input_event_id=i.event_id AND w.state IN ('opening','active','retiring'))
+     AND w.input_event_id=i.event_id AND w.state IN ('opening','active','retiring') AND w.state<>'closed')
    AND NOT EXISTS(SELECT 1 FROM dormant_timer_inputs x JOIN dormant_timer_claims tc ON tc.claim_id=x.claim_id
      JOIN dormant_timers d ON d.owner_id=x.owner_id AND d.namespace=x.namespace
      WHERE x.event_id=i.event_id AND x.owner_id=?1
@@ -98,17 +98,20 @@ failure_signals AS (
         AND (n.linked_ms,n.linked_order)>(l.linked_ms,l.linked_order)
         AND n.state IN ('starting','running','awaiting_acceptance','succeeded'))))
    AND (l.task_id IS NOT NULL OR f.role<>'worker' OR f.occurred_ms>?2-?14)
-   AND (l.task_id IS NOT NULL OR NOT EXISTS(
+   AND (l.task_id IS NOT NULL OR f.role='worker' OR NOT EXISTS(
+      SELECT 1 FROM production_runs n JOIN production_acceptances a ON a.run_id=n.id
+      WHERE n.owner_id=?1 AND n.conversation_id=f.conversation_id AND n.state='succeeded'
+        AND n.scope_sequence>f.scope_sequence AND n.role=f.role))
+   AND (l.task_id IS NOT NULL OR f.role<>'worker' OR NOT EXISTS(
       SELECT 1 FROM production_acceptances a JOIN production_runs n ON n.id=a.run_id
       LEFT JOIN events accepted ON accepted.id=a.event_id AND accepted.owner_id=?1
         AND accepted.conversation_id=f.conversation_id
       WHERE a.owner_id=?1 AND a.conversation_id=f.conversation_id
         AND n.owner_id=?1 AND n.conversation_id=f.conversation_id
-        AND ((f.role<>'worker' AND n.role=f.role AND n.scope_sequence>f.scope_sequence)
-          OR (f.role='worker' AND {recovery_ms}>=f.occurred_ms AND (
-                (n.role='worker' AND n.rowid>f.run_order)
-                OR (n.role='deep' AND n.scope_sequence>f.scope_sequence)
-                OR n.id=f.parent_run_id)))))
+        AND {recovery_ms}>=f.occurred_ms AND (
+          (n.role='worker' AND n.rowid>f.run_order)
+          OR (n.role='deep' AND n.scope_sequence>f.scope_sequence)
+          OR n.id=f.parent_run_id)))
  UNION ALL
  SELECT CASE WHEN f.refusal IS NOT NULL THEN 'retry_refused' WHEN f.is_retry
        AND f.intent_state='queued' THEN 'retry_recorded'

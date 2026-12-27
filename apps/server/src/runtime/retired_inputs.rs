@@ -96,24 +96,64 @@ pub(crate) async fn retire(
 pub(crate) async fn start(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path((id, input)): Path<(String, String)>,
+    Path(input): Path<(String, String)>,
+) -> Result<StatusCode, Error> {
+    start_or_drop(state, headers, input, None).await
+}
+
+/// The attempt of the message that the owner saw when he dropped it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Drop {
+    attempt: String,
+}
+
+/// The owner drops a message that never ran, unless it was started meanwhile.
+pub(crate) async fn drop(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(input): Path<(String, String)>,
+    body: Result<Json<Drop>, JsonRejection>,
+) -> Result<StatusCode, Error> {
+    let Json(drop) = body.map_err(|_| invalid())?;
+    start_or_drop(state, headers, input, Some(drop.attempt)).await
+}
+
+async fn start_or_drop(
+    state: AppState,
+    headers: HeaderMap,
+    (id, input): (String, String),
+    drop: Option<String>,
 ) -> Result<StatusCode, Error> {
     browser::owner(&state, &headers).await?;
     browser::guard(
         &state,
         &axum::http::Method::POST,
-        "start_owner_input",
+        if drop.is_some() {
+            "drop_owner_input"
+        } else {
+            "start_owner_input"
+        },
         &headers,
     )
     .await?;
     let conversation = ConversationId(Uuid::parse_str(&id).map_err(|_| invalid())?);
     let message = MessageId(Uuid::parse_str(&input).map_err(|_| invalid())?);
     let credential = browser::credential(&headers)?;
-    match state
-        .store
-        .start_input_for_browser(&credential, &conversation, &message)
-        .await
-    {
+    let store = &state.store;
+    let done = match &drop {
+        Some(attempt) => {
+            store
+                .drop_input_for_browser(&credential, &conversation, &message, attempt)
+                .await
+        }
+        None => {
+            store
+                .start_input_for_browser(&credential, &conversation, &message)
+                .await
+        }
+    };
+    match done {
         Ok(true) => {
             if let Some(wake) = state.ledger_dispatch_wake() {
                 wake();
@@ -122,8 +162,8 @@ pub(crate) async fn start(
         }
         Ok(false) => Err(Error(
             StatusCode::CONFLICT,
-            "input_not_startable",
-            "This message cannot start any more. Open the chat to see it.",
+            "input_changed",
+            "This message changed meanwhile. Look at the list again.",
         )),
         Err(RuntimeStoreError::Unauthorized) => Err(unauthorized()),
         Err(RuntimeStoreError::NotFound) => Err(Error(
@@ -133,8 +173,8 @@ pub(crate) async fn start(
         )),
         Err(_) => Err(Error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "input_start_unavailable",
-            "The message could not be started now",
+            "input_unavailable",
+            "This did not work now. Try again.",
         )),
     }
 }

@@ -1,7 +1,8 @@
 use crate::ledger::tests_fixture::*;
 use orkestr_v2_contracts::{
+    ledger::RequestOpen,
     task_center::{SignalKind, Today},
-    ConversationId, InputAuthor, MessageId, OwnerInputRetirementRequest,
+    ConversationId, InputAuthor, MessageId,
 };
 use uuid::Uuid;
 
@@ -15,7 +16,7 @@ async fn read(lab: &Lab) -> Today {
 fn chats(today: &Today) -> [Vec<Uuid>; 3] {
     let needs = today.needs_you.iter().flat_map(|group| &group.requests);
     [
-        needs.map(|item| item.request.conversation_id).collect(),
+        needs.map(|row| row.item.request.conversation_id).collect(),
         (today.stuck.iter().flatten())
             .map(|row| row.conversation.id.0)
             .collect(),
@@ -71,7 +72,7 @@ async fn a_question_a_failed_job_and_a_running_job_are_each_listed_once() {
     let today = read(&lab).await;
     assert_eq!(
         chats(&today),
-        [vec![asks, asks], vec![failed.0], vec![runs.0, queued.0]]
+        [vec![asks], vec![failed.0], vec![runs.0, queued.0]]
     );
     let stuck = &today.stuck.as_ref().unwrap()[0];
     assert_eq!(stuck.kind, SignalKind::ExecutionFailed);
@@ -92,10 +93,44 @@ async fn a_question_a_failed_job_and_a_running_job_are_each_listed_once() {
         .unwrap();
     let today = read(&lab).await;
     assert!(today.running.is_none());
-    assert_eq!(
-        chats(&today),
-        [vec![asks, asks], vec![failed.0], Vec::new()]
-    );
+    assert_eq!(chats(&today), [vec![asks], vec![failed.0], Vec::new()]);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn older_optional_and_expired_questions_never_hide_a_required_one() {
+    let lab = Lab::named("Asks").await;
+    let optional = RequestOpen {
+        blocking: false,
+        ..ask("optional", None)
+    };
+    let optional = lab.open("optional", optional).await;
+    // 300 older optional questions, then 300 older required ones that expired.
+    let columns: String = sqlx::query_scalar(
+        "SELECT group_concat(name) FROM pragma_table_info('ledger_requests')
+         WHERE name NOT IN ('id','number','request_key','created_ms','blocking','expires_ms')",
+    )
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    sqlx::query(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600)
+         INSERT INTO ledger_requests(id,number,request_key,created_ms,blocking,expires_ms,{columns})
+         SELECT printf('90000000-0000-4000-8000-%012d',i),1000+i,'old-'||i,i,i>300,
+           CASE WHEN i>300 THEN 1000 END,{columns} FROM ledger_requests CROSS JOIN n WHERE id=?"
+    ))
+    .bind(optional.id.to_string())
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
+    let required = lab.open("required", ask("required", None)).await;
+    lab.open("second", ask("second", None)).await;
+
+    let needs = read(&lab).await.needs_you.unwrap();
+    let shown: Vec<_> = (needs.requests.iter())
+        .map(|row| (row.item.request.id, row.more))
+        .collect();
+    assert_eq!((shown, needs.remaining), (vec![(required.id, 1)], 0));
     lab.finish().await;
 }
 
@@ -120,7 +155,7 @@ async fn a_message_that_never_started_is_stuck_until_the_owner_starts_or_drops_i
     }
     let listed = async || {
         let rows = read(&lab).await.not_started.unwrap().into_iter();
-        rows.map(|row| (row.message_id, row.text, row.can_start))
+        rows.map(|row| (row.message_id, row.text, row.can_start && row.can_drop))
             .collect::<Vec<_>>()
     };
     let (lost, dropped) = (&messages[0], &messages[1]);
@@ -133,25 +168,57 @@ async fn a_message_that_never_started_is_stuck_until_the_owner_starts_or_drops_i
         "Core starts the recent one by itself"
     );
 
+    let lost_attempt = read(&lab).await.not_started.unwrap()[1].attempt.clone();
     assert!(store
         .start_input_for_browser(browser, &lost.0, &lost.1)
         .await
         .unwrap());
     let again = store.start_input_for_browser(browser, &lost.0, &lost.1);
     assert!(!again.await.unwrap(), "it has its place already");
-    let drop = OwnerInputRetirementRequest {
-        request_key: format!("dropped-by-owner:{}", dropped.1),
-        reason: "Dropped by the owner".into(),
-    };
-    store
-        .retire_owner_input_for_browser(browser, &dropped.0, &dropped.1, &drop)
-        .await
-        .unwrap();
+    // A Drop of the line from before the Start does nothing.
+    let stale = store.drop_input_for_browser(browser, &lost.0, &lost.1, &lost_attempt);
+    assert!(!stale.await.unwrap());
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM execution_window_queue WHERE message_id=? AND state='queued'",
+    )
+    .bind(lost.1.to_string())
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, 1);
+    let drop = store.drop_input_for_browser(browser, &dropped.0, &dropped.1, "");
+    assert!(drop.await.unwrap());
     assert!(!store
         .start_input_for_browser(browser, &dropped.0, &dropped.1)
         .await
         .unwrap());
     assert!(listed().await.is_empty());
     assert_eq!(chats(&read(&lab).await)[2].last(), Some(&lost.0 .0));
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_message_the_owner_stop_holds_is_listed_at_once_and_can_only_be_dropped() {
+    let lab = Lab::named("Home").await;
+    let chat = lab.case.conversation("Stopped").await;
+    lab.case.running_turn(&chat, "first").await;
+    let author = Some(InputAuthor::Owner);
+    let held = lab.case.message(&chat, "next", "Next", author, true).await;
+    assert!(read(&lab).await.not_started.unwrap().is_empty());
+    lab.case.owner_stop(&chat).await;
+
+    let rows = read(&lab).await.not_started.unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(
+        (row.message_id.0, row.can_start, row.can_drop),
+        (held, false, true)
+    );
+    let (store, browser) = (lab.store(), lab.case.browser());
+    let start = store.start_input_for_browser(browser, &chat, &row.message_id);
+    assert!(!start.await.unwrap());
+    let drop = store.drop_input_for_browser(browser, &chat, &row.message_id, &row.attempt);
+    assert!(drop.await.unwrap());
+    assert!(read(&lab).await.not_started.unwrap().is_empty());
     lab.finish().await;
 }

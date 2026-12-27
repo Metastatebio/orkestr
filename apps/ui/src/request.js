@@ -69,7 +69,7 @@ const modelSettings = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9
 const chatSettings = (["GET", "PUT"].includes(input.method) && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\?include_goal_footer=true$/.test(input.path)) ||
     (input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\/models$/.test(input.path));
 // The owner starts or drops one message that never ran.
-const waitingInput = input.method === "POST" && /^\/api\/v2\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/inputs\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:start|retire)$/.test(input.path);
+const waitingInput = input.method === "POST" && /^\/api\/v2\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/inputs\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:start|drop)$/.test(input.path);
 const intelligence = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/intelligence$/.test(input.path);
 if (!ledger && !taskCenter && !goals && !sidebarGoals && !enrollment && !modelSettings && !chatSettings && !intelligence && !waitingInput && !deskRequest && !health && !signIn && !localAccount && !sites && !appLinks && !capabilityView && !workspace && !updates && !timerDetail && !security.test(input.path) && !vault.test(input.path) && !credentials.test(input.path) && !route.test(input.path) && !(manage.test(input.path) && !input.path.includes("..")) && !(sidebar.test(input.path) && !input.path.includes(".."))) throw new Error("Invalid API path");
 const headers = {"Content-Type": "application/json"};
