@@ -23,6 +23,28 @@ async fn open(case: &LedgerCase) -> Vec<String> {
     open
 }
 
+async fn input_of(case: &LedgerCase, message: &str) -> String {
+    sqlx::query_scalar("SELECT event_id FROM reasoning_inbox WHERE message_id=?")
+        .bind(message)
+        .fetch_one(&case.store().pool)
+        .await
+        .unwrap()
+}
+
+async fn settle(case: &LedgerCase, input: &str) {
+    sqlx::query(
+        "INSERT INTO owner_input_retirements(id,owner_id,conversation_id,message_id,event_id,
+           scope_sequence,request_key,reason,retired_at_ms,receipt_json)
+         SELECT 'settled',?,conversation_id,message_id,event_id,sequence,'settled','Settled',1,'{}'
+         FROM reasoning_inbox WHERE event_id=?",
+    )
+    .bind(case.owner().to_string())
+    .bind(input)
+    .execute(&case.store().pool)
+    .await
+    .unwrap();
+}
+
 /// The window of one message fails to open, then the message runs.
 #[tokio::test]
 async fn a_warning_about_one_message_closes_when_that_message_ran() {
@@ -34,12 +56,19 @@ async fn a_warning_about_one_message_closes_when_that_message_ran() {
         .await
         .to_string();
     let pool = &case.store().pool;
-    let input: String =
-        sqlx::query_scalar("SELECT event_id FROM reasoning_inbox WHERE message_id=?")
-            .bind(&message)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let input = input_of(&case, &message).await;
+    let beside = case.conversation("Beside").await;
+    let second = case
+        .message(
+            &beside,
+            "second",
+            "synthetic",
+            Some(InputAuthor::Owner),
+            true,
+        )
+        .await
+        .to_string();
+    let second_input = input_of(&case, &second).await;
     let (window, failure) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     let (owner, c, at) = (
         case.owner().to_string(),
@@ -52,20 +81,22 @@ async fn a_warning_about_one_message_closes_when_that_message_ran() {
     sqlx::query("INSERT INTO execution_window_open_failures(id,window_id,owner_id,conversation_id,generation,
         actor,decision,cause,hard_deadline_passed,reconciled_at_ms) VALUES(?,?,?,?,1,'server','abandon_unaccepted','credential_unbound',0,?)")
         .bind(&failure).bind(&window).bind(&owner).bind(&c).bind(at).execute(pool).await.unwrap();
-    sqlx::query(
-        "INSERT INTO execution_window_open_failure_inputs(event_id,failure_id,window_id,owner_id,
-        conversation_id,request_key,semantic_digest,message_id,input_request_key,receipt_json)
-        VALUES(?,?,?,?,?,'synthetic-window','synthetic',?,'late','{}')",
-    )
-    .bind(&input)
-    .bind(&failure)
-    .bind(&window)
-    .bind(&owner)
-    .bind(&c)
-    .bind(&message)
-    .execute(pool)
-    .await
-    .unwrap();
+    for (event, message) in [(&input, &message), (&second_input, &second)] {
+        sqlx::query(
+            "INSERT INTO execution_window_open_failure_inputs(event_id,failure_id,window_id,owner_id,
+            conversation_id,request_key,semantic_digest,message_id,input_request_key,receipt_json)
+            VALUES(?,?,?,?,?,'synthetic-window','synthetic',?,'late','{}')",
+        )
+        .bind(event)
+        .bind(&failure)
+        .bind(&window)
+        .bind(&owner)
+        .bind(&c)
+        .bind(message)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
 
     let lost = Uuid::new_v4().to_string();
     let opened = about("v2-window-open-failed", &window, "1");
@@ -80,6 +111,10 @@ async fn a_warning_about_one_message_closes_when_that_message_ran() {
     case.run_queued_turn(&chat, "late").await;
     assert_eq!(open(&case).await, all, "a turn that runs is not an end");
     case.finish_turn(&chat, "late").await;
+    let mut left = vec![window.clone(), lost.clone(), "other".into()];
+    left.sort();
+    assert_eq!(open(&case).await, left, "the window held a second message");
+    settle(&case, &second_input).await;
     let mut left = vec![lost.clone(), "other".into()];
     left.sort();
     assert_eq!(open(&case).await, left);
@@ -110,28 +145,12 @@ async fn a_warning_stays_open_when_the_turn_failed_until_the_owner_settles_it() 
     let chat = case.conversation("Fails").await;
     case.running_turn(&chat, "fails").await;
     let (_, message) = case.running_run(&chat).await;
-    let pool = &case.store().pool;
-    let input: String =
-        sqlx::query_scalar("SELECT event_id FROM reasoning_inbox WHERE message_id=?")
-            .bind(message.to_string())
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let input = input_of(&case, &message.to_string()).await;
     write(&case, &[about("v2-window-queue-withdrawn", &input, "1")]).await;
     case.fail_turn(&chat).await;
-    assert_eq!(open(&case).await, [input.clone()]);
+    assert_eq!(open(&case).await, std::slice::from_ref(&input));
 
-    sqlx::query(
-        "INSERT INTO owner_input_retirements(id,owner_id,conversation_id,message_id,event_id,
-           scope_sequence,request_key,reason,retired_at_ms,receipt_json)
-         SELECT 'settled',?,conversation_id,message_id,event_id,sequence,'settled','Settled',1,'{}'
-         FROM reasoning_inbox WHERE event_id=?",
-    )
-    .bind(case.owner().to_string())
-    .bind(&input)
-    .execute(pool)
-    .await
-    .unwrap();
+    settle(&case, &input).await;
     assert!(open(&case).await.is_empty());
     case.finish().await;
 }
