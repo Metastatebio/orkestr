@@ -1,0 +1,104 @@
+use super::tests::{event, issue, read, write};
+use super::*;
+use crate::production_runtime::ledger_fixture::LedgerCase;
+use orkestr_v2_contracts::InputAuthor;
+
+fn about(source: &str, name: &str, id: &str) -> AlertEvent {
+    AlertEvent {
+        source: source.into(),
+        name: name.into(),
+        action_item: false,
+        ..event(id, Severity::Warn)
+    }
+}
+
+async fn open(case: &LedgerCase) -> Vec<String> {
+    case.store().close_ended_alerts().await.unwrap();
+    let alerts = read(case).await.alerts.into_iter();
+    let mut open: Vec<_> = alerts
+        .filter(|alert| alert.state == AlertState::Firing)
+        .map(|alert| alert.name)
+        .collect();
+    open.sort();
+    open
+}
+
+/// The window of one message fails to open, then the message runs.
+#[tokio::test]
+async fn a_warning_about_one_message_closes_when_that_message_ran() {
+    let case = LedgerCase::new().await;
+    issue(&case).await;
+    let chat = case.conversation("Late").await;
+    let message = case
+        .message(&chat, "late", "synthetic", Some(InputAuthor::Owner), true)
+        .await
+        .to_string();
+    let pool = &case.store().pool;
+    let input: String =
+        sqlx::query_scalar("SELECT event_id FROM reasoning_inbox WHERE message_id=?")
+            .bind(&message)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let (window, failure) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let (owner, c, at) = (
+        case.owner().to_string(),
+        chat.to_string(),
+        crate::conversation_resources::now_ms(),
+    );
+    sqlx::query("INSERT INTO execution_windows(id,owner_id,conversation_id,generation,state,input_message_id,
+        input_event_id,opened_at_ms,work_deadline_ms,expires_at_ms) VALUES(?1,?2,?3,1,'closed',?4,?5,?6,?6+870000,?6+900000)")
+        .bind(&window).bind(&owner).bind(&c).bind(&message).bind(&input).bind(at).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO execution_window_open_failures(id,window_id,owner_id,conversation_id,generation,
+        actor,decision,cause,hard_deadline_passed,reconciled_at_ms) VALUES(?,?,?,?,1,'server','abandon_unaccepted','credential_unbound',0,?)")
+        .bind(&failure).bind(&window).bind(&owner).bind(&c).bind(at).execute(pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO execution_window_open_failure_inputs(event_id,failure_id,window_id,owner_id,
+        conversation_id,request_key,semantic_digest,message_id,input_request_key,receipt_json)
+        VALUES(?,?,?,?,?,'synthetic-window','synthetic',?,'late','{}')",
+    )
+    .bind(&input)
+    .bind(&failure)
+    .bind(&window)
+    .bind(&owner)
+    .bind(&c)
+    .bind(&message)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let lost = Uuid::new_v4().to_string();
+    let opened = about("v2-window-open-failed", &window, "1");
+    let queue = about("v2-window-queue-deferred", &input, "1");
+    let unknown = about("v2-window-queue-withdrawn", &lost, "1");
+    let other = about("synthetic:other", "other", "1");
+    write(&case, &[opened, queue, unknown, other]).await;
+    let mut all = vec![window.clone(), input.clone(), lost.clone(), "other".into()];
+    all.sort();
+    assert_eq!(open(&case).await, all, "nobody knows yet how it ended");
+
+    case.run_queued_turn(&chat, "late").await;
+    assert_eq!(open(&case).await, all, "a turn that runs is not an end");
+    case.finish_turn(&chat, "late").await;
+    let mut left = vec![lost.clone(), "other".into()];
+    left.sort();
+    assert_eq!(open(&case).await, left);
+
+    // A producer that is late with its warning opens nothing.
+    write(&case, &[about("v2-window-queue-withdrawn", &input, "2")]).await;
+    let snapshot = read(&case).await;
+    assert_eq!(snapshot.totals.firing, 2);
+    // An unknown end stays open whatever its age, and says so.
+    sqlx::query("UPDATE operator_alerts SET updated_ms=updated_ms-?")
+        .bind(QUIET_MS + 1000)
+        .execute(pool)
+        .await
+        .unwrap();
+    write(&case, &[about("synthetic:other", "new", "3")]).await;
+    let mut left = vec![lost.clone(), "new".into()];
+    left.sort();
+    assert_eq!(open(&case).await, left);
+    let alerts = read(&case).await.alerts;
+    assert!(alerts.iter().any(|a| a.name == lost && a.end_unknown()));
+    case.finish().await;
+}

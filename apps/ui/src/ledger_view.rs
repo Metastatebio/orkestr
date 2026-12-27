@@ -31,7 +31,7 @@ pub fn Ledger(route: Route, csrf: String) -> Element {
                 ..
             })
     ) {
-        return rsx! { Today {} };
+        return rsx! { Today { csrf } };
     }
     rsx! {
         section { class: "ledger-page task-center",
@@ -49,7 +49,7 @@ pub fn Ledger(route: Route, csrf: String) -> Element {
 }
 
 #[component]
-fn Today() -> Element {
+fn Today(csrf: String) -> Element {
     use_task_center();
     let access = use_context::<TaskCenterAccess>();
     let ledger = access.ledger;
@@ -85,7 +85,7 @@ fn Today() -> Element {
         .collect();
     rsx! {
         div { class: "ledger-page task-center ledger-today",
-            crate::today_view::TodayList {}
+            crate::today_view::TodayList { csrf: csrf.clone() }
             if !changed.is_empty() {
                 section { "aria-labelledby": "today-changed",
                     h3 { id: "today-changed", "What changed" }

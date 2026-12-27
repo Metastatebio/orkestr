@@ -92,6 +92,53 @@ pub(crate) async fn retire(
         .into_response())
 }
 
+/// The owner starts a message that never ran. It goes back in line once.
+pub(crate) async fn start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, input)): Path<(String, String)>,
+) -> Result<StatusCode, Error> {
+    browser::owner(&state, &headers).await?;
+    browser::guard(
+        &state,
+        &axum::http::Method::POST,
+        "start_owner_input",
+        &headers,
+    )
+    .await?;
+    let conversation = ConversationId(Uuid::parse_str(&id).map_err(|_| invalid())?);
+    let message = MessageId(Uuid::parse_str(&input).map_err(|_| invalid())?);
+    let credential = browser::credential(&headers)?;
+    match state
+        .store
+        .start_input_for_browser(&credential, &conversation, &message)
+        .await
+    {
+        Ok(true) => {
+            if let Some(wake) = state.ledger_dispatch_wake() {
+                wake();
+            }
+            Ok(StatusCode::NO_CONTENT)
+        }
+        Ok(false) => Err(Error(
+            StatusCode::CONFLICT,
+            "input_not_startable",
+            "This message cannot start any more. Open the chat to see it.",
+        )),
+        Err(RuntimeStoreError::Unauthorized) => Err(unauthorized()),
+        Err(RuntimeStoreError::NotFound) => Err(Error(
+            StatusCode::NOT_FOUND,
+            "input_not_found",
+            "Input not found",
+        )),
+        Err(_) => Err(Error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "input_start_unavailable",
+            "The message could not be started now",
+        )),
+    }
+}
+
 /// ORK-798: the owner settles one exact automatic result that sits in a
 /// closed window and can never run (a lapsed claim, or a finished Fast run).
 /// Only the owner's own browser session; the receipt is immutable.

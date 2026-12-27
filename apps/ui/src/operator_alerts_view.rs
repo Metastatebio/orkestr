@@ -384,6 +384,7 @@ fn Card(
             if let Some(what) = &alert.what {
                 p { "{what}" }
             }
+            if alert.end_unknown() { p { strong { "How it ended " } "unknown" } }
             if let Some(impact) = &alert.impact {
                 p { strong { "Impact " } "{impact}" }
             }

@@ -13,12 +13,16 @@ execution, unread messages, current questions and Stop remain available.
 
 Today is the one list of all threads that are neither archived nor restricted:
 Needs you (open required questions, and Inbox entries that ask for an action),
-Stuck (the raised signals Core computes from its records) and Running (live
+Stuck (messages that never started, and the raised signals Core computes from
+its records) and Running (live
 runs, and accepted work that waits for room). One read,
 `GET /api/v2/task-center/today`, gives all three groups. A thread is in one
 group only, the first that applies, with one line: what, since when, and the
 next step. A group that cannot be read says so and keeps its last good reading;
-it is never shown as empty. The page reads again every five seconds while it is
+it is never shown as empty. A message that no turn took within a day, or that
+Core took out of the queue, is shown with how it begins: **Start again** puts it
+back in its old place in its chat (`POST …/inputs/{id}/start`, refused once it
+runs, ran or was dropped), **Drop** retires it. The page reads again every five seconds while it is
 visible, and at once when a question changes. Links to the former second
 overview open Today. The owner can answer approvals, choices and
 text questions on the line. This is the same `request.respond` as in the

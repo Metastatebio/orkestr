@@ -1,6 +1,6 @@
 //! The owner's one list: what needs him, what is stuck and what is running.
 use super::{SignalKind, TaskCenterConversation};
-use crate::ledger::NeedsYouRequest;
+use crate::{ledger::NeedsYouRequest, MessageId};
 use serde::{Deserialize, Serialize};
 
 pub const TODAY_PATH: &str = "/api/v2/task-center/today";
@@ -11,6 +11,9 @@ pub const TODAY_PATH: &str = "/api/v2/task-center/today";
 pub struct Today {
     pub read_ms: i64,
     pub needs_you: Option<NeedsOwner>,
+    /// Messages that never started, oldest first.
+    #[serde(default)]
+    pub not_started: Option<Vec<NotStarted>>,
     pub stuck: Option<Vec<StuckChat>>,
     pub running: Option<Vec<RunningChat>>,
 }
@@ -38,6 +41,19 @@ pub struct StuckChat {
     pub kind: SignalKind,
     pub since_ms: i64,
     /// Further things that are stuck in this chat.
+    pub more: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotStarted {
+    pub conversation: TaskCenterConversation,
+    pub message_id: MessageId,
+    /// How the message begins.
+    pub text: String,
+    pub since_ms: i64,
+    /// False while a stop holds it: then it can only be dropped.
+    pub can_start: bool,
+    /// Further messages of this chat that never started.
     pub more: u32,
 }
 

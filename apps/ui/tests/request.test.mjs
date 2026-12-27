@@ -475,6 +475,8 @@ test('Task Center and the task ledger allow scoped paths and retain mutation CSR
         ['GET', '/api/v2/task-center/counters'],
         ['GET', '/api/v2/task-center/service-levels'],
         ['GET', '/api/v2/task-center/today'],
+        ['POST', `/api/v2/conversations/${id}/inputs/${id}/start`],
+        ['POST', `/api/v2/conversations/${id}/inputs/${id}/retire`],
         ['GET', `/api/v2/task-center/tasks?status=ready_for_review&conversation=${id}&cursor=opaque%2Bfixture%26more&limit=50`],
         ['GET', '/api/v2/task-center/threads?cursor=more&limit=50'],
         ['GET', '/api/v2/task-center/threads?goals=with_goals&search=sample%20review&cursor=more%2Bthreads'],

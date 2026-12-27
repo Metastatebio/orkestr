@@ -94,6 +94,9 @@ pub fn start_waking(
             }
             if Instant::now() >= next_service_levels {
                 crate::status::service_levels::measure(&store).await;
+                if let Err(error) = store.close_ended_alerts().await {
+                    eprintln!("orkestr-v2-server operator_alerts close_failed error={error:?}");
+                }
                 next_service_levels = Instant::now() + SERVICE_LEVELS_PERIOD;
             }
             let rebound = match store.ledger_rebind(BATCH).await {

@@ -1,7 +1,7 @@
 use crate::ledger::tests_fixture::*;
 use orkestr_v2_contracts::{
     task_center::{SignalKind, Today},
-    ConversationId, InputAuthor,
+    ConversationId, InputAuthor, MessageId, OwnerInputRetirementRequest,
 };
 use uuid::Uuid;
 
@@ -96,5 +96,62 @@ async fn a_question_a_failed_job_and_a_running_job_are_each_listed_once() {
         chats(&today),
         [vec![asks, asks], vec![failed.0], Vec::new()]
     );
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_message_that_never_started_is_stuck_until_the_owner_starts_or_drops_it() {
+    let lab = Lab::named("Home").await;
+    let (store, browser) = (lab.store(), lab.case.browser());
+    let mut messages = Vec::new();
+    for (name, age) in [("Lost", 90_000), ("Dropped", 100_000), ("Recent", 600)] {
+        let chat = lab.case.conversation(name).await;
+        let message = lab
+            .case
+            .message(&chat, name, "Do it", Some(InputAuthor::Owner), true)
+            .await;
+        sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE message_id=?")
+            .bind(format!("-{age} seconds"))
+            .bind(message.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        messages.push((chat, MessageId(message)));
+    }
+    let listed = async || {
+        let rows = read(&lab).await.not_started.unwrap().into_iter();
+        rows.map(|row| (row.message_id, row.text, row.can_start))
+            .collect::<Vec<_>>()
+    };
+    let (lost, dropped) = (&messages[0], &messages[1]);
+    assert_eq!(
+        listed().await,
+        [
+            (dropped.1.clone(), "Do it".into(), true),
+            (lost.1.clone(), "Do it".into(), true)
+        ],
+        "Core starts the recent one by itself"
+    );
+
+    assert!(store
+        .start_input_for_browser(browser, &lost.0, &lost.1)
+        .await
+        .unwrap());
+    let again = store.start_input_for_browser(browser, &lost.0, &lost.1);
+    assert!(!again.await.unwrap(), "it has its place already");
+    let drop = OwnerInputRetirementRequest {
+        request_key: format!("dropped-by-owner:{}", dropped.1),
+        reason: "Dropped by the owner".into(),
+    };
+    store
+        .retire_owner_input_for_browser(browser, &dropped.0, &dropped.1, &drop)
+        .await
+        .unwrap();
+    assert!(!store
+        .start_input_for_browser(browser, &dropped.0, &dropped.1)
+        .await
+        .unwrap());
+    assert!(listed().await.is_empty());
+    assert_eq!(chats(&read(&lab).await)[2].last(), Some(&lost.0 .0));
     lab.finish().await;
 }

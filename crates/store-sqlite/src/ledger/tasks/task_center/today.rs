@@ -2,10 +2,12 @@
 //! fails is `None`, so the page never shows it as empty.
 use super::{now_ms, signals, sql, unavailable, Conn, Result, Store};
 use crate::ledger::{needs_you_chat, query};
-use crate::production_runtime::cut_release::occurred_ms;
+use crate::production_runtime::{cut_release::occurred_ms, not_started};
 use orkestr_v2_contracts::{
-    task_center::{ActionAlert, NeedsOwner, RunningChat, StuckChat, TaskCenterConversation, Today},
-    ConversationId, OwnerId,
+    task_center::{
+        ActionAlert, NeedsOwner, NotStarted, RunningChat, StuckChat, TaskCenterConversation, Today,
+    },
+    ConversationId, MessageId, OwnerId,
 };
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -21,16 +23,23 @@ impl Store {
         let (me, now, cuts) = (owner.to_string(), now_ms(), signals::cut_json(cuts)?);
         let names = names(c, &me).await?;
         let needs_you = needs_you(c, &me, now).await.ok();
+        let not_started = not_started(c, &me, now, &names).await.ok();
         let stuck = signals::stuck(c, &me, now, &cuts).await.ok();
         let running = running(c, &me, &names).await.ok();
         tx.commit().await.map_err(unavailable)?;
 
-        // One line per chat: a question goes before a fault, a fault before work.
+        // One line per chat: a question goes before a message that never started,
+        // that before a fault, a fault before work.
         let mut listed: HashSet<Uuid> = needs_you
             .iter()
             .flat_map(|group| &group.requests)
             .map(|item| item.request.conversation_id)
             .collect();
+        let not_started = not_started.map(|mut rows| {
+            rows.retain(|row| !listed.contains(&row.conversation.id.0));
+            rows
+        });
+        listed.extend((not_started.iter().flatten()).map(|row| row.conversation.id.0));
         let stuck = stuck.map(|chats| {
             let mut rows: Vec<_> = chats
                 .into_iter()
@@ -51,6 +60,7 @@ impl Store {
         Ok(Today {
             read_ms: now,
             needs_you,
+            not_started,
             stuck,
             running: running.map(|mut rows| {
                 rows.retain(|row| !listed.contains(&row.conversation.id.0));
@@ -112,6 +122,36 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<NeedsOwner> {
             })
             .collect(),
     })
+}
+
+/// The oldest message of each chat that never started, and how many more.
+async fn not_started(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+    names: &HashMap<Uuid, String>,
+) -> Result<Vec<NotStarted>> {
+    let inputs = not_started::not_started(c, owner, now)
+        .await
+        .map_err(unavailable)?;
+    let mut rows: Vec<NotStarted> = Vec::new();
+    for input in inputs {
+        let id = Uuid::parse_str(&input.conversation_id).map_err(unavailable)?;
+        let Some(name) = names.get(&id) else { continue };
+        if let Some(first) = rows.iter_mut().find(|row| row.conversation.id.0 == id) {
+            first.more += 1;
+            continue;
+        }
+        rows.push(NotStarted {
+            conversation: conversation(id, name),
+            message_id: MessageId(Uuid::parse_str(&input.message_id).map_err(unavailable)?),
+            text: input.text,
+            since_ms: input.since_ms,
+            can_start: !input.held,
+            more: 0,
+        });
+    }
+    Ok(rows)
 }
 
 /// Chat, start, waiting for room, and the linked task with its next step.

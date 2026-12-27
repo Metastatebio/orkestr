@@ -124,3 +124,23 @@ async fn retired_input_http_retains_auth_origin_csrf_and_exact_scope_guards() {
     );
     state.store.close().await;
 }
+
+#[tokio::test]
+async fn the_owner_starts_a_waiting_message_once() {
+    let (_root, state, conversation, message) = fixture().await;
+    let call = |headers| {
+        let path = Path((conversation.to_string(), message.to_string()));
+        let state = State(state.clone());
+        async move {
+            match start(state, headers, path).await {
+                Ok(status) => status,
+                Err(error) => error.into_response().status(),
+            }
+        }
+    };
+    let mut foreign = authorized();
+    foreign.insert("x-orkestr-csrf", "wrong".parse().unwrap());
+    assert_eq!(call(foreign).await, StatusCode::FORBIDDEN);
+    assert_eq!(call(authorized()).await, StatusCode::NO_CONTENT);
+    assert_eq!(call(authorized()).await, StatusCode::CONFLICT);
+}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { A, C } from './headless-workspace-mock.mjs';
 import { uuid } from './headless-workspace-fixtures.mjs';
 import { request } from './headless-needs-you.mjs';
-import { answerInList } from './headless-answer-in-list.mjs';
+import { answerInList, startOrDrop } from './headless-answer-in-list.mjs';
 import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
 
 const COUNTERS = '/api/v2/task-center/counters';
@@ -132,6 +132,7 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
       await page.waitForSelector(`${today} ${needsYou} p`);
     }
     await answerInList({ page, state, origin, phone, screenshot });
+    await startOrDrop({ page, state, origin, phone, screenshot });
   } finally {
     delete state.todayUnreadable;
     Object.assign(state, saved);
