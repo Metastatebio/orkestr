@@ -510,9 +510,12 @@ fn project_goal(n: u32, goal: LedgerGoal) -> WhatsappGoal {
         due: goal.state.due,
         pace: goal.pace,
         status: match goal.state.status {
-            GoalStatus::Active | GoalStatus::Unknown => WhatsappGoalStatus::Active,
-            GoalStatus::Paused | GoalStatus::Failed => WhatsappGoalStatus::Paused,
+            GoalStatus::Paused => WhatsappGoalStatus::Paused,
             GoalStatus::Done => WhatsappGoalStatus::Done,
+            // Whatever counts against the limit is shown as active.
+            GoalStatus::Active | GoalStatus::Failed | GoalStatus::Unknown => {
+                WhatsappGoalStatus::Active
+            }
         },
         progress_text: goal.state.progress.clone(),
         progress: goal.state.progress,

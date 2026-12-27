@@ -291,6 +291,20 @@ async fn a_fourth_open_goal_is_refused_and_a_chat_with_more_keeps_them() {
     assert_eq!(lab.owner("fourth", fourth.clone()).await, full);
     let own = update(LedgerGoalId(Uuid::new_v4()), json!({"title": "Own goal"}));
     assert_eq!(lab.agent("own", own).await, full);
+    // A failed goal counts too, and WhatsApp shows it as active.
+    sqlx::query("UPDATE ledger_goals SET state=json_set(state,'$.status','failed') WHERE id=?")
+        .bind(ids[1].to_string())
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(lab.owner("after-failure", fourth.clone()).await, full);
+    let shown = lab
+        .store()
+        .ledger_whatsapp_goals(lab.case.adapter(), lab.case.owner(), &lab.c)
+        .await
+        .unwrap();
+    let active = orkestr_v2_contracts::ledger::whatsapp_goals::WhatsappGoalStatus::Active;
+    assert!(shown.goals.iter().all(|goal| goal.status == active));
 
     let edit = |id, status| {
         let goal = GoalSetTarget::Edit {
