@@ -555,6 +555,9 @@ pub struct RequestBindMessage {
     pub expected_request_revision: i64,
     pub response: ResponseValue,
     pub source_message_id: uuid::Uuid,
+    /// The message names no request, but clearly answers several.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub covers_several: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

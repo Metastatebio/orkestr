@@ -138,6 +138,7 @@ async fn the_browser_cannot_assert_or_replay_its_way_into_adapter_provenance() {
         assert_eq!(responses(&lab, message).await, 0);
         assert_eq!(lab.count(&format!("SELECT count(*) FROM reasoning_inbox WHERE message_id='{message}' AND state='queued'")).await, 1);
     }
+    received_by_core(lab.store()).await;
     let genuine = post(&lab, adapter, "adapter", "R-1 approve", None).await;
     assert_eq!(pass(lab.store()).await, 1);
     let detail = lab.detail(task).await;

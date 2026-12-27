@@ -14,7 +14,7 @@
     "body": "Sample saved. Grüße 👋",
     "system": "🚨 Sample verification unavailable",
     "ledger_footer": {
-      "text": "—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer",
+      "text": "—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply R-1 + answer",
       "work": "—\n*This thread*\n🔵 Working · Sample verification",
       "items": [
         {
@@ -32,8 +32,8 @@
       "open_tasks": 2,
       "open_decisions": 1
     },
-    "routine": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Sample verification\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer\n\nGoal 1: Publish a sample · +1 goal · Open: 2 tasks · 1 decision",
-    "quiet": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer",
+    "routine": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Sample verification\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply R-1 + answer\n\nGoal 1: Publish a sample · +1 goal · Open: 2 tasks · 1 decision",
+    "quiet": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply R-1 + answer",
     "work_started": "🔵 Started · Sample verification",
     "routine_settings": [
       {
@@ -136,7 +136,7 @@
       }
     ],
     "path_ledger_footer": {
-      "text": "—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply 1 + answer",
+      "text": "—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply R-1 + answer",
       "work": "—\n*This thread*\n🔵 Working · Review [deck](</home/synthetic/My Deck.pdf>)",
       "items": [
         {
@@ -155,9 +155,9 @@
       "open_decisions": 0,
       "decision_refs": []
     },
-    "shared_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)",
-    "owner_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply 1 + answer\n\nGoal 1: Review /home/synthetic/private.txt",
-    "unverified_owner_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)",
+    "shared_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply R-1 + answer\n\nGoal 1: Review private.txt (not attached)",
+    "owner_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply R-1 + answer\n\nGoal 1: Review /home/synthetic/private.txt",
+    "unverified_owner_paths": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply R-1 + answer\n\nGoal 1: Review private.txt (not attached)",
     "coordinator_body": "Checking the sample.",
     "final_body_paths": {
       "body": "Saved to /home/synthetic/private.txt\nSee [this file](/home/synthetic/report.pdf).",
@@ -196,7 +196,7 @@
       "group": 0,
       "author": "owner",
       "input": "routine",
-      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Sample verification\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer\n\nGoal 1: Publish a sample · +1 goal · Open: 2 tasks · 1 decision\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Sample verification\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply R-1 + answer\n\nGoal 1: Publish a sample · +1 goal · Open: 2 tasks · 1 decision\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
       "audience": "owner",
       "recipient": "owner-fixture@g.us"
     },
@@ -205,7 +205,7 @@
       "group": 1,
       "author": "participant",
       "input": "quiet",
-      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply R-1 + answer\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
       "audience": "participants",
       "recipient": "shared-fixture@g.us"
     },
@@ -214,7 +214,7 @@
       "group": 2,
       "author": "owner",
       "input": "quiet",
-      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer",
+      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply R-1 + answer",
       "audience": "owner",
       "recipient": "quiet-fixture@g.us"
     },
@@ -224,7 +224,7 @@
       "author": "participant",
       "input": "quiet",
       "isolated": true,
-      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply 1 + answer",
+      "text": "Sample saved. Grüße 👋\n\n—\n*Needs you here (1)*\n1 · Which legal address goes on the cover page? Reply R-1 + answer",
       "audience": "participants",
       "recipient": "shared-fixture@g.us"
     },
@@ -255,7 +255,7 @@
       "input": "shared_paths",
       "path_footer": true,
       "owner_only_verified": true,
-      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply R-1 + answer\n\nGoal 1: Review private.txt (not attached)\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
       "audience": "participants",
       "recipient": "shared-fixture@g.us"
     },
@@ -266,7 +266,7 @@
       "input": "owner_paths",
       "path_footer": true,
       "owner_only_verified": true,
-      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply 1 + answer\n\nGoal 1: Review /home/synthetic/private.txt\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use /home/synthetic/cover.txt? Reply R-1 + answer\n\nGoal 1: Review /home/synthetic/private.txt\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
       "audience": "owner",
       "recipient": "owner-fixture@g.us"
     },
@@ -277,7 +277,7 @@
       "input": "unverified_owner_paths",
       "path_footer": true,
       "owner_only_verified": false,
-      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply 1 + answer\n\nGoal 1: Review private.txt (not attached)\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
+      "text": "Sample saved. Grüße 👋\n\n—\n*This thread*\n🔵 Working · Review deck: My Deck.pdf (not attached)\n\n—\n*Needs you here (1)*\n1 · Use cover.txt (not attached)? Reply R-1 + answer\n\nGoal 1: Review private.txt (not attached)\n\n🤖 codex fixture-model/high · Agent · msg:*final*\ncodex wk: 80%\nclaude 5h: 90% (1h30) wk: 70%\nq:1 · load:25% · api:0% · help:/help",
       "audience": "owner",
       "recipient": "owner-fixture@g.us"
     },

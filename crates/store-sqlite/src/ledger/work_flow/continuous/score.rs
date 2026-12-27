@@ -410,6 +410,7 @@ pub(super) async fn resume(
             value: &ResponseValue::Text { text: reply.text },
             source: None,
             bound_message: None,
+            covers_several: false,
         },
     )
     .await?;

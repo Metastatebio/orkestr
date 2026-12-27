@@ -1,5 +1,5 @@
 //! A chat's Orkestr icon, drawn from its name ("ORKESTR" over the chat name, "W<n>" for worker
-//! sub-chats): `GET /api/v2/thread-icons/{conversation}`.
+//! sub-chats) and served by conversation ID.
 //! Retires: W4-07 (older-runtime chat icons)
 
 use crate::*;

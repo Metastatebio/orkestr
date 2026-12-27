@@ -106,6 +106,7 @@ async fn whatsapp_reminder_needs_an_answer_to_the_current_delivered_revision() {
 #[tokio::test]
 async fn whatsapp_cannot_upgrade_a_delivered_revision_or_borrow_browser_provenance() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let opened = lab
         .agent("publish", publish(approval("send", None, 'a')))
         .await
@@ -121,12 +122,12 @@ async fn whatsapp_cannot_upgrade_a_delivered_revision_or_borrow_browser_provenan
     let stale = delivered("stale-delivery", "yes", number(&opened), opened.revision);
     let (message, _) = admit(&lab, lab.case.adapter(), stale.clone()).await;
     assert_eq!(responses(&lab, message).await, 0);
-    assert_eq!(clarifications(&lab).await, 1);
+    assert_eq!(clarifications(&lab).await, 0);
     assert_eq!(
         admit(&lab, lab.case.adapter(), stale).await,
         (message, true)
     );
-    assert_eq!(clarifications(&lab).await, 1);
+    assert_eq!(clarifications(&lab).await, 0);
     let mut mismatched = delivered(
         "mismatched-words",
         "yes",
@@ -136,7 +137,7 @@ async fn whatsapp_cannot_upgrade_a_delivered_revision_or_borrow_browser_provenan
     mismatched.text = "[WhatsApp: Synthetic thread]\n\nOwner: Do not proceed".into();
     let (message, _) = admit(&lab, lab.case.adapter(), mismatched).await;
     assert_eq!(responses(&lab, message).await, 0);
-    assert_eq!(clarifications(&lab).await, 2);
+    assert_eq!(clarifications(&lab).await, 0);
     for (key, author) in [
         ("browser", InputAuthor::Owner),
         ("worker", InputAuthor::V1Agent),
@@ -193,7 +194,7 @@ async fn delivered_reply_cannot_approve_when_its_canonical_source_is_gone() {
         context(&lab, request.id).await.item.request.state,
         RequestState::Open
     );
-    assert_eq!(clarifications(&lab).await, 1);
+    assert_eq!(clarifications(&lab).await, 0);
     assert_eq!(
         lab.count("SELECT count(*) FROM ledger_continuations").await,
         0
