@@ -41,13 +41,17 @@ const CONTINUOUS_INPUT: &str = "EXISTS(
     WHERE ls.message_id=m.id AND ls.owner_id=m.owner_id
       AND ls.conversation_id=m.conversation_id AND ls.state='admitted')";
 
-/// The inputs whose fence is not a source session: a continuous goal's, and a session of the goals
-/// timer, which starts only while its goal is the same (`goal_sessions::outdated`).
+/// The inputs whose fence is not a source session: a continuous goal's, a session of the goals timer
+/// (`goal_sessions::outdated`) and a start for an alert (`alert_start::outdated`).
 fn own_fence() -> String {
     format!(
         "({CONTINUOUS_INPUT} OR EXISTS(SELECT 1 FROM dormant_timer_inputs gt
            JOIN dormant_timer_targets gn ON gn.owner_id=gt.owner_id AND gn.namespace=gt.namespace
-           WHERE gt.message_id=m.id AND gn.source_thread_id='{}'))",
+           WHERE gt.message_id=m.id AND gn.source_thread_id='{}')
+         OR EXISTS(SELECT 1 FROM ledger_system_continuations la
+           JOIN ledger_dependencies ld ON ld.id=la.dependency_id
+           WHERE la.message_id=m.id AND la.owner_id=m.owner_id AND la.state='admitted'
+             AND ld.dependency_key GLOB 'alert:*' AND ld.satisfied_by='system'))",
         crate::timers::goal_sessions::SOURCE_THREAD
     )
 }

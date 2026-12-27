@@ -7,8 +7,8 @@
 use super::rows::load_task;
 use super::system_admit::{render, system_event, Due, SYSTEM_INPUT_KEY};
 use super::system_limits::{
-    chain, limits_in, limits_or, needs_direction, next_step, open_direction, waits_for_owner,
-    DEADLINE_ALLOWANCE, RAN_OR_MAY_RUN,
+    chain, limits_for_deadline, limits_in, needs_direction, next_step, open_direction,
+    waits_for_owner, RAN_OR_MAY_RUN,
 };
 use super::*;
 use crate::timers::input::stop_revoked;
@@ -83,10 +83,8 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
         close(c, &me, due, SystemClosed::Replaced, now).await?;
         return Ok(Gate::Closed);
     }
-    let limits = if deadline.is_some() {
-        limits_or(c, &me, &conversation, DEADLINE_ALLOWANCE).await?
-    } else if alert.is_some() {
-        limits_or(c, &me, &conversation, LedgerSystemLimits::DEFAULT).await?
+    let limits = if deadline.is_some() || alert.is_some() {
+        limits_for_deadline(c, &me, &conversation).await?
     } else {
         limits_in(c, &me, &conversation).await?.0
     };

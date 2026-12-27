@@ -87,7 +87,7 @@ async fn tasks(lab: &Lab) -> (i64, i64) {
 async fn later(lab: &Lab, ms: i64) {
     let pool = &lab.store().pool;
     for sql in [
-        "UPDATE ledger_continuations SET created_ms=created_ms-?1",
+        "UPDATE ledger_task_runs SET linked_ms=linked_ms-?1",
         "UPDATE ledger_system_continuations SET admitted_ms=admitted_ms-?1",
     ] {
         sqlx::query(sql).bind(ms).execute(pool).await.unwrap();
@@ -168,8 +168,7 @@ async fn a_start_belongs_to_one_opening_and_one_chat() {
     let late = [late];
     let written = store.write_operator_alerts(TOKEN, &late);
     assert_eq!(written.await.unwrap(), 1);
-    let tick = pass(&supervisor).await;
-    assert_eq!((tick.closed, tick.admitted), (1, 1));
+    assert_eq!(pass(&supervisor).await.admitted, 1);
     let chats: Vec<String> = sqlx::query_scalar(
         "SELECT conversation_id FROM messages WHERE request_key GLOB 'ledger-system:*'",
     )
@@ -177,6 +176,45 @@ async fn a_start_belongs_to_one_opening_and_one_chat() {
     .await
     .unwrap();
     assert_eq!(chats, [other.to_string()]);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_in_line_gives_way_and_a_worse_alert_is_no_new_one() {
+    let (lab, supervisor) = lab().await;
+    let other = lab.case.conversation("Other").await;
+    let store = lab.store();
+    let enroll = store.ledger_enroll(lab.case.browser(), lab.case.owner(), &other, true);
+    enroll.await.unwrap();
+    lab.case.grant(&other).await;
+    assert!(disk(&lab, Severity::Warn).await.fixing.is_some());
+    assert_eq!(pass(&supervisor).await.admitted, 1);
+    // It waits in line, then the alert names another chat.
+    named(&lab, "monitors", Severity::Warn, Some(&other), false).await;
+    let shown = store.operator_alerts(lab.case.browser()).await.unwrap();
+    assert_eq!(shown.alerts[0].fixing.as_ref().unwrap().id, other);
+    let claim = lab.case.claim(&lab.c).await.unwrap();
+    lab.case.assert_fenced(&claim).await;
+    lab.store().ledger_observe(64).await.unwrap();
+    assert_eq!(pass(&supervisor).await.admitted, 1);
+    assert_eq!(tasks(&lab).await, (2, 1));
+
+    // This one runs. Two days later the same problem gets worse.
+    lab.case.run_queued_turn(&other, "other").await;
+    lab.store().ledger_observe(64).await.unwrap();
+    lab.case.finish_turn(&other, "other").await;
+    lab.store().ledger_observe(64).await.unwrap();
+    pass(&supervisor).await;
+    later(&lab, 2 * DAY).await;
+    named(&lab, "monitors", Severity::Crit, Some(&other), false).await;
+    assert_eq!(tasks(&lab).await, (2, 0));
+    // Closed while the start is in line.
+    disk(&lab, Severity::Ok).await;
+    disk(&lab, Severity::Warn).await;
+    assert_eq!(pass(&supervisor).await.admitted, 1);
+    disk(&lab, Severity::Ok).await;
+    let claim = lab.case.claim(&lab.c).await.unwrap();
+    lab.case.assert_fenced(&claim).await;
     lab.finish().await;
 }
 

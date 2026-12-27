@@ -37,20 +37,15 @@ pub(crate) async fn limits_in(
 /// Migration 0110 has no closed reason for it, so the row stays `admitted`.
 pub(super) const RAN_OR_MAY_RUN: &str = "NOT EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.message_id=s.message_id AND substr(r.request_key,1,9)='cut-pass:')";
 
-/// Deadline starts in a chat whose limits nobody chose to be 0.
-pub(super) const DEADLINE_ALLOWANCE: LedgerSystemLimits = LedgerSystemLimits {
-    per_hour: 2,
-    per_day: 2,
-    ..LedgerSystemLimits::DEFAULT
-};
+/// Deadline starts per day in a chat whose limits nobody chose to be 0.
+const DEADLINE_ALLOWANCE: u32 = 2;
 
-/// The limits for a start of Core's own. A chat gets zeros with `updated_ms` 0 when it joins the
-/// list. Those are nobody's wish and give way to `unchosen`. Zeros with a time are the owner's.
-pub(super) async fn limits_or(
+/// The limits for a deadline start. A chat gets zeros with `updated_ms` 0 when it joins the list.
+/// Those are nobody's wish and leave a small allowance. Zeros with a time are the owner's.
+pub(super) async fn limits_for_deadline(
     c: &mut Conn,
     owner: &str,
     conversation: &str,
-    unchosen: LedgerSystemLimits,
 ) -> Result<LedgerSystemLimits> {
     let (limits, _) = limits_in(c, owner, conversation).await?;
     let nobodys: bool = sqlx::query_scalar(
@@ -62,10 +57,13 @@ pub(super) async fn limits_or(
     .fetch_one(c)
     .await
     .map_err(unavailable)?;
-    Ok(if nobodys && limits.disabled() {
-        unchosen
-    } else {
-        limits
+    if !(nobodys && limits.disabled()) {
+        return Ok(limits);
+    }
+    Ok(LedgerSystemLimits {
+        per_hour: DEADLINE_ALLOWANCE,
+        per_day: DEADLINE_ALLOWANCE,
+        ..LedgerSystemLimits::DEFAULT
     })
 }
 

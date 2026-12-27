@@ -42,6 +42,33 @@ pub(crate) fn needs_owner() -> String {
     format!("(state='firing' AND action_item=1 AND severity IN ('warn','crit') AND {listed})")
 }
 
+/// SQL: an open entry that is listed however many there are.
+fn kept() -> String {
+    format!("(state='firing' AND severity='crit' OR {})", needs_owner())
+}
+
+/// SQL: what the Inbox lists of owner `?1`, whose mark is `?2`, in the order in which it fits. First
+/// what is kept, then what he has not seen, oldest opening first. `LIMIT {}` of it is shown.
+fn ranked() -> String {
+    format!(
+        "SELECT a.*, coalesce(m.marker,0) AS opened FROM operator_alerts a
+         LEFT JOIN sidebar_read_marks m ON m.owner_id=a.owner_id AND m.entry_key='inbox:open:'||a.id
+         WHERE a.owner_id=?1 AND {}
+         ORDER BY a.state,{} DESC,coalesce(m.marker,0)>?2 AND a.state='firing' DESC,
+           CASE WHEN m.marker>?2 AND a.state='firing' THEN m.marker END,a.last_seen DESC,a.id",
+        listed(),
+        kept()
+    )
+}
+
+/// SQL: how many entries owner `?1` is shown.
+fn shown() -> String {
+    format!(
+        "max({LIST_MAX},(SELECT count(*) FROM operator_alerts WHERE owner_id=?1 AND {}))",
+        kept()
+    )
+}
+
 #[derive(Debug)]
 pub enum WriteError {
     Unauthorized,
@@ -150,23 +177,13 @@ impl Store {
         .await
         .map_err(db)?;
         let seen = seen::read(&mut tx, &owner).await?;
-        // What is critical and open always fits. Then what the owner has not seen comes
-        // first, oldest opening first. When it does not fit, the rest has higher numbers
-        // than anything else he is shown, so it stays new.
         let rows = sqlx::query(&format!(
-            "SELECT * FROM (
-               SELECT a.*, coalesce(m.marker,0) AS opened FROM operator_alerts a
-               LEFT JOIN sidebar_read_marks m ON m.owner_id=a.owner_id AND m.entry_key='inbox:open:'||a.id
-               WHERE a.owner_id=?1 AND {listed}
-               ORDER BY a.state, a.state='firing' AND a.severity='crit' DESC, coalesce(m.marker,0)>?2 AND a.state='firing' DESC,
-                 CASE WHEN m.marker>?2 AND a.state='firing' THEN m.marker END, a.last_seen DESC, a.id
-               LIMIT max(?3,(SELECT count(*) FROM operator_alerts
-                 WHERE owner_id=?1 AND state='firing' AND severity='crit')))
-             ORDER BY state,last_seen DESC,id",
+            "SELECT * FROM ({} LIMIT {}) ORDER BY state,last_seen DESC,id",
+            ranked(),
+            shown()
         ))
         .bind(&owner)
         .bind(seen)
-        .bind(LIST_MAX as i64)
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
@@ -266,15 +283,25 @@ async fn upsert(
     // An older report changes nothing, also not the chat.
     let counts = before.as_ref().is_none_or(|before| at >= before.3);
     if let Some((id, true, critical, _)) = situation(tx, owner, event).await? {
-        let opened = match before {
-            Some((_, true, was_critical, _)) => critical && !was_critical,
+        let opened = match &before {
+            Some((_, true, was_critical, _)) => critical && !*was_critical,
             _ => true,
         };
         if opened {
             seen::open(tx, owner, &id, now).await?;
         }
         if counts && event.severity.is_problem() {
-            named::write(tx, owner, &id, event.chat.as_ref(), event.name_only, now).await?;
+            let began = before.is_none_or(|before| !before.1);
+            named::write(
+                tx,
+                owner,
+                &id,
+                event.chat.as_ref(),
+                event.name_only,
+                began,
+                now,
+            )
+            .await?;
             alert_start::start(tx, owner, &id, now).await;
         }
     }

@@ -2,14 +2,14 @@
 
 // The producer names the chat in the event. Core then writes a system task, key
 // `alert:<alert id>:<opening>:<chat id>`, with one ordinary system continuation, so the gate, the
-// limits and the owner's Stop apply as to any other. The start is dropped at its admission when
-// the alert is closed, opened again or names another chat by then. The task is the only record of
+// limits and the owner's Stop apply as to any other. The start is dropped, also when it is already
+// in line, when the alert is closed, opened again or names another chat (`outdated`). The task is the only record of
 // who works on the alert. `settle` closes it when the alert is closed, or when nothing carries it
 // any more.
 
 use super::rows::load_task;
 use super::system_deadline::start_now;
-use super::system_limits::{limits_or, waits_for_owner};
+use super::system_limits::{limits_for_deadline, waits_for_owner};
 use super::*;
 use crate::conversation::archive::archived_sql;
 use crate::production_runtime::unavailable_conversation;
@@ -28,14 +28,14 @@ const ALERT: &str = "substr(t.task_key,7,36)";
 const CARRIED: &str = "EXISTS(SELECT 1 FROM ledger_continuations k WHERE k.task_id=t.id
     AND k.state IN ('pending','queued','carried','started'))";
 
-/// SQL: the alert `a` and the key of the start it asks for now. The chat is that of the last event
-/// that counted (`operator_alerts::named`).
+/// SQL: the firing alerts `a` that ask for a start, and its key. The chat is that of the last event
+/// that counted, the opening the time since when the alert fires (`operator_alerts::named`).
 const ASKED: &str = "SELECT a.*,'alert:'||a.id||':'||o.marker||':'||substr(n.entry_key,50) AS key
     FROM operator_alerts a
-    JOIN sidebar_read_marks o ON o.owner_id=a.owner_id AND o.entry_key='inbox:open:'||a.id
+    JOIN sidebar_read_marks o ON o.owner_id=a.owner_id AND o.entry_key='inbox:since:'||a.id
     JOIN sidebar_read_marks n ON n.owner_id=a.owner_id AND n.marker=1
       AND n.entry_key>='inbox:named:'||a.id||':' AND n.entry_key<'inbox:named:'||a.id||';'
-    WHERE a.state='firing' AND a.owner_id=?1 AND a.id=?2";
+    WHERE a.state='firing'";
 
 /// Starts the chat the alert asks for, unless one ran for this opening or within a day for the alert
 /// (or the owner cancelled it), or the chat cannot or must not start. Never fails the alert.
@@ -52,10 +52,10 @@ async fn try_start(c: &mut SqliteConnection, owner: &str, alert: &str, now: i64)
     let wanted: Option<(String, String)> = sqlx::query_as(&format!(
         "SELECT x.key,v.id FROM ({ASKED}) x
          JOIN conversations v ON v.id=substr(x.key,-36) AND v.owner_id=?1
-         WHERE {own} AND x.severity IN ('warn','crit') AND NOT {stopped}
+         WHERE x.owner_id=?1 AND x.id=?2 AND {own} AND x.severity IN ('warn','crit') AND NOT {stopped}
            AND NOT EXISTS(SELECT 1 FROM ledger_tasks t WHERE t.owner_id=?1 AND {MADE} AND {ALERT}=?2
              AND (t.task_key=x.key OR (SELECT max(at) FROM (
-                 SELECT k.created_ms AS at FROM ledger_continuations k WHERE k.task_id=t.id
+                 SELECT l.linked_ms AS at FROM ledger_task_runs l WHERE l.task_id=t.id
                  UNION ALL SELECT e.occurred_ms FROM ledger_events e WHERE e.entity_id=t.id
                    AND e.event='task.cancelled' AND e.actor='owner'))
                >iif(substr(t.task_key,1,length(x.key)-37)=substr(x.key,1,length(x.key)-37),0,?3)))
@@ -77,7 +77,7 @@ async fn try_start(c: &mut SqliteConnection, owner: &str, alert: &str, now: i64)
         || unavailable_conversation(&mut step, &me, &chat)
             .await
             .map_err(unavailable)?
-        || limits_or(&mut step, owner, &chat, LedgerSystemLimits::DEFAULT)
+        || limits_for_deadline(&mut step, owner, &chat)
             .await?
             .disabled()
     {
@@ -140,7 +140,7 @@ pub(super) async fn cause(
     };
     let facts: Option<String> = sqlx::query_scalar(&format!(
         "SELECT json_object('source',source,'name',name,'severity',severity,'title',title,
-           'what',what,'impact',impact,'action',action) FROM ({ASKED}) WHERE key=?3"
+           'what',what,'impact',impact,'action',action) FROM ({ASKED}) WHERE owner_id=?1 AND id=?2 AND key=?3"
     ))
     .bind(owner)
     .bind(key.get(6..42))
@@ -158,25 +158,53 @@ pub(super) async fn cause(
     })))
 }
 
-/// The chat that works on each alert: (alert, chat, its name). Its start is about to be admitted, is
-/// in line or runs, and the chat may run.
+/// Whether this message is a start its alert does not ask for any more.
+pub(crate) async fn outdated(c: &mut SqliteConnection, owner: &str, message: &str) -> Result<bool> {
+    let key: Option<String> = sqlx::query_scalar("SELECT request_key FROM messages WHERE id=?")
+        .bind(message)
+        .fetch_optional(&mut *c)
+        .await
+        .map_err(unavailable)?;
+    if !key.is_some_and(|key| key.starts_with(super::system_admit::SYSTEM_INPUT_KEY)) {
+        return Ok(false);
+    }
+    let dependency: Option<String> = sqlx::query_scalar(
+        "SELECT dependency_id FROM ledger_system_continuations
+         WHERE owner_id=? AND message_id=? AND state='admitted'",
+    )
+    .bind(owner)
+    .bind(message)
+    .fetch_optional(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    Ok(match dependency {
+        Some(dependency) => cause(c, owner, &dependency).await? == Some(None),
+        None => false,
+    })
+}
+
+/// The chat that works on each alert: (alert, chat, its name). The alert asks for this start now, it
+/// is about to be admitted, is in line or runs, and the chat may run.
 pub(crate) async fn fixing(
     c: &mut SqliteConnection,
     owner: &str,
 ) -> Result<Vec<(String, String, String)>> {
     let archived = archived_sql("t.owner_id", "t.conversation_id");
+    let stopped = owner_stop_unanswered("?1", "t.conversation_id");
     let participating = enrollment::PARTICIPATING;
     sqlx::query_as(&format!(
-        "SELECT {ALERT},v.conversation_id,v.name FROM ledger_tasks t
-         JOIN conversation_directory v ON v.conversation_id=t.conversation_id
+        "SELECT x.id,v.conversation_id,v.name FROM ledger_tasks t
+         JOIN ({ASKED}) x ON x.owner_id=t.owner_id AND x.key=t.task_key
+         JOIN conversation_directory v ON v.conversation_id=t.conversation_id AND v.owner_id=t.owner_id
          JOIN ledger_enrollments n ON n.owner_id=t.owner_id AND n.conversation_id=t.conversation_id
-         WHERE t.owner_id=? AND {MADE} AND {OPEN} AND t.control='enabled'
+         JOIN agent_timer_grants w ON w.owner_id=t.owner_id AND w.conversation_id=t.conversation_id
+           AND w.grant_hash IS NOT NULL
+         WHERE t.owner_id=?1 AND {MADE} AND {OPEN} AND t.control='enabled'
            AND ({CARRIED} OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.task_id=t.id
              AND s.state='scheduled' AND coalesce(s.deferral,'queue_full') IN ('queue_full','carried')))
-           AND {participating} AND NOT {archived}
+           AND {participating} AND NOT {archived} AND NOT {stopped}
            AND NOT EXISTS(SELECT 1 FROM restricted_threads r
-             WHERE r.conversation_id=t.conversation_id AND r.enabled=1)
-         ORDER BY t.created_ms DESC"
+             WHERE r.conversation_id=t.conversation_id AND r.enabled=1)"
     ))
     .bind(owner)
     .fetch_all(c)
@@ -185,14 +213,14 @@ pub(crate) async fn fixing(
 }
 
 impl Store {
-    /// Closes the tasks of alerts that are closed, and those that nothing carries: no start, no
-    /// run, no wait and no question. The Inbox then says that nobody works on it.
+    /// Closes the tasks whose alert is closed or names another chat, and those that nothing
+    /// carries: no start, no run, no wait and no question. The Inbox then says that nobody works on it.
     pub async fn settle_alert_tasks(&self) -> Result<()> {
         let now = now_ms();
         let done = format!(
             "SELECT t.owner_id,t.id FROM ledger_tasks t WHERE {MADE} AND {OPEN}
                AND NOT {CARRIED}
-               AND (NOT EXISTS(SELECT 1 FROM operator_alerts a WHERE a.id={ALERT} AND a.state='firing')
+               AND (NOT EXISTS(SELECT 1 FROM ({ASKED}) x WHERE x.owner_id=t.owner_id AND x.key=t.task_key)
                  OR t.control='enabled'
                    AND NOT EXISTS(SELECT 1 FROM ledger_continuations k WHERE k.task_id=t.id AND k.state='held')
                    AND NOT EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.task_id=t.id AND s.state='scheduled')
