@@ -204,6 +204,8 @@ async fn request_link_refuses_an_old_whatsapp_footer_and_accepts_the_new_revisio
     let old_message = lab
         .message("before-link", "R-1 approve", Some(InputAuthor::Owner))
         .await;
+    // WhatsApp knows whole seconds only.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     let linked = lab
         .owner(
             "attach-footer-request",

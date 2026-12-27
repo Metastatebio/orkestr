@@ -278,7 +278,8 @@ impl Lab {
 }
 
 /// The owner's WhatsApp messages and edits of this test also have the admitted
-/// event of Core's own intake, without which they approve nothing.
+/// event of Core's own intake, without which they approve nothing. They were
+/// typed in the next second, since WhatsApp knows no finer time.
 pub(super) async fn received_by_core(store: &Store) {
     let event = |table: &str, when: &str, kind: &str, message: &str, revision: &str, from: &str| {
         format!(
@@ -290,7 +291,7 @@ pub(super) async fn received_by_core(store: &Store) {
               SELECT 'binding-'||m.conversation_id,'sender','participant','owner','Owner' {from};
              INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,metadata_sha256,content_sha256,receipt_json,message_id,accepted_event_id,revision_id)
               SELECT 'binding-'||m.conversation_id,'{kind}-'||NEW.rowid,m.id,printf('%019d',1+(SELECT count(*) FROM whatsapp_ingress_events)),'{kind}','sender','participant','owner','Owner',0,0,printf('%019d',1),1,
-               printf('%019d',round(unixepoch('now','subsec')*1000)),'admitted',printf('%064d',0),printf('%064d',0),'{{}}',{message},{revision} {from};
+               printf('%019d',(unixepoch('now')+1)*1000),'admitted',printf('%064d',0),printf('%064d',0),'{{}}',{message},{revision} {from};
              END;"
         )
     };

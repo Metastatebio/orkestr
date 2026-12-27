@@ -197,8 +197,8 @@ test('a message that arrives after an outage keeps the time WhatsApp received it
   }));
   await setImmediate();
   const times = core.reports.filter(r => r.kind === 'inbound_event').map(r => Number(r.observed_at_ms));
-  assert.equal(times[0], 1_700_000_000_999);
-  assert.ok(times[1]! >= started && times[1]! <= Date.now());
+  assert.equal(times[0], 1_700_000_000_000);
+  assert.equal(times[1], Math.floor(started / 1000) * 1000);
   await transport.close();
 });
 

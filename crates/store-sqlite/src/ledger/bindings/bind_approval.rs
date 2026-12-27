@@ -4,21 +4,22 @@
 //! never takes the agent's word for the rest: the message must be the owner's
 //! own (Core's WhatsApp intake or the web composer), received after the
 //! request's current text was shown, and must not say the opposite, name only
-//! other requests, answer an older text or be a mere question. The owner's words are stored with the answer, and
-//! `ledger_responses.source_message_id` names the message as proof.
+//! other requests or answer an older text. The owner's words are stored with
+//! the answer, and `ledger_responses.source_message_id` names the message as
+//! proof. WhatsApp knows whole seconds only: what happened in the second of a
+//! change does not count for the changed text.
 //!
 //! The message may stand in another conversation of the same owner, and it may
 //! be older than the running turn: an answer that nobody recorded in time. The
 //! agent of the chat where it stands may record it for the chat that asked,
 //! which then gets the answer as an input of its own.
 use super::bind::{names_request, Recorder};
-use super::binding_text::{approval_decision, body, request_numbers, unclipped_quote};
+use super::binding_text::{approval_decision, request_numbers, unclipped_quote};
 use super::command::Ctx;
 use super::source::{received_ms, task_input, NOT_OWNER, UNKNOWN};
 use super::whatsapp::question_words;
 use super::*;
 use crate::intake::ReplyContext;
-use crate::whatsapp_ingress::author_prefix;
 use orkestr_v2_contracts::ReplyTo;
 
 /// Before or after a number: this one is left out ("all except 2", "2 hariç").
@@ -55,7 +56,6 @@ pub(super) async fn check(
     let unsupported = ResourceError::Conflict("ledger_binding_unsupported");
     let Typed {
         home,
-        label,
         input,
         received,
     } = typed(c, &ctx.owner, message).await?;
@@ -67,11 +67,7 @@ pub(super) async fn check(
     if received <= revised || !shown(c, ctx, request, &home, &input, received, revised).await? {
         return Err(too_old);
     }
-    let words = body(&input.text).trim();
-    let words = label
-        .and_then(|label| words.strip_prefix(&author_prefix(&label)))
-        .unwrap_or(words)
-        .trim();
+    let words = input.words().trim();
     let number = parse_request_ref(&request.short_ref).ok_or(ResourceError::Unavailable)?;
     // The explicit web form says which text it answers.
     if let Some((named, revision, operation, value)) = super::binding_web::form(words) {
@@ -93,7 +89,6 @@ pub(super) async fn check(
     if exact.is_some_and(|said| said != *decision)
         || contradicts(words, number, *decision)
         || (*decision == ApprovalDecision::Approve && refuses(words, number))
-        || only_asks(words, number)
     {
         return Err(unsupported);
     }
@@ -121,12 +116,12 @@ pub(super) async fn check(
     if !named.is_empty() && !named.contains(&number) && !covers_several {
         return Err(ResourceError::Conflict("ledger_binding_ambiguous"));
     }
-    // An answer that names no request settles one, unless the agent says that
-    // it clearly covers several.
-    let already_used = if named.is_empty() && !covers_several {
-        answered_other(c, &ctx.owner, message, request).await?
-    } else {
+    // A message settles one request, unless the agent says that it clearly
+    // covers several.
+    let already_used = if covers_several {
         None
+    } else {
+        answered_other(c, &ctx.owner, message, request).await?
     };
     Ok(Recorder {
         channel: input.channel,
@@ -151,8 +146,6 @@ pub(super) async fn check(
 struct Typed {
     /// The conversation it stands in.
     home: String,
-    /// The name before the words of a group.
-    label: Option<String>,
     input: OwnerInput,
     /// When it arrived, not when a waiting input was admitted.
     received: i64,
@@ -173,7 +166,6 @@ async fn typed(c: &mut Conn, owner: &str, message: Uuid) -> Result<Typed> {
     if found.is_ledger_input() {
         return Err(ResourceError::Conflict("ledger_source_is_answer"));
     }
-    let label = found.whatsapp_label().map(str::to_owned);
     let input = match task_input(c, message, &found).await? {
         Some(input) => input,
         // The current words of an edited message, cited by its edit notice.
@@ -188,7 +180,6 @@ async fn typed(c: &mut Conn, owner: &str, message: Uuid) -> Result<Typed> {
     };
     Ok(Typed {
         home,
-        label,
         input,
         received: received.ok_or(NOT_OWNER)?,
     })
@@ -231,18 +222,24 @@ async fn shown(
         }
         None => None,
     };
-    // A send keeps its time in whole seconds.
+    // A send keeps its time in whole seconds. The first text of a request
+    // often goes out in the second that opens it, and there is no older one.
+    let since = if request.revision == 1 {
+        revised / 1000 * 1000
+    } else {
+        revised + 1
+    };
     let sent: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT json_extract(s.action_json,'$.text') FROM whatsapp_sends s
          WHERE s.owner_id=?1 AND s.conversation_id IN (?2,?3) AND s.created_ms BETWEEN ?4 AND ?5
-           AND (SELECT min(v.observed_ms) FROM whatsapp_send_attempts a JOIN whatsapp_send_evidence v ON v.attempt_id=a.attempt_id
-             WHERE a.send_id=s.send_id AND v.outcome IN ('accepted','delivered','read')) BETWEEN ?4+999 AND ?5
+           AND EXISTS(SELECT 1 FROM whatsapp_send_attempts a JOIN whatsapp_send_evidence v ON v.attempt_id=a.attempt_id
+             WHERE a.send_id=s.send_id AND v.outcome IN ('accepted','delivered','read') AND v.observed_ms<=?5)
          ORDER BY s.created_ms,s.sequence",
     )
     .bind(&ctx.owner)
     .bind(&conversation)
     .bind(home)
-    .bind(revised - 999)
+    .bind(since)
     .bind(received)
     .fetch_all(&mut *c)
     .await
@@ -422,7 +419,7 @@ async fn quoted_question(
         return Ok(Quoted::This);
     };
     let sent = super::binding::card_time(c, sent).await?;
-    if sent.is_none_or(|sent| sent >= revised) {
+    if request.revision == 1 || sent.is_none_or(|sent| sent > revised) {
         return Ok(Quoted::This);
     }
     let text = unclipped_quote(&quote.text);
@@ -616,17 +613,6 @@ fn contradicts(words: &str, number: i64, decision: ApprovalDecision) -> bool {
         }
     }
     opposite && !same
-}
-
-/// The whole message is one question; it decides nothing. The agent reads
-/// everything else, such as "Go ahead, can you send it now?".
-fn only_asks(words: &str, number: i64) -> bool {
-    let asked = words.trim_end_matches(['?', ' ']);
-    let first = words.split_whitespace().next().unwrap_or("");
-    asked.is_empty()
-        || (asked.len() < words.len()
-            && !asked.contains([',', '.', '!', '?', ';', ':', '\n'])
-            && decision_of(first, number).is_none())
 }
 
 /// The words as one line of at most `LEDGER_LINE_MAX` bytes.

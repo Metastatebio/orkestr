@@ -177,15 +177,17 @@ discussion of a source-linked question into an owner answer.
 
 An approval counts in any wording. The agent that serves the chat records it
 with `request.bind_message` and names the owner's message as the proof; one
-message may settle several requests: one that names none settles a second
-request only when the agent repeats the call with `covers_several`. Core refuses
+message settles a second request only when the agent repeats the call with
+`covers_several`. Core refuses
 unless the message is the owner's own (its own WhatsApp intake or the web
 composer; no timer, note, system input, connector, API client or other person),
-arrived after the request's current text was shown, and does not refuse, consist
-of one question, quote an earlier text, or name only other requests. The
-automatic binder follows the same proof and receive time. In a chat on WhatsApp, shown means that
-WhatsApp had taken a message with the request before the answer arrived. The
-owner's words are stored with the answer.
+arrived after the request's current text was shown, and does not refuse, quote
+an earlier text, or name only other requests. The automatic binder follows the
+same proof and receive time. In a chat on WhatsApp, shown means that WhatsApp
+had taken a message with the request before the answer arrived. WhatsApp knows
+whole seconds only: an answer or a card from the second in which the text
+changed does not count for the changed text. The owner's words are stored with
+the answer.
 
 The message may be older than the turn or stand in another conversation of the
 same owner. The agent of the asking chat can cite it, and the agent of the chat

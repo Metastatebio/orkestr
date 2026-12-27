@@ -11,8 +11,8 @@
 // (`binding_text.rs`).
 
 use super::binding_text::{
-    after_leading_ref, approval_decision, body, chosen, owner_words, request_numbers,
-    unclipped_quote, REFS_MAX,
+    after_leading_ref, approval_decision, chosen, owner_words, request_numbers, unclipped_quote,
+    REFS_MAX,
 };
 use super::rows::load_request;
 use super::source::received_ms;
@@ -223,7 +223,7 @@ async fn decide(
         None => None,
     };
     let quoted = quote.map_or("", |quote| unclipped_quote(&quote.text));
-    let body = body(&input.text);
+    let body = input.words();
     let mut refs: Vec<(i64, bool)> = request_numbers(quoted)
         .into_iter()
         .map(|n| (n, true))
@@ -307,8 +307,7 @@ async fn decide(
                         super::binding_web::explicit_text(after_leading_ref(body, named.number))
                     })
             } else {
-                owner_words(&input.text, Some(named.number))
-                    .map(|text| ResponseValue::Text { text })
+                owner_words(body, Some(named.number)).map(|text| ResponseValue::Text { text })
             }
         }
     };
@@ -399,7 +398,7 @@ async fn apply_channel(
 /// Request `R-number` of this conversation with its revision at `at` (when
 /// the owner saw it). `None` for another conversation's request and for one
 /// opened only after the message. A card time before the request existed is
-/// a clock difference, not an earlier request: the revision at acceptance.
+/// a clock difference, not an earlier request: its first text.
 async fn resolve(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
@@ -408,8 +407,8 @@ async fn resolve(
     at: i64,
     accepted: i64,
 ) -> Result<Option<(Uuid, i64)>> {
-    const REVISION: &str = "SELECT max(v.entity_revision) FROM ledger_events v WHERE v.owner_id=q.owner_id AND v.entity='request' AND v.entity_id=q.id AND v.event IN ('request.opened','request.revised') AND v.occurred_ms<";
-    let row: Option<(String, Option<i64>)> = sqlx::query_as(&format!("SELECT q.id,coalesce(({REVISION}?1),({REVISION}?2)) FROM ledger_requests q WHERE q.owner_id=?3 AND q.conversation_id=?4 AND q.number=?5"))
+    const REVISION: &str = "(v.entity_revision) FROM ledger_events v WHERE v.owner_id=q.owner_id AND v.entity='request' AND v.entity_id=q.id AND v.event IN ('request.opened','request.revised') AND v.occurred_ms<";
+    let row: Option<(String, Option<i64>)> = sqlx::query_as(&format!("SELECT q.id,coalesce((SELECT max{REVISION}?1),(SELECT min{REVISION}?2)) FROM ledger_requests q WHERE q.owner_id=?3 AND q.conversation_id=?4 AND q.number=?5"))
         .bind(at).bind(accepted).bind(owner).bind(conversation).bind(number)
         .fetch_optional(&mut **tx).await.map_err(unavailable)?;
     match row {
@@ -420,16 +419,14 @@ async fn resolve(
     }
 }
 
-/// When a quoted card was sent (UTC ms), from the relay's ISO timestamp; a
-/// time in whole seconds covers the rest of its second.
+/// The second in which a quoted card was sent (UTC ms). A text from later in
+/// that second does not count as shown.
 pub(super) async fn card_time(c: &mut Conn, sent: &str) -> Result<Option<i64>> {
-    let at: Option<i64> =
-        sqlx::query_scalar("SELECT CAST(ROUND(unixepoch(?,'subsec')*1000) AS INTEGER)")
-            .bind(sent)
-            .fetch_one(c)
-            .await
-            .map_err(unavailable)?;
-    Ok(at.map(|at| if sent.contains('.') { at } else { at + 999 }))
+    sqlx::query_scalar("SELECT unixepoch(?)*1000")
+        .bind(sent)
+        .fetch_one(c)
+        .await
+        .map_err(unavailable)
 }
 
 /// The reply binder's own answer to `request` from `message`, if it recorded

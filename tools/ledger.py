@@ -445,7 +445,7 @@ def parser():
     said.add_argument('--choice', metavar='KEY', help='the option the owner chose (choice requests only)')
     for word in ('approve', 'decline'):
         said.add_argument(f'--{word}', metavar='DIGEST', help='approval requests: the action digest that snapshot shows')
-    p.add_argument('--covers-several', action='store_true', help='the message names none, but clearly answers several')
+    p.add_argument('--covers-several', action='store_true', help='the message clearly answers several requests')
     p.add_argument('--note', help='short note, only together with --choice')
 
     for name in ('pause', 'resume', 'cancel'):

@@ -93,6 +93,8 @@ async fn an_approval_written_for_an_older_action_is_stale() {
         .await;
     let owner = Some(InputAuthor::Owner);
     let old = lab.message("ok-1", "R-1 approve", owner).await;
+    // WhatsApp knows whole seconds only.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     let revised = lab
         .open("appr-2", approval("send-v3", Some(task), 'b'))
         .await;

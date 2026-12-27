@@ -1,6 +1,6 @@
 //! An approval counts in the owner's own words: the agent names the message,
 //! the server checks who wrote it, when, and that it does not say otherwise.
-use super::tests_binding::{link, pass, quoting, quoting_sent, responses};
+use super::tests_binding::{choice, link, pass, quoting, quoting_sent, responses};
 use super::tests_fixture::*;
 use super::*;
 use orkestr_v2_contracts::InputAuthor;
@@ -30,7 +30,8 @@ fn refused(code: &'static str) -> Result<LedgerReceipt> {
 }
 
 /// Turns an admitted message into one of Core's own WhatsApp intake: no
-/// session, but an admitted event of the conversation's binding.
+/// session, but an admitted event of the conversation's binding. The owner
+/// typed it in the next second, since WhatsApp knows no finer time.
 async fn native(lab: &Lab, message: Uuid) {
     let mut c = lab.store().pool.acquire().await.unwrap();
     let id = message.to_string();
@@ -52,13 +53,18 @@ async fn native(lab: &Lab, message: Uuid) {
          SELECT 'binding-'||conversation_id,'synthetic','chat-'||conversation_id,'group',owner_id,conversation_id,8 FROM messages WHERE id=?")
         .bind(&id).execute(&mut *c).await.unwrap();
     run("INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,metadata_sha256,content_sha256,receipt_json,message_id,accepted_event_id)
-         SELECT 'binding-'||m.conversation_id,m.id,m.id,printf('%019d',m.sequence),'message','sender','participant','owner','Owner',0,0,printf('%019d',1),1,printf('%019d',round(unixepoch(e.occurred_at,'subsec')*1000)),'admitted',?2,?2,'{}',m.id,e.id
+         SELECT 'binding-'||m.conversation_id,m.id,m.id,printf('%019d',m.sequence),'message','sender','participant','owner','Owner',0,0,printf('%019d',1),1,printf('%019d',(unixepoch(e.occurred_at)+1)*1000),'admitted',?2,?2,'{}',m.id,e.id
          FROM messages m JOIN events e ON e.message_id=m.id AND e.kind='message_accepted' WHERE m.id=?1")
         .bind(&id).bind("0".repeat(64)).execute(&mut *c).await.unwrap();
     run("PRAGMA foreign_keys=ON")
         .execute(&mut *c)
         .await
         .unwrap();
+}
+
+/// Until the next change is later than everything typed so far.
+async fn a_moment() {
+    tokio::time::sleep(Duration::from_millis(2100)).await;
 }
 
 /// A turn that ends with a reply, so the owner has seen the open requests.
@@ -187,6 +193,7 @@ async fn what_is_not_the_owners_answer_approves_nothing() {
     let other = lab.open("a2", approval("publish", None, 'b')).await;
     // Written while the turn that opened the request still ran.
     let unseen = said(&lab, "unseen", "yes").await;
+    a_moment().await;
     lab.next_turn("turn-2").await;
     assert_eq!(
         lab.agent("b0", yes(&request, 'a', unseen)).await,
@@ -208,12 +215,6 @@ async fn what_is_not_the_owners_answer_approves_nothing() {
         ("unknown", "yes", None, "ledger_source_not_owner"),
         ("no", "No, leave it.", OWNER, "ledger_binding_unsupported"),
         ("nein", "nein", OWNER, "ledger_binding_unsupported"),
-        (
-            "ask",
-            "What does it cost?",
-            OWNER,
-            "ledger_binding_unsupported",
-        ),
         ("named", "2 is fine", OWNER, "ledger_binding_ambiguous"),
         ("ref", "R-2 yes", OWNER, "ledger_binding_ambiguous"),
     ] {
@@ -253,8 +254,8 @@ async fn what_is_not_the_owners_answer_approves_nothing() {
             .unwrap()
             .applied
     );
-    // An answer without a name settles one request, in any words, unless the
-    // agent says that it covers several.
+    // An answer settles one request, in any words, unless the agent says that
+    // it covers several.
     let again = lab.agent("b2", yes(&other, 'b', bare)).await.unwrap();
     assert!(!again.applied && again.response.is_none());
     assert_eq!(again.note.as_deref(), Some("already_used_for_R-1"));
@@ -272,6 +273,7 @@ async fn a_revised_request_needs_an_answer_to_its_new_text() {
     let first = lab.open("a1", approval("send", None, 'a')).await;
     shown(&mut lab, "seen").await;
     let message = said(&lab, "ok", "Sure, go ahead").await;
+    a_moment().await;
     let revised = lab.open("a2", approval("send", None, 'b')).await;
     assert_eq!((revised.id, revised.revision), (first.id, 2));
     assert_eq!(
@@ -336,6 +338,73 @@ async fn a_native_group_answer_is_read_without_its_name() {
 }
 
 #[tokio::test]
+async fn an_answer_with_the_plain_number_closes_the_card_after_a_general_one() {
+    for words in ["107 yes", "Approve 107"] {
+        let mut lab = Lab::new().await;
+        let first = lab.open("a1", approval("send", None, 'a')).await;
+        let second = lab.open("a2", approval("publish", None, 'b')).await;
+        sqlx::query("UPDATE ledger_requests SET number=107 WHERE id=?")
+            .bind(second.id.to_string())
+            .execute(&lab.store().pool)
+            .await
+            .unwrap();
+        shown(&mut lab, "seen").await;
+        let all = said(&lab, "all", "Approve them all").await;
+        assert!(
+            lab.agent("b1", yes(&first, 'a', all))
+                .await
+                .unwrap()
+                .applied
+        );
+        let words = format!("[WhatsApp: Owner]\n\nOwner: {words}");
+        let named = said(&lab, "named", &words).await;
+        let receipt = lab.agent("b2", yes(&second, 'b', named)).await.unwrap();
+        assert!(receipt.applied, "{words}");
+        assert_eq!(
+            lab.count("SELECT count(*) FROM ledger_requests WHERE state='satisfied'")
+                .await,
+            2
+        );
+        lab.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn the_footer_forms_bind_behind_the_owners_name_in_a_group() {
+    let lab = Lab::new().await;
+    let day = lab.open("day", ask("day", None)).await;
+    let plain = lab.open("plain", ask("plain", None)).await;
+    lab.open("format", choice("format", None)).await;
+    lab.open("send", approval("send", None, 'a')).await;
+    // The first question was asked in a reply of the chat.
+    sqlx::query("INSERT INTO ledger_request_sources SELECT id,owner_id,conversation_id,1,'post',id,?,created_ms FROM ledger_requests WHERE id=?")
+        .bind("0".repeat(64))
+        .bind(day.id.to_string())
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let mut said_so = Vec::new();
+    for words in ["R-1 answer: Tuesday", "R-2 Tuesday", "R-3 a", "R-4 yes"] {
+        let words = format!("[WhatsApp: Owner]\n\nOwner: {words}");
+        said_so.push(said(&lab, &format!("m{}", said_so.len()), &words).await);
+    }
+    pass(lab.store()).await;
+    for message in &said_so {
+        assert_eq!(responses(&lab, *message).await, 1);
+    }
+    let texts: Vec<String> = sqlx::query_scalar(
+        "SELECT json_extract(value,'$.text') FROM ledger_responses WHERE request_id IN (?,?)",
+    )
+    .bind(day.id.to_string())
+    .bind(plain.id.to_string())
+    .fetch_all(&lab.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(texts, ["Tuesday", "Tuesday"]);
+    lab.finish().await;
+}
+
+#[tokio::test]
 async fn on_whatsapp_the_question_must_have_arrived_before_the_answer() {
     let mut lab = Lab::new().await;
     // Core already sends this chat to WhatsApp.
@@ -352,12 +421,12 @@ async fn on_whatsapp_the_question_must_have_arrived_before_the_answer() {
     let question = "Offer 3\n\n*Which value for send?*";
     sent(&lab, &lab.c, question, None).await;
     let early = said(&lab, "early", "Yes, fine").await;
-    sent(&lab, &lab.c, question, Some(now_ms() + 5)).await;
+    sent(&lab, &lab.c, question, Some(now_ms() + 1100)).await;
     assert_eq!(
         lab.agent("b2", yes(&request, 'a', early)).await,
         refused("ledger_source_too_old")
     );
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    a_moment().await;
     let later = said(&lab, "later", "Yes, fine").await;
     // Core admitted it late: the time it arrived counts.
     sqlx::query("UPDATE whatsapp_ingress_events SET observed_at_ms=(SELECT observed_at_ms FROM whatsapp_ingress_events WHERE message_id=?) WHERE message_id=?")
@@ -426,8 +495,29 @@ async fn an_answer_to_an_older_text_approves_nothing_even_with_all() {
         lab.agent("b-same", yes(&revised, 'b', same)).await,
         refused("ledger_source_too_old")
     );
+    // Nor does a card count that the intake says is from that second.
+    a_moment().await;
     sent(&lab, &lab.c, card, Some(now_ms())).await;
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    let second: String =
+        sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ',?/1000,'unixepoch')")
+            .bind(known)
+            .fetch_one(&lab.store().pool)
+            .await
+            .unwrap();
+    let quoted = quoting_sent(&lab, "quoted", "R-1 yes", card, true, Some(second)).await;
+    native(&lab, quoted).await;
+    sqlx::query("UPDATE message_reply_to SET reply_to=json_remove(reply_to,'$.message_id') WHERE message_id=?")
+        .bind(quoted.to_string()).execute(&lab.store().pool).await.unwrap();
+    assert_eq!(
+        lab.agent("b-quoted", yes(&revised, 'b', quoted)).await,
+        refused("ledger_source_too_old")
+    );
+    pass(lab.store()).await;
+    assert_eq!(
+        lab.count("SELECT count(*) FROM ledger_requests WHERE state='open'")
+            .await,
+        1
+    );
     // Without a sign of the revision there is no refusal.
     let unknown = quoting(&lab, "unknown", "yes", card, true).await;
     native(&lab, unknown).await;
@@ -477,6 +567,12 @@ async fn one_message_can_approve_one_request_and_refuse_another() {
             .applied
     );
     let decline = bind(second.id, 1, answer(ApprovalDecision::Decline, 'b'), both);
+    assert!(!lab.agent("b-once", decline.clone()).await.unwrap().applied);
+    let LedgerCommand::RequestBindMessage(mut decline) = decline else {
+        unreachable!()
+    };
+    decline.covers_several = true;
+    let decline = LedgerCommand::RequestBindMessage(decline);
     assert!(lab.agent("b-second", decline).await.unwrap().applied);
     lab.finish().await;
 }
@@ -501,8 +597,6 @@ async fn a_yes_with_a_question_counts_and_a_polite_no_does_not() {
         "Nein danke",
         "Hayır, teşekkürler",
         "yok teşekkürler",
-        "ok?",
-        "Can you send it now?",
     ]
     .into_iter()
     .enumerate()
@@ -517,7 +611,7 @@ async fn a_yes_with_a_question_counts_and_a_polite_no_does_not() {
     }
     for (n, words) in [
         "Yes, can you send it now?",
-        "Go ahead, can you send it now?",
+        "Go ahead \u{2014} can you send it now?",
         "Ja kannst du es jetzt senden?",
         "Evet, şimdi gönderebilir misin?",
     ]
@@ -633,6 +727,7 @@ async fn the_automatic_binder_takes_approvals_only_from_what_the_owner_typed_in_
     // A connector with its own service session writes as the owner.
     lab.message("connector", "[WhatsApp: Group]\n\nR-1 approve", OWNER)
         .await;
+    a_moment().await;
     lab.open("a2", approval("send", None, 'b')).await;
     // Typed before the new text, admitted after an outage.
     let late = said(&lab, "late", "[WhatsApp: Group]\n\nR-1 approve").await;
@@ -683,6 +778,19 @@ async fn an_answer_of_the_own_chat_queues_no_second_turn() {
     let message = said(&lab, "two", "Go ahead").await;
     let receipt = lab.agent("b2", yes(&second, 'b', message)).await.unwrap();
     assert!(receipt.applied);
+    let carried = receipt.continuation.unwrap();
+    assert_eq!(
+        (carried.state, carried.message_id),
+        (ContinuationState::Carried, Some(lab.input))
+    );
+    // A later Resume has nothing left to deliver.
+    let resume = |operation| control(task, operation, None);
+    lab.owner("pause", resume(TaskControlOp::Pause))
+        .await
+        .unwrap();
+    lab.owner("resume", resume(TaskControlOp::Resume))
+        .await
+        .unwrap();
     assert_eq!(lab.count(queued).await, 0);
     lab.finish().await;
 }
@@ -698,10 +806,12 @@ async fn a_condition_at_the_end_of_a_long_answer_reaches_the_other_chat() {
         .ledger_enroll(lab.case.browser(), lab.case.owner(), &other, true)
         .await
         .unwrap();
+    // As long as an input can be.
     let words = format!(
         "Yes, send it. {}Only if it is cheaper.",
-        "Some words. ".repeat(60)
+        "Some words. ".repeat(2727)
     );
+    assert!((32_750..=32_768).contains(&words.len()), "{}", words.len());
     lab.case.message(&other, "there", &words, OWNER, true).await;
     lab.case.run_queued_turn(&other, "there").await;
     let (_, message) = lab.case.running_run(&other).await;
@@ -717,6 +827,8 @@ async fn a_condition_at_the_end_of_a_long_answer_reaches_the_other_chat() {
         .fetch_one(&lab.store().pool)
         .await
         .unwrap();
-    assert!(text.ends_with("Only if it is cheaper."), "{text}");
+    assert!(text.len() <= 32_768 && text.contains("Approved"));
+    assert!(text.contains("Yes, send it.") && text.ends_with("Only if it is cheaper."));
+    assert!(text.contains("is left out here"));
     lab.finish().await;
 }

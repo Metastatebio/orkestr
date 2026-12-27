@@ -1,6 +1,6 @@
 use super::tests_cut_pass::passed_over_answer;
 use super::tests_fixture::*;
-use super::tests_rebind::{held, runs_of, withdraw};
+use super::tests_rebind::{runs_of, withdraw};
 use super::tests_rebind_hold::held_by;
 use super::tests_stranded_answer::{
     age_cut, assert_runs_once, held_notice, notice_key, notices, observe_aged, resume, strand,
@@ -121,7 +121,12 @@ async fn a_newer_whatsapp_answer_closes_the_notice_without_it_returning() {
         .await
         .unwrap();
     assert!(receipt.applied);
-    held(&lab, task, original).await;
+    // The turn of that message carries it; a later Resume delivers nothing.
+    let carried = lab.detail(task).await.continuations.remove(0);
+    assert_eq!(
+        (carried.state, carried.hold, carried.message_id),
+        (ContinuationState::Carried, None, Some(message))
+    );
     for _ in 0..3 {
         assert_eq!(lab.store().ledger_observe(50).await, Ok(0));
         let found = notices(&lab).await;

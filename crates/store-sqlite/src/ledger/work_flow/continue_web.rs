@@ -190,11 +190,11 @@ async fn continue_one(
         .fetch_one(&mut *c).await.map_err(unavailable)?;
     let input = MessageInput {
         client_message_id: input_key(c, log.owner, &k).await?,
-        text: render(
+        text: fit(render(
             task.as_ref(),
             request.as_ref(),
             applied.as_ref().map(|(_, value)| value),
-        ),
+        )),
     };
     let mut point = sqlx::Connection::begin(&mut *c)
         .await
@@ -342,8 +342,7 @@ async fn latest_run(c: &mut Conn, owner: &str, task: Option<LedgerTaskId>) -> Re
         .transpose()
 }
 
-/// The request's applied answer: its response id and value.
-/// The recorded answer. An approval's note is one short line, so the input
+/// The request's applied answer: its response id and value. An approval's note is one short line, so the input
 /// carries the owner's whole message: a condition may stand at its end.
 async fn answer(
     c: &mut Conn,
@@ -418,6 +417,25 @@ pub(super) fn render(
             task.map_or("this task", |t| t.short_ref.as_str())
         ),
     }
+}
+
+/// Core and both provider brokers refuse a longer input. An answer that fills it alone
+/// loses a few words in the middle, visibly, to the line before it.
+fn fit(text: String) -> String {
+    const MAX: usize = 32 * 1024;
+    const CUT: &str = "\n[... a part of this very long answer is left out here ...]\n";
+    let Some(over) = text.len().checked_sub(MAX + 1) else {
+        return text;
+    };
+    let mut start = text.len() / 2;
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = start + over + 1 + CUT.len();
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    format!("{}{CUT}{}", &text[..start], &text[end..])
 }
 
 fn owner_value(value: &ResponseValue) -> String {

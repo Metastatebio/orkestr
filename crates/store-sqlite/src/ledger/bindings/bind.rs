@@ -6,7 +6,7 @@
 //! `R-n`, or the request must have been the conversation's only unresolved
 //! one when the message arrived. A choice must be named in the message; a
 //! text answer is recorded as the owner's own words, never the agent's.
-use super::binding_text::{body, owner_words};
+use super::binding_text::owner_words;
 use super::command::Ctx;
 use super::*;
 
@@ -19,7 +19,7 @@ pub(super) struct Recorder {
     pub binding: Option<MessageBinding>,
     /// Replaces the submitted value (a bound text answer: the message).
     pub value: Option<ResponseValue>,
-    /// `R-n` that this answer settled already, although it names none.
+    /// `R-n` that this message settled already.
     pub already_used: Option<i64>,
 }
 
@@ -65,7 +65,7 @@ pub(super) async fn bind_checks(
             "ledger_numbered_reply_uses_owner_binding",
         ));
     }
-    let words = body(&found.text);
+    let words = found.words();
     let revised: i64 = sqlx::query_scalar("SELECT coalesce(max(occurred_ms),?) FROM ledger_events WHERE owner_id=? AND entity='request' AND entity_id=? AND event IN ('request.opened','request.revised')")
         .bind(request.updated_ms).bind(&ctx.owner).bind(request.id.to_string())
         .fetch_one(&mut *c).await.map_err(unavailable)?;
@@ -106,8 +106,7 @@ pub(super) async fn bind_checks(
         }
         (RequestKind::Choice, _) => return Err(ResourceError::Invalid),
         (_, ResponseValue::Text { .. }) => Some(ResponseValue::Text {
-            text: owner_words(&found.text, parse_request_ref(&request.short_ref))
-                .ok_or(unsupported)?,
+            text: owner_words(words, parse_request_ref(&request.short_ref)).ok_or(unsupported)?,
         }),
         _ => return Err(ResourceError::Invalid),
     };

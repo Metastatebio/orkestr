@@ -571,8 +571,8 @@ export class WhatsAppTransport implements ReplaySession {
     const editKey = message.latestEditMsgKey?._serialized ?? message.latestEditMsgKey?.id;
     const missingMutationKey = type === 'edit' && !wireId(editKey);
     const eventId = stableId(this.physical.accountId, chatId, providerId, type, type === 'edit' ? editKey ?? '' : '');
-    // A replay after an outage keeps the time WhatsApp received the message (whole seconds).
-    const received = type === 'edit' ? editTime(message) : type === 'message' ? message.timestamp * 1000 + 999 : undefined;
+    // A replay after an outage keeps the second in which WhatsApp received the message.
+    const received = type === 'edit' ? editTime(message) : type === 'message' ? message.timestamp * 1000 : undefined;
     const observed = String(Math.min(Date.now(), received || Date.now()));
     const mediaKind = MEDIA_CLASS.get(message.type);
     const chat = { account_id: this.physical.accountId, chat_id: chatId, chat_kind: kind };

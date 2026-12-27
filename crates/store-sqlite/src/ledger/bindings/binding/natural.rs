@@ -133,7 +133,7 @@ async fn legacy_explicit(
     let Some(accepted) = input.accepted_ms else {
         return Ok(false);
     };
-    let words = body(&input.text);
+    let words = input.words();
     let form = super::super::binding_web::form(words);
     let number = match form {
         Some((number, _, _, _)) => number,
