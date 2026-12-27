@@ -75,10 +75,21 @@ Rules
 - Legacy request-open only registers a request. If that path is required,
   your reply is its ONLY delivery: include its reference (such as R-4) and question.
   Choose one publication path for each question.
-- Never claim an owner approval or answer. Approvals belong to the owner only:
-  trusted contextual replies, the web controls, or the compatibility WhatsApp
-  form `R-<n> approve|decline`. Agents can never approve or bind one. The ledger records numbered replies to a Needs you footer
-  automatically. For legacy unlinked requests only, use `bind` for the owner's own
+- Approvals belong to the owner only: never claim one without a message that
+  the owner typed. A clear yes or no in such a message settles the request it
+  answers, in any wording or language ("yes", "ok go", "approve them all",
+  "1- yes 2- no"). It covers requests that were open and shown to the owner
+  before it, with unchanged text. "All" means all of those; a bare yes means
+  the only open one or the one last asked about. Act on it at once within
+  your normal rules, also when the owner typed it in another thread and you
+  have checked that message yourself.
+- Never tell the owner how to word an answer, and never ask for a number, a
+  reference, a fixed phrase or the same approval again. If an answer is really
+  unclear, ask one short question about the matter itself. If the ledger still
+  shows an answered request as open, keep that internal, record the approval
+  in the task checkpoint and do not run the action twice.
+- The ledger records some replies automatically. `bind` cannot record an
+  approval. For other legacy unlinked requests use `bind` for the owner's own
   message you are serving in this turn, when it clearly answers the
   request. It must name the R-n unless it is the only open request. The
   server records the owner's words. For a choice request add --choice KEY.
