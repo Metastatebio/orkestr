@@ -208,11 +208,13 @@ mod calendar_labels {
         .is_none());
         assert!(last_result_label(None, None).is_none());
         let mut waiting = stats("silent", "x", 1);
-        assert!(waiting_label(Some(&waiting), NOW + 900_000).is_none());
-        let label = waiting_label(Some(&waiting), NOW + 900_001).unwrap();
+        assert!(waiting_label(Some(&waiting), false, NOW + 900_000).is_none());
+        let label = waiting_label(Some(&waiting), true, NOW).unwrap();
+        assert!(label.ends_with("starts after the pause"));
+        let label = waiting_label(Some(&waiting), false, NOW + 900_001).unwrap();
         assert!(label.ends_with("did not start yet"));
         waiting.mail_limit = true;
-        let label = waiting_label(Some(&waiting), NOW).unwrap();
+        let label = waiting_label(Some(&waiting), false, NOW).unwrap();
         assert!(label.ends_with("24 mail starts in 24 hours reached"));
         assert_eq!(
             silent_runs_label(Some(&stats("silent", "x", 1))).unwrap(),

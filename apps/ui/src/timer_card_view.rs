@@ -45,7 +45,7 @@ pub fn TimerCard(
     };
     let last = last_result_label(row.stats.as_ref(), row.local.last_result.as_deref());
     let quiet = silent_runs_label(row.stats.as_ref());
-    let waiting = waiting_label(row.stats.as_ref(), now_ms);
+    let waiting = waiting_label(row.stats.as_ref(), paused, now_ms);
     let silent_mode = row
         .policy
         .as_ref()
