@@ -272,7 +272,12 @@ async fn zeros_from_joining_the_list_leave_two_starts_a_day_and_zeros_of_the_own
         write_limits(&lab, [0, 0, 0, updated]).await;
         let mut db = lab.store().pool.acquire().await.unwrap();
         let (owner, chat) = (lab.case.owner().to_string(), lab.c.to_string());
-        let limits = super::system_limits::limits_for_deadline(&mut db, &owner, &chat);
+        let limits = super::system_limits::limits_or(
+            &mut db,
+            &owner,
+            &chat,
+            super::system_limits::DEADLINE_ALLOWANCE,
+        );
         limits.await.unwrap().per_day
     };
     assert_eq!(allowed(0).await, 2, "written as it joined");

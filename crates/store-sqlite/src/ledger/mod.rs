@@ -63,6 +63,8 @@ mod goal_recovery_evidence;
 #[path = "goal_tracking/goals.rs"]
 mod goals;
 pub(crate) use goals::session as goal_session;
+#[path = "system/alert_start.rs"]
+pub(crate) mod alert_start;
 #[path = "requests/needs_you_chat.rs"]
 mod needs_you_chat;
 mod observe;
@@ -120,6 +122,9 @@ mod task_status;
 mod task_wait_label;
 #[path = "tasks/task_whatsapp.rs"]
 mod task_whatsapp;
+#[cfg(test)]
+#[path = "system_tests/tests_alert_start.rs"]
+mod tests_alert_start;
 #[cfg(test)]
 #[path = "request_tests/tests_answer_notice_lifecycle.rs"]
 mod tests_answer_notice_lifecycle;

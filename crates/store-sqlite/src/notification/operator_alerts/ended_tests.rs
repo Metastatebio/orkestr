@@ -14,13 +14,10 @@ fn about(source: &str, name: &str, id: &str) -> AlertEvent {
 
 async fn open(case: &LedgerCase) -> Vec<String> {
     case.store().close_ended_alerts().await.unwrap();
-    let alerts = read(case).await.alerts.into_iter();
-    let mut open: Vec<_> = alerts
-        .filter(|alert| alert.state == AlertState::Firing)
-        .map(|alert| alert.name)
-        .collect();
-    open.sort();
-    open
+    sqlx::query_scalar("SELECT name FROM operator_alerts WHERE state='firing' ORDER BY name")
+        .fetch_all(&case.store().pool)
+        .await
+        .unwrap()
 }
 
 async fn input_of(case: &LedgerCase, message: &str) -> String {
@@ -122,7 +119,7 @@ async fn a_warning_about_one_message_closes_when_that_message_ran() {
     // A producer that is late with its warning opens nothing.
     write(&case, &[about("v2-window-queue-withdrawn", &input, "2")]).await;
     assert_eq!(open(&case).await, left);
-    // An unknown end stays open whatever its age, and says so.
+    // An unknown end stays open whatever its age, and is not listed.
     sqlx::query("UPDATE operator_alerts SET updated_ms=updated_ms-?")
         .bind(QUIET_MS + 1000)
         .execute(pool)
@@ -133,7 +130,8 @@ async fn a_warning_about_one_message_closes_when_that_message_ran() {
     left.sort();
     assert_eq!(open(&case).await, left);
     let alerts = read(&case).await.alerts;
-    assert!(alerts.iter().any(|a| a.name == lost && a.end_unknown()));
+    assert!(alerts.iter().any(|a| a.name == "new"));
+    assert!(alerts.iter().all(|a| a.name != lost));
     case.finish().await;
 }
 

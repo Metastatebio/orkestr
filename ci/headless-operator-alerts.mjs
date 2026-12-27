@@ -179,22 +179,22 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.operator-alert-group .operator-alert');
 
-    // Mails and GitHub items have a view of their own: text and one link.
-    const mail = { ...row('mail-1', 'inbox:Mail', 'info', now + 5000, false), case_id: null,
-      what: 'Stranger <stranger@example.invalid>', link: 'https://example.invalid/mail' };
-    publish({ alerts: [first, info, nonAction, resolved, mail], totals: { firing_action: 1, firing: 3, resolved: 1 }, truncated: false, seen: now });
-    await page.waitForFunction(() => document.querySelector('.operator-alert-totals li')?.textContent === '3 open');
-    assert.ok(!(await names('.operator-alerts')).includes('mail-1'), 'alerts stay among themselves');
-    assert.equal(await page.$('.inbox-new'), null, 'a mail is not a new alert');
-    await page.click('.inbox-views button:nth-of-type(2)');
-    await page.waitForSelector('.copied-item');
-    assert.deepEqual(await page.$$eval('.operator-alerts .operator-alert', nodes => nodes.map(node =>
-      [node.querySelector('h4').textContent, node.querySelector('.operator-alert-meta span').textContent, node.querySelector('a').href, node.querySelectorAll('button, img').length])),
-    [[title, 'Stranger <stranger@example.invalid>', 'https://example.invalid/mail', 0]]);
+    // Alerts that need the owner count at the top, whatever fits on the page.
+    state.actionAlerts = 2;
+    pushChanged(state, '/api/v2/ledger/needs-you');
+    await badge(3);
+    state.actionAlerts = 0;
+    pushChanged(state, '/api/v2/ledger/needs-you');
+    await badge(1);
+
+    // Who is on it; a notice needs nobody.
+    const on = { ...first, fixing: { id: B, title: 'Operations' } };
+    const named = { ...nonAction, name: 'named', id: 'named', named: { id: A, title: 'Main chat' } };
+    publish({ alerts: [on, info, nonAction, named, resolved], totals: { firing_action: 1, firing: 3, resolved: 1 }, truncated: false, seen: now });
+    await page.waitForSelector('.inbox-fixing');
+    assert.deepEqual((await page.$$eval('.inbox-fixing', nodes => nodes.map(node => node.textContent))).sort(),
+      ['Being fixed by Operations', 'Main chat takes care of it', 'Nobody is on it yet']);
     assert.equal(await page.evaluate(() => globalThis.syntheticAlertExecuted), undefined);
-    if (phone) assert.ok(await page.$eval('.operator-alerts', node => node.scrollWidth - node.clientWidth) <= 1, 'the mail view fits');
-    await page.click('.inbox-views button:nth-of-type(1)');
-    await page.waitForFunction(() => !document.querySelector('.copied-item'));
 
     if (phone) {
       const viewport = page.viewport();
@@ -229,6 +229,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     state.liveChannel = priorChannel;
     state.operatorAlerts = priorAlerts;
     delete state.serviceLevels;
+    delete state.actionAlerts;
     state.ledgerItems = priorItems;
     state.sidebarEntries = priorEntries;
   }

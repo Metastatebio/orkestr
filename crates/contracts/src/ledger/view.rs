@@ -268,6 +268,9 @@ pub struct NeedsYouSnapshot {
     pub total: u64,
     #[serde(default)]
     pub optional_goal_reviews: u64,
+    /// Open Inbox alerts that ask the owner for an action.
+    #[serde(default)]
+    pub alerts: u32,
     pub truncated: bool,
     /// Also wakes an open Tasks view when a ledger event changes its details.
     pub snapshot_sequence: i64,

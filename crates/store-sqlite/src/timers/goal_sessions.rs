@@ -7,7 +7,7 @@
 //! outdated when its turn comes, and the rest between a Stop and the owner's next message.
 use super::authority::{enable_durable_in, store_clock, DurableTimerEnable};
 use super::calendar_timer::CALENDAR_SOURCE;
-use super::input::{owner_stopped_after, owner_wrote_after, stop_revoked};
+use super::input::{owner_stop_unanswered, owner_wrote_after, stop_revoked};
 use super::policy::SilentMode;
 use super::*;
 use crate::ledger::goal_session::{session, worked_on};
@@ -52,9 +52,7 @@ struct Chat {
 
 /// Chats with a goal to work on or a goals timer in use; `only` one of them.
 async fn chats(c: &mut SqliteConnection, owner: &str, only: Option<&str>) -> Result<Vec<Chat>> {
-    // Only messages after a Stop are looked at.
-    let wrote = owner_wrote_after("c.id", "se.sequence");
-    let stopped = owner_stopped_after("?1", "c.id", &format!("iif({wrote},se.sequence,-1)"));
+    let stopped = owner_stop_unanswered("?1", "c.id");
     let revoked = stop_revoked("?1", "c.id", "p.stop_sequence");
     sqlx::query_as(&format!(
         "WITH c AS (SELECT id,max(works) AS works FROM (

@@ -18,6 +18,8 @@ pub(super) fn event(id: &str, severity: Severity) -> AlertEvent {
         link: Some("https://example.invalid/alerts".into()),
         occurred_at: None,
         first_seen: None,
+        chat: None,
+        name_only: false,
     }
 }
 
@@ -237,6 +239,13 @@ async fn a_full_list_never_hides_an_unseen_opening_or_lets_a_mark_cover_it() {
     see(&case, i64::MAX).await;
     write(&case, &[notice]).await;
     assert_eq!(new_names(&case).await, ["notice"]);
+    // What is critical is never cut off, even when it is old and everything else is new.
+    write(&case, &[named("crit", "1", Severity::Crit, now - HOUR_MS)]).await;
+    see(&case, i64::MAX).await;
+    fill(&case, "more", LIST_MAX + 1, now + 2).await;
+    let shown = read(&case).await.alerts;
+    assert_eq!(shown.len(), LIST_MAX);
+    assert!(shown.iter().any(|alert| alert.name == "crit"));
     case.finish().await;
 }
 
@@ -249,7 +258,7 @@ fn mail(name: &str, at: i64) -> AlertEvent {
 }
 
 #[tokio::test]
-async fn copied_items_never_hide_or_displace_an_alert() {
+async fn copied_items_are_not_listed_and_never_displace_an_alert() {
     let case = LedgerCase::new().await;
     issue(&case).await;
     let now = crate::conversation_resources::now_ms();
@@ -266,19 +275,9 @@ async fn copied_items_never_hide_or_displace_an_alert() {
         write(&case, batch).await;
     }
     let snapshot = read(&case).await;
-    let (copied, alerts): (Vec<_>, Vec<_>) = snapshot
-        .alerts
-        .iter()
-        .partition(|a| a.copied_from().is_some());
     assert_eq!(
-        alerts.iter().map(|a| &a.name).collect::<Vec<_>>(),
+        snapshot.alerts.iter().map(|a| &a.name).collect::<Vec<_>>(),
         ["alert", "closed"]
-    );
-    assert_eq!(copied.len(), LIST_MAX);
-    assert_eq!(
-        copied[0].name,
-        format!("mail{LIST_MAX}"),
-        "the newest are kept"
     );
     assert!(!snapshot.truncated);
     assert_eq!((snapshot.totals.firing, snapshot.totals.resolved), (1, 1));

@@ -242,8 +242,17 @@ impl Store {
             optional_goal_reviews += u64::try_from(reviews).map_err(unavailable)?;
         }
         let snapshot_sequence = event_sequence(&mut tx, &me).await?;
+        let alerts = sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM operator_alerts WHERE owner_id=? AND {}",
+            crate::operator_alerts::needs_owner()
+        ))
+        .bind(&me)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
         Ok(NeedsYouSnapshot {
+            alerts,
             truncated: total > items.len() as u64,
             items,
             by_conversation,
