@@ -6,8 +6,9 @@ use orkestr_v2_contracts::InputAuthor;
 const LIMIT: &str = "execution-window-work-deadline";
 const SHUTDOWN: &str = "isolated-runtime-shutdown";
 
+/// The first moment at which every broken turn shows, one cut at the work deadline included.
 fn soon() -> i64 {
-    crate::conversation_resources::now_ms() + SETTLE_MS + 1_000
+    crate::conversation_resources::now_ms() + HOST_JOB_MS + 1_000
 }
 
 /// Run, cause and whether it can start, of each broken turn at `now`.
@@ -53,12 +54,18 @@ async fn a_broken_timer_turn_starts_again_once_with_the_order_to_check_first() {
     let (c, run) = timer_turn(&case).await;
     assert!(!start(&case, &c, run).await, "still running");
     case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
-    assert!(shown(&case, soon() - SETTLE_MS).await.is_empty(), "early");
+    let now = crate::conversation_resources::now_ms();
+    assert!(shown(&case, now).await.is_empty(), "early");
+    assert_eq!(shown(&case, now + SETTLE_MS + 1_000).await.len(), 1);
     assert!(shown(&case, soon() + SHOWN_MS).await.is_empty(), "old");
     let row = (run, BrokenCause::Interrupted, true);
     assert_eq!(shown(&case, soon()).await, [row]);
     let other = case.conversation("Other").await;
     assert!(!start(&case, &other, run).await, "another chat");
+    let service = (case.store())
+        .start_turn_again_for_browser(case.adapter(), &c, &RunId(run), soon())
+        .await;
+    assert!(matches!(service, Err(RuntimeStoreError::Unauthorized)));
     assert!(start(&case, &c, run).await);
     assert!(!start(&case, &c, run).await, "twice");
     assert!(shown(&case, soon()).await.is_empty());
@@ -69,6 +76,8 @@ async fn a_broken_timer_turn_starts_again_once_with_the_order_to_check_first() {
     case.stop_turn(&c, LIMIT, Cut::Platform).await;
     let row = (second, BrokenCause::TimeLimit, true);
     assert_eq!(shown(&case, soon()).await, [row]);
+    let host_job = soon() - SETTLE_MS;
+    assert!(shown(&case, host_job).await.is_empty(), "the host job's");
     assert!(start(&case, &c, second).await);
     let text = case.start_turn_text(&c, "turn-3").await;
     assert_eq!(text.matches("Check at the receiver").count(), 1, "one note");
@@ -76,7 +85,7 @@ async fn a_broken_timer_turn_starts_again_once_with_the_order_to_check_first() {
 }
 
 #[tokio::test]
-async fn a_lost_process_and_a_provider_that_was_down_say_so() {
+async fn a_lost_process_says_so_and_a_refusal_is_not_offered() {
     let case = LedgerCase::new().await;
     let (c, run) = timer_turn(&case).await;
     case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
@@ -102,8 +111,8 @@ async fn a_lost_process_and_a_provider_that_was_down_say_so() {
     assert_eq!(shown(&case, soon()).await[0].1, BrokenCause::Interrupted);
     let class =
         "INSERT OR REPLACE INTO production_failure_classes(event_id,run_id,class) VALUES('e',?,?)";
-    execute(&case, class, &[run.to_string(), "quota".into()]).await;
-    assert_eq!(shown(&case, soon()).await[0].1, BrokenCause::Provider);
+    execute(&case, class, &[run.to_string(), "unknown".into()]).await;
+    assert_eq!(shown(&case, soon()).await[0].1, BrokenCause::Interrupted);
     execute(&case, class, &[run.to_string(), "policy".into()]).await;
     assert!(shown(&case, soon()).await.is_empty(), "a refusal");
     case.finish().await;
@@ -140,10 +149,48 @@ async fn a_turn_that_was_stopped_or_followed_is_not_offered() {
 }
 
 #[tokio::test]
+async fn a_paused_timer_chat_or_task_keeps_its_line_without_a_button() {
+    let case = LedgerCase::new().await;
+    let (c, run) = timer_turn(&case).await;
+    case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
+    for (on, off) in [
+        ("INSERT INTO timer_policies(owner_id,namespace,revision,silent_mode,pause_until_ms,skip_dates_json,updated_ms)
+          SELECT owner_id,namespace,1,'off',9e15,'[]',1 FROM dormant_timers", "DELETE FROM timer_policies"),
+        ("INSERT INTO conversation_timer_pauses SELECT owner_id,conversation_id,9e15,1 FROM dormant_timers",
+         "DELETE FROM conversation_timer_pauses"),
+        ("INSERT INTO ledger_tasks(id,owner_id,conversation_id,number,task_key,title,outcome,acceptance,lifecycle,control,
+           paused_by,priority,revision,created_by,created_ms,updated_ms)
+          SELECT namespace,owner_id,conversation_id,1,'t','t','t','t','active','paused','owner',0,1,'owner',1,1 FROM dormant_timers;
+          INSERT INTO ledger_continuations(id,owner_id,conversation_id,task_id,purpose,dedupe_key,state,message_id,created_ms,updated_ms)
+          SELECT t.namespace,i.owner_id,t.conversation_id,t.namespace,'continue_task_step','c','started',i.message_id,1,1
+          FROM dormant_timer_inputs i JOIN dormant_timers t ON t.namespace=i.namespace",
+         "UPDATE ledger_tasks SET control='enabled',paused_by=NULL"),
+    ] {
+        execute(&case, on, &[]).await;
+        let row = (run, BrokenCause::Interrupted, false);
+        assert_eq!(shown(&case, soon()).await, [row], "{on}");
+        assert!(!start(&case, &c, run).await);
+        execute(&case, off, &[]).await;
+    }
+    assert!(start(&case, &c, run).await, "resumed");
+    case.finish().await;
+}
+
+#[tokio::test]
 async fn the_time_limit_counts_for_every_turn_and_other_breaks_for_automatic_ones() {
     for (key, cut, expected) in [
         ("web-1".to_owned(), SHUTDOWN, None),
         ("web-1".to_owned(), LIMIT, Some(true)),
+        (
+            "web-1".to_owned(),
+            "execution-run-budget-expired",
+            Some(true),
+        ),
+        (
+            "web-1".to_owned(),
+            "execution-idle-budget-expired",
+            Some(true),
+        ),
         // The WhatsApp recovery decides about its own messages.
         (format!("{READMIT_REQUEST_PREFIX}one"), LIMIT, Some(false)),
     ] {

@@ -188,6 +188,8 @@ pub fn TodayList(csrf: String) -> Element {
 /// What the owner does on one line of the list.
 struct Action {
     busy: Signal<bool>,
+    /// The path the server refused because the line changed.
+    gone: Signal<String>,
     /// Why it was not done.
     notice: Signal<String>,
     /// Posts one body to one path, never two at a time.
@@ -197,6 +199,7 @@ struct Action {
 fn use_action(csrf: String, ondone: EventHandler<()>) -> Action {
     let access = use_context::<TaskCenterAccess>();
     let mut busy = use_signal(|| false);
+    let mut gone = use_signal(String::new);
     let mut notice = use_signal(String::new);
     let send = use_callback(move |(path, body): (String, Value)| {
         if busy() {
@@ -214,17 +217,34 @@ fn use_action(csrf: String, ondone: EventHandler<()>) -> Action {
             match result {
                 Ok(_) => ondone.call(()),
                 Err(error) if error.status == 401 => access.onexpired.call(()),
-                Err(error) => notice.set(format!("Not done. {}", error.message)),
+                Err(error) => {
+                    notice.set(format!("Not done. {}", error.message));
+                    if error.status == 409 {
+                        // The line is out of date: no second press, read the list again.
+                        gone.set(path);
+                        ondone.call(());
+                    }
+                }
             }
         });
     });
-    Action { busy, notice, send }
+    Action {
+        busy,
+        gone,
+        notice,
+        send,
+    }
 }
 
 /// What is stuck in a chat. An automatic turn that broke has its own button.
 #[component]
 fn StuckRow(row: StuckChat, csrf: String, now: i64, ondone: EventHandler<()>) -> Element {
-    let Action { busy, notice, send } = use_action(csrf, ondone);
+    let Action {
+        busy,
+        gone,
+        notice,
+        send,
+    } = use_action(csrf, ondone);
     let id = row.conversation.id.to_string();
     let (what, next) = match &row.broken {
         Some(broken) => broken_text(broken),
@@ -242,7 +262,7 @@ fn StuckRow(row: StuckChat, csrf: String, now: i64, ondone: EventHandler<()>) ->
             Since { at: row.since_ms, now }
             p { "{what}" More { count: row.more } }
             p { class: "today-next", "Next: {next}" }
-            if let Some(start) = start {
+            if let Some(start) = start.filter(|start| *start != gone()) {
                 div { class: "ledger-actions",
                     button { r#type: "button", disabled: busy(), onclick: move |_| send.call((start.clone(), Value::Null)), "Start again" }
                 }
@@ -255,7 +275,9 @@ fn StuckRow(row: StuckChat, csrf: String, now: i64, ondone: EventHandler<()>) ->
 /// A message that never started: the owner starts or drops it here.
 #[component]
 fn NotStartedRow(row: NotStarted, csrf: String, now: i64, ondone: EventHandler<()>) -> Element {
-    let Action { busy, notice, send } = use_action(csrf, ondone);
+    let Action {
+        busy, notice, send, ..
+    } = use_action(csrf, ondone);
     let id = row.conversation.id.to_string();
     let path = format!("/api/v2/conversations/{id}/inputs/{}", row.message_id);
     let drop = serde_json::json!({"attempt": row.attempt});

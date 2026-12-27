@@ -102,6 +102,9 @@ async fn a_question_a_failed_job_and_a_running_job_are_each_listed_once() {
 async fn a_broken_timer_turn_is_the_line_of_its_chat_with_its_run() {
     let lab = Lab::named("Home").await;
     let chat = enrolled(&lab, "Breaks").await;
+    // Another failed turn before it stays counted.
+    lab.case.running_turn(&chat, "turn-0").await;
+    lab.case.fail_turn(&chat).await;
     lab.case.timer_input(&chat, "daily").await;
     lab.case.start_turn(&chat, "turn-1").await;
     let run = lab.case.running_run(&chat).await.0;
@@ -115,7 +118,7 @@ async fn a_broken_timer_turn_is_the_line_of_its_chat_with_its_run() {
     assert_eq!(stuck.len(), 1);
     let broken = stuck[0].broken.as_ref().unwrap();
     assert_eq!((broken.run_id.0, broken.can_start), (run, true));
-    assert_eq!((stuck[0].conversation.id.0, stuck[0].more), (chat.0, 0));
+    assert_eq!((stuck[0].conversation.id.0, stuck[0].more), (chat.0, 1));
 
     // A chat the owner left out of the list has no line here.
     lab.store()

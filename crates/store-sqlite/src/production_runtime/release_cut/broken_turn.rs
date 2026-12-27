@@ -13,8 +13,12 @@ use crate::timers::input::owner_stopped_after;
 use crate::whatsapp_ingress::{INGRESS_REQUEST_PREFIX, READMIT_REQUEST_PREFIX};
 use orkestr_v2_contracts::{task_center::BrokenCause, ConversationId, RunId};
 
-/// Time for whatever takes the turn on first, such as the host job for the time limit.
+/// Time for whatever takes the turn on first.
 const SETTLE_MS: i64 = 5 * 60_000;
+/// The host job for the work deadline (`orkestr-v2-deadline-continue`) takes a cut up to 6 hours
+/// old (LOOKBACK_S) and tries 3 hours more (GIVE_UP_S). It never looks at newer turns, so such a
+/// turn waits until the job cannot post any more.
+const HOST_JOB_MS: i64 = 9 * 3_600_000;
 /// Older ones are not worth the owner's time any more.
 const SHOWN_MS: i64 = 7 * 24 * 3_600_000;
 
@@ -30,45 +34,57 @@ pub(crate) struct BrokenTurn {
     pub run_id: RunId,
     pub cause: BrokenCause,
     pub at_ms: i64,
+    /// Its timer, chat or task is paused.
+    pub paused: bool,
     /// Whether Core would continue it now, in its own session.
     pub can_start: bool,
     message: sqlx::sqlite::SqliteRow,
 }
 
-/// ?1 owner, ?2 now, ?3 one run or NULL. `CROSS JOIN` fixes the order: from the few broken turns
-/// to their runs, never through every run.
+/// ?1 owner, ?2 now, ?3 one chat or NULL. From the ready main session of each chat to its last
+/// turn: a newer turn moves the session on, so an older one is never looked at.
 fn broken_sql() -> String {
     format!(
-        "WITH broken AS (
-  SELECT sc.run_id,{cut} AS at_ms,sc.request_key GLOB '*work-deadline' AS time_limit
-  FROM production_cancellations sc JOIN events cut ON cut.id=sc.event_id
-  WHERE sc.request_revision IS NULL AND replace(sc.request_key,'platform/','') IN
-   ('execution-window-work-deadline','execution-run-budget-expired','isolated-runtime-shutdown')
-  UNION ALL SELECT l.run_id,l.failed_at_ms,0 FROM production_run_lapses l
-  WHERE l.cause='lease_expired_process_gone'
-   AND NOT EXISTS(SELECT 1 FROM production_cancellations x WHERE x.run_id=l.run_id)),
- turns AS (
-  SELECT r.*,b.at_ms,b.time_limit,m.sequence AS asked,m.request_key AS input_key,
+        "WITH turns AS (
+  SELECT r.*,m.sequence AS asked,m.request_key AS input_key,COALESCE({first},r.message_id) AS first,
+   COALESCE({cut_ms},l.failed_at_ms) AS at_ms,replace(sc.request_key,'platform/','') AS cut_key,
    (m.request_key GLOB '{INGRESS_REQUEST_PREFIX}*' OR m.request_key GLOB '{READMIT_REQUEST_PREFIX}*') AS whatsapp,
    (SELECT f.class FROM production_failure_classes f WHERE f.run_id=r.id ORDER BY f.rowid DESC LIMIT 1) AS class
-  FROM broken b CROSS JOIN production_runs r ON r.id=b.run_id
+  FROM session_bindings b INDEXED BY canonical_role
+  CROSS JOIN production_runs r ON r.session_id=b.id AND r.binding_generation=b.generation-1
   CROSS JOIN messages m ON m.id=r.message_id AND m.owner_id=r.owner_id AND m.conversation_id=r.conversation_id
-  WHERE r.owner_id=?1 AND (?3 IS NULL OR r.id=?3) AND b.at_ms<=?2-{SETTLE_MS} AND b.at_ms>?2-{SHOWN_MS}
-   AND r.role='deep' AND r.deep_slot=0 AND r.state='cancelled')
- SELECT r.id,r.owner_id,r.conversation_id,r.message_id,r.input_key AS request_key,r.at_ms,r.time_limit,r.whatsapp,r.class
- FROM turns r
- WHERE (r.time_limit OR r.input_key GLOB 'timer:*' OR r.input_key GLOB 'ledger-system:*'
+  LEFT JOIN production_cancellations sc ON sc.run_id=r.id LEFT JOIN events cut ON cut.id=sc.event_id
+  LEFT JOIN production_run_lapses l ON l.run_id=r.id
+  WHERE b.owner_id=?1 AND (?3 IS NULL OR b.conversation_id=?3) AND b.role IN ('fast','deep') AND b.role='deep'
+   AND b.deep_slot=0 AND b.state<>'retired' AND b.state='ready' AND r.state='cancelled'
+   AND CASE WHEN sc.run_id IS NULL THEN l.cause='lease_expired_process_gone' ELSE sc.request_revision IS NULL END),
+ known AS (
+  SELECT r.*,r.cut_key IS NOT NULL AND r.cut_key<>'isolated-runtime-shutdown' AS time_limit,
+   EXISTS(SELECT 1 FROM conversation_timer_pauses p WHERE p.owner_id=r.owner_id
+     AND p.conversation_id=r.conversation_id AND p.pause_until_ms>?2)
+   OR EXISTS(SELECT 1 FROM dormant_timer_inputs i JOIN timer_policies p ON p.owner_id=i.owner_id
+     AND p.namespace=i.namespace WHERE i.message_id=r.first AND p.pause_until_ms>?2)
+   OR EXISTS(SELECT 1 FROM ledger_continuations c JOIN ledger_tasks t ON t.id=c.task_id
+     WHERE c.message_id=r.first AND t.control='paused') AS paused
+  FROM turns r WHERE r.cut_key IS NULL OR r.cut_key IN ('execution-window-work-deadline',
+   'execution-run-budget-expired','execution-idle-budget-expired','isolated-runtime-shutdown'))
+ SELECT r.id,r.owner_id,r.conversation_id,r.message_id,r.input_key AS request_key,r.at_ms,r.time_limit,r.whatsapp,r.class,r.paused
+ FROM known r
+ WHERE r.at_ms>?2-{SHOWN_MS}
+  AND r.at_ms<=?2-CASE WHEN r.cut_key='execution-window-work-deadline' THEN {HOST_JOB_MS} ELSE {SETTLE_MS} END
+  AND (r.time_limit OR r.input_key GLOB 'timer:*' OR r.input_key GLOB 'ledger-system:*'
     OR r.input_key GLOB 'automatic-host-result-*' OR r.input_key GLOB 'deadline-continuation-*')
-  AND (r.class IS NULL OR r.class IN ('quota','provider'))
+  AND r.class IS NOT 'policy'
   AND NOT EXISTS(SELECT 1 FROM production_observations o WHERE o.run_id=r.id AND o.kind='completed_proposal')
   AND NOT EXISTS(SELECT 1 FROM owner_input_retirements x WHERE x.message_id=r.message_id)
   AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.owner_id=r.owner_id AND n.conversation_id=r.conversation_id
      AND n.request_key='deadline-continuation-'||r.id)
-  AND NOT {stopped} AND NOT {revoked}
+  AND NOT {stopped} AND (r.paused OR NOT {revoked})
  ORDER BY r.at_ms",
-        cut = occurred_ms("cut"),
+        first = first_message("r"),
+        cut_ms = occurred_ms("cut"),
         stopped = owner_stopped_after("r.owner_id", "r.conversation_id", "r.asked"),
-        revoked = revoked_firing(&format!("COALESCE({},r.message_id)", first_message("r"))),
+        revoked = revoked_firing("r.first"),
     )
 }
 
@@ -77,12 +93,12 @@ pub(crate) async fn broken_turns(
     c: &mut SqliteConnection,
     owner: &str,
     now: i64,
-    run: Option<&RunId>,
+    chat: Option<&ConversationId>,
 ) -> Result<Vec<BrokenTurn>> {
     let rows = sqlx::query(&broken_sql())
         .bind(owner)
         .bind(now)
-        .bind(run.map(ToString::to_string))
+        .bind(chat.map(ToString::to_string))
         .fetch_all(&mut *c)
         .await
         .map_err(db)?;
@@ -96,7 +112,9 @@ pub(crate) async fn broken_turns(
         let run_id = RunId(run.parse().map_err(db)?);
         let chat = ConversationId(conversation_id.parse().map_err(db)?);
         // The WhatsApp recovery decides about its own messages and tells the chat.
-        let can_start = !row.get::<bool, _>("whatsapp")
+        let paused: bool = row.get("paused");
+        let can_start = !paused
+            && !row.get::<bool, _>("whatsapp")
             && source_binding_released_once(c, &owner, &chat, &run_id, None)
                 .await
                 .map_err(|_| RuntimeStoreError::Unavailable)?;
@@ -105,12 +123,14 @@ pub(crate) async fn broken_turns(
             run_id,
             cause: if row.get("time_limit") {
                 BrokenCause::TimeLimit
-            } else if row.get::<Option<String>, _>("class").is_some() {
+            } else if (row.get::<Option<&str>, _>("class")).is_some_and(|class| class != "unknown")
+            {
                 BrokenCause::Provider
             } else {
                 BrokenCause::Interrupted
             },
             at_ms: row.get("at_ms"),
+            paused,
             can_start,
             message: row,
         });
@@ -129,11 +149,8 @@ impl Store {
         now_ms: i64,
     ) -> Result<bool> {
         let (mut tx, owner) = self.browser_writer(credential, conversation).await?;
-        let turns = broken_turns(&mut tx, &owner.to_string(), now_ms, Some(run)).await?;
-        let Some(turn) = turns
-            .iter()
-            .find(|turn| turn.can_start && turn.conversation_id == conversation.to_string())
-        else {
+        let turns = broken_turns(&mut tx, &owner.to_string(), now_ms, Some(conversation)).await?;
+        let Some(turn) = (turns.iter()).find(|turn| turn.can_start && turn.run_id == *run) else {
             return Ok(false);
         };
         let provider_generation: Option<i64> = sqlx::query_scalar(

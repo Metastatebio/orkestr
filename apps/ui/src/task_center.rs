@@ -58,7 +58,9 @@ pub fn broken_text(broken: &BrokenRun) -> (&'static str, &'static str) {
         BrokenCause::Provider => "The last job stopped because the AI service was not available",
         BrokenCause::Interrupted => "The last job was interrupted before it was done",
     };
-    let next = if broken.can_start {
+    let next = if broken.paused {
+        "nothing now, it is paused. Resume it to start it again"
+    } else if broken.can_start {
         "start it again. The chat first checks what is already done"
     } else {
         stuck_text(SignalKind::ExecutionFailed).1

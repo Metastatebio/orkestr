@@ -8,7 +8,7 @@ use orkestr_v2_contracts::task_center::{
 use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     future::poll_fn,
     sync::OnceLock,
 };
@@ -238,11 +238,13 @@ fn row_decode_error(error: &sqlx::Error) -> bool {
 
 /// The first raised signal of each chat, and how many more it has. A state
 /// that cannot be verified is not stuck work, so its statement is left out.
+/// A signal about one of `runs` is left out too: that turn has its own line.
 pub(super) async fn stuck(
     c: &mut Conn,
     owner: &str,
     now: i64,
     cuts: &str,
+    runs: &HashSet<String>,
 ) -> Result<HashMap<Uuid, (SignalKind, i64, u32)>> {
     let mut chats = HashMap::<_, (SignalKind, i64, u32)>::new();
     let scope = conversation_scope(c, owner, None).await?;
@@ -253,6 +255,11 @@ pub(super) async fn stuck(
     for statement in &statements()[..5] {
         let query = query(statement, owner, now, &scope, None, cuts);
         read_candidates(c, query, owner, now, &mut |signal: NeglectSignal| {
+            if signal.evidence.iter().any(|evidence| {
+                matches!(evidence, SignalEvidence::Core { source_id, .. } if runs.contains(source_id))
+            }) {
+                return Ok(());
+            }
             let since = signal.evidence.first().map(|evidence| match evidence {
                 SignalEvidence::Work { evidence } => evidence.source_ms,
                 SignalEvidence::Core { source_ms, .. } => *source_ms,

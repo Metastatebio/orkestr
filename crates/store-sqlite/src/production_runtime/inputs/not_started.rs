@@ -126,7 +126,7 @@ impl Store {
         Ok(true)
     }
 
-    /// The writer transaction and the owner of this browser, who has this conversation.
+    /// The writer transaction and the owner of this browser (never a service session), who has this conversation.
     pub(super) async fn browser_writer(
         &self,
         credential: &str,
@@ -137,7 +137,8 @@ impl Store {
         }
         let mut tx = self.begin_writer().await?;
         let owner: String = sqlx::query_scalar(
-            "SELECT owner_id FROM auth_sessions WHERE token_hash=? AND expires_at>unixepoch()",
+            "SELECT owner_id FROM auth_sessions WHERE token_hash=? AND expires_at>unixepoch()
+             AND kind='browser' AND service_credential_id IS NULL",
         )
         .bind(crate::digest(credential))
         .fetch_optional(&mut *tx)

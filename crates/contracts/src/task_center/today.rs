@@ -63,6 +63,8 @@ pub struct StuckChat {
 pub struct BrokenRun {
     pub run_id: RunId,
     pub cause: BrokenCause,
+    /// Its timer, chat or task is paused, so it cannot start now.
+    pub paused: bool,
     /// Whether Core would continue it now, in its own session.
     pub can_start: bool,
 }

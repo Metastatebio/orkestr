@@ -160,7 +160,12 @@ async fn stuck(
     let left_out: HashSet<String> = (enrollment::outside(c, owner, None).await?.into_iter())
         .map(|(id, _, _)| id)
         .collect();
-    let mut rows: Vec<StuckChat> = (signals::stuck(c, owner, now, cuts).await?.into_iter())
+    let turns = broken_turn::broken_turns(c, owner, now, None)
+        .await
+        .map_err(unavailable)?;
+    let runs = turns.iter().map(|turn| turn.run_id.to_string()).collect();
+    let signals = signals::stuck(c, owner, now, cuts, &runs).await?;
+    let mut rows: Vec<StuckChat> = (signals.into_iter())
         .filter_map(|(id, (kind, since_ms, more))| {
             Some(StuckChat {
                 conversation: conversation(id, names.get(&id)?),
@@ -171,23 +176,14 @@ async fn stuck(
             })
         })
         .collect();
-    let turns = broken_turn::broken_turns(c, owner, now, None)
-        .await
-        .map_err(unavailable)?;
     for turn in turns {
         let id = Uuid::parse_str(&turn.conversation_id).map_err(unavailable)?;
         let Some(name) = names.get(&id) else { continue };
         if left_out.contains(&turn.conversation_id) {
             continue;
         }
-        // The failed job of the chat is this turn; anything else is one thing more.
-        let more = match rows.iter().position(|row| row.conversation.id.0 == id) {
-            Some(at) => {
-                let row = rows.swap_remove(at);
-                row.more + u32::from(row.kind != SignalKind::ExecutionFailed)
-            }
-            None => 0,
-        };
+        let other = rows.iter().position(|row| row.conversation.id.0 == id);
+        let more = other.map_or(0, |at| rows.swap_remove(at).more + 1);
         rows.push(StuckChat {
             conversation: conversation(id, name),
             kind: SignalKind::ExecutionFailed,
@@ -196,6 +192,7 @@ async fn stuck(
             broken: Some(BrokenRun {
                 run_id: turn.run_id,
                 cause: turn.cause,
+                paused: turn.paused,
                 can_start: turn.can_start,
             }),
         });

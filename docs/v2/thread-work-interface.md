@@ -30,7 +30,9 @@ begins: **Start again** puts it back in its old place in its chat
 started again after the list was read). Each button is there only while Core
 would accept it. The turn of a timer or an automatic follow-up that broke, and
 every turn that ran out of time, is shown for seven days with what happened,
-unless something went on with it or a newer turn ran. Core never repeats such a
+unless something went on with it or a newer turn ran. A turn cut at the work
+deadline is shown after nine hours, when the host job that continues it has
+given up. While its timer, chat or task is paused the line has no button. Core never repeats such a
 turn by itself, because it cannot prove what the turn did outside. **Start
 again** (`POST …/runs/{id}/start-again`) goes on once in the same session, with
 the order to check first what already went out. The page reads again every five seconds while it is
