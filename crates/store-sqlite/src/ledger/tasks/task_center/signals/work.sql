@@ -137,6 +137,13 @@ objective_signals AS (
    g.occurred_ms AS source_ms,NULL AS extra_source,NULL AS extra_id,NULL AS extra_ms,NULL AS detail
  FROM open_goals g
  UNION ALL
+ SELECT 'goal_date','goal',g.id,g.conversation_id,g.id,'goal_record',g.id,min(e.occurred_ms),
+   NULL,NULL,NULL,NULL
+ FROM goals g JOIN ledger_goal_events e ON e.owner_id=?1
+   AND e.conversation_id=g.conversation_id AND e.goal_id=g.id
+ WHERE json_extract(g.state,'$.due') IS NULL AND json_extract(g.state,'$.status')<>'paused'
+ GROUP BY g.id HAVING min(e.occurred_ms)<=?2-86400000
+ UNION ALL
  SELECT 'finished','task',t.id,t.conversation_id,r.run_id,'run',r.run_id,r.linked_ms,
    NULL,NULL,NULL,NULL
  FROM tasks t JOIN linked_runs r ON r.task_id=t.id AND r.role='deep' AND r.state='succeeded'

@@ -197,9 +197,6 @@ async fn work_block(
     let here = scope.to_string();
     let now = now_ms();
     let page = goals::list(c, owner, &here, now).await?;
-    if !page.goals_enabled && !page.goals.is_empty() {
-        return Ok(None);
-    }
     let rows = super::thread_work::read(c, owner, &here, now, &page.goals).await?;
     if rows.is_empty() {
         return Ok(None);

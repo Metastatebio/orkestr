@@ -468,3 +468,34 @@ async fn unverifiable_links_recover_on_exact_receipt_and_require_owner_session()
     assert!(at(&lab, lab_now(), &[]).await.is_empty());
     lab.finish().await;
 }
+
+#[tokio::test]
+async fn an_open_goal_without_a_date_shows_after_a_day() {
+    let lab = Lab::new().await;
+    let id = LedgerGoalId(Uuid::new_v4());
+    let update = |fields: serde_json::Value| {
+        let mut value = json!({"kind":"goal.update","goal_id":id});
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        serde_json::from_value::<LedgerCommand>(value).unwrap()
+    };
+    lab.agent(
+        "undated",
+        update(json!({"title":"Synthetic goal","status":"active"})),
+    )
+    .await
+    .unwrap();
+    let now = lab_now();
+    let day = 86_400_000;
+    let shown =
+        |rows: Vec<NeglectSignal>| rows.iter().filter(|r| r.kind == GoalWithoutDate).count();
+    assert_eq!(shown(at(&lab, now, &[]).await), 0);
+    assert_eq!(shown(at(&lab, now + day + 1_000, &[]).await), 1);
+    lab.agent("dated", update(json!({"due":"2099-01-31"})))
+        .await
+        .unwrap();
+    assert_eq!(shown(at(&lab, now + day + 1_000, &[]).await), 0);
+    lab.finish().await;
+}

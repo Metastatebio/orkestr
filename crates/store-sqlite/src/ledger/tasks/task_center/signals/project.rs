@@ -262,6 +262,9 @@ fn explanation(row: &Candidate) -> Option<(SignalKind, &'static str, &'static st
         "missing_task" => (NoActiveTaskObjectiveOpen, "Open objective has no active task",
             "The owner approved this objective. Core found no active or planned task and checked runs, pending timers, inbox and asks. Early enrollment or unlinked historical work can leave a gap.",
             "Check whether the objective needs a task, a recorded wait or closure."),
+        "goal_date" => (GoalWithoutDate, "Goal has no date",
+            "This goal is open for more than a day and the chat could not take a date from what the owner said.",
+            "Write in the chat by when it should be reached."),
         "run_failure" => (ExecutionFailed, "Execution failed",
             match row.detail.as_deref() {
                 Some("cancel_unacknowledged") => "Core recorded an unacknowledged Worker cancellation as a failure. The original turn did not supply a stopped or accepted result.",

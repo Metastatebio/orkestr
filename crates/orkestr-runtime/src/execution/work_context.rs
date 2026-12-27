@@ -182,6 +182,7 @@ fn projection(context: &AgentWorkContext, role: Role, limit: usize) -> Value {
             "id": goal.id, "revision": goal.revision,
             "title": excerpt(&goal.state.title, title_bytes),
             "accepted_done_condition": optional(goal.state.objective.as_deref(), condition_bytes),
+            "target": goal.state.target, "due": goal.state.due, "pace": goal.pace,
             "status": goal.state.status,
             "owner": goal.state.owner,
             "as_of_ms": goal.state.as_of_ms,
