@@ -3,20 +3,20 @@
 //! Core creates the timer once, a day apart, at the chat's own minute between 07:00 and 20:00.
 //! From then on it is a timer like any other: the owner and the chat change its rhythm or switch it
 //! off, and Core does not undo that. Core only adds what a timer cannot know: the goal that is due
-//! (`ledger/goal_tracking/goals/session.rs`), a run left out when there is none or it is late, a
-//! waiting run withdrawn when the owner writes, and the rest between a Stop and his next message.
+//! (`ledger/goal_tracking/goals/session.rs`), a run left out when there is none or it is late or
+//! outdated when its turn comes, and the rest between a Stop and the owner's next message.
 use super::authority::{enable_durable_in, store_clock, DurableTimerEnable};
 use super::calendar_timer::CALENDAR_SOURCE;
-use super::input::{owner_stopped_after, stop_revoked};
+use super::input::{owner_stopped_after, owner_wrote_after, stop_revoked};
 use super::policy::SilentMode;
 use super::*;
-use crate::ledger::goal_session::{session, WORKED_ON};
-use crate::production_runtime::unavailable_conversation;
+use crate::ledger::goal_session::{session, worked_on};
 use sqlx::SqliteConnection;
 
 /// `source_thread_id` of the timer.
 pub(super) const SOURCE_THREAD: &str = "orkestr:goals";
-const LABEL: &str = "Work on goals";
+/// Only the goals timer repeats under this name.
+pub(super) const LABEL: &str = "Work on goals";
 /// Sensible alone too: a release without goal sessions sends just this.
 const INSTRUCTION: &str = "Work on the open goals of this chat: take the next useful step for the goal that has waited longest, within the rules of this chat, and record the result in the goal. Reply NO_REPLY if there is nothing the owner must know.";
 /// Control key of the switch-off at a Stop. Any other switch-off is somebody's decision.
@@ -31,13 +31,13 @@ enum Step {
     Renew,
     /// Leave this run out.
     Skip,
-    /// Withdraw the run that waits in line.
-    Withdraw,
 }
 
 #[derive(sqlx::FromRow)]
 struct Chat {
     id: String,
+    /// It has a goal to work on.
+    works: bool,
     namespace: Option<String>,
     state: Option<String>,
     next_due_ms: Option<i64>,
@@ -47,40 +47,29 @@ struct Chat {
     revoked: bool,
     /// Core switched it off at a Stop.
     rests: bool,
-    /// A run waits in line and the owner has written since, or its goal is not active any more.
-    outdated: bool,
 }
 
-/// Chats with an active goal or a goals timer in use; `only` one of them.
+/// Chats with a goal to work on or a goals timer in use; `only` one of them.
 async fn chats(c: &mut SqliteConnection, owner: &str, only: Option<&str>) -> Result<Vec<Chat>> {
-    let stopped = owner_stopped_after("?1", "c.id", "c.said");
+    // Only messages after a Stop are looked at.
+    let wrote = owner_wrote_after("c.id", "se.sequence");
+    let stopped = owner_stopped_after("?1", "c.id", &format!("iif({wrote},se.sequence,-1)"));
     let revoked = stop_revoked("?1", "c.id", "p.stop_sequence");
     sqlx::query_as(&format!(
-        "WITH here(id) AS (SELECT g.conversation_id FROM {WORKED_ON} AND g.owner_id=?1
-             UNION SELECT conversation_id FROM dormant_timer_targets
-             WHERE owner_id=?1 AND source_thread_id=?2),
-         c AS (SELECT id,coalesce((SELECT m.sequence FROM messages m
-             LEFT JOIN message_authors a ON a.message_id=m.id
-             LEFT JOIN message_request_sources b ON b.message_id=m.id
-             WHERE m.conversation_id=here.id
-               AND coalesce(a.author,b.session_kind,'') IN ('owner','v1_owner','browser')
-             ORDER BY m.sequence DESC LIMIT 1),0) AS said FROM here WHERE ?3 IS NULL OR id=?3)
-         SELECT c.id,t.namespace,t.state,t.next_due_ms,
+        "WITH c AS (SELECT id,max(works) AS works FROM (
+             SELECT g.conversation_id AS id,1 AS works FROM {} AND g.owner_id=?1
+             UNION ALL SELECT conversation_id,0 FROM dormant_timer_targets
+             WHERE owner_id=?1 AND source_thread_id=?2) WHERE ?3 IS NULL OR id=?3 GROUP BY id)
+         SELECT c.id,c.works,t.namespace,t.state,t.next_due_ms,
            {stopped} AS stopped,p.stop_sequence IS NOT NULL AND {revoked} AS revoked,
            coalesce((SELECT request_key FROM dormant_timer_controls WHERE owner_id=?1
-             AND namespace=t.namespace ORDER BY receipt_revision DESC LIMIT 1) GLOB '{REST}*',0) AS rests,
-           EXISTS(SELECT 1 FROM reasoning_inbox r JOIN dormant_timer_inputs i ON i.event_id=r.event_id
-             JOIN dormant_timer_claims k ON k.claim_id=i.claim_id AND k.cancelled=0
-             WHERE r.conversation_id=c.id AND r.state='queued' AND i.namespace=t.namespace
-               AND i.generation=t.generation
-               AND (r.sequence<c.said OR k.request_key GLOB 'durable:*:*:*' AND NOT EXISTS(SELECT 1 FROM ledger_goals g
-                 WHERE g.owner_id=?1 AND g.id=substr(k.request_key,-36)
-                   AND json_extract(g.state,'$.status')='active'))) AS outdated
+             AND namespace=t.namespace ORDER BY receipt_revision DESC LIMIT 1) GLOB '{REST}*',0) AS rests
          FROM c LEFT JOIN dormant_timer_targets n ON n.owner_id=?1 AND n.conversation_id=c.id
            AND n.source_thread_id=?2
          LEFT JOIN dormant_timers t ON t.owner_id=?1 AND t.namespace=n.namespace
          LEFT JOIN dormant_timer_input_guards p ON p.owner_id=?1 AND p.namespace=t.namespace
-           AND p.generation=t.generation"
+           AND p.generation=t.generation",
+        worked_on()
     ))
     .bind(owner)
     .bind(SOURCE_THREAD)
@@ -101,72 +90,107 @@ impl Chat {
         owner: &OwnerId,
         now: i64,
     ) -> Result<Option<Step>> {
-        let me = owner.to_string();
         let timer = self.namespace.as_deref().zip(self.state.as_deref());
-        let step = match timer.map(|(_, state)| state) {
+        Ok(match timer {
             None if !self.stopped => Some(Step::Create),
-            Some("enabled") if self.revoked && self.stopped => Some(Step::Rest),
-            Some("enabled") if self.revoked => Some(Step::Renew),
-            Some("enabled") if self.outdated => Some(Step::Withdraw),
-            Some("enabled") => match self.next_due_ms.filter(|due| *due <= now) {
-                Some(due)
-                    if now - due > LATE_MS
-                        || goal(c, &me, &self.id, timer.unwrap_or_default().0, now)
-                            .await?
-                            .is_none() =>
-                {
-                    Some(Step::Skip)
-                }
-                _ => None,
+            Some((_, "enabled")) if self.revoked && self.stopped => Some(Step::Rest),
+            Some((_, "enabled")) if self.revoked => self.works.then_some(Step::Renew),
+            Some((namespace, "enabled")) => match self.next_due_ms.filter(|due| *due <= now) {
+                Some(due) => goal(c, &owner.to_string(), &self.id, namespace, due, now)
+                    .await?
+                    .is_none()
+                    .then_some(Step::Skip),
+                None => None,
             },
-            Some("disabled") if self.rests && !self.stopped => Some(Step::Renew),
+            Some((_, "disabled")) if self.rests && !self.stopped => {
+                self.works.then_some(Step::Renew)
+            }
             _ => None,
-        };
-        // An archived or restricted chat gets nothing new.
-        if matches!(step, Some(Step::Create | Step::Renew))
-            && unavailable_conversation(c, owner, &self.id)
-                .await
-                .map_err(unavailable)?
-        {
-            return Ok(None);
-        }
-        Ok(step)
+        })
     }
 }
 
+/// The goal for the run due at `due`; none if that is too long ago.
 async fn goal(
     c: &mut SqliteConnection,
     owner: &str,
     conversation: &str,
     namespace: &str,
+    due: i64,
     now: i64,
 ) -> Result<Option<(String, String)>> {
+    if now - due > LATE_MS {
+        return Ok(None);
+    }
     session(c, owner, conversation, namespace, now)
         .await
         .map_err(unavailable)
 }
 
+/// Whether this is the goals timer of a chat.
+pub(super) async fn managed(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    namespace: Uuid,
+) -> Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dormant_timer_targets WHERE owner_id=? AND namespace=? AND source_thread_id=?)")
+        .bind(owner.to_string()).bind(namespace.to_string()).bind(SOURCE_THREAD)
+        .fetch_one(&mut **tx).await.map_err(unavailable)
+}
+
 /// The text of the occurrence and the end of its claim key. For a goals timer that is the goal due
-/// now followed by what the timer itself says; every other timer keeps its own text.
+/// now followed by what the timer itself says, and no run without one; the next pass skips it.
+/// Every other timer keeps its own text.
 pub(super) async fn occurrence(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
     namespace: Uuid,
     conversation: &str,
     instruction: String,
+    due: i64,
     now: i64,
 ) -> Result<(String, String)> {
-    let ours: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dormant_timer_targets WHERE owner_id=? AND namespace=? AND source_thread_id=?)")
-        .bind(owner.to_string()).bind(namespace.to_string()).bind(SOURCE_THREAD)
-        .fetch_one(&mut **tx).await.map_err(unavailable)?;
-    if !ours {
+    if !managed(tx, owner, namespace).await? {
         return Ok((instruction, String::new()));
     }
-    let owner = owner.to_string();
-    let (id, text) = goal(tx, &owner, conversation, &namespace.to_string(), now)
+    let (owner, timer) = (owner.to_string(), namespace.to_string());
+    let (id, text) = goal(tx, &owner, conversation, &timer, due, now)
         .await?
         .ok_or(HistoryError::Conflict)?;
     Ok((format!("{text}\n\n{instruction}"), format!(":{id}")))
+}
+
+/// Before an input starts: a session whose goal changed since, or after which the owner wrote, is
+/// withdrawn. Whether there was one.
+pub(crate) async fn withdraw_outdated(
+    c: &mut SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+) -> sqlx::Result<bool> {
+    let waiting: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT k.claim_id,r.sequence,k.request_key FROM reasoning_inbox r
+         JOIN dormant_timer_inputs i ON i.event_id=r.event_id
+         JOIN dormant_timer_claims k ON k.claim_id=i.claim_id AND k.cancelled=0
+           AND k.request_key GLOB 'durable:*:*:*:*'
+         WHERE r.conversation_id=? AND r.state IN ('queued','claimed') AND r.admitted_run_id IS NULL",
+    )
+    .bind(conversation.to_string())
+    .fetch_all(&mut *c)
+    .await?;
+    let mut withdrawn = 0;
+    for (claim, sequence, key) in waiting {
+        let sql = format!(
+            "UPDATE dormant_timer_claims SET cancelled=1 WHERE claim_id=?1 AND ({} OR NOT EXISTS(
+               SELECT 1 FROM {} AND g.owner_id=?4 AND g.id=substr(?5,-36)
+                 AND ?5 GLOB '*:'||g.revision||':'||g.id))",
+            owner_wrote_after("?2", "?3"),
+            worked_on()
+        );
+        let done = sqlx::query(&sql).bind(claim).bind(conversation.to_string());
+        let done = done.bind(sequence).bind(owner.to_string()).bind(key);
+        withdrawn += done.execute(&mut *c).await?.rows_affected();
+    }
+    Ok(withdrawn > 0)
 }
 
 async fn enable(
@@ -294,11 +318,5 @@ pub(crate) async fn settle(
         Step::Rest => switch(tx, owner, conversation, timer, false, now).await,
         Step::Renew => switch(tx, owner, conversation, timer, true, now).await,
         Step::Skip => policy_pause::refresh_timer(tx, owner, namespace, now, true).await,
-        Step::Withdraw => {
-            let (generation, revision) = (timer.generation, timer.revision);
-            replacement::retire_queued_in(tx, owner, namespace, generation, revision, now)
-                .await
-                .map(|_| ())
-        }
     }
 }

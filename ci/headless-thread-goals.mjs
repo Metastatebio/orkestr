@@ -74,7 +74,7 @@ export async function currentWork({ page, state, origin, phone }) {
   // One tap pauses a goal, and takes it up again.
   await page.click(`.current-work [data-goal="${goal.id}"] .goal-status`);
   await text('.paused-goals', goal.title);
-  assert.deepEqual(state.ledgerPosts.at(-1).command.target, { kind: 'edit', goal_id: goal.id, expected_revision: 1 });
+  assert.deepEqual(state.ledgerPosts.at(-1).command.target, { kind: 'status', goal_id: goal.id, expected_revision: 1 });
   assert.equal(state.ledgerPosts.at(-1).command.fields.status, 'paused');
   await page.click('.paused-goals > summary');
   await page.waitForSelector('.paused-goals .goal-status:not(:disabled)', { visible: true });

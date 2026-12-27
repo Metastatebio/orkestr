@@ -4,6 +4,7 @@ use crate::timers::{
     authority::{DurableTimerEnable, TEST_TIMER_CLOCK_MS},
     TimerControl, TimerControlRequest, TimerEnableRequest,
 };
+use crate::HistoryError;
 use orkestr_v2_contracts::{
     AgentTimerCreate, AgentTimerSchedule, InputAuthor, MessageRequest, OwnerInputSource,
 };
@@ -61,7 +62,7 @@ async fn goal(lab: &Lab, title: &str) -> LedgerGoalId {
     id
 }
 
-async fn set(lab: &Lab, sql: &str) {
+async fn set_sql(lab: &Lab, sql: &str) {
     sqlx::query(sql).execute(&lab.store().pool).await.unwrap();
 }
 
@@ -171,23 +172,114 @@ async fn a_late_run_is_left_out_and_a_waiting_one_gives_way() {
     let (next, _) = planned(&lab).await;
     assert!(next > due + 20 * HOUR);
 
-    // The chat is busy: the run waits in line until the owner writes.
+    // Not even when the scheduler takes it before Core looked at the goals.
+    let store = lab.store();
+    TEST_TIMER_CLOCK_MS
+        .scope(next + 2 * HOUR + 1, async {
+            let sup = store.authorize_timer_supervisor(lab.case.token()).await;
+            let sup = sup.unwrap();
+            for id in sup.due_timer_scheduler_candidates(None, 32).await.unwrap() {
+                let issuer = sup.authorize_timer_scheduler(id).await.unwrap();
+                let run = sup.admit_authorized_timer_turn(&issuer, id, true).await;
+                assert!(matches!(run, Err(HistoryError::Conflict)));
+            }
+            sup.retire_timer_supervisor().await.unwrap();
+        })
+        .await;
+    assert_eq!(
+        lab.count("SELECT count(*) FROM dormant_timer_inputs").await,
+        0
+    );
+
+    // The chat is busy: the run waits in line. When its turn comes, the owner has written.
     let held = "SELECT count(*) FROM ordinary_input_holds";
     assert_eq!(pass(&lab, next).await.len(), 1);
-    pass(&lab, next + 1).await;
-    assert_eq!(lab.count(held).await, 0);
     owner_writes(&lab).await;
-    assert!(pass(&lab, next + 2).await.is_empty());
+    lab.case.finish_turn(&lab.c, "turn-1").await;
+    assert_eq!(lab.case.claim(&lab.c).await, None);
     assert_eq!(lab.count(held).await, 1);
-    let (due, _) = planned(&lab).await;
-    assert!(due > next + 20 * HOUR, "it comes again the next day");
+    lab.case.run_queued_turn(&lab.c, "owner").await;
+    let last = "SELECT text='Go on.' FROM messages m JOIN production_runs r ON r.message_id=m.id
+                ORDER BY r.rowid DESC LIMIT 1";
+    assert_eq!(lab.count(last).await, 1);
 
-    // So does the run of a goal that was paused meanwhile.
+    // The goal was changed meanwhile, or paused, after the run was already taken from the line.
+    for (n, status) in [(2, "active"), (3, "paused")] {
+        let (due, _) = planned(&lab).await;
+        assert!(due > next + 20 * HOUR, "it comes again the next day");
+        assert_eq!(pass(&lab, due).await.len(), 1);
+        let claim = lab.case.claim(&lab.c).await.unwrap();
+        let change = json!({"title": "Goal", "status": status, "progress": "Half done"});
+        lab.agent(status, update(id, change)).await.unwrap();
+        lab.case.assert_fenced(&claim).await;
+        assert_eq!(lab.count(held).await, n);
+        assert_eq!(lab.case.claim(&lab.c).await, None);
+    }
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn only_a_chat_that_takes_part_has_sessions() {
+    let lab = Lab::new().await;
+    // Goals were never switched on or off here: the owner's goal does it.
+    let target = GoalSetTarget::Create {
+        conversation_id: lab.c.clone(),
+    };
+    let set = GoalSet {
+        target,
+        fields: GoalFields {
+            title: "Goal".into(),
+            objective: "Done when it is done".into(),
+            status: GoalStatus::Active,
+            progress: None,
+            next_step: None,
+        },
+        position: None,
+        tell_thread: false,
+    };
+    let create = LedgerCommand::GoalSet(set.clone());
+    let id = lab.owner("create", create).await.unwrap().goal.unwrap().id;
+    assert!(page(&lab).await.goals_enabled);
+    let start = lab_now();
+    pass(&lab, start).await;
+    let (first, _) = planned(&lab).await;
+
+    let owner = "(SELECT owner_id FROM ledger_enrollments LIMIT 1),(SELECT conversation_id FROM ledger_enrollments LIMIT 1)";
+    let opted_out =
+        format!("INSERT INTO ledger_enrollment_policy VALUES({owner},1,'manual','off',0,0,1,'x')");
+    let archived = "INSERT INTO sidebar_hidden_entries(owner_id,entry_key,reason,hidden_at_ms)
+        SELECT owner_id,'v2:'||conversation_id,'Archived by the owner; timers stopped',1 FROM ledger_enrollments";
+    let restricted = "INSERT INTO restricted_threads(conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
+        SELECT conversation_id,owner_id,1,1,'{}','synthetic',0 FROM ledger_enrollments";
+    let old_engine = format!("INSERT INTO ledger_continuous_goals SELECT g.owner_id,g.conversation_id,g.id,t.id,1,2,1 FROM ledger_goals g,ledger_tasks t WHERE g.id='{id}'");
+    lab.task("standing").await;
+    let mut due = first;
+    for (off, on) in [
+        (opted_out.as_str(), "DELETE FROM ledger_enrollment_policy"),
+        (archived, "DELETE FROM sidebar_hidden_entries"),
+        (restricted, "DELETE FROM restricted_threads"),
+        (
+            &old_engine,
+            "UPDATE ledger_continuous_goals SET max_wakes=0",
+        ),
+    ] {
+        set_sql(&lab, off).await;
+        assert!(pass(&lab, due).await.is_empty(), "{off}");
+        let next = planned(&lab).await.0;
+        assert!(next > due, "{off}");
+        due = next;
+        set_sql(&lab, on).await;
+    }
+    enabled(&lab, false).await.unwrap();
+    assert!(pass(&lab, due).await.is_empty());
+    // Off is off: another goal of the owner does not switch it on.
+    lab.owner("second", LedgerCommand::GoalSet(set))
+        .await
+        .unwrap();
+    assert!(!page(&lab).await.goals_enabled);
+    enabled(&lab, true).await.unwrap();
+    let (due, _) = planned(&lab).await;
     assert_eq!(pass(&lab, due).await.len(), 1);
-    let paused = json!({"title": "Goal", "status": "paused"});
-    lab.agent("pause", update(id, paused)).await.unwrap();
-    pass(&lab, due + 1).await;
-    assert_eq!(lab.count(held).await, 2);
     lab.finish().await;
 }
 
@@ -251,7 +343,7 @@ async fn a_stop_switches_it_off_until_the_owner_writes_and_a_hand_keeps_it_off()
     };
     hand("by-hand").await;
     // The same for one that Core had switched off at a Stop.
-    set(
+    set_sql(
         &lab,
         "UPDATE dormant_timer_controls SET request_key='goal-rest:x' WHERE request_key='by-hand'",
     )
@@ -308,8 +400,44 @@ async fn the_chat_changes_the_rhythm_like_that_of_any_timer() {
         schedule: AgentTimerSchedule::Once {
             due_ms: lab_now() + HOUR,
         },
-        ..change
+        ..change.clone()
     };
     assert_ne!(upsert(&once).await, before.namespace);
+
+    // A repeating one of this name is always the goals timer, by the clock, and never a second one.
+    let again = |key: &str| AgentTimerCreate {
+        request_key: key.into(),
+        ..change.clone()
+    };
+    assert_eq!(upsert(&again("again")).await, before.namespace);
+    let refused = async |request: AgentTimerCreate, create: bool| {
+        let (store, grant) = (lab.store(), &lab.grant);
+        let done = if create {
+            store.create_agent_timer(grant, &lab.c, &request).await
+        } else {
+            store.upsert_agent_timer(grant, &lab.c, &request).await
+        };
+        done.unwrap_err()
+    };
+    let twice = refused(again("second"), true).await;
+    assert_eq!(twice, ResourceError::Conflict("agent_timer_conflict"));
+    let mail = AgentTimerCreate {
+        schedule: AgentTimerSchedule::Mail {
+            account: "synthetic".into(),
+            from: Some("example.org".into()),
+            subject: vec![],
+        },
+        ..again("mail")
+    };
+    let mail = refused(mail, false).await;
+    assert_eq!(
+        mail,
+        ResourceError::Conflict("agent_timer_invalid_schedule")
+    );
+    switch_off(&lab, "by-hand").await;
+    let off = refused(again("while-off"), false).await;
+    assert_eq!(off, ResourceError::Conflict("agent_timer_ended"));
+    let timers = "SELECT count(*) FROM dormant_timers";
+    assert_eq!(lab.count(timers).await, 2);
     lab.finish().await;
 }

@@ -154,7 +154,7 @@ fn GoalStatusButton(conversation: String, goal: LedgerGoal) -> Element {
                 access.ledger.send.call((
                     Some(conversation.clone()),
                     (key.clone(), "Goal".into(), LedgerCommand::GoalSet(GoalSet {
-                        target: GoalSetTarget::Edit { goal_id: goal.id, expected_revision: goal.revision },
+                        target: GoalSetTarget::Status { goal_id: goal.id, expected_revision: goal.revision },
                         fields: GoalFields {
                             title: state.title.clone(),
                             objective: state.objective.clone().unwrap_or_else(|| state.title.clone()),

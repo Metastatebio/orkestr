@@ -1,15 +1,5 @@
 use super::*;
 
-/// SQL: the work fields record a wait whose date, if it has one, has not come (`now`).
-/// The day changes in UTC.
-pub(in crate::ledger) fn waits(now: &str) -> String {
-    format!(
-        "(json_extract(fields,'$.wait.kind')='conditions' AND json_array_length(fields,'$.wait.conditions')>0
-       OR json_extract(fields,'$.next_check.kind')='date')
-     AND coalesce(json_extract(fields,'$.next_check.date')>date({now}/1000,'unixepoch'),1)"
-    )
-}
-
 pub(super) async fn blocked(
     c: &mut Conn,
     owner: &str,
@@ -26,10 +16,12 @@ pub(super) async fn blocked_except(
     now: i64,
     reached: Option<&str>,
 ) -> Result<bool> {
-    sqlx::query_scalar(&format!("SELECT
+    sqlx::query_scalar("SELECT
         EXISTS(SELECT 1 FROM ledger_requests WHERE owner_id=?1 AND task_id=?2 AND blocking=1 AND state IN ('open','response_received') AND (expires_ms IS NULL OR expires_ms>?3))
         OR EXISTS(SELECT 1 FROM ledger_dependencies WHERE owner_id=?1 AND task_id=?2 AND state='waiting' AND id IS NOT ?4)
-        OR EXISTS(SELECT 1 FROM ledger_work_fields WHERE owner_id=?1 AND task_id=?2 AND {})", waits("?3")))
+        OR EXISTS(SELECT 1 FROM ledger_work_fields WHERE owner_id=?1 AND task_id=?2
+          AND ((json_extract(fields,'$.wait.kind')='conditions' AND json_array_length(fields,'$.wait.conditions')>0)
+            OR json_extract(fields,'$.next_check.kind')='date'))")
         .bind(owner).bind(task.to_string()).bind(now).bind(reached).fetch_one(c).await.map_err(unavailable)
 }
 

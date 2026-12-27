@@ -77,18 +77,25 @@ is over, a dependency is satisfied, or the deadline of an open task is near.
 
 A chat works on its active goals by itself, whoever wrote them. Core gives every chat with
 an active goal one ordinary [timer](thread-timers.md), "Work on goals": once a day at the
-chat's own minute between 07:00 and 20:00 Berlin time. The usual timer rules apply.
+chat's own minute between 07:00 and 20:00 Berlin time. The usual timer rules apply, but it
+runs by the clock only and never on mail.
 
+- **Who takes part.** Every chat in the ledger. Not one whose goals are switched off, that
+  opted out, or that is restricted or archived: it gets no timer, and one it has starts
+  nothing. A goal from the owner switches the goals of its chat on, unless he had switched
+  them off.
+  A goal that runs by the continuous policy below has no sessions.
 - **What a run does.** Core adds the goal that is due to the timer's text: the one longest
   without a session, then the owner's order. A goal whose check date has not come is passed
   over. The run records its result, next step and blockers in the goal. When more is
   possible today, it may plan one more run with a one-time timer.
 - **When a run is left out.** No goal is due, or it is more than two hours late. One that
-  waits in line is withdrawn when the owner writes or its goal is paused. The next run
-  comes at its usual time.
-- **Switching off.** Pause the goal, or switch the timer off. The owner can also change the
-  rhythm. Core never undoes either. After a Stop Core switches the timer off, and on again
-  when the owner writes in that chat.
+  waits in line is dropped at its start if the owner wrote or the goal changed meanwhile.
+  The next run comes at its usual time.
+- **Switching off.** Pause the goal, or switch the timer off. The owner and the chat can
+  change the rhythm: a repeating "Work on goals" is always this timer. Core never undoes
+  either. After a Stop Core switches the timer off, and on again when the owner writes in
+  that chat.
 - **What it may do.** Actions outside the chat keep their approvals. A run is never an
   owner message and approves nothing.
 - **Going back** to a release before goal sessions: it would send only the timer's own

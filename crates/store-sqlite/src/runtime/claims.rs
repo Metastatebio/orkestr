@@ -1,4 +1,5 @@
 use super::*;
+use crate::timers::goal_sessions::withdraw_outdated;
 use orkestr_v2_contracts::{EventId, MessageId};
 
 fn next_input_sql(slots: bool) -> String {
@@ -47,6 +48,13 @@ pub(super) async fn next(
         .map_err(begin_error)?;
     store.check_context_in(&mut tx, owner).await?;
     scope(&mut tx, owner, conversation).await?;
+    if withdraw_outdated(&mut tx, owner, conversation)
+        .await
+        .map_err(db)?
+    {
+        tx.commit().await.map_err(db)?;
+        return Ok(InboxPoll::Settling(Duration::ZERO));
+    }
     let valid: i64 = sqlx::query_scalar("SELECT count(*) FROM session_bindings WHERE id=? AND owner_id=? AND conversation_id=? AND role='deep' AND state IN ('starting','ready','busy')")
         .bind(consumer.to_string()).bind(owner.to_string()).bind(conversation.to_string())
         .fetch_one(&mut *tx).await.map_err(db)?;

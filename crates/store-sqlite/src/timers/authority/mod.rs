@@ -196,8 +196,16 @@ pub(crate) async fn admit_in_transaction(
     {
         return Err(HistoryError::Conflict);
     }
-    let (text, goal) =
-        goal_sessions::occurrence(tx, owner, namespace, &conversation, instruction, now_ms).await?;
+    let (text, goal) = goal_sessions::occurrence(
+        tx,
+        owner,
+        namespace,
+        &conversation,
+        instruction,
+        due,
+        now_ms,
+    )
+    .await?;
     let request = TimerInputRequest {
         claim: TimerClaimRequest {
             namespace,
