@@ -9,7 +9,7 @@ records. The types are in `crates/contracts/src/ledger/`, the storage in
 
 | Record | Meaning | States |
 | --- | --- | --- |
-| Goal | What a chat is meant to achieve. Up to 32 per chat; goal 1 is the main goal. | active, paused, done, failed, unknown |
+| Goal | What a chat is meant to achieve. Up to 32 per chat, three of them open; goal 1 is the main goal. Can have a target and a last day; Core derives "on time" or "late" on each read. | active, paused, done, failed, unknown |
 | Task | One concrete outcome. It can take several runs. | planned, active, completed, cancelled; separately enabled or paused |
 | Request | A question or decision someone must answer, shown as `R-n`. | open, response received, satisfied, declined, cancelled, superseded, expired |
 | Dependency | A condition a task waits for: a time, another task's outcome, or a fact. | |

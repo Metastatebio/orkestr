@@ -385,6 +385,7 @@ pub(super) fn source_text(command: &WhatsappGoalCommand) -> String {
         Add => "goal add".to_owned(),
         Edit => format!("goal {target} edit"),
         Pause => format!("goal {target} pause"),
+        Resume => format!("goal {target} resume"),
         Done => format!("goal {target} done"),
         MakeMain => format!("goal {target} first"),
         Reorder => "goal order".to_owned(),
@@ -397,6 +398,14 @@ pub(super) fn source_text(command: &WhatsappGoalCommand) -> String {
     if let Some(done_when) = &command.done_when {
         text.push_str(" done when ");
         text.push_str(&quoted(done_when));
+    }
+    if let Some(target) = &command.target {
+        text.push_str(" target ");
+        text.push_str(&quoted(target));
+    }
+    if let Some(due) = &command.due {
+        text.push_str(" by ");
+        text.push_str(&quoted(due));
     }
     for selector in command.order.iter().flatten() {
         text.push(' ');
@@ -497,6 +506,9 @@ fn project_goal(n: u32, goal: LedgerGoal) -> WhatsappGoal {
         id: goal.id,
         title: goal.state.title,
         done_when: goal.state.objective,
+        target: goal.state.target,
+        due: goal.state.due,
+        pace: goal.pace,
         status: match goal.state.status {
             GoalStatus::Active | GoalStatus::Unknown => WhatsappGoalStatus::Active,
             GoalStatus::Paused | GoalStatus::Failed => WhatsappGoalStatus::Paused,

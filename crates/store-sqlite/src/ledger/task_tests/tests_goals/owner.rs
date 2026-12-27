@@ -232,7 +232,11 @@ async fn owner_goal_limit_and_legacy_priorities_match_both_reads() {
         conversation_id: lab.c.clone(),
     };
     for n in 0..GOALS_PER_CONVERSATION {
-        lab.owner(&format!("create-{n}"), owner_set(add.clone(), "An outcome"))
+        let LedgerCommand::GoalSet(mut goal) = owner_set(add.clone(), "An outcome") else {
+            unreachable!()
+        };
+        goal.fields.status = GoalStatus::Paused;
+        lab.owner(&format!("create-{n}"), LedgerCommand::GoalSet(goal))
             .await
             .unwrap();
     }
@@ -264,6 +268,69 @@ async fn owner_goal_limit_and_legacy_priorities_match_both_reads() {
         assert_eq!(row.goal, thread.goals[index]);
         assert_eq!(row.goal.state.priority, Some(index as u32 + 1));
     }
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_fourth_open_goal_is_refused_and_a_chat_with_more_keeps_them() {
+    let lab = Lab::new().await;
+    enabled(&lab, true).await.unwrap();
+    let full = Err(ResourceError::Conflict("ledger_goal_open_limit"));
+    let add = GoalSetTarget::Create {
+        conversation_id: lab.c.clone(),
+    };
+    let mut ids = Vec::new();
+    for n in 0..OPEN_GOALS_MAX {
+        let receipt = lab
+            .owner(&format!("create-{n}"), owner_set(add.clone(), "An outcome"))
+            .await
+            .unwrap();
+        ids.push(receipt.goal.unwrap().id);
+    }
+    let fourth = owner_set(add, "Another outcome");
+    assert_eq!(lab.owner("fourth", fourth.clone()).await, full);
+    let own = update(LedgerGoalId(Uuid::new_v4()), json!({"title": "Own goal"}));
+    assert_eq!(lab.agent("own", own).await, full);
+
+    let edit = |id, status| {
+        let goal = GoalSetTarget::Edit {
+            goal_id: id,
+            expected_revision: 1,
+        };
+        let LedgerCommand::GoalSet(mut set) = owner_set(goal, "An outcome") else {
+            unreachable!()
+        };
+        set.fields.status = status;
+        LedgerCommand::GoalSet(set)
+    };
+    lab.owner("pause", edit(ids[0], GoalStatus::Paused))
+        .await
+        .unwrap();
+    lab.owner("fourth", fourth.clone()).await.unwrap();
+    let LedgerCommand::GoalSet(mut resume) = edit(ids[0], GoalStatus::Active) else {
+        unreachable!()
+    };
+    resume.target = GoalSetTarget::Edit {
+        goal_id: ids[0],
+        expected_revision: 2,
+    };
+    assert_eq!(
+        lab.owner("resume", LedgerCommand::GoalSet(resume)).await,
+        full
+    );
+
+    // A chat from before the limit: every goal stays readable and editable.
+    sqlx::query("UPDATE ledger_goals SET state=json_set(state,'$.status','active')")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(page(&lab).await.goals.len(), 4);
+    let mut renamed = edit(ids[1], GoalStatus::Active);
+    if let LedgerCommand::GoalSet(set) = &mut renamed {
+        set.fields.title = "Renamed".into();
+    }
+    assert!(lab.owner("rename", renamed).await.unwrap().applied);
+    assert_eq!(lab.owner("fifth", fourth).await, full);
     lab.finish().await;
 }
 
