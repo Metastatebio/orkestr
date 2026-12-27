@@ -88,8 +88,12 @@ there and start no run.
 - `POST /mcp/voice/turn` with `{"request_id":"...","text":"..."}` waits up to
   20 seconds. A repeated `request_id` answers for the first question; with
   another text it is refused with 409.
-- `GET /mcp/voice/turn/{id}` waits as long for the same question.
+- `GET /mcp/voice/turn/{id}` waits as long for the same question. The id of an
+  answer, as in a push, gives that answer.
 - `GET /mcp/voice/latest` gives this device's newest answer.
+- `PUT /mcp/voice/push` with `{"token":"<hex>","sandbox":false}` keeps the app's
+  push address; `sandbox` is true for an app installed from Xcode. The app sends
+  it at every start.
 
 Core asks a Claude process without tools, memory, settings or a session
 (`voice_ask` in `provider-broker`). A question has at most 3 rounds and 50 seconds,
@@ -114,11 +118,22 @@ Each answer has a `status` (`answered`, `working`, `failed`, `none`) and
 `spoken`, up to 600 characters without Markdown; `more` says that the voice chat
 has the rest. Refusals carry a `spoken` sentence too.
 
+An answer the device did not fetch within a few seconds is announced by one push
+within the hour. What a chat answers to a note within a day becomes such an
+answer too; it is kept out of what the model is told. The push says only that
+there is an answer, and carries its `id`. Addresses are in
+`<home>/voice-push.json`; one goes when its key is disconnected or Apple says it
+is gone. After a network error or a restart in the middle of sending, a push can
+go out again; Apple is told to replace the first one. Pushes need
+`<home>/apple-push.json`, owned by Core's user and mode 0600, and a restart:
+`{"key_id":"...","team_id":"...","topic":"<bundle id>","key":"<text of the .p8>"}`.
+Without it answers are kept and nothing is sent.
+
 Going back to a release without this: disconnect every voice key first, since a
 key that stays works again after the next upgrade. Notes that wait are ordinary
 inputs and would still run. Let them finish, or press Stop in their chats; they
 are the queued `reasoning_inbox` rows whose message has a `request_key` like
-`mcp:voice_%`. No setting has to be removed.
+`mcp:voice_%`. The two push files can stay; an older release does not read them.
 
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.

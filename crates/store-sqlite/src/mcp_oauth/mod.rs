@@ -18,6 +18,7 @@ pub(crate) mod tests;
 mod timeline;
 mod voice;
 mod voice_context;
+mod voice_push;
 
 use crate::{db, sidebar_visibility::UNLISTED_CONVERSATIONS, Store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
