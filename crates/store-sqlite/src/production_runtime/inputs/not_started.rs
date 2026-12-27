@@ -126,17 +126,12 @@ impl Store {
         Ok(true)
     }
 
-    /// The writer transaction, the owner of this browser and his input.
-    async fn own_input(
+    /// The writer transaction and the owner of this browser, who has this conversation.
+    pub(super) async fn browser_writer(
         &self,
         credential: &str,
         conversation: &ConversationId,
-        message: &MessageId,
-    ) -> Result<(
-        sqlx::Transaction<'_, sqlx::Sqlite>,
-        OwnerId,
-        sqlx::sqlite::SqliteRow,
-    )> {
+    ) -> Result<(sqlx::Transaction<'_, sqlx::Sqlite>, OwnerId)> {
         if self.authority.is_some() || credential.is_empty() || credential.len() > 1024 {
             return Err(RuntimeStoreError::Unauthorized);
         }
@@ -151,6 +146,21 @@ impl Store {
         .ok_or(RuntimeStoreError::Unauthorized)?;
         let owner = OwnerId(owner.parse().map_err(db)?);
         crate::runtime::scope(&mut tx, &owner, conversation).await?;
+        Ok((tx, owner))
+    }
+
+    /// The same, and his input.
+    async fn own_input(
+        &self,
+        credential: &str,
+        conversation: &ConversationId,
+        message: &MessageId,
+    ) -> Result<(
+        sqlx::Transaction<'_, sqlx::Sqlite>,
+        OwnerId,
+        sqlx::sqlite::SqliteRow,
+    )> {
+        let (mut tx, owner) = self.browser_writer(credential, conversation).await?;
         let input = retired_inputs::inbox_row(&mut tx, &owner, conversation, message)
             .await?
             .ok_or(RuntimeStoreError::NotFound)?;

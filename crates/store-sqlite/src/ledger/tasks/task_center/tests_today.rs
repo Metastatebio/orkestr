@@ -1,4 +1,5 @@
 use crate::ledger::tests_fixture::*;
+use crate::production_runtime::ledger_fixture::Cut;
 use orkestr_v2_contracts::{
     ledger::RequestOpen,
     task_center::{SignalKind, Today},
@@ -94,6 +95,34 @@ async fn a_question_a_failed_job_and_a_running_job_are_each_listed_once() {
     let today = read(&lab).await;
     assert!(today.running.is_none());
     assert_eq!(chats(&today), [vec![asks], vec![failed.0], Vec::new()]);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_broken_timer_turn_is_the_line_of_its_chat_with_its_run() {
+    let lab = Lab::named("Home").await;
+    let chat = enrolled(&lab, "Breaks").await;
+    lab.case.timer_input(&chat, "daily").await;
+    lab.case.start_turn(&chat, "turn-1").await;
+    let run = lab.case.running_run(&chat).await.0;
+    let key = "isolated-runtime-shutdown";
+    lab.case.stop_turn(&chat, key, Cut::Platform).await;
+    sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hours') WHERE id=(SELECT event_id FROM production_cancellations)")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let stuck = read(&lab).await.stuck.unwrap();
+    assert_eq!(stuck.len(), 1);
+    let broken = stuck[0].broken.as_ref().unwrap();
+    assert_eq!((broken.run_id.0, broken.can_start), (run, true));
+    assert_eq!((stuck[0].conversation.id.0, stuck[0].more), (chat.0, 0));
+
+    // A chat the owner left out of the list has no line here.
+    lab.store()
+        .ledger_enroll(lab.case.browser(), lab.case.owner(), &chat, false)
+        .await
+        .unwrap();
+    assert!(read(&lab).await.stuck.unwrap().is_empty());
     lab.finish().await;
 }
 

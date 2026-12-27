@@ -11,7 +11,7 @@ use orkestr_v2_contracts::{
 use orkestr_v2_ui::{
     ledger, message_time,
     route::{Route, Tab},
-    task_center::stuck_text,
+    task_center::{broken_text, stuck_text},
     thread_answer::answer_in_list,
 };
 use serde_json::Value;
@@ -139,12 +139,8 @@ pub fn TodayList(csrf: String) -> Element {
                         ondone: move |()| again += 1 }
                 }
                 for row in stuck {
-                    li { key: "{row.conversation.id}", class: "today-row", "data-thread": "{row.conversation.id}",
-                        a { href: chat(&row.conversation.id.to_string()), {chat_title(&row.conversation)} }
-                        Since { at: row.since_ms, now }
-                        p { {stuck_text(row.kind).0} More { count: row.more } }
-                        p { class: "today-next", {format!("Next: {}", stuck_text(row.kind).1)} }
-                    }
+                    StuckRow { key: "{row.conversation.id}", row: row.clone(), csrf: csrf.clone(), now,
+                        ondone: move |()| again += 1 }
                 }
             }
         }
@@ -189,15 +185,19 @@ pub fn TodayList(csrf: String) -> Element {
     }
 }
 
-/// A message that never started: the owner starts or drops it here.
-#[component]
-fn NotStartedRow(row: NotStarted, csrf: String, now: i64, ondone: EventHandler<()>) -> Element {
+/// What the owner does on one line of the list.
+struct Action {
+    busy: Signal<bool>,
+    /// Why it was not done.
+    notice: Signal<String>,
+    /// Posts one body to one path, never two at a time.
+    send: Callback<(String, Value)>,
+}
+
+fn use_action(csrf: String, ondone: EventHandler<()>) -> Action {
     let access = use_context::<TaskCenterAccess>();
     let mut busy = use_signal(|| false);
     let mut notice = use_signal(String::new);
-    let id = row.conversation.id.to_string();
-    let path = format!("/api/v2/conversations/{id}/inputs/{}", row.message_id);
-    let drop = serde_json::json!({"attempt": row.attempt});
     let send = use_callback(move |(path, body): (String, Value)| {
         if busy() {
             return;
@@ -218,6 +218,47 @@ fn NotStartedRow(row: NotStarted, csrf: String, now: i64, ondone: EventHandler<(
             }
         });
     });
+    Action { busy, notice, send }
+}
+
+/// What is stuck in a chat. An automatic turn that broke has its own button.
+#[component]
+fn StuckRow(row: StuckChat, csrf: String, now: i64, ondone: EventHandler<()>) -> Element {
+    let Action { busy, notice, send } = use_action(csrf, ondone);
+    let id = row.conversation.id.to_string();
+    let (what, next) = match &row.broken {
+        Some(broken) => broken_text(broken),
+        None => stuck_text(row.kind),
+    };
+    let start = (row.broken.filter(|broken| broken.can_start)).map(|broken| {
+        format!(
+            "/api/v2/conversations/{id}/runs/{}/start-again",
+            broken.run_id
+        )
+    });
+    rsx! {
+        li { class: "today-row", "data-thread": "{id}",
+            a { href: chat(&id), {chat_title(&row.conversation)} }
+            Since { at: row.since_ms, now }
+            p { "{what}" More { count: row.more } }
+            p { class: "today-next", "Next: {next}" }
+            if let Some(start) = start {
+                div { class: "ledger-actions",
+                    button { r#type: "button", disabled: busy(), onclick: move |_| send.call((start.clone(), Value::Null)), "Start again" }
+                }
+            }
+            if !notice().is_empty() { p { class: "ledger-error", role: "alert", "{notice}" } }
+        }
+    }
+}
+
+/// A message that never started: the owner starts or drops it here.
+#[component]
+fn NotStartedRow(row: NotStarted, csrf: String, now: i64, ondone: EventHandler<()>) -> Element {
+    let Action { busy, notice, send } = use_action(csrf, ondone);
+    let id = row.conversation.id.to_string();
+    let path = format!("/api/v2/conversations/{id}/inputs/{}", row.message_id);
+    let drop = serde_json::json!({"attempt": row.attempt});
     let start = format!("{path}/start");
     rsx! {
         li { class: "today-row", "data-thread": "{id}", "data-message": "{row.message_id}",

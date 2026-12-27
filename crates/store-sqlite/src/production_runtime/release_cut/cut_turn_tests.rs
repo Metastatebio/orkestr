@@ -554,9 +554,9 @@ async fn a_continuation_repeats_the_request_whether_or_not_the_provider_got_it()
 #[test]
 fn the_longest_request_still_fits_under_the_note() {
     let long = "\u{e4}".repeat(MAX_BYTES / 2);
-    let text = under_note(&long);
+    let text = under_note(NOTE, &long);
     assert!(text.len() <= MAX_BYTES && text.ends_with(CUT_SHORT));
-    assert_eq!(under_note(&text), text);
+    assert_eq!(under_note(NOTE, &text), text);
 }
 
 /// The sender asks what became of its input: it follows the turn that carries it now.

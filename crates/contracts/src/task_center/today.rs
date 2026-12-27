@@ -1,6 +1,6 @@
 //! The owner's one list: what needs him, what is stuck and what is running.
 use super::{SignalKind, TaskCenterConversation};
-use crate::{ledger::NeedsYouRequest, MessageId};
+use crate::{ledger::NeedsYouRequest, MessageId, RunId};
 use serde::{Deserialize, Serialize};
 
 pub const TODAY_PATH: &str = "/api/v2/task-center/today";
@@ -54,6 +54,25 @@ pub struct StuckChat {
     pub since_ms: i64,
     /// Further things that are stuck in this chat.
     pub more: u32,
+    /// The automatic turn that broke, if that is what is stuck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broken: Option<BrokenRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokenRun {
+    pub run_id: RunId,
+    pub cause: BrokenCause,
+    /// Whether Core would continue it now, in its own session.
+    pub can_start: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrokenCause {
+    TimeLimit,
+    Provider,
+    Interrupted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
