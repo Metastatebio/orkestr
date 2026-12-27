@@ -10,6 +10,7 @@ use std::{
 #[tokio::test]
 async fn coordinator_binds_whatsapp_answers_before_retiring_their_inputs() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let task = lab.task("draft").await;
     let footer = lab
         .open("footer", approval("publish", Some(task), 'a'))

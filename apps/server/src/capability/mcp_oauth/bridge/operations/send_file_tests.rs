@@ -317,6 +317,7 @@ fn only_chatgpt_file_hosts_over_https_are_fetched() {
         "https://files.oaiusercontent.com/file-1?sig=x",
         "https://a.b.oaiusercontent.com/f",
         "https://files.openai.com/f",
+        "https://region.blob.core.windows.net/files/1/raw?sig=x",
     ] {
         assert!(download_url(url, &hosts).is_ok(), "{url}");
     }
@@ -330,6 +331,7 @@ fn only_chatgpt_file_hosts_over_https_are_fetched() {
         ("/mnt/data/plan.zip", "file_url_invalid"),
         ("https://oaiusercontent.com/f", "file_host_not_allowed"),
         ("https://eviloaiusercontent.com/f", "file_host_not_allowed"),
+        ("https://blob.core.windows.net/f", "file_host_not_allowed"),
         (
             "https://files.oaiusercontent.com.evil.test/f",
             "file_host_not_allowed",

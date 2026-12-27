@@ -494,6 +494,13 @@ impl Store {
         .await?;
         if let Caller::Agent { run_id, input, .. } = &caller {
             if snapshot.enrolled {
+                snapshot.named_elsewhere = super::agent_snapshot::named_elsewhere(
+                    &mut tx,
+                    &caller.owner().to_string(),
+                    conversation,
+                    *input,
+                )
+                .await?;
                 let refreshed = async {
                     let source = super::current_work::refresh_scope(
                         &mut tx,

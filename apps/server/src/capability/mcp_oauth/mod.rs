@@ -145,9 +145,16 @@ fn default_hosts() -> Vec<String> {
     vec!["chatgpt.com".into(), "chat.openai.com".into()]
 }
 
-/// Where ChatGPT keeps the files of a conversation (OpenAI help 9247338).
+/// Where ChatGPT keeps the files of a conversation (OpenAI help 9247338), and
+/// the Azure storage it names in tool calls. That name carries the region.
 fn default_file_hosts() -> Vec<String> {
-    vec!["files.openai.com".into(), "*.oaiusercontent.com".into()]
+    [
+        "files.openai.com",
+        "*.oaiusercontent.com",
+        "*.blob.core.windows.net",
+    ]
+    .map(Into::into)
+    .into()
 }
 
 pub struct McpOAuth {

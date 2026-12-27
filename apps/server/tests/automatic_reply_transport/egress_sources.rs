@@ -61,6 +61,7 @@ async fn post(c: &Case, key: &str, author: ConversationPostAuthor, text: &str) -
                 model: None,
                 reasoning_effort: None,
                 include_needs_you_footer: false,
+                approval: None,
             },
         )
         .await

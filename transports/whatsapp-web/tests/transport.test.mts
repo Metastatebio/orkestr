@@ -186,6 +186,22 @@ test('duplicates retain stable identity and Core sequence across sessions', asyn
   await second.transport.close();
 });
 
+test('a message that arrives after an outage keeps the time WhatsApp received it', async () => {
+  const fixture = await setup();
+  await ready(fixture);
+  const { core, provider, transport } = fixture;
+  const started = Date.now();
+  provider.emit('message_create', message());
+  provider.emit('message_create', message({
+    id: { fromMe: false, remote: scope.chat_id, id: 'live', _serialized: 'live-message' }, timestamp: Math.floor(started / 1000),
+  }));
+  await setImmediate();
+  const times = core.reports.filter(r => r.kind === 'inbound_event').map(r => Number(r.observed_at_ms));
+  assert.equal(times[0], 1_700_000_000_000);
+  assert.equal(times[1], Math.floor(started / 1000) * 1000);
+  await transport.close();
+});
+
 test('a full binding retries in order while a reserved replay and another chat can advance', async () => {
   const fixture = await setup();
   const { core, provider, transport } = fixture;

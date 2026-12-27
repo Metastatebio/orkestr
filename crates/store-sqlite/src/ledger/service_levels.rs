@@ -9,7 +9,8 @@ const WINDOW_MS: i64 = 28 * 24 * 60 * 60 * 1000;
 const STUCK_MS: i64 = 10 * 60 * 1000;
 const SOURCE: &str = "core:service-levels";
 
-/// `value`: ?1 owner, ?2 start of the window, ?3 ten minutes ago, ?4 now.
+/// `value`: ?1 owner, ?2 start of the window, ?3 ten minutes ago, ?4 now, ?5 the
+/// timers that rest and ?6 the events that came at such a time (`timers::at_rest`).
 struct Level {
     name: &'static str,
     title: &'static str,
@@ -22,7 +23,7 @@ struct Level {
 /// led to; joined events share it. `settled`: dropped by a pause, replaced by a
 /// changed timer or retired by the owner.
 const EVENTS: &str = "
- SELECT t.owner_id,t.namespace,t.source,t.received_ms,
+ SELECT t.owner_id,t.namespace,t.event_key,t.source,t.received_ms,
   t.state='suppressed' OR c.cancelled IS 1 OR EXISTS(
    SELECT 1 FROM owner_input_retirements o WHERE o.event_id=i.event_id) settled,
   coalesce(r.state NOT IN ('starting','running'),0) run_ended,
@@ -79,6 +80,7 @@ fn levels() -> [Level; 4] {
                 "SELECT CAST(count(*) AS REAL) FROM ({EVENTS}) e
                  JOIN timer_policies p ON p.owner_id=e.owner_id AND p.namespace=e.namespace
                  WHERE e.started_ms IS NULL AND NOT e.settled AND NOT e.run_ended
+                  AND e.namespace NOT IN (SELECT value FROM json_each(?5))
                   AND e.received_ms<?3-1000*coalesce(json_extract(p.trigger_json,'$.min_interval_s'),0)"
             ),
         },
@@ -90,6 +92,7 @@ fn levels() -> [Level; 4] {
             value: format!(
                 "SELECT 100.0*sum(coalesce(e.started_ms-e.received_ms<=420000,0))/count(*)
                  FROM ({EVENTS}) e WHERE e.source='email' AND NOT e.settled
+                  AND e.namespace||':'||e.event_key NOT IN (SELECT value FROM json_each(?6))
                   AND (e.started_ms IS NOT NULL OR e.received_ms<?4-420000)"
             ),
         },
@@ -126,6 +129,12 @@ impl Store {
         else {
             return Ok(None);
         };
+        let id = OwnerId(Uuid::parse_str(&owner).map_err(unavailable)?);
+        let (timers, events) = crate::timers::at_rest(&mut tx, &id, now - WINDOW_MS, now, STUCK_MS)
+            .await
+            .map_err(unavailable)?;
+        let timers = serde_json::to_string(&timers).map_err(unavailable)?;
+        let events = serde_json::to_string(&events).map_err(unavailable)?;
         let mut measured = Vec::new();
         for level in levels() {
             let value = sqlx::query_scalar(&level.value)
@@ -133,6 +142,8 @@ impl Store {
                 .bind(now - WINDOW_MS)
                 .bind(now - STUCK_MS)
                 .bind(now)
+                .bind(&timers)
+                .bind(&events)
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(unavailable)?;
