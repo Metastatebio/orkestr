@@ -215,6 +215,22 @@ class AgentTimerClient(unittest.TestCase):
             code, _, err = self.run_cli('list')
         self.assertEqual((code, json.loads(err)['code']), (TIMER.ERROR_EXIT, 'grant_missing_or_invalid'))
 
+    def test_mail_start(self):
+        code, _, _ = self.run_cli('create', '--label', 'Bank', '--mail', 'Work', '--sender', 'bank.example',
+                                  '--subject', 'loan', '--subject', 'offer', '--text', 'Read it.')
+        self.assertEqual(code, 0)
+        self.assertEqual(FakeV2.calls[-1][2]['schedule'], {
+            'kind': 'mail', 'account': 'Work', 'from': 'bank.example', 'subject': ['loan', 'offer']})
+        calls = len(FakeV2.calls)
+        for extra, refused in ((('--mail', 'Work'), 'mail_needs_sender_or_subject'),
+                               (('--daily', '08:00', '--timezone', 'UTC', '--sender', 'a.example'),
+                                'sender_and_subject_need_mail')):
+            code, _, err = self.run_cli('create', '--label', 'Bank', *extra, '--text', 'Read it.')
+            self.assertNotEqual(code, 0)
+            self.assertIn(refused, err)
+        self.assertEqual(len(FakeV2.calls), calls)
+        self.assertEqual(json.loads(self.run_cli('list')[1])['mail_accounts'], [])
+
     def test_instructions_and_provisioned_grant_file(self):
         code, out, _ = self.run_cli('instructions')
         self.assertEqual(code, 0)

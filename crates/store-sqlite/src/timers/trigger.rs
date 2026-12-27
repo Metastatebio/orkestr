@@ -1,4 +1,4 @@
-//! Event-triggered timer runs: a new inbound message or email starts a run
+//! Event-triggered timer runs: a fitting mail or another event starts a run
 //! instead of polling. The owner-side API only records a durable event; the
 //! timer supervisor admits it under the same grant, Stop fence and pause rules
 //! as a clock occurrence. Bursts coalesce into one run, optionally spaced by a

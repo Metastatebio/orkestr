@@ -173,14 +173,19 @@ pub fn TimerEditor(
             }
             h4 { "Also run when something arrives" }
             label { class: "checkbox",
-                input { r#type: "checkbox", checked: current.on_message, onchange: move |e| form.write().on_message = e.checked() }
-                "A new chat message"
-            }
-            label { class: "checkbox",
                 input { r#type: "checkbox", checked: current.on_email, onchange: move |e| form.write().on_email = e.checked() }
                 "A new email"
             }
-            if current.on_message || current.on_email {
+            if current.on_email {
+                label { r#for: "timer-mail-account", "Mailbox, as the Inbox shows it" }
+                input { id: "timer-mail-account", value: "{current.mail_account}", oninput: move |e| form.write().mail_account = e.value() }
+                label { r#for: "timer-mail-from", "Sender (address or domain)" }
+                input { id: "timer-mail-from", value: "{current.mail_from}", placeholder: "bank.example", oninput: move |e| form.write().mail_from = e.value() }
+                label { r#for: "timer-mail-subject", "In the subject (comma separated, all must fit)" }
+                input { id: "timer-mail-subject", value: "{current.mail_subject}", oninput: move |e| form.write().mail_subject = e.value() }
+                p { class: "field-help", "Only mail that the Inbox copies counts. In Gmail that is the inbox, category Primary." }
+            }
+            if current.on_email || current.on_other {
                 label { r#for: "timer-gap", "At most one event run every (seconds)" }
                 input { id: "timer-gap", value: "{current.min_interval_s}", inputmode: "numeric", oninput: move |e| form.write().min_interval_s = e.value() }
             }

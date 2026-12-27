@@ -96,7 +96,7 @@ fn bad_input_is_explained_not_sent() {
         );
     }
     let mut gap = filled();
-    gap.on_message = true;
+    gap.on_other = true;
     gap.min_interval_s = "-5".into();
     assert!(gap.build().is_err());
 }
@@ -135,20 +135,23 @@ fn create_body_carries_only_owner_fields() {
 fn event_timers_need_something_that_starts_them() {
     let mut form = filled();
     form.kind = Kind::Event;
-    assert!(form.build().unwrap_err().contains("Choose what starts"));
+    assert!(form.build().unwrap_err().contains("Choose which new mail"));
     form.on_email = true;
     form.min_interval_s = "300".into();
+    assert!(form.build().unwrap_err().contains("mailbox"));
+    form.mail_account = " Work ".into();
+    assert!(form.build().unwrap_err().contains("every mail"));
+    form.mail_subject = "loan, offer,".into();
     let built = form.build().unwrap();
     assert_eq!(built.schedule, json!({"kind":"event"}));
     assert_eq!(
         built.policy["trigger"],
-        json!({"sources":["email"],"min_interval_s":300})
+        json!({"sources":["email"],"min_interval_s":300,
+            "mail":{"account":"Work","from":null,"subject":["loan","offer"]}})
     );
-    assert_eq!(built.summary, "When a new email arrives");
-    form.on_message = true;
     assert_eq!(
-        form.build().unwrap().summary,
-        "When a new message or email arrives"
+        built.summary,
+        "Runs on mail in Work with \"loan\" and \"offer\" in the subject"
     );
 }
 
@@ -156,7 +159,9 @@ fn event_timers_need_something_that_starts_them() {
 fn editing_round_trips_and_only_changed_parts_are_sent() {
     let value = listed(
         calendar_schedule(),
-        policy(json!({"trigger": {"sources":["message"],"min_interval_s":120}})),
+        policy(
+            json!({"trigger": {"sources":["other","email"],"min_interval_s":120,"mail":{"account":"Work","from":"bank.example","subject":["loan"],"since_ms":5}}}),
+        ),
     );
     let row = full_listing(&value, CONVERSATION).unwrap().rows.remove(0);
     let mut form = RuleForm::from_listed(&row);
@@ -169,7 +174,7 @@ fn editing_round_trips_and_only_changed_parts_are_sent() {
         ("09:00", "20:00", "0")
     );
     assert_eq!(form.weekdays, [true, true, true, true, true, false, false]);
-    assert!(form.silent && form.on_message && !form.on_email);
+    assert!(form.silent && form.on_other && form.on_email);
     assert_eq!(
         (form.skip_dates.as_str(), form.min_interval_s.as_str()),
         ("2026-12-25", "120")
@@ -180,6 +185,11 @@ fn editing_round_trips_and_only_changed_parts_are_sent() {
     assert_eq!(policy["expected_revision"], 2);
     assert_eq!(policy["policy"]["skip_dates"], json!(["2026-12-25"]));
     assert_eq!(policy["policy"]["pause_until_ms"], Value::Null);
+    assert_eq!(
+        policy["policy"]["trigger"],
+        json!({"sources":["other","email"],"min_interval_s":120,
+            "mail":{"account":"Work","from":"bank.example","subject":["loan"]}})
+    );
     // A changed window is sent with the timer's revision.
     form.end = "19:00".into();
     let (schedule, _) = form.edit_bodies().unwrap();

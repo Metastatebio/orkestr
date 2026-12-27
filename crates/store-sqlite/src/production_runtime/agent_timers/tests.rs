@@ -656,6 +656,111 @@ async fn dormant_imports_and_indefinite_owner_pauses_stay_with_the_owner() {
     assert_eq!(policy.pause_until_ms, Some(FOREVER_MS));
 }
 
+fn on_mail(key: &str, account: &str, from: Option<&str>, subject: &[&str]) -> AgentTimerCreate {
+    AgentTimerCreate {
+        request_key: key.into(),
+        label: "Bank".into(),
+        schedule: AgentTimerSchedule::Mail {
+            account: account.into(),
+            from: from.map(Into::into),
+            subject: subject.iter().map(|s| (*s).into()).collect(),
+        },
+        text: "Read the answer.".into(),
+    }
+}
+/// One copied mail makes the mailbox `Work` known; another item does not count.
+async fn copied_mail(f: &Case) {
+    let token = "a".repeat(64);
+    sqlx::query(
+        "INSERT INTO service_credentials(id,owner_id,label,token_hash,expires_at,alerts_purpose)
+         VALUES('synthetic-alerts',?,'alerts',?,unixepoch()+3600,'alerts')",
+    )
+    .bind(f.owner.to_string())
+    .bind(crate::digest(&token))
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    let items = serde_json::json!([
+        {"source": "inbox:Work", "name": "one", "event_id": "one", "severity": "info", "action_item": false,
+         "title": "Synthetic", "what": "Synthetic <info@other.example>"},
+        {"source": "inbox:Calendar", "name": "two", "event_id": "two", "severity": "info", "action_item": false,
+         "title": "Synthetic", "what": "Synthetic"},
+    ]);
+    let items: Vec<_> = serde_json::from_value(items).unwrap();
+    assert_eq!(
+        f.store.write_operator_alerts(&token, &items).await.unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn an_agent_sets_changes_and_cancels_a_mail_start() {
+    let f = setup().await;
+    let c = f.conversation.clone();
+    let g = grant(&f, &c).await;
+    copied_mail(&f).await;
+    asking_turn(&f, &c, "turn").await;
+    let every = on_mail("every", "Work", None, &[]);
+    assert_eq!(
+        f.store.create_agent_timer(&g, &c, &every).await,
+        refused("agent_timer_mail_filter")
+    );
+    let unknown = on_mail("unknown", "Wrok", Some("bank.example"), &[]);
+    assert_eq!(
+        f.store.create_agent_timer(&g, &c, &unknown).await,
+        refused("agent_timer_mail_account")
+    );
+    let listed = f.store.agent_timers(&g, &c).await.unwrap();
+    // A refusal leaves nothing behind.
+    assert!(listed.timers.is_empty());
+    assert_eq!(listed.mail_accounts, ["Work"]);
+
+    let set = on_mail("set", "Work", Some("bank.example"), &["loan"]);
+    let made = f.store.create_agent_timer(&g, &c, &set).await.unwrap();
+    assert_eq!(
+        made.timer.schedule,
+        "on mail in Work from bank.example with \"loan\" in the subject"
+    );
+    // Only the filter changes: the same timer, changed once.
+    let other = on_mail("other", "Work", Some("bank.example"), &["offer"]);
+    let changed = f.store.upsert_agent_timer(&g, &c, &other).await.unwrap();
+    assert!(changed.changed && changed.timer.schedule.contains("offer"));
+    assert_eq!(changed.timer.namespace, made.timer.namespace);
+    let again = on_mail("again", "Work", Some("bank.example"), &["offer"]);
+    let same = f.store.upsert_agent_timer(&g, &c, &again).await.unwrap();
+    assert!(!same.changed);
+    // Moved to a time, it no longer starts on mail.
+    let due = now_ms() + DAY;
+    let timed = upsert("timed", "Bank", due, "Read the answer.");
+    let timed = f.store.upsert_agent_timer(&g, &c, &timed).await.unwrap();
+    assert!(!timed.timer.schedule.contains("mail"));
+    // Mail that the owner added to a timed timer stays when the agent moves it.
+    sqlx::query(
+        "UPDATE timer_policies SET trigger_json='{\"sources\":[\"email\"],\"min_interval_s\":900,\"mail\":{\"account\":\"Work\",\"from\":\"bank.example\",\"subject\":[],\"since_ms\":1}}' WHERE namespace=?",
+    )
+    .bind(made.timer.namespace.to_string())
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    let later = upsert("later", "Bank", due + 60_000, "Read the answer.");
+    let later = f.store.upsert_agent_timer(&g, &c, &later).await.unwrap();
+    assert!(later.changed && later.timer.schedule.contains("bank.example"));
+    let back = on_mail("back", "Work", None, &["offer"]);
+    f.store.upsert_agent_timer(&g, &c, &back).await.unwrap();
+    let cancelled = f
+        .store
+        .control_agent_timer(
+            &g,
+            &c,
+            made.timer.namespace,
+            &control("stop", AgentTimerOperation::Cancel, None),
+        )
+        .await
+        .unwrap();
+    assert!(cancelled.changed);
+    assert_eq!(cancelled.timer.state, "disabled");
+}
+
 #[tokio::test]
 async fn a_timer_turn_creates_one_shots_but_never_recurring_timers() {
     let f = setup().await;
@@ -679,6 +784,11 @@ async fn a_timer_turn_creates_one_shots_but_never_recurring_timers() {
         f.store
             .create_agent_timer(&g, &c, &daily("chained", vec![0], 540, 540))
             .await,
+        refused("agent_timer_timer_turn")
+    );
+    let mail = on_mail("mail", "Work", Some("bank.example"), &[]);
+    assert_eq!(
+        f.store.create_agent_timer(&g, &c, &mail).await,
         refused("agent_timer_timer_turn")
     );
     // A one-shot reminder fires once: allowed, under the same caps.

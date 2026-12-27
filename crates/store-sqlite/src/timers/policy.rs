@@ -37,14 +37,13 @@ impl SilentMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TriggerSource {
-    Message,
+    /// Copied mail that fits `TriggerConfig::mail`.
     Email,
     Other,
 }
 impl TriggerSource {
     pub(super) fn text(self) -> &'static str {
         match self {
-            Self::Message => "message",
             Self::Email => "email",
             Self::Other => "other",
         }
@@ -129,10 +128,10 @@ fn validate(update: &mut PolicyUpdate, old: Option<&TriggerConfig>, now_ms: i64)
         if trigger.sources.is_empty() || trigger.min_interval_s > 86_400 {
             return Err(HistoryError::Invalid);
         }
+        if trigger.sources.contains(&TriggerSource::Email) != trigger.mail.is_some() {
+            return Err(HistoryError::Invalid);
+        }
         if let Some(mail) = &mut trigger.mail {
-            if !trigger.sources.contains(&TriggerSource::Email) {
-                return Err(HistoryError::Invalid);
-            }
             mail.normalize(old.and_then(|old| old.mail.as_ref()), now_ms)?;
             trigger.min_interval_s = trigger
                 .min_interval_s
@@ -213,6 +212,13 @@ pub(super) async fn write_in(
     let mail = |trigger: &Option<TriggerConfig>| trigger.as_ref().and_then(|t| t.mail.clone());
     if mail(&old.trigger) != mail(&update.trigger) {
         super::trigger::drop_mail(tx, owner, namespace).await?;
+    }
+    // A misspelt mailbox would never start anything.
+    if let Some(new) = mail(&update.trigger).filter(|new| Some(new) != mail(&old.trigger).as_ref())
+    {
+        if !super::mail_start::known(tx, &owner.to_string(), &new.account).await? {
+            return Err(HistoryError::Invalid);
+        }
     }
     let revision = old.revision.checked_add(1).ok_or(HistoryError::Conflict)?;
     let trigger_json = update

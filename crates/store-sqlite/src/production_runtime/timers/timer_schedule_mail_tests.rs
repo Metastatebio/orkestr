@@ -33,6 +33,9 @@ async fn waiting(f: &Case) -> Uuid {
     .execute(&f.store.pool)
     .await
     .unwrap();
+    // The mailbox is known by its first mail.
+    let first = mail("one", "first", "info@other.example", clock(f).await);
+    assert_eq!(copy(f, &[first]).await, 1);
     let mut policy = quiet();
     policy.trigger = Some(TriggerConfig {
         sources: vec![TriggerSource::Email],
@@ -146,7 +149,7 @@ async fn a_broken_filter_or_table_never_stops_the_copy_and_is_reported_once() {
             "SELECT count(*) FROM operator_alerts WHERE source='inbox:one'"
         )
         .await,
-        4
+        5
     );
     finish(f).await;
 }

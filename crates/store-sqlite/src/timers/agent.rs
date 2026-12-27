@@ -8,7 +8,7 @@
 
 use super::authority::{enable_durable_in, store_clock, DurableTimerEnable};
 use super::calendar_timer::{preview_schedule, CALENDAR_SOURCE};
-use super::policy::{read_in, write_in, TimerPolicy, FOREVER_MS};
+use super::policy::{read_in, write_in, TimerPolicy, TriggerConfig, TriggerSource, FOREVER_MS};
 use super::target::{import_for_in, listings_in};
 use super::*;
 use super::{input::stop_current, instruction_update};
@@ -36,6 +36,8 @@ pub enum AgentTimerRefusal {
     TooFar,
     TooFrequent,
     InvalidSchedule,
+    MailFilter,
+    MailAccount,
     NotFound,
     Conflict,
     NotRunning,
@@ -56,6 +58,8 @@ impl AgentTimerRefusal {
             Self::TooFar => "agent_timer_too_far",
             Self::TooFrequent => "agent_timer_too_frequent",
             Self::InvalidSchedule => "agent_timer_invalid_schedule",
+            Self::MailFilter => "agent_timer_mail_filter",
+            Self::MailAccount => "agent_timer_mail_account",
             Self::NotFound => "agent_timer_not_found",
             Self::Conflict => "agent_timer_conflict",
             Self::NotRunning => "agent_timer_not_running",
@@ -126,7 +130,67 @@ pub(crate) fn agent_schedule(value: &AgentTimerSchedule, now_ms: i64) -> Step<Ti
             }
             Ok(schedule)
         }
+        AgentTimerSchedule::Mail { .. } => Ok(TimerSchedule::Event),
     }
+}
+
+/// Make the timer start on the mail its schedule names. A mail timer moved to
+/// a time loses its mail; mail the owner added to a timed one stays. Another event source the owner chose stays. Mail
+/// starts keep the smallest distance of recurring timers.
+pub(crate) async fn agent_timer_mail(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    namespace: Uuid,
+    before: Option<&TimerSchedule>,
+    schedule: &AgentTimerSchedule,
+    now_ms: i64,
+) -> Step<bool> {
+    let on_mail = matches!(schedule, AgentTimerSchedule::Mail { .. });
+    if !on_mail && before != Some(&TimerSchedule::Event) {
+        return Ok(false);
+    }
+    let old = read_in(tx, owner, namespace).await?.trigger;
+    let old_mail = old.as_ref().and_then(|old| old.mail.as_ref());
+    let mut mail = match schedule {
+        AgentTimerSchedule::Mail {
+            account,
+            from,
+            subject,
+        } => Some(MailFilter {
+            account: account.clone(),
+            from: from.clone(),
+            subject: subject.clone(),
+            since_ms: 0,
+        }),
+        _ => None,
+    };
+    if let Some(mail) = &mut mail {
+        mail.normalize(old_mail, now_ms)
+            .map_err(|_| AgentTimerRefusal::MailFilter)?;
+        if !mail_start::known(tx, &owner.to_string(), &mail.account).await? {
+            return Err(AgentTimerRefusal::MailAccount);
+        }
+    }
+    if mail.as_ref() == old_mail {
+        return Ok(false);
+    }
+    let mut trigger = old.unwrap_or(TriggerConfig {
+        sources: Vec::new(),
+        min_interval_s: 0,
+        mail: None,
+    });
+    trigger.sources.retain(|s| *s != TriggerSource::Email);
+    if mail.is_some() {
+        trigger.sources.push(TriggerSource::Email);
+        let least = (AGENT_TIMER_MIN_INTERVAL_MS / 1000) as u32;
+        trigger.min_interval_s = trigger.min_interval_s.max(least);
+    }
+    trigger.mail = mail;
+    write_in(tx, owner, namespace, None, now_ms, |policy, _| {
+        policy.trigger = (!trigger.sources.is_empty()).then_some(trigger)
+    })
+    .await?;
+    Ok(true)
 }
 
 /// Whether two consecutive runs (ascending epoch ms) are closer than

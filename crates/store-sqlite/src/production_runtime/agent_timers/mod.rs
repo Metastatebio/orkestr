@@ -29,8 +29,8 @@ use crate::timers::{
     agent::{
         agent_namespace, agent_schedule, agent_timer_by_label, agent_timer_control,
         agent_timer_create, agent_timer_instruction as instruction, agent_timer_list,
-        agent_timer_one, agent_timer_reschedule, agent_timers_created_since, agent_timers_live,
-        AgentTimerEdit, AgentTimerFacts, AgentTimerNew,
+        agent_timer_mail, agent_timer_one, agent_timer_reschedule, agent_timers_created_since,
+        agent_timers_live, AgentTimerEdit, AgentTimerFacts, AgentTimerNew,
     },
     authority::store_clock,
     local_time_label,
@@ -151,7 +151,7 @@ fn describe(schedule: &TimerSchedule) -> String {
             None => format!("daily at {} {timezone}", clock(*minute_of_day)),
         },
         TimerSchedule::Calendar(rule) => rule.describe(),
-        TimerSchedule::Event => "on trigger events".into(),
+        TimerSchedule::Event => "on events".into(),
         TimerSchedule::Dormant { .. } => "dormant legacy cadence".into(),
     }
 }
@@ -162,7 +162,20 @@ fn view(facts: &AgentTimerFacts, now: i64) -> AgentTimerView {
         namespace: receipt.namespace,
         label: listing.label.clone(),
         state: state_text(receipt.state).into(),
-        schedule: describe(&listing.detail.schedule),
+        schedule: match listing
+            .policy
+            .trigger
+            .as_ref()
+            .and_then(|t| t.mail.as_ref())
+        {
+            Some(mail) if listing.detail.schedule == TimerSchedule::Event => mail.describe(),
+            Some(mail) => format!(
+                "{}, {}",
+                describe(&listing.detail.schedule),
+                mail.describe()
+            ),
+            None => describe(&listing.detail.schedule),
+        },
         next_due_ms: receipt.next_due_ms.filter(|due| *due < FOREVER_MS),
         pause_until_ms: listing.policy.pause_until_ms.filter(|until| *until > now),
         created_by_agent: facts.created_by_agent,
@@ -407,9 +420,13 @@ impl Store {
         let facts = agent_timer_list(&mut tx, &caller.owner, conversation)
             .await
             .map_err(|r| ResourceError::Conflict(r.code()))?;
+        let mail_accounts = crate::timers::mail_start::accounts(&mut tx, &caller.owner.to_string())
+            .await
+            .map_err(|_| ResourceError::Unavailable)?;
         tx.commit().await.map_err(unavailable)?;
         Ok(AgentTimerList {
             conversation_id: conversation.clone(),
+            mail_accounts,
             timers: facts.iter().map(|f| view(f, now)).collect(),
         })
     }
@@ -465,7 +482,7 @@ impl Store {
             // reminders), but never a recurring one, so nothing a timer
             // creates can keep running by itself; one-shots stay under the
             // hourly and daily caps.
-            if matches!(request.schedule, AgentTimerSchedule::Calendar { .. })
+            if !matches!(request.schedule, AgentTimerSchedule::Once { .. })
                 && timer_started(&mut savepoint, input).await?
             {
                 return Err("agent_timer_timer_turn");
@@ -475,7 +492,7 @@ impl Store {
                 .map_err(|_| "agent_timer_unavailable")?;
             create_caps(&mut savepoint, &owner, conversation, now, self.agent_timer_daily).await?;
             let schedule = agent_schedule(&request.schedule, now).map_err(|r| r.code())?;
-            agent_timer_create(
+            let changed = agent_timer_create(
                 &mut savepoint,
                 &owner,
                 conversation,
@@ -491,8 +508,11 @@ impl Store {
                 },
             )
             .await
-            .map(|changed| Mutation::fresh(namespace, changed, "accepted"))
-            .map_err(|r| r.code())
+            .map_err(|r| r.code())?;
+            agent_timer_mail(&mut savepoint, &owner, namespace, None, &request.schedule, now)
+                .await
+                .map_err(|r| r.code())?;
+            Ok(Mutation::fresh(namespace, changed, "accepted"))
         }
         .await;
         let settled = settle(savepoint, step, &caller, conversation, run.as_deref(), &key).await?;
@@ -558,7 +578,7 @@ impl Store {
                 return Ok(Mutation::LegacyReplay(namespace));
             }
             // Same chain cap as create: a timer turn never sets a recurring rule.
-            if matches!(request.schedule, AgentTimerSchedule::Calendar { .. })
+            if !matches!(request.schedule, AgentTimerSchedule::Once { .. })
                 && timer_started(&mut savepoint, input).await?
             {
                 return Err("agent_timer_timer_turn");
@@ -593,6 +613,9 @@ impl Store {
                 )
                 .await
                 .map_err(|r| r.code())?;
+                agent_timer_mail(&mut savepoint, &owner, fresh, None, &request.schedule, now)
+                    .await
+                    .map_err(|r| r.code())?;
                 return Ok(Mutation::fresh(fresh, changed, "accepted"));
             };
             // Arming a fired one-shot again adds a live timer.
@@ -606,6 +629,12 @@ impl Store {
             }
             // The timer keeps its own label (and so its attribution line).
             let text = instruction(&stored, &request.text);
+            let before = agent_timer_one(&mut savepoint, &owner, conversation, namespace)
+                .await
+                .map_err(|r| r.code())?
+                .listing
+                .detail
+                .schedule;
             let changed = agent_timer_reschedule(
                 &mut savepoint,
                 &owner,
@@ -620,7 +649,10 @@ impl Store {
                 },
             )
             .await
-            .map_err(|r| r.code())?;
+            .map_err(|r| r.code())?
+                | agent_timer_mail(&mut savepoint, &owner, namespace, Some(&before), &request.schedule, now)
+                    .await
+                    .map_err(|r| r.code())?;
             if changed {
                 hourly_cap(&mut savepoint, &owner, conversation, now).await?;
             }
