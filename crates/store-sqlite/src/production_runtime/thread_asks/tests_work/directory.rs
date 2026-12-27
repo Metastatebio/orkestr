@@ -18,7 +18,12 @@ async fn thread_work_reads_are_bounded_scoped_and_do_not_send_or_dispatch() {
                         fields: GoalFields {
                             title: format!("Purpose {n}"),
                             objective: "Read the relevant synthetic evidence".into(),
-                            status: GoalStatus::Active,
+                            // Three open goals are the most a chat can have.
+                            status: if n < 3 {
+                                GoalStatus::Active
+                            } else {
+                                GoalStatus::Paused
+                            },
                             progress: None,
                             next_step: None,
                         },
