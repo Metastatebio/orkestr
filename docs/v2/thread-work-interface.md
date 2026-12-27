@@ -11,9 +11,16 @@ work, Schedules, Execution details and the existing secondary destinations.
 The normal chat has no permanent goal panel, task editor or task count. Actual
 execution, unread messages, current questions and Stop remain available.
 
-Task Center is an optional catch-up page grouped by thread. It shows recorded
-developments, planned next steps and links to questions in their original
-conversation. It does not duplicate answer forms. Current work is an on-demand
+Today is the one list of all threads that are neither archived nor restricted:
+Needs you (open required questions, and Inbox entries that ask for an action),
+Stuck (the raised signals Core computes from its records) and Running (live
+runs, and accepted work that waits for room). One read,
+`GET /api/v2/task-center/today`, gives all three groups. A thread is in one
+group only, the first that applies, with one line: what, since when, and the
+next step. A group that cannot be read says so and keeps its last good reading;
+it is never shown as empty. The page reads again every five seconds while it is
+visible, and at once when a question changes. Links to the former second
+overview open Today. Current work is an on-demand
 read of the existing scoped projection. Schedules retain the existing timer
 controls, and Execution details retain the existing run and worker controls.
 Automatic-follow-up settings and limits remain under Chat settings.
@@ -35,7 +42,7 @@ a confirmed timer.
 Legacy Task Center bookmarks remain readable. Conversation-filtered task links
 open Current work. Exact request and original-input links retain their source
 identity. System alerts are an optional inspector whose polling runs only while
-it is open. The catch-up revision watch also runs only while that page is open.
+it is open. Today reads its list only while that page is open.
 
 ## Agent and message behavior
 

@@ -60,8 +60,8 @@ timer_checks AS (
        AND o.claim_id IS NULL AND (i.state IN ('queued','claimed') OR r.state IN ('starting','running'))
        AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)) AS pending,
     row_number() OVER (PARTITION BY d.id ORDER BY c.generation DESC,c.claim_id) AS position
- FROM dependencies d JOIN linked_runs r ON r.task_id=d.task_id AND r.conversation_id=d.conversation_id
- JOIN dormant_timer_inputs x ON x.event_id=r.event_id AND x.owner_id=?1 AND x.message_id=r.message_id
+ FROM dependencies d CROSS JOIN linked_runs r ON r.task_id=d.task_id AND r.conversation_id=d.conversation_id
+ CROSS JOIN dormant_timer_inputs x ON x.event_id=r.event_id AND x.owner_id=?1 AND x.message_id=r.message_id
  JOIN dormant_timer_claims c ON c.claim_id=x.claim_id AND c.owner_id=?1 AND c.conversation_id=d.conversation_id
    AND c.due_ms=d.until_ms
  JOIN dormant_timers timer ON timer.owner_id=?1 AND timer.namespace=c.namespace

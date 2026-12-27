@@ -4,7 +4,12 @@
       WHERE d.id=r.worker_delegation_id AND d.owner_id=?1 AND d.conversation_id=v.conversation_id) AS parent_run_id,
    coalesce(f.cause,l.cause,CASE WHEN w.run_id IS NOT NULL THEN 'worker_lost' END,'run_failed') AS cause,
    coalesce(f.failed_at_ms,l.failed_at_ms,w.failed_at_ms,{failure_ms},{input_ms}) AS occurred_ms
- FROM eligible v CROSS JOIN production_runs r
+ FROM (SELECT run_id FROM production_run_failures UNION SELECT run_id FROM production_run_lapses
+       UNION SELECT run_id FROM production_run_lost_failures
+       UNION SELECT id FROM production_runs
+         WHERE owner_id=?1 AND state='failed' AND state IN ('failed','cancelled')) failed
+ CROSS JOIN production_runs r ON r.id=failed.run_id
+ CROSS JOIN eligible v ON v.conversation_id=r.conversation_id
  LEFT JOIN production_run_failures f ON f.run_id=r.id
  LEFT JOIN production_run_lapses l ON l.run_id=r.id AND l.owner_id=?1 AND l.conversation_id=v.conversation_id
  LEFT JOIN production_run_lost_failures w ON w.run_id=r.id
@@ -12,7 +17,7 @@
  LEFT JOIN events failure ON failure.id=(SELECT o.event_id FROM production_observations o
     WHERE o.run_id=r.id AND o.receipt_state='failed' ORDER BY o.run_sequence DESC LIMIT 1)
     AND failure.owner_id=?1 AND failure.conversation_id=v.conversation_id
- WHERE r.owner_id=?1 AND r.conversation_id=v.conversation_id
+ WHERE r.owner_id=?1
    AND (?4 IS NULL OR EXISTS(
       SELECT 1 FROM linked_runs lr WHERE lr.run_id=r.id AND lr.conversation_id=v.conversation_id))
    AND (f.run_id IS NOT NULL OR l.run_id IS NOT NULL OR w.run_id IS NOT NULL OR r.state='failed')

@@ -46,16 +46,14 @@ export async function taskCenterGoals({ page, state, origin }) {
   await page.goto(`${origin}/#ledger/all`, { waitUntil: 'domcontentloaded' });
   // Replacing the synthetic live channel requires a fresh document subscription.
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await text('.thread-overview', required.request.question);
-  await text('.thread-other', 'Quiet sample 0');
+  await text('.ledger-today', required.request.question);
   await text('.global-needs-you .ledger-count', '1');
-  assert.equal(await page.$$eval('[aria-label="Priority updates"] .thread-snapshot', rows => rows.length), 1);
-  assert.equal(await page.$eval('.thread-other', details => details.open), false);
-  assert.equal(await page.$('.thread-overview ' + link(suggestion)), null, 'optional reviews do not demand attention');
+  assert.equal(await page.$$eval('.today-row', rows => rows.length), 2, 'the list also has the question outside the preview');
+  assert.equal(await page.$('.ledger-today ' + link(suggestion)), null, 'optional reviews do not demand attention');
   assert.equal(await page.$('.task-center-views, .task-center-counters, .task-center-goals'), null);
   assert.equal(state.ledgerPosts.length, posts);
 
-  await page.click('.thread-overview ' + link(required));
+  await page.click('.ledger-today ' + link(required));
   const controls = '.request-thread-context [data-request="R-21"] .ledger-actions button';
   await page.waitForSelector(controls, { visible: true });
   await text('.request-thread-context', required.request.context);
@@ -97,11 +95,11 @@ export async function taskCenterGoals({ page, state, origin }) {
 
   // Failed reads cannot turn into reassuring empty or healthy states.
   state.taskCenter.threads = [];
-  state.ledgerOffline = true;
+  state.todayUnreadable = ['needs_you', 'stuck', 'running'];
   try {
     await page.goto(`${origin}/#ledger/all`, { waitUntil: 'domcontentloaded' });
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await text('.thread-overview', 'Current questions are unavailable.');
-    assert.equal(await page.$eval('.thread-overview', node => node.textContent.includes('Nothing new to show.')), false);
-  } finally { state.ledgerOffline = false; delete state.ledgerLimit; }
+    await text('.ledger-today', 'This group could not be read.');
+    assert.doesNotMatch(await page.$eval('.ledger-today', node => node.textContent), /Nothing (needs you|is stuck|is running)/);
+  } finally { delete state.todayUnreadable; delete state.ledgerLimit; }
 }

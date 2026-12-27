@@ -1,7 +1,7 @@
 //! Task Center read models shared by navigation and rendering.
 use orkestr_v2_contracts::{
-    ledger::{NeedsYouRequest, RequestState},
-    task_center::{Counters, TaskCenterState, TaskRow},
+    ledger::NeedsYouRequest,
+    task_center::{Counters, SignalKind, TaskCenterState, TaskRow},
     ConversationId,
 };
 use std::collections::HashSet;
@@ -11,12 +11,59 @@ use TaskCenterState::*;
 /// A reminder is earned by a current, required question. Suggestions and
 /// answers already being checked stay available in the thread without badges.
 pub fn requires_owner(item: &NeedsYouRequest, now_ms: i64) -> bool {
-    item.request.blocking
-        && item.request.state == RequestState::Open
-        && item
-            .request
-            .expires_ms
-            .is_none_or(|expires| expires > now_ms)
+    item.requires_owner(now_ms)
+}
+
+/// One line per chat: its oldest required question, and how many more it has.
+pub fn today_requests(items: &[NeedsYouRequest], now_ms: i64) -> Vec<(&NeedsYouRequest, u32)> {
+    let mut chats = Vec::<(&NeedsYouRequest, u32)>::new();
+    for item in items.iter().filter(|item| requires_owner(item, now_ms)) {
+        let chat = item.request.conversation_id;
+        match chats
+            .iter_mut()
+            .find(|(first, _)| first.request.conversation_id == chat)
+        {
+            Some((_, more)) => *more += 1,
+            None => chats.push((item, 0)),
+        }
+    }
+    chats
+}
+
+/// What is stuck and the next step, in the owner's words.
+pub fn stuck_text(kind: SignalKind) -> (&'static str, &'static str) {
+    use SignalKind::*;
+    match kind {
+        ExecutionFailed => (
+            "The last job did not finish",
+            "open the chat and start it again if you still need it",
+        ),
+        ExternalResponseOverdue => (
+            "The time to check for an answer has passed",
+            "ask the chat to check now",
+        ),
+        RunningWithoutVerifiedProgress => (
+            "Working for a long time without a confirmed step",
+            "ask the chat for a status, or stop it",
+        ),
+        AgentFinishedObjectiveOpen => (
+            "The last job is done, but its task is still open",
+            "close the task or ask the chat to go on",
+        ),
+        NoActiveTaskObjectiveOpen => (
+            "The goal is open, but nobody works on it",
+            "ask the chat to go on or close the goal",
+        ),
+        WaitingOnAgent => (
+            "Waits for another chat that has not answered",
+            "ask the chat to check with it",
+        ),
+        OwnerRequestWithoutCard => (
+            "Waits for you, but asked no question",
+            "ask the chat what it needs",
+        ),
+        StateUnverifiable => ("The state is not known", "ask the chat for a status"),
+    }
 }
 
 pub const STATES: [TaskCenterState; 8] = [

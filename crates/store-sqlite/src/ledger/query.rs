@@ -15,7 +15,7 @@ const NEEDS_YOU: &str = "WHERE r.owner_id=?1 AND r.state IN ('open','response_re
  AND NOT (r.blocking=0 AND EXISTS(SELECT 1 FROM ledger_work_attention a
   WHERE a.owner_id=r.owner_id AND a.request_id=r.id AND a.request_revision=r.revision
    AND a.dormant_ms IS NOT NULL))";
-const OLDEST_FIRST: &str = "r.created_ms, r.number";
+pub(super) const OLDEST_FIRST: &str = "r.created_ms, r.number";
 const PRIORITY_FIRST: &str =
     "coalesce(t.priority,1) DESC, t.deadline_ms IS NULL, t.deadline_ms, r.created_ms, r.number";
 const GOAL_REVIEW_JOIN: &str = "LEFT JOIN ledger_goal_proposals gplan ON gplan.request_id=r.id
@@ -47,7 +47,7 @@ fn tasks_of(rows: &[SqliteRow]) -> Result<Vec<LedgerTask>> {
     rows.iter().map(task).collect()
 }
 
-fn fit_card_bytes(items: &mut Vec<NeedsYouRequest>) -> Result<()> {
+pub(super) fn fit_card_bytes(items: &mut Vec<NeedsYouRequest>) -> Result<()> {
     let mut remaining = NEEDS_YOU_CARD_BYTES;
     let mut shown = 0;
     for item in items.iter() {
@@ -62,7 +62,7 @@ fn fit_card_bytes(items: &mut Vec<NeedsYouRequest>) -> Result<()> {
     Ok(())
 }
 
-async fn needs_you(
+pub(super) async fn needs_you(
     c: &mut Conn,
     owner: &str,
     order: &str,
