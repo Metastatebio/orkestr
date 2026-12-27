@@ -13,7 +13,8 @@
 //! - [`REVOKE`]: RFC 7009 revocation.
 //! - [`CONNECTIONS`]: the owner's connections and their revocation, as JSON
 //!   for API callers or, for a browser asking for HTML, as an owner page whose
-//!   Disconnect buttons post to [`REVOKE_FORM`].
+//!   Disconnect buttons post to [`REVOKE_FORM`]. There the owner also makes a
+//!   voice key for one chat, through [`VOICE_KEY_FORM`].
 //!
 //! Clients are registered ones or Client ID Metadata Documents (public PKCE
 //! clients only). Redirect URIs must be HTTPS on the configured hosts. Codes,
@@ -35,6 +36,7 @@ use axum::{
     Json, Router,
 };
 use client_metadata::{ClientMetadata, PublicFetch};
+use orkestr_v2_application::StoreError;
 use orkestr_v2_store_sqlite::mcp_oauth::{
     self as oauth, agent_id_for_client, grant_id_for_agent, AuthMethod, Client, CodeRecord,
     FilePermission, Grant, Permission,
@@ -58,6 +60,7 @@ pub(crate) const REVOKE: &str = "/mcp-oauth/revoke";
 pub(crate) const CONNECTIONS: &str = "/api/v2/mcp-oauth/connections";
 const REVOKE_CONNECTION: &str = "/api/v2/mcp-oauth/connections/{grant}/revoke";
 pub(crate) const REVOKE_FORM: &str = "/api/v2/mcp-oauth/connections/revoke";
+pub(crate) const VOICE_KEY_FORM: &str = "/api/v2/mcp-oauth/voice-key";
 
 pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request) -> bool {
     runtime(state).is_none()
@@ -84,6 +87,10 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
                         | CONNECTIONS
                         | REVOKE_CONNECTION
                         | REVOKE_FORM
+                        | VOICE_KEY_FORM
+                        | bridge::VOICE_TURN
+                        | bridge::VOICE_ANSWER
+                        | bridge::VOICE_LATEST
                 )
             })
 }
@@ -108,6 +115,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route(CONNECTIONS, get(connections))
         .route(REVOKE_CONNECTION, post(revoke_connection))
         .route(REVOKE_FORM, post(revoke_form))
+        .route(VOICE_KEY_FORM, post(voice_key_form))
         .merge(bridge::router())
 }
 
@@ -1416,7 +1424,96 @@ again to reconnect.</p>",
         }
         body.push_str("</ul>");
     }
+    if let Some(form) = voice_key_section(state, headers, &owner, &form_token).await {
+        body.push_str(&form);
+    }
     private(page(StatusCode::OK, CONNECTIONS_TITLE, &body, "'self'"))
+}
+
+/// The form for a voice key: a device name and the one chat it may use.
+async fn voice_key_section(
+    state: &AppState,
+    headers: &HeaderMap,
+    owner: &orkestr_v2_contracts::OwnerId,
+    form_token: &str,
+) -> Option<String> {
+    let credential = crate::browser::credential(headers).ok()?;
+    let chats = state.store.chats(&credential, owner).await.ok()?;
+    let options: String = chats
+        .iter()
+        .map(|chat| {
+            format!(
+                "<option value=\"{}\">{}</option>",
+                escape(&chat.conversation_id),
+                escape(&chat.summary.name)
+            )
+        })
+        .collect();
+    Some(format!(
+        "<h2>Phone or watch</h2><p>A voice key lets one device ask one chat and hear its \
+answers. It opens nothing else and works until you disconnect it.</p>\
+<form method=\"post\" action=\"{VOICE_KEY_FORM}\">\
+<input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
+<p><label>Device <input name=\"device\" value=\"iPhone\" maxlength=\"24\" required></label></p>\
+<p><label>Chat <select name=\"conversation\" required><option value=\"\"></option>{options}</select></label></p>\
+<button type=\"submit\">New voice key</button></form>",
+        token = escape(form_token),
+    ))
+}
+
+/// Creates a voice key and shows it once. As consent, it needs a session the
+/// owner opened with the password, and the session's form token.
+async fn voice_key_form(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    const TITLE: &str = "Voice key";
+    if runtime(&state).is_none() {
+        return not_found();
+    }
+    let refuse = |status, text: &str| private(message(status, TITLE, text));
+    let Some(form) = std::str::from_utf8(&body).ok().and_then(pairs) else {
+        return refuse(StatusCode::BAD_REQUEST, "The request is too large.");
+    };
+    let Some((owner, _)) = owner_session(&state, &headers).await else {
+        return refuse(StatusCode::UNAUTHORIZED, "Sign in to Orkestr first.");
+    };
+    if !crate::browser::form_token_matches(&headers, field(&form, "csrf_token")) {
+        return refuse(StatusCode::FORBIDDEN, "Make the key on the Orkestr page.");
+    }
+    let key = state
+        .store
+        .mcp_issue_voice_key(
+            &owner,
+            field(&form, "conversation"),
+            field(&form, "device"),
+            &bridge::voice_resource(&state),
+            now_ms(),
+        )
+        .await;
+    match key {
+        Ok(key) => private(page(
+            StatusCode::OK,
+            TITLE,
+            &format!(
+                "<p>Copy this key into the device now. It is not shown again.</p>\
+<p><code style=\"user-select:all;-webkit-user-select:all;overflow-wrap:anywhere\">{}</code></p>\
+<p><a href=\"{CONNECTIONS}\">Back</a></p>",
+                escape(&key)
+            ),
+            "'none'",
+        )),
+        Err(StoreError::Conflict) => refuse(
+            StatusCode::CONFLICT,
+            "You have 16 voice keys. Disconnect one first.",
+        ),
+        Err(StoreError::NotFound | StoreError::Invalid) => refuse(
+            StatusCode::BAD_REQUEST,
+            "Choose a chat and a device name of at most 24 letters.",
+        ),
+        Err(_) => refuse(StatusCode::SERVICE_UNAVAILABLE, "Try again."),
+    }
 }
 
 /// Owner pages that show account state are never stored by a cache.

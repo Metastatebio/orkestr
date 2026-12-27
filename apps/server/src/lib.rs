@@ -679,6 +679,8 @@ async fn guard(
         Duration::from_secs(15 * 60)
     } else if request.uri().path().starts_with(mcp_oauth::bridge::UPLOADS) {
         mcp_oauth::bridge::UPLOAD_LIMIT
+    } else if request.uri().path().starts_with(mcp_oauth::bridge::VOICE) {
+        mcp_oauth::bridge::VOICE_LIMIT
     } else if request.uri().path() == mcp_oauth::bridge::PATH {
         Duration::from_secs(145)
     } else if desktop_slow_path(request.uri().path()) {

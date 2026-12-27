@@ -1614,3 +1614,50 @@ async fn the_id_of_a_hidden_or_archived_chat_is_no_name() {
     }
     assert_eq!(named("Other").await, NamedThread::One(other.clone()));
 }
+
+#[tokio::test]
+async fn voice_keys_have_their_own_hourly_limit_and_number() {
+    let (store, owner) = store().await;
+    let chat: String = sqlx::query_scalar("SELECT id FROM conversations WHERE owner_id=?")
+        .bind(&owner)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    let voice = "https://app.example.test/mcp/voice";
+    let issue = |device: &'static str| {
+        let (store, owner, chat) = (&store, &owner, &chat);
+        async move {
+            store
+                .mcp_issue_voice_key(owner, chat, device, voice, NOW)
+                .await
+        }
+    };
+    let key = issue("Phone").await.unwrap();
+    assert!(!stored_values(&store).await.contains(&key), "only its hash");
+    let now = jiff::Timestamp::now().as_millisecond();
+    for index in 0..=60 {
+        let request = SendRequest {
+            thread_id: &chat,
+            request_id: &format!("q-{index}"),
+            text: "Question",
+            deliver_to_whatsapp: false,
+        };
+        let sent = store.mcp_send(&key, voice, request, now).await;
+        if index < 60 {
+            assert!(sent.is_ok(), "{index}: {sent:?}");
+        } else {
+            assert!(matches!(
+                sent,
+                Err(SendError::RateLimited {
+                    limit_per_hour: 60,
+                    ..
+                })
+            ));
+        }
+    }
+    for _ in 1..16 {
+        issue("Watch").await.unwrap();
+    }
+    assert!(matches!(issue("Watch").await, Err(StoreError::Conflict)));
+    assert!(matches!(issue(" ").await, Err(StoreError::Invalid)));
+}

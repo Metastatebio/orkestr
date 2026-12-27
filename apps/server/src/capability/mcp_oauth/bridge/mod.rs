@@ -1,8 +1,8 @@
 //! Stateless and SDK Streamable HTTP transports for the Core thread bridge.
 mod operations;
 pub(crate) use operations::{
-    page_origin, Download, GermanConfig, Links, Upload, DOWNLOAD, DOWNLOADS, UPLOAD, UPLOADS,
-    UPLOAD_LIMIT,
+    page_origin, voice_resource, Download, GermanConfig, Links, Upload, DOWNLOAD, DOWNLOADS,
+    UPLOAD, UPLOADS, UPLOAD_LIMIT, VOICE, VOICE_ANSWER, VOICE_LATEST, VOICE_LIMIT, VOICE_TURN,
 };
 mod tools;
 
@@ -73,6 +73,7 @@ pub(super) fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(100 * 1024))
         .merge(operations::send_file::router())
         .merge(operations::files::router())
+        .merge(operations::voice::router())
 }
 
 fn get_header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {

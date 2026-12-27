@@ -78,6 +78,22 @@ a shell calls `/mcp/download/file` with the secret as bearer. The link works for
 15 minutes and at most five downloads; each one checks the grant, chat and file
 again.
 
+A voice key lets one phone or watch ask one chat. The owner makes it on
+`/api/v2/mcp-oauth/connections`, sees it once, and ends it there with
+Disconnect; it has no end date. It is an access token for the resource
+`/mcp/voice` under a grant that names one conversation, so `/mcp`, `/api/v2`,
+files and WhatsApp refuse it. Its input has the author `v1_agent`: a spoken
+"yes" is not the owner's answer to an approval.
+
+- `POST /mcp/voice/turn` with `{"request_id":"...","text":"..."}` waits up to
+  20 seconds. A repeated `request_id` answers for the first question.
+- `GET /mcp/voice/turn/{id}` waits as long for the same question.
+- `GET /mcp/voice/latest` gives the chat's newest answer.
+
+Each answer has a `status` (`answered`, `working`, `done`, `failed`, `none`)
+and `spoken`, up to 600 characters without Markdown; `more` says that the chat
+has the rest. Refusals carry a `spoken` sentence too.
+
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.
 The German read-only bridge uses `german_whatsapp` with the Core `owner_id`,

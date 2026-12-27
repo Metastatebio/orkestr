@@ -27,6 +27,8 @@ const THREAD_MISSING: &str = "bridge_thread_not_found";
 const MESSAGE_MISSING: &str = "bridge_message_not_found";
 const SEND_KEY: &str = "mcp:";
 const HOURLY_LIMIT: i64 = 30;
+/// A spoken conversation has many short turns.
+const VOICE_HOURLY_LIMIT: i64 = 60;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,10 +170,15 @@ pub(super) async fn send_room(
     .fetch_one(conn)
     .await
     .map_err(|_| FAILED)?;
-    if count >= HOURLY_LIMIT {
+    let limit = if super::voice::is_voice(&grant.agent_id) {
+        VOICE_HOURLY_LIMIT
+    } else {
+        HOURLY_LIMIT
+    };
+    if count >= limit {
         return Err(SendError::RateLimited {
             retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
-            limit_per_hour: HOURLY_LIMIT,
+            limit_per_hour: limit,
         });
     }
     Ok(())
