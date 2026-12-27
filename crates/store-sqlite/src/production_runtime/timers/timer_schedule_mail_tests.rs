@@ -43,6 +43,7 @@ async fn waiting(f: &Case) -> Uuid {
             subject: vec![],
             since_ms: 0,
         }),
+        other: Default::default(),
     });
     create(f, TimerSchedule::Event, policy, "mail").await
 }

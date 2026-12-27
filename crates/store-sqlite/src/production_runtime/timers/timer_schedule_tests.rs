@@ -529,6 +529,7 @@ mod event_triggers {
             sources: vec![TriggerSource::Email],
             min_interval_s: 0,
             other: Default::default(),
+            mail: None,
         };
         let mut policy = quiet();
         policy.trigger = Some(plain());
@@ -567,6 +568,7 @@ mod event_triggers {
             sources: vec![TriggerSource::Email],
             min_interval_s: 0,
             other: Default::default(),
+            mail: None,
         });
         let namespace = create(&f, TimerSchedule::Event, policy, "resting").await;
         let now = clock(&f).await;
@@ -612,7 +614,7 @@ mod event_triggers {
             late,
             "only mail starts have this limit"
         );
-        let mail = set("trigger_json=json_set(trigger_json,'$.mail',json('{}'))");
+        let mail = set("trigger_json=json_set(trigger_json,'$.mail',json_object('account','one'))");
         assert_eq!(levels(mail).await, (Some(0.0), None));
         let fewer = "UPDATE dormant_timer_claims SET due_ms=1 WHERE request_key='event:1'";
         assert_eq!(levels(fewer.into()).await, late);
@@ -743,6 +745,11 @@ mod event_triggers {
         assert!(read.levels.iter().all(|level| level.met() != Some(false)));
 
         sqlx::query("UPDATE timer_policies SET pause_until_ms=NULL")
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        // Only the copy records mail; one of these stands in for it.
+        sqlx::query("UPDATE timer_trigger_events SET source='email' WHERE event_key='hook-9'")
             .execute(&f.store.pool)
             .await
             .unwrap();

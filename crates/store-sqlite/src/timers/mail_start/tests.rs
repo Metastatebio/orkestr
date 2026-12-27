@@ -99,6 +99,7 @@ fn going_back_keeps_the_rest_of_the_timer_and_starts_on_no_mail() {
         sources: vec![TriggerSource::Email, TriggerSource::Other],
         min_interval_s: 600,
         mail: Some(filter(Some("bank.example"), &[])),
+        other: Default::default(),
     })
     .unwrap();
     let before: Before = serde_json::from_str(&stored).unwrap();
@@ -106,5 +107,12 @@ fn going_back_keeps_the_rest_of_the_timer_and_starts_on_no_mail() {
     assert_eq!(before.min_interval_s, 600);
     // And this version reads what a newer one adds.
     let newer = stored.replacen('{', "{\"later\":1,", 1);
-    assert!(serde_json::from_str::<TriggerConfig>(&newer).is_ok());
+    let mut read = serde_json::from_str::<TriggerConfig>(&newer).unwrap();
+    assert!(read.mail.is_some());
+    assert_eq!(read.other.keys().collect::<Vec<_>>(), ["later"]);
+    // Only the unknown field is carried on; the mail filter can be taken away.
+    read.mail = None;
+    let kept = serde_json::to_value(&read).unwrap();
+    assert_eq!(kept["later"], 1);
+    assert!(kept.get("mail").is_none());
 }

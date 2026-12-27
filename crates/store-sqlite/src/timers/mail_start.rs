@@ -256,5 +256,4 @@ pub(super) async fn note(
 }
 
 #[cfg(test)]
-#[path = "mail_start_tests.rs"]
 mod tests;
