@@ -30,6 +30,7 @@ async fn the_owners_decision_under_a_pasted_card_is_recorded_the_first_time() {
         ),
     ] {
         let lab = lab_with_approval().await;
+        received_by_core(lab.store()).await;
         let message = owner_reply(&lab, key, &text, &[(1, 1)], false).await;
         assert_eq!(pass(lab.store()).await, 1, "{key}");
         assert_eq!(responses(&lab, message).await, 1, "{key}");
@@ -48,6 +49,7 @@ async fn the_owners_decision_under_a_pasted_card_is_recorded_the_first_time() {
 #[tokio::test]
 async fn whatsapp_scope_choice_and_approval_replies_record_the_exact_cards() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     for number in 1..=50 {
         let key = format!("fixture-{number}");
         lab.open(&key, ask(&key, None)).await;
@@ -163,6 +165,7 @@ async fn quoted_and_pasted_cards_reuse_the_ledgers_approval_words() {
         ("hayır", ApprovalDecision::Decline),
     ] {
         let lab = Lab::new().await;
+        received_by_core(lab.store()).await;
         let task = lab.task("synthetic-approval").await;
         for (number, quoted, digest) in [(1, false, 'a'), (2, true, 'b')] {
             let card = lab

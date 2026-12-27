@@ -1,9 +1,9 @@
 //! Core's route for one physical WhatsApp account.
 //!
 //! A reviewed manifest enrolls every binding of the account in one transaction.
-//! A new account starts without an owner (stored as `legacy`) and with its
-//! transport disabled, which fences leaf sessions. Core takes it with a
-//! compare-and-swap that advances the epoch. There is no way back.
+//! A new account starts without an owner and with its transport disabled,
+//! which fences leaf sessions. Core takes it with a compare-and-swap that
+//! advances the epoch. There is no way back.
 use crate::conversation::archive::{archived_in, archived_links_in};
 use crate::{db, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};

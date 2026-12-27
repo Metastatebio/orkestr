@@ -19,11 +19,12 @@ use orkestr_v2_contracts::{
     InputAuthor, MessageId, MessageInput, RunId, MAX_QUEUED_WINDOW_REQUESTS,
 };
 
-/// The continuation step of one fresh owner web command. Returns the
+/// The continuation step of one fresh owner web command, or of an answer that
+/// the agent of another chat recorded (without a session). Returns the
 /// conversations whose inbox gained an input (woken after commit).
 pub(super) async fn continue_web(
     c: &mut Conn,
-    credential: &str,
+    credential: Option<&str>,
     owner: &OwnerId,
     command: &LedgerCommand,
     fresh: &mut Fresh,
@@ -42,12 +43,14 @@ pub(super) async fn continue_web(
         _ => None,
     };
     let targets: Vec<(String, Option<Uuid>)> = match (command, resumed_task) {
-        (LedgerCommand::RequestRespond(_), _) => match (&receipt.continuation, &receipt.request) {
-            (Some(k), Some(r)) if waiting(k.state, k.hold, true) => {
-                vec![(k.id.0.to_string(), Some(r.id.0))]
+        (LedgerCommand::RequestRespond(_) | LedgerCommand::RequestBindMessage(_), _) => {
+            match (&receipt.continuation, &receipt.request) {
+                (Some(k), Some(r)) if waiting(k.state, k.hold, true) => {
+                    vec![(k.id.0.to_string(), Some(r.id.0))]
+                }
+                _ => Vec::new(),
             }
-            _ => Vec::new(),
-        },
+        }
         (_, Some(task)) => {
             let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM ledger_continuations WHERE task_id=? AND owner_id=? AND state='pending' ORDER BY created_ms,id")
                 .bind(task.to_string()).bind(&fresh.owner)
@@ -111,7 +114,7 @@ pub(super) async fn continue_web(
 async fn continue_one(
     c: &mut Conn,
     log: &Log<'_>,
-    credential: &str,
+    credential: Option<&str>,
     owner: &OwnerId,
     id: &str,
     answered: Option<Uuid>,
@@ -187,11 +190,11 @@ async fn continue_one(
         .fetch_one(&mut *c).await.map_err(unavailable)?;
     let input = MessageInput {
         client_message_id: input_key(c, log.owner, &k).await?,
-        text: render(
+        text: fit(render(
             task.as_ref(),
             request.as_ref(),
             applied.as_ref().map(|(_, value)| value),
-        ),
+        )),
     };
     let mut point = sqlx::Connection::begin(&mut *c)
         .await
@@ -212,13 +215,29 @@ async fn continue_one(
         Some(generation),
         Some(&RunId(run)),
         Some(InputAuthor::Owner),
-        Some(credential),
+        credential,
         None,
         true,
         IntakeRoute::Internal,
         None,
     )
     .await;
+    // The admission queues the window of an owner session itself. An answer
+    // that an agent recorded for another chat has none.
+    let admitted = match admitted {
+        Ok(admission) if credential.is_none() && !admission.duplicate => {
+            crate::source_continuation::enqueue(
+                &mut point,
+                owner,
+                &conversation,
+                &input,
+                &admission.receipt,
+            )
+            .await
+            .map(|()| admission)
+        }
+        other => other,
+    };
     let refused = match admitted {
         Ok(admission) if !admission.duplicate => {
             point.commit().await.map_err(unavailable)?;
@@ -323,17 +342,24 @@ async fn latest_run(c: &mut Conn, owner: &str, task: Option<LedgerTaskId>) -> Re
         .transpose()
 }
 
-/// The request's applied answer: its response id and value.
+/// The request's applied answer: its response id and value. An approval's note is one short line, so the input
+/// carries the owner's whole message: a condition may stand at its end.
 async fn answer(
     c: &mut Conn,
     owner: &str,
     request: LedgerRequestId,
 ) -> Result<Option<(String, ResponseValue)>> {
-    let row: Option<(String, String)> = sqlx::query_as("SELECT r.id,r.value FROM ledger_responses r JOIN ledger_requests q ON q.answer_response_id=r.id AND q.owner_id=r.owner_id WHERE q.id=? AND q.owner_id=?")
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT r.id,r.value,m.text FROM ledger_responses r JOIN ledger_requests q ON q.answer_response_id=r.id AND q.owner_id=r.owner_id LEFT JOIN messages m ON m.id=r.source_message_id AND m.owner_id=r.owner_id AND r.binding='agent_proposed' WHERE q.id=? AND q.owner_id=?")
         .bind(request.to_string()).bind(owner)
         .fetch_optional(&mut *c).await.map_err(unavailable)?;
-    row.map(|(id, value)| Ok((id, serde_json::from_str(&value).map_err(unavailable)?)))
-        .transpose()
+    row.map(|(id, value, message)| {
+        let mut value = serde_json::from_str(&value).map_err(unavailable)?;
+        if let (ResponseValue::Approval { note, .. }, Some(message)) = (&mut value, message) {
+            *note = Some(super::binding_text::body(&message).trim().to_owned());
+        }
+        Ok((id, value))
+    })
+    .transpose()
 }
 
 /// The run to fence the input to: the conversation's current Deep run when
@@ -391,6 +417,25 @@ pub(super) fn render(
             task.map_or("this task", |t| t.short_ref.as_str())
         ),
     }
+}
+
+/// Core and both provider brokers refuse a longer input. An answer that fills it alone
+/// loses a few words in the middle, visibly, to the line before it.
+fn fit(text: String) -> String {
+    const MAX: usize = 32 * 1024;
+    const CUT: &str = "\n[... a part of this very long answer is left out here ...]\n";
+    let Some(over) = text.len().checked_sub(MAX + 1) else {
+        return text;
+    };
+    let mut start = text.len() / 2;
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = start + over + 1 + CUT.len();
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    format!("{}{CUT}{}", &text[..start], &text[end..])
 }
 
 fn owner_value(value: &ResponseValue) -> String {
