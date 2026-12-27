@@ -33,9 +33,6 @@ async fn goal_routes_share_owner_visibility_and_the_authenticated_agent_snapshot
     assert_eq!(status, 409);
     assert_eq!(err["code"], "ledger_not_enrolled");
     enroll(&case).await;
-    let (status, err) = send(&case.state, "POST", &commands, &[&grant], &update).await;
-    assert_eq!(status, 409);
-    assert_eq!(err["code"], "ledger_goals_disabled");
     let (status, err) = send(&case.state, "PUT", &path, &[owner[0], owner[2]], setting).await;
     assert_eq!(status, 403);
     assert_eq!(err["code"], "csrf_rejected");

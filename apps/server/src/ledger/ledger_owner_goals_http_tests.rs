@@ -173,11 +173,6 @@ async fn owner_goal_authoring_is_scoped_bounded_idempotent_and_authoritative() {
         "progress",
         json!({"progress":"Two reports verified","next_step":"Check receipts"}),
     );
-    let (status, response) = send(&case.state, "POST", &commands, &[&grant], &progress).await;
-    assert_eq!(
-        (status, response["code"].as_str()),
-        (409, Some("ledger_goals_disabled"))
-    );
     assert_eq!(
         send(
             &case.state,

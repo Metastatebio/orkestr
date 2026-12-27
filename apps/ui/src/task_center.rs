@@ -42,6 +42,7 @@ pub fn stuck_text(kind: SignalKind) -> (&'static str, &'static str) {
             "Waits for another chat that has not answered",
             "ask the chat to check with it",
         ),
+        GoalWithoutDate => ("The goal has no date", "tell the chat by when you want it"),
         OwnerRequestWithoutCard => (
             "Waits for you, but asked no question",
             "ask the chat what it needs",

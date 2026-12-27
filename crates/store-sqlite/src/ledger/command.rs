@@ -280,10 +280,7 @@ async fn apply_validated(
         now: now_ms(),
     };
     use LedgerCommand as C;
-    if matches!(
-        &envelope.command,
-        C::GoalUpdate(_) | C::GoalPropose(_) | C::GoalEvent(_)
-    ) {
+    if matches!(&envelope.command, C::GoalPropose(_) | C::GoalEvent(_)) {
         super::goals::check_enabled(c, &ctx).await?;
     }
     if let C::WorkUnassigned(command) = &envelope.command {
