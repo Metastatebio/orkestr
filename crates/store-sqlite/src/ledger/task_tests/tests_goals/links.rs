@@ -242,6 +242,33 @@ async fn the_agent_links_its_tasks_to_a_goal_of_the_owner() {
     ));
     lab.agent("link", link(revision, goal.id)).await.unwrap();
     assert_views(&lab, goal.id, &[task]).await;
+    // An instruction of the owner that Core checked keeps the link in place.
+    sqlx::query(
+        "INSERT INTO ledger_work_authority_sources(owner_id,conversation_id,task_id,goal_id,message_id)
+         VALUES(?,?,?,?,?)",
+    )
+    .bind(lab.case.owner().to_string())
+    .bind(lab.c.to_string())
+    .bind(task.to_string())
+    .bind(goal.id.to_string())
+    .bind(lab.input.to_string())
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
+    let revision = lab.detail(task).await.task.revision;
+    let detach = LedgerCommand::TaskSetGoal(TaskSetGoal {
+        task_id: task,
+        expected_revision: revision,
+        goal_id: None,
+    });
+    assert!(matches!(
+        lab.agent("detach-mandate", detach).await,
+        Err(ResourceError::Unauthorized)
+    ));
+    sqlx::query("DELETE FROM ledger_work_authority_sources")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
     // Pausing a task that the owner did not link does not pause the goal.
     lab.owner("pause-step", control(task, TaskControlOp::Pause, None))
         .await
@@ -286,13 +313,42 @@ async fn the_agent_sets_target_and_date_without_goal_tracking() {
     )
     .await
     .unwrap();
-    lab.agent("clear-date", update(id, json!({"due":""})))
+    // A set date changes only from the revision it was read at.
+    for (key, revision) in [("no-revision", None), ("old-revision", Some(9))] {
+        let stale = update(id, json!({"due":"", "expected_revision": revision}));
+        assert!(matches!(
+            lab.agent(key, stale).await,
+            Err(ResourceError::Conflict("ledger_revision_conflict"))
+        ));
+    }
+    let cleared = lab
+        .agent(
+            "clear-date",
+            update(id, json!({"due":"","expected_revision":1})),
+        )
         .await
         .unwrap();
+    assert_eq!(cleared.goal_event_sequence, None);
+    // Progress together with a date: the receipt names the progress event.
+    let both = lab
+        .agent(
+            "progress-and-date",
+            update(id, json!({"due":"2027-03-31","progress":"Half done"})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        lab.count(&format!(
+            "SELECT count(*) FROM ledger_goal_events WHERE event='goal.updated' AND sequence={}",
+            both.goal_event_sequence.unwrap()
+        ))
+        .await,
+        1
+    );
     let goals = page(&lab).await.goals;
     let find = |id| goals.iter().find(|goal| goal.id == id).unwrap();
     assert_eq!(find(id).state.target.as_deref(), Some("50 per week"));
-    assert_eq!(find(id).state.due, None);
+    assert_eq!(find(id).state.due.as_deref(), Some("2027-03-31"));
     assert_eq!(find(agreed.id).state.target.as_deref(), Some("One report"));
     assert_eq!(find(agreed.id).state.due.as_deref(), Some("2027-02-28"));
     assert!(matches!(
@@ -301,7 +357,7 @@ async fn the_agent_sets_target_and_date_without_goal_tracking() {
         Err(ResourceError::Invalid)
     ));
     // Creation reports once; each new target or date is its own kind of event.
-    for (event, count) in [("goal.updated", 1), ("goal.retargeted", 3)] {
+    for (event, count) in [("goal.updated", 2), ("goal.retargeted", 4)] {
         let events = format!("SELECT count(*) FROM ledger_goal_events WHERE event='{event}'");
         assert_eq!(lab.count(&events).await, count, "{event}");
     }

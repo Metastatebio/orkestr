@@ -107,9 +107,12 @@ pub(super) async fn assign_goal(
         }
     }
     if matches!(ctx.caller, Caller::Agent { .. }) {
+        // Linked by the owner, or by his instruction that Core checked.
         let set_by_owner: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM ledger_task_goal_links
-             WHERE owner_id=? AND task_id=? AND set_by='owner')",
+             WHERE owner_id=?1 AND task_id=?2 AND set_by='owner')
+             OR EXISTS(SELECT 1 FROM ledger_work_authority_sources
+             WHERE owner_id=?1 AND task_id=?2)",
         )
         .bind(&ctx.owner)
         .bind(&id)

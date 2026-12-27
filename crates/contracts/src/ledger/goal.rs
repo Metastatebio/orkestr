@@ -316,6 +316,10 @@ pub struct GoalUpdate {
     pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
+    /// The goal revision this change is based on. Required to change a target
+    /// or date that is already set, so a newer change by the owner stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<GoalStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]

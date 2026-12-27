@@ -203,6 +203,7 @@ async fn done_uses_canonical_completion_evidence() {
             title: None,
             target: None,
             due: None,
+            expected_revision: None,
             status: None,
             owner: None,
             as_of_ms: None,
