@@ -57,7 +57,7 @@ fn literal_punctuation(ch: char) -> char {
     }
 }
 
-fn redact_credentials(text: &str) -> String {
+pub(crate) fn redact_credentials(text: &str) -> String {
     let mut cleaned = String::with_capacity(text.len());
     let mut after_bearer = false;
     for segment in text.split_inclusive(token_separator) {

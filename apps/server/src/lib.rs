@@ -126,6 +126,7 @@ pub struct AppState {
     initial_window: Option<Arc<window_runtime::initial::InitialAuthority>>,
     window_controller: Option<Arc<window_runtime::Controller>>,
     voice_calls: mcp_oauth::bridge::VoiceCalls,
+    voice_model: Option<Arc<dyn mcp_oauth::bridge::VoiceModel>>,
     bootstrap_token: Arc<String>,
     origin: Arc<String>,
     authority: Arc<String>,
@@ -310,6 +311,7 @@ impl AppState {
         self.provider_sign_in = Some(Arc::new(provider_sign_in_http::ManagerPort(
             manager.clone(),
         )));
+        self.voice_model = Some(Arc::new(manager.clone()));
         let controller = Arc::new(
             window_runtime::Controller::new(
                 config.clone(),
@@ -497,6 +499,7 @@ impl AppState {
             initial_window: None,
             window_controller: None,
             voice_calls: Default::default(),
+            voice_model: None,
             bootstrap_token: Arc::new(bootstrap_token),
             origin: Arc::new(origin),
             authority: Arc::new(authority),

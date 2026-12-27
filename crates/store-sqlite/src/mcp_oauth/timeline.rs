@@ -282,12 +282,6 @@ impl Timeline<'_> {
         Ok(page)
     }
 
-    /// The newest accepted answer of Core, however much came after it.
-    pub async fn last_answer(&self, conn: &mut SqliteConnection) -> ToolResult<Option<Entry>> {
-        let answers = self.part(conn, Part::Answers, Pick::Newest, 0, 1, "");
-        Ok(answers.await?.pop())
-    }
-
     /// At most `limit` entries behind the entry `id`, oldest first; none when
     /// the timeline has no such entry.
     pub async fn after(

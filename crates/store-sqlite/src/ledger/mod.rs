@@ -121,7 +121,7 @@ mod task_status;
 #[path = "tasks/task_wait_label.rs"]
 mod task_wait_label;
 #[path = "tasks/task_whatsapp.rs"]
-mod task_whatsapp;
+pub(crate) mod task_whatsapp;
 #[cfg(test)]
 #[path = "request_tests/tests_answer_notice_lifecycle.rs"]
 mod tests_answer_notice_lifecycle;

@@ -14,7 +14,7 @@
 //! - [`CONNECTIONS`]: the owner's connections and their revocation, as JSON
 //!   for API callers or, for a browser asking for HTML, as an owner page whose
 //!   Disconnect buttons post to [`REVOKE_FORM`]. There the owner also makes a
-//!   voice key for one chat, through [`VOICE_KEY_FORM`].
+//!   voice key for one device, through [`VOICE_KEY_FORM`].
 //!
 //! Clients are registered ones or Client ID Metadata Documents (public PKCE
 //! clients only). Redirect URIs must be HTTPS on the configured hosts. Codes,
@@ -147,6 +147,13 @@ pub(crate) struct Config {
     pub whatsapp_ref_key: Option<String>,
     #[serde(default)]
     pub german_whatsapp: Option<bridge::GermanConfig>,
+    /// The Claude model that answers spoken questions.
+    #[serde(default = "default_voice_model")]
+    pub voice_model: String,
+}
+
+fn default_voice_model() -> String {
+    "claude-haiku-5-5".into()
 }
 
 fn default_hosts() -> Vec<String> {
@@ -218,6 +225,7 @@ impl Slot {
                         .german_whatsapp
                         .as_ref()
                         .is_none_or(bridge::GermanConfig::valid)
+                    && config.voice_model.starts_with("claude-")
                     && config.whatsapp_ref_key.as_ref().is_none_or(|key| {
                         key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
                     }) =>
@@ -1424,42 +1432,23 @@ again to reconnect.</p>",
         }
         body.push_str("</ul>");
     }
-    if let Some(form) = voice_key_section(state, headers, &owner, &form_token).await {
-        body.push_str(&form);
-    }
+    body.push_str(&voice_key_section(&form_token));
     private(page(StatusCode::OK, CONNECTIONS_TITLE, &body, "'self'"))
 }
 
-/// The form for a voice key: a device name and the one chat it may use.
-async fn voice_key_section(
-    state: &AppState,
-    headers: &HeaderMap,
-    owner: &orkestr_v2_contracts::OwnerId,
-    form_token: &str,
-) -> Option<String> {
-    let credential = crate::browser::credential(headers).ok()?;
-    let chats = state.store.chats(&credential, owner).await.ok()?;
-    let options: String = chats
-        .iter()
-        .map(|chat| {
-            format!(
-                "<option value=\"{}\">{}</option>",
-                escape(&chat.conversation_id),
-                escape(&chat.summary.name)
-            )
-        })
-        .collect();
-    Some(format!(
-        "<h2>Phone or watch</h2><p>A voice key lets one device ask one chat and hear its \
-answers. Whoever has the key can use it, with everything that chat can do, until you \
-disconnect it. It opens no other chat.</p>\
+/// The form for a voice key of one device.
+fn voice_key_section(form_token: &str) -> String {
+    format!(
+        "<h2>Phone or watch</h2><p>A voice key lets one device ask Orkestr by voice. It reads \
+your chats, except restricted and archived ones, and can leave notes in them for you. It approves \
+nothing. Whoever has the key can do the same until you disconnect it. What is said is kept in a \
+chat of its own.</p>\
 <form method=\"post\" action=\"{VOICE_KEY_FORM}\">\
 <input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
 <p><label>Device <input name=\"device\" value=\"iPhone\" maxlength=\"24\" required></label></p>\
-<p><label>Chat <select name=\"conversation\" required><option value=\"\"></option>{options}</select></label></p>\
 <button type=\"submit\">New voice key</button></form>",
         token = escape(form_token),
-    ))
+    )
 }
 
 /// Creates a voice key and shows it once. As consent, it needs a session the
@@ -1487,7 +1476,6 @@ async fn voice_key_form(
         .store
         .mcp_issue_voice_key(
             &owner,
-            field(&form, "conversation"),
             field(&form, "device"),
             &bridge::voice_resource(&state),
             now_ms(),
@@ -1509,9 +1497,9 @@ async fn voice_key_form(
             StatusCode::CONFLICT,
             "You have 16 voice keys. Disconnect one first.",
         ),
-        Err(StoreError::NotFound | StoreError::Invalid) => refuse(
+        Err(StoreError::Invalid) => refuse(
             StatusCode::BAD_REQUEST,
-            "Choose a chat and a device name of at most 24 letters.",
+            "Give the device a short name, at most 24 plain letters.",
         ),
         Err(_) => refuse(StatusCode::SERVICE_UNAVAILABLE, "Try again."),
     }

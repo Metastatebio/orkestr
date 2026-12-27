@@ -5,7 +5,7 @@
 //! with a copy the agents read. The message naming it is admitted in the same
 //! transaction as the stored file.
 use super::{
-    bridge_tools::{identifier, send_room, target, unrestricted, ToolResult, FAILED},
+    bridge_tools::{identifier, send_room, target, unrestricted, ToolResult, FAILED, HOURLY_LIMIT},
     listed_conversations_on, Access, Principal, SendError, SendRequest, Sent,
 };
 use crate::{
@@ -116,7 +116,14 @@ impl Store {
             return Ok((sent, None));
         }
         let mut conn = self.pool.acquire().await.map_err(|_| FAILED)?;
-        send_room(&mut conn, &principal, &conversation.to_string(), now).await?;
+        send_room(
+            &mut conn,
+            &principal.grant,
+            &conversation.to_string(),
+            now,
+            HOURLY_LIMIT,
+        )
+        .await?;
         crate::production_runtime::ensure_queue_capacity(&mut conn, &owner)
             .await
             .map_err(|_| "bridge_queue_full")?;

@@ -9,7 +9,7 @@ pub(crate) use files::{Download, DOWNLOAD, DOWNLOADS};
 pub(crate) use links::Links;
 pub(crate) use send_file::{page_origin, Link as Upload, UPLOAD, UPLOADS, UPLOAD_LIMIT};
 pub(crate) use voice::{
-    resource as voice_resource, Calls as VoiceCalls, ANSWER as VOICE_ANSWER,
+    resource as voice_resource, Calls as VoiceCalls, Model as VoiceModel, ANSWER as VOICE_ANSWER,
     LATEST as VOICE_LATEST, LIMIT as VOICE_LIMIT, PREFIX as VOICE, TURN as VOICE_TURN,
 };
 pub(crate) use whatsapp::GermanConfig;
@@ -53,10 +53,17 @@ impl Call {
         access: Access,
         thread: &str,
     ) -> Result<mcp_oauth::BridgeConversation, &'static str> {
+        if !mcp_oauth::valid_bridge_id(thread) {
+            return Err("bridge_thread_not_found");
+        }
         self.state
             .store
-            .mcp_bridge_target(principal, access, thread)
+            .mcp_bridge_conversations(&principal.grant, access)
             .await
+            .map_err(|_| "bridge_error")?
+            .into_iter()
+            .find(|row| row.thread_id == thread)
+            .ok_or("bridge_thread_not_found")
     }
 }
 

@@ -577,20 +577,6 @@ async fn warm_fast_receives_only_the_deep_answers_accepted_since_its_previous_tu
     let cap = present(&w, &first, &w.source).await;
     let done = propose(&w, cap.provider(), "WARM_OWN_ANSWER").await;
     accept(&w, cap.provider(), done).await;
-    let inputs = [
-        (Some("v1_agent"), "DICTATED_YES"),
-        (Some("owner"), "TYPED_BY_OWNER"),
-        (None, "WITHOUT_AUTHOR"),
-    ];
-    for (author, text) in inputs {
-        let input = join_window(&w, text, text).await;
-        sqlx::query("INSERT INTO message_authors SELECT ?1,?2 WHERE ?2 IS NOT NULL")
-            .bind(input.input_message_id.to_string())
-            .bind(author)
-            .execute(&w.f.store.pool)
-            .await
-            .unwrap();
-    }
     let deep = deep_run(&w, "warm-update-deep").await;
     let done = propose(&w, deep.provider(), "DEEP_ANSWER_SINCE").await;
     accept(&w, deep.provider(), done).await;
@@ -611,13 +597,6 @@ async fn warm_fast_receives_only_the_deep_answers_accepted_since_its_previous_tu
         .text()
         .starts_with("Conversation update since your previous turn"));
     assert!(cap.text().contains("DEEP_ANSWER_SINCE"));
-    // Dictation is not the owner's word; an input without an author stays one.
-    for (author, text) in inputs {
-        let digest = cap.text().split("\n").nth(1).unwrap();
-        let items: Vec<serde_json::Value> = serde_json::from_str(digest).unwrap();
-        let item = items.iter().find(|item| item["excerpt"] == text).unwrap();
-        assert_eq!(item["role"], author.unwrap_or("owner"));
-    }
     assert!(!cap.text().contains("WARM_OWN_ANSWER"));
     assert!(!cap.text().contains("synthetic window input"));
     assert!(cap

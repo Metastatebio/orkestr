@@ -2,7 +2,7 @@
 use super::{
     bridge_conversations_on, journal, principal_on,
     timeline::{Entry, Timeline},
-    Access, BridgeConversation, ChangeKind, Principal, THREADS,
+    Access, BridgeConversation, ChangeKind, Grant, Principal, THREADS,
 };
 use crate::{
     archived_history::selected_mcp_source,
@@ -26,9 +26,7 @@ pub(super) const FAILED: &str = "bridge_error";
 pub(super) const THREAD_MISSING: &str = "bridge_thread_not_found";
 const MESSAGE_MISSING: &str = "bridge_message_not_found";
 const SEND_KEY: &str = "mcp:";
-const HOURLY_LIMIT: i64 = 30;
-/// A spoken conversation has many short turns.
-const VOICE_HOURLY_LIMIT: i64 = 60;
+pub(super) const HOURLY_LIMIT: i64 = 30;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,9 +121,6 @@ pub(super) async fn target(
     if !identifier(id) {
         return Err(THREAD_MISSING);
     }
-    if principal.voice {
-        return super::voice::target(conn, principal, access, id).await;
-    }
     bridge_conversations_on(conn, &principal.grant, access)
         .await
         .map_err(|_| FAILED)?
@@ -155,12 +150,12 @@ pub(super) async fn unrestricted(
 /// Whether the assistant may send one more message to this chat now.
 pub(super) async fn send_room(
     conn: &mut SqliteConnection,
-    principal: &Principal,
+    grant: &Grant,
     conversation: &str,
     now: i64,
+    limit: i64,
 ) -> Result<(), SendError> {
     unrestricted(conn, conversation).await?;
-    let grant = &principal.grant;
     let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
     let (count, oldest): (i64, Option<i64>) = sqlx::query_as(
         "SELECT count(*),min(unixepoch(e.occurred_at)) FROM messages m
@@ -174,11 +169,6 @@ pub(super) async fn send_room(
     .fetch_one(conn)
     .await
     .map_err(|_| FAILED)?;
-    let limit = if principal.voice {
-        VOICE_HOURLY_LIMIT
-    } else {
-        HOURLY_LIMIT
-    };
     if count >= limit {
         return Err(SendError::RateLimited {
             retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
@@ -188,7 +178,64 @@ pub(super) async fn send_room(
     Ok(())
 }
 
-fn send_key(agent: &str, request_id: &str, whatsapp: bool) -> String {
+/// Admits one text of an assistant to a chat and queues its run.
+pub(super) async fn admit_on(
+    tx: &mut SqliteConnection,
+    grant: &Grant,
+    thread: &str,
+    conversation: &ConversationId,
+    key: &str,
+    text: String,
+) -> ToolResult<String> {
+    let owner = OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| FAILED)?);
+    let input = MessageInput {
+        client_message_id: key.into(),
+        text,
+    };
+    let receipt = admit_with_request_source_in(
+        tx,
+        &owner,
+        conversation,
+        &input,
+        None,
+        None,
+        None,
+        Some(InputAuthor::V1Agent),
+        None,
+        None,
+        false,
+        IntakeRoute::Mcp,
+        None,
+    )
+    .await
+    .map_err(|_| FAILED)?
+    .receipt;
+    let id = receipt.message_id.to_string();
+    journal::record(
+        tx,
+        &grant.owner_id,
+        thread,
+        &id,
+        ChangeKind::Created,
+        Some(&grant.agent_id),
+    )
+    .await
+    .map_err(|_| FAILED)?;
+    crate::production_runtime::enqueue_trusted_intent(
+        tx,
+        &owner,
+        conversation,
+        receipt.message_id,
+        receipt.event_id,
+        key,
+        format!("mcp-window:{id}"),
+    )
+    .await
+    .map_err(|_| FAILED)?;
+    Ok(id)
+}
+
+pub(super) fn send_key(agent: &str, request_id: &str, whatsapp: bool) -> String {
     let digest = Sha256::digest(request_id.as_bytes());
     format!(
         "{SEND_KEY}{agent}:{}{}",
@@ -380,17 +427,6 @@ pub struct WhatsAppInbound {
 }
 
 impl Store {
-    /// The chat `id` a principal reaches for `access`.
-    pub async fn mcp_bridge_target(
-        &self,
-        principal: &Principal,
-        access: Access,
-        id: &str,
-    ) -> ToolResult<BridgeConversation> {
-        let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
-        target(&mut tx, principal, access, id).await
-    }
-
     /// Whether this enabled WhatsApp account serves a group of this owner, as
     /// `mcp_whatsapp_group_messages` reads them.
     pub async fn mcp_owner_has_whatsapp(&self, owner: &str, account: &str) -> ToolResult<bool> {
@@ -540,7 +576,7 @@ impl Store {
         if !identifier(request.request_id) {
             return Err("bridge_message_invalid".into());
         }
-        let grant = &principal.grant;
+        let grant = principal.grant;
         let (key, alternate) = if file.is_some() {
             let key = file_send_key(&grant.agent_id, request.request_id);
             (key.clone(), key)
@@ -575,56 +611,28 @@ impl Store {
             .await
             .map_err(|_| FAILED)?;
         if let Some(row) = existing.as_ref() {
-            // A device must not hear the answer to another question.
-            if principal.voice && row.get::<&str, _>("text") != without_core_marks(text) {
-                return Err("bridge_request_conflict".into());
-            }
             return Ok(duplicate(row, request.thread_id));
         }
         if text.is_empty() || text.encode_utf16().count() > 16_000 {
             return Err("bridge_message_invalid".into());
         }
-        let owner = OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| FAILED)?);
         let conversation =
             ConversationId(Uuid::parse_str(&thread.conversation_id).map_err(|_| FAILED)?);
-        send_room(&mut tx, &principal, &thread.conversation_id, now).await?;
-        let input = MessageInput {
-            client_message_id: key.clone(),
-            // An assistant's words never pass for Core's own lines.
-            text: without_core_marks(text),
-        };
-        let receipt = admit_with_request_source_in(
+        send_room(&mut tx, &grant, &thread.conversation_id, now, HOURLY_LIMIT).await?;
+        // An assistant's words never pass for Core's own lines.
+        let text = without_core_marks(text);
+        let id = admit_on(
             &mut tx,
-            &owner,
+            &grant,
+            request.thread_id,
             &conversation,
-            &input,
-            None,
-            None,
-            None,
-            Some(InputAuthor::V1Agent),
-            None,
-            None,
-            false,
-            IntakeRoute::Mcp,
-            None,
+            &key,
+            text,
         )
-        .await
-        .map_err(|_| FAILED)?
-        .receipt;
-        let id = receipt.message_id.to_string();
+        .await?;
         if let Some((file, _)) = file {
             import_in(&mut tx, file).await.map_err(|_| FAILED)?;
         }
-        journal::record(
-            &mut tx,
-            &grant.owner_id,
-            &thread.thread_id,
-            &id,
-            ChangeKind::Created,
-            Some(&grant.agent_id),
-        )
-        .await
-        .map_err(|_| FAILED)?;
         if request.deliver_to_whatsapp {
             crate::whatsapp_egress::delegated::register(
                 &mut tx,
@@ -636,17 +644,6 @@ impl Store {
             .await
             .map_err(|_| FAILED)?;
         }
-        crate::production_runtime::enqueue_trusted_intent(
-            &mut tx,
-            &owner,
-            &conversation,
-            receipt.message_id,
-            receipt.event_id,
-            &key,
-            format!("mcp-window:{id}"),
-        )
-        .await
-        .map_err(|_| FAILED)?;
         self.commit_inbox(tx, &conversation)
             .await
             .map_err(|_| FAILED)?;
