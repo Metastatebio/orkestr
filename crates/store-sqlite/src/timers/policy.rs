@@ -58,6 +58,9 @@ pub struct TriggerConfig {
     pub sources: Vec<TriggerSource>,
     #[serde(default)]
     pub min_interval_s: u32,
+    /// Which copied mail starts the timer; without it no mail does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<MailFilter>,
     /// Fields of a later release. After going back, this one keeps them.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -104,7 +107,7 @@ pub struct PolicyUpdate {
     pub trigger: Option<TriggerConfig>,
 }
 
-fn validate(update: &mut PolicyUpdate) -> Result<()> {
+fn validate(update: &mut PolicyUpdate, old: Option<&TriggerConfig>, now_ms: i64) -> Result<()> {
     if update
         .pause_until_ms
         .is_some_and(|v| !(0..=FOREVER_MS).contains(&v))
@@ -124,6 +127,12 @@ fn validate(update: &mut PolicyUpdate) -> Result<()> {
         trigger.sources.dedup();
         if trigger.sources.is_empty() || trigger.min_interval_s > 86_400 {
             return Err(HistoryError::Invalid);
+        }
+        if let Some(mail) = &mut trigger.mail {
+            if !trigger.sources.contains(&TriggerSource::Email) {
+                return Err(HistoryError::Invalid);
+            }
+            mail.normalize(old.and_then(|old| old.mail.as_ref()), now_ms)?;
         }
     }
     Ok(())
@@ -195,7 +204,7 @@ pub(super) async fn write_in(
             new.other.entry(field).or_insert_with(|| value.clone());
         }
     }
-    validate(&mut update)?;
+    validate(&mut update, old.trigger.as_ref(), now_ms)?;
     let revision = old.revision.checked_add(1).ok_or(HistoryError::Conflict)?;
     let trigger_json = update
         .trigger
