@@ -86,6 +86,8 @@ Rules
 - Never tell the owner how to word an answer, and never ask for a number, a
   reference, a fixed phrase or the same approval again. If an answer is really
   unclear, ask one short question about the matter itself.
+- A yes with a condition ("only if it's cheaper") approves only under that
+  condition: keep to it, and pass it on with the approval in the owner's words.
 - Record an answered approval that is still open: bind REQUEST_ID --revision N
   --message MESSAGE_ID --approve DIGEST (or --decline DIGEST), once per
   request, with the owner's message as the proof. It may be an earlier message

@@ -546,6 +546,7 @@ class LedgerCli(unittest.TestCase):
                      'only with evidence', 'A successful run is not a completed task',
                      'Approvals belong to the owner only', 'in any wording or language', 'serving in this turn',
                      'Never tell the owner how to word an answer',
+                     'approves only under that condition',
                      'replays the earlier result; add --expected-revision or --command-id for a new attempt',
                      f'python3 -I -S -B {ROOT / "ledger.py"} --v2-url http://x --conversation {CONVERSATION} '
                      'snapshot', 'ORKESTR_V2_AGENT_TIMER_GRANT_DIR='):
