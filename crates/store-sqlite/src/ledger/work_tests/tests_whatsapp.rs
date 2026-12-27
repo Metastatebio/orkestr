@@ -39,7 +39,7 @@ async fn footer_counts_open_requests_and_keeps_stable_numbers_and_question_dedup
     let rendered = footer(&lab, "Ready for review.").await.unwrap();
     assert_eq!(
         rendered.text,
-        "—\n*Needs you here (4)*\n2 · Which value for publish? yes / no\n3 · Which value for mode? a (Benchmark) / b (Robustness)\n4 · Which value for address?\nAll open: app.orkestr.de › Needs you"
+        "—\n*Needs you here (4)*\n2 · Which value for publish? yes / no\n3 · Which value for mode? Reply 3 a (Benchmark) / 3 b (Robustness)\n4 · Which value for address? Reply 4 + answer\nAll open: app.orkestr.de › Needs you"
     );
     assert_eq!(
         rendered

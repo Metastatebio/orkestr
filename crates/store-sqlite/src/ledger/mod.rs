@@ -573,7 +573,7 @@ impl Store {
             command::Applied::Fresh(mut fresh) => {
                 let woken = continue_web::continue_web(
                     &mut tx,
-                    credential,
+                    Some(credential),
                     owner,
                     &envelope.command,
                     &mut fresh,
@@ -600,13 +600,28 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, caller) = self.ledger_agent_scope(grant, conversation, true).await?;
-        let receipt = ledger_apply(&mut tx, &caller, envelope).await?;
+        let (receipt, woken) = match command::apply_unstored(&mut tx, &caller, envelope).await? {
+            command::Applied::Replay(receipt) => (receipt, Vec::new()),
+            command::Applied::Fresh(mut fresh) => {
+                let woken = if matches!(envelope.command, LedgerCommand::RequestBindMessage(_)) {
+                    let owner = caller.owner();
+                    continue_web::continue_web(&mut tx, None, owner, &envelope.command, &mut fresh)
+                        .await?
+                } else {
+                    Vec::new()
+                };
+                (fresh.store(&mut tx).await?, woken)
+            }
+        };
         if self.goal_completion_pilot.as_deref() == Some(conversation) && !receipt.duplicate {
             for completion in std::iter::once(&receipt).chain(&receipt.changes) {
                 goal_completion::follow_up(&mut tx, &caller, conversation, completion).await?;
             }
         }
         tx.commit().await.map_err(unavailable)?;
+        for conversation in &woken {
+            self.changes.wake_inbox(conversation);
+        }
         Ok(receipt)
     }
 }

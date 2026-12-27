@@ -46,7 +46,14 @@ pub(super) async fn respond(
 ) -> Result<LedgerReceipt> {
     let request = load_request(c, &ctx.owner, answer.request.0).await?;
     let conversation = request.conversation_id.to_string();
-    ctx.enter(c, &conversation).await?;
+    let elsewhere = answer.bound_message.is_some()
+        && request.kind == RequestKind::Approval
+        && ctx.outside(&conversation);
+    if elsewhere {
+        ctx.enter_answered(c, &conversation).await?;
+    } else {
+        ctx.enter(c, &conversation).await?;
+    }
     let browser_answer = matches!(
         ctx.caller,
         Caller::Owner {
@@ -107,7 +114,9 @@ pub(super) async fn respond(
                 receipt.response = Some(response);
                 receipt.continuation = applied_continuation(c, &ctx.owner, &request).await?;
                 if let Some(task) = request.task_id {
-                    ctx.link(c, task).await?;
+                    if !elsewhere {
+                        ctx.link(c, task).await?;
+                    }
                     receipt.task = Some(ref_of_task(&load_task(c, &ctx.owner, task.0).await?));
                 }
                 receipt.request = Some(ref_of_request(&request));
@@ -228,9 +237,8 @@ pub(super) async fn respond(
                     ResponseValue::Text { text } => refuses_action(text),
                     ResponseValue::Approval {
                         decision: ApprovalDecision::Decline,
-                        note,
                         ..
-                    } => note.is_none(),
+                    } => true,
                     _ => false,
                 };
             let (continuation, remaining) = if goal_decision {
@@ -260,7 +268,9 @@ pub(super) async fn respond(
         _ => {}
     }
     if let Some(task) = request.task_id {
-        ctx.link(c, task).await?;
+        if !elsewhere {
+            ctx.link(c, task).await?;
+        }
         receipt.task = Some(ref_of_task(&load_task(c, &ctx.owner, task.0).await?));
     }
     let request = load_request(c, &ctx.owner, request.id.0).await?;

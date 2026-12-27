@@ -348,6 +348,15 @@ class LedgerCli(unittest.TestCase):
         self.assertEqual(json.loads(out)['snapshot_sequence'], 7)
         self.assertNotIn(GRANT, out + err)
 
+    def test_snapshot_shows_a_request_of_another_chat_that_the_input_names(self):
+        named = {'id': MESSAGE, 'short_ref': 'R-9', 'request_key': 'send', 'kind': 'approval', 'state': 'open',
+                 'question': 'Send it?', 'blocking': True, 'revision': 1, 'options': [],
+                 'action': {'digest': DIGEST, 'summary': 'Send offer 3'}}
+        text = '\n'.join(LEDGER.snapshot_text(dict(snapshot(), named_elsewhere=[named])))
+        self.assertRegex(text, r'R-9 .*of ANOTHER chat: record its answer, do not do its work')
+        self.assertIn(DIGEST, text)
+        self.assertNotIn('ANOTHER', '\n'.join(LEDGER.snapshot_text(snapshot())))
+
     def test_snapshot_summary(self):
         code, out, _ = self.run_cli('snapshot')
         self.assertEqual(code, 0)
@@ -547,6 +556,8 @@ class LedgerCli(unittest.TestCase):
                      'Approvals belong to the owner only', 'in any wording or language', 'serving in this turn',
                      'Never tell the owner how to word an answer',
                      'approves only under that condition',
+                     'Record first, then act once', 'Only the chat that owns the request acts',
+                     'Already recorded: do not run it again', 'never ask the owner to repeat it',
                      'replays the earlier result; add --expected-revision or --command-id for a new attempt',
                      f'python3 -I -S -B {ROOT / "ledger.py"} --v2-url http://x --conversation {CONVERSATION} '
                      'snapshot', 'ORKESTR_V2_AGENT_TIMER_GRANT_DIR='):

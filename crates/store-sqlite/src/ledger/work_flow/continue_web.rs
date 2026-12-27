@@ -19,11 +19,12 @@ use orkestr_v2_contracts::{
     InputAuthor, MessageId, MessageInput, RunId, MAX_QUEUED_WINDOW_REQUESTS,
 };
 
-/// The continuation step of one fresh owner web command. Returns the
+/// The continuation step of one fresh owner web command, or of an answer that
+/// the agent of another chat recorded (without a session). Returns the
 /// conversations whose inbox gained an input (woken after commit).
 pub(super) async fn continue_web(
     c: &mut Conn,
-    credential: &str,
+    credential: Option<&str>,
     owner: &OwnerId,
     command: &LedgerCommand,
     fresh: &mut Fresh,
@@ -42,12 +43,14 @@ pub(super) async fn continue_web(
         _ => None,
     };
     let targets: Vec<(String, Option<Uuid>)> = match (command, resumed_task) {
-        (LedgerCommand::RequestRespond(_), _) => match (&receipt.continuation, &receipt.request) {
-            (Some(k), Some(r)) if waiting(k.state, k.hold, true) => {
-                vec![(k.id.0.to_string(), Some(r.id.0))]
+        (LedgerCommand::RequestRespond(_) | LedgerCommand::RequestBindMessage(_), _) => {
+            match (&receipt.continuation, &receipt.request) {
+                (Some(k), Some(r)) if waiting(k.state, k.hold, true) => {
+                    vec![(k.id.0.to_string(), Some(r.id.0))]
+                }
+                _ => Vec::new(),
             }
-            _ => Vec::new(),
-        },
+        }
         (_, Some(task)) => {
             let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM ledger_continuations WHERE task_id=? AND owner_id=? AND state='pending' ORDER BY created_ms,id")
                 .bind(task.to_string()).bind(&fresh.owner)
@@ -111,7 +114,7 @@ pub(super) async fn continue_web(
 async fn continue_one(
     c: &mut Conn,
     log: &Log<'_>,
-    credential: &str,
+    credential: Option<&str>,
     owner: &OwnerId,
     id: &str,
     answered: Option<Uuid>,
@@ -212,13 +215,29 @@ async fn continue_one(
         Some(generation),
         Some(&RunId(run)),
         Some(InputAuthor::Owner),
-        Some(credential),
+        credential,
         None,
         true,
         IntakeRoute::Internal,
         None,
     )
     .await;
+    // The admission queues the window of an owner session itself. An answer
+    // that an agent recorded for another chat has none.
+    let admitted = match admitted {
+        Ok(admission) if credential.is_none() && !admission.duplicate => {
+            crate::source_continuation::enqueue(
+                &mut point,
+                owner,
+                &conversation,
+                &input,
+                &admission.receipt,
+            )
+            .await
+            .map(|()| admission)
+        }
+        other => other,
+    };
     let refused = match admitted {
         Ok(admission) if !admission.duplicate => {
             point.commit().await.map_err(unavailable)?;

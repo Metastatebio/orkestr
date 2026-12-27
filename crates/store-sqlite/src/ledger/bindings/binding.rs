@@ -403,11 +403,11 @@ async fn resolve(
 
 /// When a quoted card was sent (UTC ms), from the relay's ISO timestamp; a
 /// time in whole seconds covers the rest of its second.
-async fn card_time(tx: &mut Transaction<'_, Sqlite>, sent: &str) -> Result<Option<i64>> {
+pub(super) async fn card_time(c: &mut Conn, sent: &str) -> Result<Option<i64>> {
     let at: Option<i64> =
         sqlx::query_scalar("SELECT CAST(ROUND(unixepoch(?,'subsec')*1000) AS INTEGER)")
             .bind(sent)
-            .fetch_one(&mut **tx)
+            .fetch_one(c)
             .await
             .map_err(unavailable)?;
     Ok(at.map(|at| if sent.contains('.') { at } else { at + 999 }))

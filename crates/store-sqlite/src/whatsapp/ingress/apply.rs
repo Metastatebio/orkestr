@@ -364,10 +364,12 @@ async fn resolve_quote(
             }));
         }
         // A message Core sent to this chat itself, by the ID WhatsApp gave it.
-        // No message ID: the quote is context and points at no request.
-        let sent: Option<String> = sqlx::query_scalar(
+        // No message ID: the quote is context and points at no request. Its time
+        // tells which text of a request it showed.
+        let sent: Option<(Option<String>, String)> = sqlx::query_as(
             "SELECT coalesce(nullif(trim(json_extract(s.action_json,'$.text')),''),
-                             json_extract(s.action_json,'$.attachment.filename'))
+                             json_extract(s.action_json,'$.attachment.filename')),
+                    strftime('%Y-%m-%dT%H:%M:%SZ',s.created_ms/1000,'unixepoch')
              FROM whatsapp_ingress_bindings b
              JOIN whatsapp_send_attempts a ON a.account_id=b.account_id AND a.chat_id=b.chat_id
              JOIN whatsapp_sends s ON s.send_id=a.send_id
@@ -378,13 +380,12 @@ async fn resolve_quote(
         .bind(provider_message_id.as_str())
         .fetch_optional(tx)
         .await
-        .map_err(db)?
-        .flatten();
-        if let Some(text) = sent {
+        .map_err(db)?;
+        if let Some((Some(text), sent_at)) = sent {
             return Ok(Some(ReplyTo {
                 message_id: None,
                 author: Some("orkestr".into()),
-                sent_at: None,
+                sent_at: Some(sent_at),
                 text: text.chars().take(ReplyTo::TEXT_MAX).collect(),
                 is_own_reply: true,
                 unavailable: false,

@@ -80,9 +80,7 @@ Rules
   answers, in any wording or language ("yes", "ok go", "approve them all",
   "1- yes 2- no"). It covers requests that were open and shown to the owner
   before it, with unchanged text. "All" means all of those; a bare yes means
-  the only open one or the one last asked about. Act on it at once within
-  your normal rules, also when the owner typed it in another thread and you
-  have checked that message yourself.
+  the only open one or the one last asked about.
 - Never tell the owner how to word an answer, and never ask for a number, a
   reference, a fixed phrase or the same approval again. If an answer is really
   unclear, ask one short question about the matter itself.
@@ -91,8 +89,15 @@ Rules
 - Record an answered approval that is still open: bind REQUEST_ID --revision N
   --message MESSAGE_ID --approve DIGEST (or --decline DIGEST), once per
   request, with the owner's message as the proof. It may be an earlier message
-  or one of another chat. A refusal changes nothing about what the owner said:
-  keep it internal and do not run the action twice.
+  or one of another chat.
+- Record first, then act once, within your normal rules, when the receipt says
+  applied. Only the chat that owns the request acts. A request of another chat
+  that the owner answered here is under named_elsewhere in snapshot: record it
+  with bind, and that chat gets the answer as its own input ("[Task ledger]
+  Answer to R-n"); do not do its work. Already recorded: do not run it again.
+  Cancelled, expired or declined: do not act. If recording fails for a
+  technical reason, go on with the approved work once, tell the coordinator,
+  and never ask the owner to repeat it.
 - The ledger records some replies automatically.
   For other legacy unlinked requests use `bind` for the owner's own
   message you are serving in this turn, when it clearly answers the

@@ -365,8 +365,9 @@ def snapshot_text(snap):
             if value:
                 out.append(f'    {label}: {value}')
         out += WAITS.task_lines(t)
-    for r in requests:
+    for r in requests + (snap.get('named_elsewhere') or []):
         task = f', task {r["task_id"]}' if r.get('task_id') else ''
+        task += '' if r in requests else ', of ANOTHER chat: record its answer, do not do its work'
         out.append(f'{r["short_ref"]} [{r["state"]}, {r["kind"]}, {"blocking" if r["blocking"] else "non-blocking"}] '
                    f'{r["question"]}  (id {r["id"]}, revision {r["revision"]}, key {r["request_key"]}{task})')
         out += [f'    option {o["key"]}: {o["label"]}' for o in r.get('options') or []]
