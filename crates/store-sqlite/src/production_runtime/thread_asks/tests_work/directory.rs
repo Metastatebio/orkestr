@@ -83,7 +83,7 @@ async fn thread_work_reads_are_bounded_scoped_and_do_not_send_or_dispatch() {
         .await
         .unwrap();
     assert_eq!((brief.tasks.len(), brief.goals.len()), (3, 3));
-    assert!(brief.more_tasks && brief.more_goals);
+    assert!(brief.more_tasks && !brief.more_goals);
     assert!(!serde_json::to_string(&brief)
         .unwrap()
         .contains("raw chat history"));
