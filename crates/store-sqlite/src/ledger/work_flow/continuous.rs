@@ -3,6 +3,7 @@
 use super::command::Ctx;
 use super::goals::LINKED_PAUSE;
 use super::rows::{load_task, ref_of_request, ref_of_task};
+use super::system_limits::RAN_OR_MAY_RUN;
 use super::wait::{agent, schedule_with_log, serving, Schedule};
 use super::*;
 
@@ -23,6 +24,7 @@ pub(super) mod waiting;
 pub(super) use follow_up::{admission, decide, render, Admission};
 pub(crate) use follow_up::{admitted_is_current, recover, recovery_needed};
 pub use session::GoalSessions;
+pub(crate) use session::GOAL_WORK;
 pub(super) use view::read;
 
 #[derive(sqlx::FromRow)]
@@ -91,17 +93,19 @@ impl Scope {
 }
 
 /// Sessions of the goal since midnight.
-async fn used(c: &mut Conn, owner: &str, goal: &str, now: i64) -> Result<i64> {
-    sqlx::query_scalar(
+async fn used(c: &mut Conn, owner: &str, conversation: &str, goal: &str, now: i64) -> Result<i64> {
+    sqlx::query_scalar(&format!(
         "SELECT count(*) FROM ledger_system_continuations s
-         LEFT JOIN ledger_goal_iterations i ON i.owner_id=s.owner_id AND i.execution_id=s.id
          LEFT JOIN ledger_dependencies d ON d.id=s.dependency_id
-         WHERE s.owner_id=?1 AND s.admitted_ms>=?3
-           AND (i.goal_id=?2 OR (d.satisfied_by='system' AND d.dependency_key='session:'||?2))",
-    )
+         WHERE s.owner_id=?1 AND s.conversation_id=?4 AND s.admitted_ms>=?3 AND {RAN_OR_MAY_RUN}
+           AND (EXISTS(SELECT 1 FROM ledger_goal_iterations i WHERE i.owner_id=s.owner_id
+               AND i.goal_id=?2 AND s.id IN (i.planning_id,i.execution_id))
+             OR (d.satisfied_by='system' AND d.dependency_key='session:'||?2))"
+    ))
     .bind(owner)
     .bind(goal)
     .bind(session::midnight(now)?)
+    .bind(conversation)
     .fetch_one(c)
     .await
     .map_err(unavailable)

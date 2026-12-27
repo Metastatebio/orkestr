@@ -4,6 +4,7 @@ use super::*;
 mod gate;
 #[path = "follow_up/recovery.rs"]
 mod recovery;
+use crate::ledger::disposition_wait::waits;
 use crate::timers::input::stop_revoked;
 pub(crate) use gate::admitted_is_current;
 pub(in crate::ledger) use gate::{admission, Admission};
@@ -291,14 +292,20 @@ pub(super) async fn held(
     now: i64,
     reached: Option<&str>,
 ) -> Result<bool> {
-    let goal_wait: bool = sqlx::query_scalar("SELECT EXISTS(
+    let goal_wait: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS(
         SELECT 1 FROM ledger_goal_proposals p JOIN ledger_requests q ON q.id=p.request_id
         WHERE p.goal_id=?1 AND q.owner_id=?2 AND q.blocking=1
           AND q.state IN ('open','response_received') AND (q.expires_ms IS NULL OR q.expires_ms>?3))
-        OR EXISTS(SELECT 1 FROM ledger_work_fields WHERE owner_id=?2 AND goal_id=?1
-          AND ((json_extract(fields,'$.wait.kind')='conditions' AND json_array_length(fields,'$.wait.conditions')>0)
-            OR json_extract(fields,'$.next_check.kind')='date'))")
-        .bind(goal).bind(owner).bind(now).fetch_one(&mut *c).await.map_err(unavailable)?;
+        OR EXISTS(SELECT 1 FROM ledger_work_fields WHERE owner_id=?2 AND goal_id=?1 AND {})",
+        waits("?3")
+    ))
+    .bind(goal)
+    .bind(owner)
+    .bind(now)
+    .fetch_one(&mut *c)
+    .await
+    .map_err(unavailable)?;
     if goal_wait {
         return Ok(true);
     }

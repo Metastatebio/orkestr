@@ -36,17 +36,18 @@ pub(crate) async fn limits_in(
 /// input a release cut did not pass over (`cut-pass:`, ORK-902): one passed
 /// over never runs, so it counts neither against the caps nor in the chain.
 /// Migration 0110 has no closed reason for it, so the row stays `admitted`.
-pub(super) const RAN_OR_MAY_RUN: &str = "NOT EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.message_id=s.message_id AND substr(r.request_key,1,9)='cut-pass:')";
+/// The same for one that Core took back before it started (`source-superseded:`).
+pub(super) const RAN_OR_MAY_RUN: &str = "NOT EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.message_id=s.message_id AND (substr(r.request_key,1,9)='cut-pass:' OR substr(r.request_key,1,18)='source-superseded:'))";
 
 /// Deadline starts per day in a chat whose limits nobody chose to be 0.
 const DEADLINE_ALLOWANCE: u32 = 2;
 
 /// SQL: the row `lim` of `ledger_system_limits` is nobody's wish. A chat gets zeros when it joins
-/// the list: `updated_ms` 0, or a time within a minute of the joining.
+/// the list: `updated_ms` 0, or in older rows the second before the joining.
 pub(super) const NOBODYS_LIMITS: &str =
     "(lim.updated_ms=0 OR EXISTS(SELECT 1 FROM ledger_enrollments n
     WHERE n.owner_id=lim.owner_id AND n.conversation_id=lim.conversation_id
-      AND abs(lim.updated_ms-n.enrolled_ms)<=60000))";
+      AND lim.updated_ms BETWEEN n.enrolled_ms-1000 AND n.enrolled_ms))";
 
 /// The limits in force, or `allowance` where nobody chose the zeros. Zeros the owner set later stay.
 async fn limits_or(

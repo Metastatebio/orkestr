@@ -201,6 +201,8 @@ async fn queued_goal_withdrawal_rechecks_expired_blocker_and_persistent_revocati
         .await
         .unwrap();
         lab.agent("select", next(&result)).await.unwrap();
+        close_question(&lab, gate.ends_with("blocker"), task).await;
+        lab.case.finish_turn(&lab.c, "finish-score").await;
         let supervisor = lab
             .store()
             .authorize_timer_supervisor(lab.case.token())
@@ -238,16 +240,8 @@ async fn queued_goal_withdrawal_rechecks_expired_blocker_and_persistent_revocati
                     .await
                     .unwrap();
             }
-            _ => {
-                lab.agent(
-                    "new-blocker",
-                    LedgerCommand::RequestOpen(ask("new-blocker", Some(task))),
-                )
-                .await
-                .unwrap();
-            }
+            _ => reopen_question(&lab).await,
         }
-        lab.case.finish_turn(&lab.c, "finish-score").await;
         assert!(
             matches!(
                 lab.store()

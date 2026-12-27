@@ -34,7 +34,7 @@ pub(in crate::ledger) async fn read(
     let Some(policy) = scope(c, owner, &goal).await? else {
         return Ok(None);
     };
-    let wakes_used = used(c, owner, &goal, now).await?;
+    let wakes_used = used(c, owner, &policy.conversation_id, &goal, now).await?;
     let latest: Option<Latest> = sqlx::query_as(concat!(
         "SELECT i.evidence_id,coalesce(p.summary,e.reason) AS summary,i.outcome,i.recorded_ms,i.decision,
           (SELECT source.id FROM ledger_system_continuations source
@@ -159,7 +159,13 @@ pub(in crate::ledger) async fn read(
         policy_revision: policy.revision,
         max_wakes: policy.max_wakes.min(CONTINUOUS_SESSIONS_PER_DAY),
         wakes_used: wakes_used.min(i64::from(u32::MAX)) as u32,
-        next_ms: next_ms.filter(|_| hold.is_none()),
+        // A wait keeps the time of its check.
+        next_ms: next_ms.filter(|_| {
+            matches!(
+                hold.as_deref(),
+                None | Some("continuous_waiting" | "continuous_work_waiting")
+            )
+        }),
         hold,
         status_line,
         owner_question,

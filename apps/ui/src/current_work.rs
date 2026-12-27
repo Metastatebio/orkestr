@@ -19,8 +19,12 @@ pub fn CurrentWork(conversation: String) -> Element {
     let access = use_context::<TaskCenterAccess>();
     let mut refresh = use_signal(|| 0_u64);
     let mut revision = access.revision;
+    // The chat also works on its goals by itself: read them again every minute.
+    let clock = use_context::<LedgerState>().clock;
+    let minute = use_memo(move || clock() / 60_000);
     let page = use_resource(use_reactive((&conversation,), move |(conversation,)| {
         let _ = refresh();
+        let _ = minute();
         let _ = (access.ledger.write_revision)();
         let path = format!("/api/v2/task-center/goals?conversation={conversation}");
         let session = access.session();

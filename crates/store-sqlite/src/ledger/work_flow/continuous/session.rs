@@ -2,8 +2,9 @@
 
 // A pass of the timer supervisor gives every open goal one standing task and one scheduled start.
 // A start is an ordinary system continuation that is due now; the gate holds it back until the
-// chat may work: from 07:00 to 22:00 in Berlin, one session a day, a second and a third only after
-// progress and while the provider's weekly allowance lasts. A session is a system input like any
+// chat may work: it is idle, from 07:00 to 22:00 in Berlin, one session a day, a second and a third
+// only after progress and while the provider's weekly allowance lasts. A start that waits in line
+// goes back when the owner writes first or when it waits too long, and is planned again. A session is a system input like any
 // other: it answers nothing, approves nothing and gives no authority.
 
 use super::*;
@@ -19,6 +20,10 @@ const CLOSES: i8 = 22;
 const SPREAD_MIN: i64 = 120;
 const GAP_MS: i64 = 4 * 60 * 60 * 1000;
 const BUSY_RETRY_MS: i64 = 5 * 60 * 1000;
+/// All chats together begin one session in this time, so a backlog never starts at once.
+const PACE_MS: i64 = 5 * 60 * 1000;
+/// A session in line for longer is planned again: hour, allowance and chat may have changed.
+const LINE_MS: i64 = 15 * 60 * 1000;
 /// After this time without a word from the owner a goal that stopped looks again.
 const REST_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Dependency of a start that follows no recorded decision.
@@ -27,15 +32,12 @@ const KEY: &str = "session:";
 const TASK_KEY: &str = "goal-session:";
 
 /// `s` belongs to a goal session, or plans its next step.
-pub(in crate::ledger) const GOAL_WORK: &str =
+pub(crate) const GOAL_WORK: &str =
     "(EXISTS(SELECT 1 FROM ledger_goal_iterations gi WHERE gi.owner_id=s.owner_id
         AND s.id IN (gi.planning_id,gi.execution_id))
       OR EXISTS(SELECT 1 FROM ledger_dependencies gd WHERE gd.id=s.dependency_id
         AND gd.kind='fact' AND gd.satisfied_by='system' AND gd.satisfied_run_id IS NULL
         AND gd.dependency_key GLOB 'session:*'))";
-/// A planning turn decides about a finished session. It is not one of its own.
-const PLANS: &str = "EXISTS(SELECT 1 FROM ledger_goal_iterations gp
-    WHERE gp.owner_id=s.owner_id AND gp.planning_id=s.id)";
 
 /// Whether a second and third session of the day may run, by provider.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -107,14 +109,16 @@ pub(in crate::ledger) async fn not_yet(
     if now < day.opens {
         return Ok(Some((SystemDeferral::DailyLimit, day.opens)));
     }
-    let busy: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT 1 FROM ledger_system_continuations s
-           JOIN ledger_continuations k ON k.id=s.id
-           LEFT JOIN reasoning_inbox q ON q.message_id=s.message_id
-           LEFT JOIN production_runs r ON r.id=q.admitted_run_id
-         WHERE s.owner_id=? AND s.conversation_id=? AND {GOAL_WORK}
-           AND (k.state IN ('pending','queued') OR r.state IN ('starting','running')))"
-    ))
+    // Whatever the chat has to do goes first, also another goal's session.
+    let busy: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM production_runs WHERE owner_id=?1 AND conversation_id=?2
+             AND role='deep' AND state IN ('starting','running'))
+           OR EXISTS(SELECT 1 FROM execution_windows WHERE owner_id=?1 AND conversation_id=?2
+             AND state IN ('opening','active','retiring'))
+           OR EXISTS(SELECT 1 FROM execution_window_queue q
+             JOIN reasoning_inbox i ON i.event_id=q.event_id AND i.state='queued'
+             WHERE q.owner_id=?1 AND q.conversation_id=?2 AND q.state='queued')",
+    )
     .bind(owner)
     .bind(conversation)
     .fetch_one(&mut *c)
@@ -123,20 +127,22 @@ pub(in crate::ledger) async fn not_yet(
     if busy {
         return Ok(Some((SystemDeferral::Carried, now + BUSY_RETRY_MS)));
     }
-    let planning: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.id=? AND {PLANS})"
+    let paced: Option<i64> = sqlx::query_scalar(&format!(
+        "SELECT max(s.admitted_ms) FROM ledger_system_continuations s
+         WHERE s.owner_id=? AND s.admitted_ms>? AND {GOAL_WORK} AND {RAN_OR_MAY_RUN}"
     ))
-    .bind(id)
+    .bind(owner)
+    .bind(now - PACE_MS)
     .fetch_one(&mut *c)
     .await
     .map_err(unavailable)?;
-    if planning {
-        return Ok(None);
+    if let Some(last) = paced {
+        return Ok(Some((SystemDeferral::Carried, last + PACE_MS)));
     }
     let (today, last): (i64, Option<i64>) = sqlx::query_as(&format!(
         "SELECT count(*),max(s.admitted_ms) FROM ledger_system_continuations s
          WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms>=?
-           AND {GOAL_WORK} AND NOT {PLANS} AND {RAN_OR_MAY_RUN}"
+           AND {GOAL_WORK} AND {RAN_OR_MAY_RUN}"
     ))
     .bind(owner)
     .bind(conversation)
@@ -149,7 +155,7 @@ pub(in crate::ledger) async fn not_yet(
     };
     let another = today < i64::from(CONTINUOUS_SESSIONS_PER_DAY)
         && today < allowed(c, owner, id).await?
-        && progressed(c, owner, conversation, last).await?
+        && progressed(c, owner, conversation).await?
         && has_spare(c, owner, conversation, spare).await?;
     let next = last + GAP_MS;
     Ok(if !another || next >= day.closes {
@@ -174,21 +180,46 @@ async fn allowed(c: &mut Conn, owner: &str, id: &str) -> Result<i64> {
     Ok(allowed.unwrap_or_default())
 }
 
-/// The chat's last session recorded progress.
-async fn progressed(c: &mut Conn, owner: &str, conversation: &str, since: i64) -> Result<bool> {
-    let last: Option<String> = sqlx::query_scalar(
-        "SELECT outcome FROM ledger_goal_iterations
-         WHERE owner_id=? AND conversation_id=? AND recorded_ms>=? ORDER BY rowid DESC LIMIT 1",
-    )
+/// The run of the chat's last session itself recorded progress, and Core checked its evidence.
+async fn progressed(c: &mut Conn, owner: &str, conversation: &str) -> Result<bool> {
+    let last: Option<Option<String>> = sqlx::query_scalar(&format!(
+        "SELECT (SELECT i.outcome FROM reasoning_inbox q JOIN ledger_goal_iterations i
+               ON i.owner_id=s.owner_id AND i.result_run_id=q.admitted_run_id
+             JOIN ledger_progress_marks p ON p.owner_id=i.owner_id
+               AND p.evidence_id=i.evidence_id AND p.verified=1
+             WHERE q.message_id=s.message_id ORDER BY i.rowid DESC LIMIT 1)
+         FROM ledger_system_continuations s
+         WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms IS NOT NULL
+           AND {GOAL_WORK} AND {RAN_OR_MAY_RUN} ORDER BY s.admitted_ms DESC LIMIT 1"
+    ))
     .bind(owner)
     .bind(conversation)
-    .bind(since)
     .fetch_optional(c)
     .await
     .map_err(unavailable)?;
-    let Some(last) = last else { return Ok(false) };
+    let Some(last) = last.flatten() else {
+        return Ok(false);
+    };
     let score = score::Score::decode(&last)?;
-    Ok(score.outcome == IterationOutcome::Progress && score.no_progress_passes < 2)
+    Ok(score.outcome == IterationOutcome::Progress && score.no_progress_passes == 0)
+}
+
+/// Whether a session that waited in line may still start: the owner has not written since, and
+/// the wait was short and ended before the evening.
+pub(in crate::ledger) async fn may_start(c: &mut Conn, id: &str, now: i64) -> Result<bool> {
+    let (conversation, queued, wrote): (String, i64, bool) = sqlx::query_as(
+        "SELECT s.conversation_id,s.admitted_ms,EXISTS(SELECT 1 FROM messages n
+             LEFT JOIN message_authors a ON a.message_id=n.id
+             LEFT JOIN message_request_sources b ON b.message_id=n.id
+             WHERE n.conversation_id=s.conversation_id AND n.sequence>m.sequence
+               AND coalesce(a.author,b.session_kind,'') IN ('owner','v1_owner','browser'))
+         FROM ledger_system_continuations s JOIN messages m ON m.id=s.message_id WHERE s.id=?",
+    )
+    .bind(id)
+    .fetch_one(c)
+    .await
+    .map_err(unavailable)?;
+    Ok(!wrote && now < (queued + LINE_MS).min(Day::of(&conversation, queued)?.closes))
 }
 
 async fn has_spare(
@@ -288,19 +319,22 @@ async fn wants(
             .fetch_one(&mut *c)
             .await
             .map_err(unavailable)?;
-    // The goal stopped itself, or two finished sessions in a row recorded nothing.
+    // The goal stopped itself, two sessions in a row recorded nothing or failed, or the owner let
+    // a question pass: it is not asked again before he writes.
     let rests: bool = sqlx::query_scalar(
         "WITH last AS (SELECT decision,recovery_hold,recorded_ms FROM ledger_goal_iterations
              WHERE owner_id=?1 AND goal_id=?2 ORDER BY rowid DESC LIMIT 1),
            silent AS (SELECT s.admitted_ms FROM ledger_system_continuations s
              JOIN ledger_dependencies d ON d.id=s.dependency_id AND d.dependency_key=?3||?2
              JOIN reasoning_inbox q ON q.message_id=s.message_id
-             JOIN production_runs r ON r.id=q.admitted_run_id AND r.state='succeeded'
+             JOIN production_runs r ON r.id=q.admitted_run_id AND r.state IN ('succeeded','failed')
              WHERE s.owner_id=?1 AND s.task_id=?4 AND s.id IS NOT ?6
                AND s.admitted_ms>max(?5,coalesce((SELECT recorded_ms FROM last),0)))
          SELECT EXISTS(SELECT 1 FROM last WHERE recorded_ms>?5 AND
              (json_extract(decision,'$.state')='stop' OR recovery_hold='continuous_no_progress'))
-           OR (SELECT count(*) FROM silent)>=2",
+           OR (SELECT count(*) FROM silent)>=2
+           OR EXISTS(SELECT 1 FROM ledger_requests WHERE owner_id=?1 AND task_id=?4 AND blocking=1
+             AND state IN ('open','response_received','expired') AND expires_ms<=?7 AND created_ms>?8)",
     )
     .bind(owner)
     .bind(goal)
@@ -308,6 +342,8 @@ async fn wants(
     .bind(&policy.task_id)
     .bind(spoke.max(now - REST_MS))
     .bind(own)
+    .bind(now)
+    .bind(spoke)
     .fetch_one(c)
     .await
     .map_err(unavailable)?;

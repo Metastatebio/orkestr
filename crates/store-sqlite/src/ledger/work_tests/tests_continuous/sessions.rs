@@ -26,10 +26,10 @@ fn at(days: i64, hour: i8) -> i64 {
         .as_millisecond()
 }
 
-/// The first start of the chat's goals is planned, spread like those of a morning.
-async fn planned(lab: &Lab, now: i64) {
+/// The first start of the chat's goals is planned before the day opens, whatever its place in it.
+async fn planned(lab: &Lab) {
     let waits = waiting(lab).await;
-    assert_eq!(pass(lab, now - 3 * HOUR, ROOM).await.admitted, 0);
+    assert_eq!(pass(lab, at(0, 6), ROOM).await.admitted, 0);
     assert!(waiting(lab).await > waits);
     sqlx::query("UPDATE ledger_system_continuations SET retry_ms=NULL")
         .execute(&lab.store().pool)
@@ -204,7 +204,7 @@ async fn a_second_and_third_session_need_progress_a_gap_and_room() {
             .await
             .unwrap();
     };
-    planned(&lab, now).await;
+    planned(&lab).await;
     assert_eq!(pass(&lab, now, ROOM).await.admitted, 1);
     work(&lab, goal, "first").await;
     recorded(now + 1).await;
@@ -250,7 +250,7 @@ async fn two_goals_of_a_chat_never_work_at_the_same_time() {
     goal(&lab, "one").await;
     goal(&lab, "two").await;
     finish(&lab, "owner-turn").await;
-    planned(&lab, at(0, 10)).await;
+    planned(&lab).await;
     let tick = pass(&lab, at(0, 10), ROOM).await;
     assert_eq!((tick.admitted, tick.deferred), (1, 1));
     let running = "SELECT count(*) FROM ledger_system_continuations WHERE state='admitted'";
@@ -279,7 +279,7 @@ async fn a_session_is_never_the_owners_word() {
     let owners = "SELECT count(*) FROM message_authors WHERE author='owner'";
     finish(&lab, "owner-turn").await;
     let before = lab.count(owners).await;
-    planned(&lab, at(0, 10)).await;
+    planned(&lab).await;
     assert_eq!(pass(&lab, at(0, 10), ROOM).await.admitted, 1);
     assert_eq!(lab.count(owners).await, before);
     assert_eq!(
@@ -340,7 +340,7 @@ async fn a_goal_the_chat_wrote_is_first_checked_for_sense() {
     .await
     .unwrap();
     finish(&lab, "owner-turn").await;
-    planned(&lab, at(0, 10)).await;
+    planned(&lab).await;
     assert_eq!(pass(&lab, at(0, 10), ROOM).await.admitted, 1);
     assert!(text(&lab).await.contains("wrote the goal itself"));
     lab.finish().await;
@@ -412,5 +412,274 @@ async fn a_stop_the_owners_pause_and_his_zero_keep_a_goal_at_rest() {
     .unwrap();
     assert_eq!(pass(&lab, at(11, 10), ROOM).await.admitted, 0);
     assert_eq!(pass(&lab, at(12, 10), ROOM).await.admitted, 0);
+    lab.finish().await;
+}
+
+/// The message of the session in line.
+async fn in_line(lab: &Lab) -> Uuid {
+    let id: String = sqlx::query_scalar(
+        "SELECT message_id FROM ledger_continuations WHERE state='queued' AND message_id IS NOT NULL",
+    )
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    id.parse().unwrap()
+}
+
+#[tokio::test]
+async fn the_owner_goes_first() {
+    let lab = Lab::new().await;
+    goal(&lab, "goal").await;
+    planned(&lab).await;
+    // His turn still runs: the session is not put in line.
+    assert_eq!(pass(&lab, at(0, 10), ROOM).await.admitted, 0);
+    finish(&lab, "owner-turn").await;
+    assert_eq!(pass(&lab, at(0, 11), ROOM).await.admitted, 1);
+    // He writes before it starts: it steps back, and his message is next.
+    let session = in_line(&lab).await;
+    owner_text(&lab, "Which dataset is it?", true).await;
+    lab.case.assert_queued_turn_fenced(&lab.c, session).await;
+    assert_eq!(status(&lab).await.wakes_used, 0);
+    lab.case.run_queued_turn(&lab.c, "question").await;
+    assert_ne!(lab.case.running_run(&lab.c).await.1, session);
+    assert_eq!(pass(&lab, at(0, 12), ROOM).await.admitted, 0);
+    finish(&lab, "question").await;
+    // It was no session of the day, so the goal gets another start.
+    assert_eq!(pass(&lab, at(0, 13), ROOM).await.admitted, 1);
+    run(&lab, "session").await;
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_pause_or_switch_off_takes_a_session_out_of_the_line() {
+    for switch in ["pause", "off"] {
+        let lab = Lab::new().await;
+        let id = goal(&lab, "goal").await;
+        finish(&lab, "owner-turn").await;
+        planned(&lab).await;
+        assert_eq!(pass(&lab, at(0, 10), ROOM).await.admitted, 1);
+        let command = if switch == "off" {
+            policy(id, standing(&lab).await, 1, 0)
+        } else {
+            LedgerCommand::GoalSet(GoalSet {
+                target: GoalSetTarget::Edit {
+                    goal_id: id,
+                    expected_revision: 1,
+                },
+                position: None,
+                tell_thread: false,
+                fields: GoalFields {
+                    status: GoalStatus::Paused,
+                    ..fields()
+                },
+            })
+        };
+        lab.owner(switch, command).await.unwrap();
+        let queue = lab
+            .store()
+            .execution_window_queue_authenticated(lab.case.browser(), Some(&lab.c))
+            .await
+            .unwrap();
+        lab.store()
+            .withdraw_queued_execution_window_authenticated(
+                lab.case.browser(),
+                &lab.c,
+                &queue[0].request_key,
+                orkestr_v2_contracts::QueuedWindowWithdrawal::InputUnavailable,
+            )
+            .await
+            .unwrap();
+        for left in [
+            "SELECT count(*) FROM ledger_continuations WHERE state<>'cancelled'",
+            "SELECT count(*) FROM reasoning_inbox WHERE state='queued'",
+            "SELECT count(*) FROM execution_window_queue WHERE state='queued'",
+        ] {
+            assert_eq!(lab.count(left).await, 0, "{switch}: {left}");
+        }
+        lab.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_waited_too_long_is_planned_again() {
+    let lab = Lab::new().await;
+    goal(&lab, "goal").await;
+    finish(&lab, "owner-turn").await;
+    planned(&lab).await;
+    let late = at(0, 22) - 5 * 60_000;
+    assert_eq!(pass(&lab, late, ROOM).await.admitted, 1);
+    let id: String =
+        sqlx::query_scalar("SELECT id FROM ledger_system_continuations WHERE state='admitted'")
+            .fetch_one(&lab.store().pool)
+            .await
+            .unwrap();
+    let mut db = lab.store().pool.acquire().await.unwrap();
+    for (now, may) in [(late + 60_000, true), (at(0, 22), false)] {
+        let found = continuous::session::may_start(&mut db, &id, now).await;
+        assert_eq!(found, Ok(may));
+    }
+    drop(db);
+    // Core was busy for a while at noon: the run is refused, and the next pass plans it anew.
+    let noon = now_ms() - 16 * 60_000;
+    sqlx::query("UPDATE ledger_system_continuations SET admitted_ms=?")
+        .bind(noon)
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let session = in_line(&lab).await;
+    lab.case.assert_queued_turn_fenced(&lab.c, session).await;
+    assert_eq!(pass(&lab, at(1, 10), ROOM).await.admitted, 1);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn chats_start_one_after_another() {
+    let lab = Lab::new().await;
+    goal(&lab, "goal").await;
+    finish(&lab, "owner-turn").await;
+    let other = lab.case.conversation("Other").await;
+    let (browser, owner) = (lab.case.browser(), lab.case.owner());
+    lab.store()
+        .ledger_enroll(browser, owner, &other, true)
+        .await
+        .unwrap();
+    lab.store()
+        .set_task_center_goals(browser, owner, &other, true)
+        .await
+        .unwrap();
+    lab.case.grant(&other).await;
+    lab.owner(
+        "other-goal",
+        LedgerCommand::GoalSet(GoalSet {
+            target: GoalSetTarget::Create {
+                conversation_id: other,
+            },
+            position: None,
+            tell_thread: false,
+            fields: fields(),
+        }),
+    )
+    .await
+    .unwrap();
+    planned(&lab).await;
+    // Both are overdue, as after a restart.
+    let now = at(0, 12);
+    assert_eq!(pass(&lab, now, ROOM).await.admitted, 1);
+    assert_eq!(pass(&lab, now + 4 * 60_000, ROOM).await.admitted, 0);
+    assert_eq!(pass(&lab, now + 5 * 60_000, ROOM).await.admitted, 1);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn only_checked_progress_of_the_session_itself_gives_a_second_one() {
+    let lab = Lab::new().await;
+    let goal = goal(&lab, "goal").await;
+    finish(&lab, "owner-turn").await;
+    planned(&lab).await;
+    assert_eq!(pass(&lab, at(0, 10), ROOM).await.admitted, 1);
+    run(&lab, "session").await;
+    // Another turn of the chat has a checked result. It is not the session's.
+    owner_text(&lab, "Compare the two datasets.", true).await;
+    lab.case.run_queued_turn(&lab.c, "owner-asked").await;
+    let result = verified_evidence(&lab, goal, standing(&lab).await, "asked").await;
+    submit(&lab, "asked", result.clone()).await;
+    finish(&lab, "owner-asked").await;
+    assert_eq!(pass(&lab, at(0, 18), ROOM).await.admitted, 0);
+    assert_eq!(status(&lab).await.wakes_used, 1);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn two_failed_sessions_let_the_goal_rest_and_show_the_chat_as_stuck() {
+    let lab = Lab::new().await;
+    goal(&lab, "goal").await;
+    finish(&lab, "owner-turn").await;
+    planned(&lab).await;
+    for day in 0..2 {
+        assert_eq!(pass(&lab, at(day, 10), ROOM).await.admitted, 1, "{day}");
+        let key = format!("session-{day}");
+        lab.case.run_queued_turn(&lab.c, &key).await;
+        lab.case.fail_turn(&lab.c).await;
+        lab.store().ledger_observe(5).await.unwrap();
+    }
+    assert_eq!(pass(&lab, at(2, 10), ROOM).await.admitted, 0);
+    assert_eq!(waiting(&lab).await, 0);
+    assert_eq!(lab.count("SELECT count(*) FROM ledger_requests").await, 0);
+    let today = lab
+        .store()
+        .today(lab.case.browser(), lab.case.owner(), &[])
+        .await
+        .unwrap();
+    assert_eq!(today.stuck.unwrap().len(), 1);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_question_that_passed_is_not_asked_again_and_a_dated_wait_ends() {
+    let lab = Lab::new().await;
+    goal(&lab, "goal").await;
+    finish(&lab, "owner-turn").await;
+    planned(&lab).await;
+    let task = standing(&lab).await;
+    assert_eq!(pass(&lab, at(0, 10), ROOM).await.admitted, 1);
+    lab.case.run_queued_turn(&lab.c, "session").await;
+    lab.open("ask", ask("dataset", Some(task))).await;
+    finish(&lab, "session").await;
+    sqlx::query("UPDATE ledger_requests SET expires_ms=?,created_ms=?")
+        .bind(at(1, 8))
+        .bind(at(0, 10))
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    for day in [1, 2, 9] {
+        assert_eq!(pass(&lab, at(day, 10), ROOM).await.admitted, 0, "{day}");
+    }
+    sqlx::query("DELETE FROM ledger_requests")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let day = |days| {
+        jiff::Timestamp::from_millisecond(at(days, 10))
+            .unwrap()
+            .strftime("%Y-%m-%d")
+            .to_string()
+    };
+    sqlx::query(
+        "INSERT INTO ledger_work_fields(owner_id,conversation_id,task_id,fields)
+         SELECT owner_id,conversation_id,id,json_object('next_check',json_object('kind','date',
+           'date',?2,'timezone','Europe/Berlin'),'wait',json('{\"kind\":\"conditions\",\"conditions\":[{}]}'))
+         FROM ledger_tasks WHERE id=?1",
+    )
+    .bind(task.to_string())
+    .bind(day(3))
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(pass(&lab, at(2, 10), ROOM).await.admitted, 0);
+    assert_eq!(pass(&lab, at(3, 10), ROOM).await.admitted, 1);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn going_back_takes_every_waiting_start_out() {
+    let lab = Lab::new().await;
+    goal(&lab, "one").await;
+    goal(&lab, "two").await;
+    finish(&lab, "owner-turn").await;
+    planned(&lab).await;
+    assert_eq!(pass(&lab, at(0, 10), ROOM).await.admitted, 1);
+    assert_eq!(waiting(&lab).await, 1);
+    let docs = include_str!("../../../../../../docs/v2/task-ledger-architecture.md");
+    let sql = docs.split("```sql").nth(1).unwrap().split("```").next();
+    let mut db = lab.store().pool.acquire().await.unwrap();
+    sqlx::raw_sql(sql.unwrap()).execute(&mut *db).await.unwrap();
+    drop(db);
+    for left in [
+        "SELECT count(*) FROM ledger_system_continuations WHERE state='scheduled'",
+        "SELECT count(*) FROM ledger_continuations WHERE state<>'cancelled'",
+        "SELECT count(*) FROM execution_window_queue WHERE state='queued'",
+    ] {
+        assert_eq!(lab.count(left).await, 0, "{left}");
+    }
     lab.finish().await;
 }

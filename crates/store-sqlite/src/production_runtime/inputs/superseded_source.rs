@@ -16,6 +16,7 @@ use super::{
     cut_release::{host_results::HOST_RESULT, release_stop},
     *,
 };
+use crate::ledger::continuous::GOAL_WORK;
 use orkestr_v2_contracts::{
     ConversationId, EventId, ExecutionWindowRequest, MessageId, OwnerInputRetirementReceipt,
     OwnerInputRetirementState,
@@ -33,13 +34,15 @@ pub(crate) const SUPERSEDED_SOURCE_KEY_PREFIX: &str = "source-superseded:";
 const AUTOMATIC_SOURCE: &str =
     "COALESCE(a.author,s.session_kind,'') NOT IN ('owner','v1_owner','browser')";
 
-// A continuous goal input is also system-authored and has a durable fence,
-// but its fence lives on its ledger iteration rather than a source session.
-const CONTINUOUS_INPUT: &str = "EXISTS(
-    SELECT 1 FROM ledger_system_continuations ls JOIN ledger_goal_iterations gi
-      ON gi.owner_id=ls.owner_id AND (gi.planning_id=ls.id OR gi.execution_id=ls.id)
-    WHERE ls.message_id=m.id AND ls.owner_id=m.owner_id
-      AND ls.conversation_id=m.conversation_id AND ls.state='admitted')";
+/// `m` is a goal's input. It is also system-authored and has a durable fence, but that
+/// fence lives in the ledger rather than on a source session.
+fn continuous_input() -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM ledger_system_continuations s
+          WHERE s.message_id=m.id AND s.owner_id=m.owner_id
+            AND s.conversation_id=m.conversation_id AND s.state='admitted' AND {GOAL_WORK})"
+    )
+}
 
 // Deep and fixture runs copy the inbox's unique conversation sequence.
 // Fast validates the exact message-accepted event for its message, and each
@@ -66,12 +69,13 @@ impl Store {
             return Err(RuntimeStoreError::Unauthorized);
         }
         let claim_generation = i64::try_from(claim.claim_generation).map_err(db)?;
+        let goal_input = continuous_input();
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
         crate::runtime::scope(&mut tx, &c.owner, &claim.conversation_id).await?;
         // This claim, still held by the same consumer and claim generation,
         // never admitted, with no run of any kind, and fenced to a source run.
-        let claimed: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN source_admission_fences f ON f.message_id=m.id LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id WHERE i.conversation_id=? AND i.sequence=? AND i.message_id=? AND i.event_id=? AND i.state='claimed' AND i.claimant_session_id=? AND i.claim_generation=? AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND m.owner_id=? AND m.conversation_id=i.conversation_id AND (f.message_id IS NOT NULL OR {CONTINUOUS_INPUT}) AND {AUTOMATIC_SOURCE} AND {NO_PRIOR_RUN}"))
+        let claimed: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id LEFT JOIN source_admission_fences f ON f.message_id=m.id LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id WHERE i.conversation_id=? AND i.sequence=? AND i.message_id=? AND i.event_id=? AND i.state='claimed' AND i.claimant_session_id=? AND i.claim_generation=? AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL AND m.owner_id=? AND m.conversation_id=i.conversation_id AND (f.message_id IS NOT NULL OR {goal_input}) AND {AUTOMATIC_SOURCE} AND {NO_PRIOR_RUN}"))
             .bind(claim.conversation_id.to_string()).bind(claim.scope_sequence)
             .bind(claim.message_id.to_string()).bind(claim.event_id.to_string())
             .bind(claim.consumer_session_id.to_string()).bind(claim_generation)
@@ -184,13 +188,14 @@ pub(super) async fn keep_or_retire_continuous_queued_in(
     conversation: &ConversationId,
     input: &ExecutionWindowRequest,
 ) -> Result<bool> {
+    let goal_input = continuous_input();
     let sequence: Option<i64> = sqlx::query_scalar(&format!(
         "SELECT i.sequence FROM reasoning_inbox i
          JOIN messages m ON m.id=i.message_id
          LEFT JOIN message_authors a ON a.message_id=m.id
          LEFT JOIN message_request_sources s ON s.message_id=m.id
          WHERE i.conversation_id=? AND i.event_id=? AND i.message_id=? AND m.owner_id=?
-           AND m.conversation_id=i.conversation_id AND {CONTINUOUS_INPUT} AND {AUTOMATIC_SOURCE}
+           AND m.conversation_id=i.conversation_id AND {goal_input} AND {AUTOMATIC_SOURCE}
            AND i.state='queued' AND i.claimant_session_id IS NULL
            AND i.admitted_run_id IS NULL AND i.admitted_fixture_run_id IS NULL
            AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
@@ -240,12 +245,12 @@ async fn cancel_continuous_receipt(
     owner: &OwnerId,
     message: &MessageId,
 ) -> Result<()> {
-    sqlx::query(
+    sqlx::query(&format!(
         "UPDATE ledger_continuations SET state='cancelled',hold=NULL,updated_ms=?1
          WHERE owner_id=?2 AND message_id=?3 AND state IN ('queued','pending')
-           AND EXISTS(SELECT 1 FROM ledger_goal_iterations i WHERE i.owner_id=ledger_continuations.owner_id
-             AND ledger_continuations.id IN (i.planning_id,i.execution_id))",
-    )
+           AND EXISTS(SELECT 1 FROM ledger_system_continuations s
+             WHERE s.id=ledger_continuations.id AND {GOAL_WORK})"
+    ))
     .bind(crate::conversation_resources::now_ms())
     .bind(owner.to_string())
     .bind(message.to_string())

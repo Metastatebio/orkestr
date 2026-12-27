@@ -25,6 +25,27 @@ async fn day_pass(
         .await
 }
 
+/// The turn asks something that blocks nothing until `reopen_question`.
+async fn close_question(lab: &Lab, asks: bool, task: LedgerTaskId) {
+    if asks {
+        let question = LedgerCommand::RequestOpen(ask("new-blocker", Some(task)));
+        lab.agent("new-blocker", question).await.unwrap();
+        question_state(lab, "superseded").await;
+    }
+}
+
+async fn reopen_question(lab: &Lab) {
+    question_state(lab, "open").await;
+}
+
+async fn question_state(lab: &Lab, state: &str) {
+    sqlx::query("UPDATE ledger_requests SET state=? WHERE request_key='new-blocker'")
+        .bind(state)
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+}
+
 /// Every session so far was yesterday.
 async fn next_day(lab: &Lab) {
     sqlx::query(
@@ -514,8 +535,11 @@ async fn execution_without_an_iteration_result_recovers_planning_without_replay(
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
+    // The planning turn is a session too, and today's was used.
     let tick = day_pass(&supervisor, false).await.unwrap();
-    assert_eq!((tick.recovered, tick.admitted), (1, 1));
+    assert_eq!((tick.recovered, tick.admitted), (1, 0));
+    next_day(&lab).await;
+    assert_eq!(day_pass(&supervisor, false).await.unwrap().admitted, 1);
     assert_eq!(lab.count("SELECT count(*) FROM ledger_goal_iterations WHERE planning_id IS NOT NULL AND execution_id IS NULL").await, 1);
     supervisor.retire_timer_supervisor().await.unwrap();
     lab.finish().await;

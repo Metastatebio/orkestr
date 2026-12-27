@@ -25,6 +25,8 @@ async fn queued_continuous_input_is_rechecked_when_deep_claims_it() {
             .system_continuation
             .unwrap()
             .id;
+        close_question(&lab, gate == "new blocker", task).await;
+        lab.case.finish_turn(&lab.c, "finish-score").await;
         let supervisor = lab
             .store()
             .authorize_timer_supervisor(lab.case.token())
@@ -95,16 +97,8 @@ async fn queued_continuous_input_is_rechecked_when_deep_claims_it() {
                 assert_eq!(page.goals[0].state.status, GoalStatus::Paused);
                 assert!(page.goals[0].continuous_task_options.is_empty());
             }
-            _ => {
-                lab.agent(
-                    "blocker",
-                    LedgerCommand::RequestOpen(ask("fixture-blocker", Some(task))),
-                )
-                .await
-                .unwrap();
-            }
+            _ => reopen_question(&lab).await,
         }
-        lab.case.finish_turn(&lab.c, "finish-score").await;
         lab.case
             .assert_queued_turn_fenced(&lab.c, message.parse().unwrap())
             .await;

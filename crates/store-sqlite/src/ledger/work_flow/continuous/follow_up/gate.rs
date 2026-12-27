@@ -53,7 +53,7 @@ pub(crate) async fn admitted_is_current(
     };
     let ready = match admission(c, owner, &id, now).await? {
         Admission::Unrelated => return Ok(None),
-        found => found == Admission::Ready,
+        found => found == Admission::Ready && session::may_start(c, &id, now).await?,
     };
     let granted = super::super::super::system_gate::granted(c, owner, conversation).await?;
     let timer_pause =

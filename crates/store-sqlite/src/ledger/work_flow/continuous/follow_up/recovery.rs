@@ -141,10 +141,8 @@ pub(crate) async fn recover(c: &mut Conn, owner: &str, now: i64) -> Result<u32> 
              AND (q.task_id=i.task_id OR EXISTS (SELECT 1 FROM ledger_goal_proposals p
                WHERE p.goal_id=i.goal_id AND p.request_id=q.id)))
            AND NOT EXISTS (SELECT 1 FROM ledger_work_fields w WHERE w.owner_id=i.owner_id
-             AND (w.goal_id=i.goal_id OR w.task_id=i.task_id)
-             AND ((json_extract(w.fields,'$.wait.kind')='conditions' AND json_array_length(w.fields,'$.wait.conditions')>0)
-               OR json_extract(w.fields,'$.next_check.kind')='date'))
-         ORDER BY i.recorded_ms,i.evidence_id LIMIT 4"))
+             AND (w.goal_id=i.goal_id OR w.task_id=i.task_id) AND {})
+         ORDER BY i.recorded_ms,i.evidence_id LIMIT 4", waits("?2")))
          .bind(owner).bind(now).fetch_all(&mut *c).await.map_err(unavailable)?;
     let mut recovered = 0;
     for iteration in waiting {
