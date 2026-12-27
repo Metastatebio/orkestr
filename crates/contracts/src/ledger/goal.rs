@@ -114,6 +114,9 @@ pub struct GoalState {
     /// The last day of the goal, as YYYY-MM-DD.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
+    /// When the goal became done. Core sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_ms: Option<i64>,
     pub status: GoalStatus,
     pub owner: GoalOwner,
     /// Durable provenance of an explicit owner edit, independent of last actor.

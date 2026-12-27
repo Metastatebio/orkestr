@@ -164,6 +164,12 @@ pub const KINDS: &[Kind] = &[
         Status::Core,
     ),
     entry(
+        "post_weekly_overview",
+        Family::Mirror,
+        identity::POST,
+        Status::Core,
+    ),
+    entry(
         "web_mirror",
         Family::Mirror,
         identity::WEB,

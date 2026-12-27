@@ -110,6 +110,7 @@ footer (quota and queue lines).
 | `post_operator` | A pending operator post | Same | Post text, scrub | Timer `router_update`, compact footer | Same |
 | `post_agent` | A pending agent post (label `question` maps to an assistant question) | Same | Post text, scrub, goals line | Timer `timer_reply` | Same |
 | `post_work_status` | A coordinator background post (`codex-coordinator-background-<ts>-<hex>`) | Same, plus work admission | Post text, no goals | Timer `progress` (`work-status`), sent only if admitted within 300 s | Same; withdrawn when the deadline passes |
+| `post_weekly_overview` | Core's weekly goals overview (`weekly-overview:<week>:<deadline>`) | Same | As `post_operator` | As `post_operator`; Core only, checked again before the send | Same; withdrawn after the deadline in its key |
 | `web_mirror` | An owner web or API message the adapter did not admit | Conversation snapshot rows with `origin` web/api | App file notes → `📎 You shared…`, 3,500 characters, scrub | Timer, parent `🖥️ (web)`, export is a notice | `uuid5(WEB, mirror:<id>)` |
 | `web_answer` | Acceptance of that message's Deep run | Matched runs, `/accepted-results`, payload | Reply settings, reply files, Needs you, goals line | Timer, parent `🖥️ (web) ↩ <excerpt>` | `uuid5(WEB, answer:<id>)`; after 5 h kept only while the message waits, its run works, or its answer was accepted in the last 5 h; dropped after a failed run |
 | `web_answer_noted` | That answer is silent and the message was an operator note | Same | `Noted.` | Timer | Same ID as `web_answer` |
@@ -330,6 +331,7 @@ keeps this table equal to the registry.
 | `post_operator` | mirror | core |
 | `post_agent` | mirror | core |
 | `post_work_status` | mirror | core |
+| `post_weekly_overview` | mirror | core |
 | `web_mirror` | mirror | core |
 | `web_answer` | mirror | core |
 | `web_answer_noted` | mirror | core |

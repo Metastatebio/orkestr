@@ -28,7 +28,7 @@ pub use target::{TimerInputRecord, TimerListing, TimerTarget};
 #[cfg(test)]
 mod tests;
 mod types;
-mod zoned;
+pub(crate) mod zoned;
 
 use crate::Store;
 use access::{unavailable, HistoryError, Result};

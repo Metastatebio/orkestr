@@ -27,6 +27,7 @@ mod tasks;
 mod threads;
 
 pub(super) use page::{Page, STALE};
+pub(super) use snapshot::open_questions;
 pub(super) use sql::{goal_enrollment, visible};
 pub(super) use tasks::open_task_statuses;
 

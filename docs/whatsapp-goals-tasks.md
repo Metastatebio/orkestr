@@ -15,8 +15,7 @@ conversation.
 | `/goal N pause`, `/goal N resume`, `/goal N done`, `/goal N first` | Pause, resume, complete, or move goal N to priority 1. |
 
 Plain words work too: the chat takes target and date from what you say, records them
-without asking, and changes them when you say so. It also gives
-its tasks a goal.
+without asking, and changes them when you say so. It also gives its tasks a goal.
 
 A date is written `31.01.2027` or `2027-01-31` and is the last day of the goal. The
 list says for each active goal "on time", "late" (the last day is over, Europe/Berlin)
@@ -38,6 +37,27 @@ usable receipt. Check the current state with `/tasks` or `/goal`.
 
 `Task:` messages and the phrase `not a task` continue through ordinary input.
 Core handles task registration and reversal.
+
+## Weekly overview
+
+Once a week Core writes one short message from its records, without an AI run: how
+many goals were reached, are late, on time or without a date, the late and the
+changed goals by name, how many questions need you, and a link to the list. It has
+at most 12 lines.
+
+The setting is one file, `<ORKESTR_V2_HOME>/weekly-overview.json`:
+
+```json
+{"conversation": "<conversation id>", "timezone": "Europe/Berlin", "weekday": 1, "minute_of_day": 480}
+```
+
+Weekday 1 is Monday and minute 480 is 08:00. The message names goals and chats of the
+whole owner, so choose a chat that only you are in. An edit counts within a minute,
+without a restart. Without the file, or with an empty one, nothing is sent.
+
+There is one overview per week, also after a restart or when the setting changes to
+another chat. If WhatsApp is down, the message waits. 28 hours after its time (Tuesday
+noon) it is no longer sent and stays only in the app.
 
 ## Final reply footer
 

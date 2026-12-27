@@ -23,6 +23,8 @@ pub enum PostListing {
     After(i64),
     /// The newest ones, returned oldest first (the chat view).
     Latest,
+    /// Whose request key starts with this, newest first. No GLOB characters.
+    Keyed(&'static str),
 }
 
 /// Whether a write created the post or found the identical earlier one.
@@ -118,7 +120,8 @@ impl Store {
         conversation: &ConversationId,
         request: &ConversationPostRequest,
     ) -> Result<PostReceipt> {
-        if request.request_key.starts_with(CAPABILITY_NOTIFY_PREFIX) {
+        let core = [CAPABILITY_NOTIFY_PREFIX, crate::ledger::WEEKLY_OVERVIEW_KEY];
+        if core.iter().any(|key| request.request_key.starts_with(key)) {
             return Err(ResourceError::Invalid);
         }
         let request = normalized(request)?;
@@ -156,6 +159,9 @@ impl Store {
             PostListing::After(_) => {
                 format!("{base} AND created_ms>? ORDER BY created_ms,rowid LIMIT ?")
             }
+            PostListing::Keyed(_) => {
+                format!("{base} AND request_key GLOB ?||'*' ORDER BY created_ms DESC LIMIT ?")
+            }
             PostListing::Latest => format!(
                 "SELECT * FROM ({base} ORDER BY created_ms DESC,rowid DESC LIMIT ?) ORDER BY created_ms,row_order"
             ),
@@ -165,6 +171,9 @@ impl Store {
             .bind(conversation.to_string());
         if let PostListing::After(after) = listing {
             query = query.bind(after);
+        }
+        if let PostListing::Keyed(prefix) = listing {
+            query = query.bind(prefix);
         }
         let rows = query
             .bind(i64::from(limit))
