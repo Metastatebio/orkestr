@@ -106,6 +106,7 @@ pub(super) async fn create(
     let priority = order::arrange(c, ctx, conversation, order, id, position).await?;
     state.as_of_ms = Some(ctx.now);
     state.priority = Some(priority);
+    state.done_ms = (state.status == GoalStatus::Done).then_some(ctx.now);
     state.notify_revision = tell_thread.then_some(1);
     sqlx::query(
         "INSERT INTO ledger_goals(id,owner_id,conversation_id,state,revision,last_actor)

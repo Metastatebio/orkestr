@@ -226,6 +226,7 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
             return Err(ResourceError::Conflict("ledger_goal_limit"));
         }
         state.priority = Some(order.len() as u32 + 1);
+        state.done_ms = (state.status == GoalStatus::Done).then_some(ctx.now);
         let inserted = sqlx::query("INSERT INTO ledger_goals(id,owner_id,conversation_id,state,revision,last_actor,last_agent_run_id) VALUES(?,?,?,?,1,'agent',?) ON CONFLICT(id) DO NOTHING")
             .bind(cmd.goal_id.to_string()).bind(&ctx.owner).bind(&conversation)
             .bind(serde_json::to_string(&state).map_err(unavailable)?)
