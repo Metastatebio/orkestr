@@ -47,7 +47,9 @@ pub(super) async fn open_with_delivery(
     command: &RequestOpen,
     delivery: RequestDelivery,
 ) -> Result<LedgerReceipt> {
-    if super::request_adoption::reserved_key(&command.request_key) {
+    if super::request_adoption::reserved_key(&command.request_key)
+        || super::post_approval::reserved_key(&command.request_key)
+    {
         return Err(ResourceError::Conflict(
             "ledger_question_source_key_reserved",
         ));

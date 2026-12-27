@@ -47,6 +47,12 @@ session cookie (writes also need the `x-orkestr-csrf` header), or
 
 `label`, `provider` and `model` are optional. Unknown fields are refused.
 
+`approval` is optional: `{"question", "action_digest", "after_answer"}`. Core
+then opens an approval request in the same transaction, with the post as its
+source. The post's text must contain the question. The owner's answer binds to
+that request like to any other approval. A conversation without the ledger is
+refused with `409 ledger_not_enrolled`, and nothing is written.
+
 - `201` with the post: created.
 - `200` with the same post: the same `request_key` with the identical body
   (an omitted label equals the author's default label).

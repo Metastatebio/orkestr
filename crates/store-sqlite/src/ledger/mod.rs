@@ -69,6 +69,8 @@ mod needs_you_chat;
 pub use iteration_setup::{IterationPlan, IterationSetup, IterationSetupView};
 mod observe;
 pub(crate) mod orientation;
+#[path = "requests/post_approval.rs"]
+pub(crate) mod post_approval;
 mod query;
 #[path = "bindings/rebind.rs"]
 pub(crate) mod rebind;
