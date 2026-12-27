@@ -229,6 +229,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
   } finally {
     state.liveChannel = priorChannel;
     state.operatorAlerts = priorAlerts;
+    delete state.serviceLevels;
     state.ledgerItems = priorItems;
     state.sidebarEntries = priorEntries;
   }
