@@ -8,6 +8,9 @@ use super::input::{self, TimerInputReceipt, TimerInputRequest};
 use super::policy::{TriggerSource, FOREVER_MS};
 use super::{policy, schedule, *};
 
+/// The longest text one start may have.
+const TEXT_MAX: usize = 32_768;
+
 fn event_key_ok(key: &str) -> bool {
     valid(key, 128)
 }
@@ -24,7 +27,11 @@ impl Store {
         source: TriggerSource,
         event_key: &str,
     ) -> Result<u32> {
-        if !event_key_ok(event_key) {
+        // Mail is recorded only from the Inbox, where the filter is applied.
+        if !event_key_ok(event_key)
+            || source == TriggerSource::Email
+            || event_key.starts_with(super::mail_start::KEY)
+        {
             return Err(HistoryError::Invalid);
         }
         let mut tx = self.timer_transaction(credential, owner, true).await?;
@@ -52,13 +59,14 @@ impl Store {
     }
 }
 
-/// Timers with pending events, for the supervisor's discovery pass.
+/// Timers with pending events, for the supervisor's discovery pass. In random
+/// order, so that timers that have to wait never keep the others out.
 pub(crate) async fn pending_in(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
     limit: u16,
 ) -> Result<Vec<Uuid>> {
-    let rows: Vec<String> = sqlx::query_scalar("SELECT DISTINCT namespace FROM timer_trigger_events WHERE owner_id=? AND state='pending' ORDER BY namespace LIMIT ?")
+    let rows: Vec<String> = sqlx::query_scalar("SELECT namespace FROM timer_trigger_events INDEXED BY timer_trigger_events_pending WHERE owner_id=? AND state='pending' GROUP BY namespace ORDER BY random() LIMIT ?")
         .bind(owner.to_string()).bind(i64::from(limit))
         .fetch_all(&mut **tx).await.map_err(unavailable)?;
     rows.iter()
@@ -73,10 +81,35 @@ async fn settle_all(
     state: &str,
     claim: Option<Uuid>,
 ) -> Result<()> {
-    sqlx::query("UPDATE timer_trigger_events SET state=?,claim_id=? WHERE owner_id=? AND namespace=? AND state='pending'")
+    sqlx::query("UPDATE timer_trigger_events INDEXED BY timer_trigger_events_pending SET state=?,claim_id=? WHERE owner_id=? AND namespace=? AND state='pending'")
         .bind(state).bind(claim.map(|c| c.to_string())).bind(owner.to_string()).bind(namespace.to_string())
         .execute(&mut **tx).await.map_err(unavailable)?;
     Ok(())
+}
+
+/// End the waiting mail of a timer whose filter changed.
+pub(super) async fn drop_mail(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    namespace: Uuid,
+) -> Result<()> {
+    sqlx::query("UPDATE timer_trigger_events INDEXED BY timer_trigger_events_pending SET state='suppressed' WHERE owner_id=? AND namespace=? AND state='pending' AND source='email'")
+        .bind(owner.to_string()).bind(namespace.to_string())
+        .execute(&mut **tx).await.map_err(unavailable)?;
+    Ok(())
+}
+
+/// Event starts of the last day, the longest minimum interval: how many, and the last.
+pub(super) async fn recent_starts(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    namespace: Uuid,
+    generation: i64,
+    now_ms: i64,
+) -> Result<(i64, Option<i64>)> {
+    sqlx::query_as("SELECT count(*),max(due_ms) FROM dormant_timer_claims WHERE owner_id=? AND namespace=? AND generation=? AND due_ms>? AND request_key LIKE 'event:%'")
+        .bind(owner.to_string()).bind(namespace.to_string()).bind(generation).bind(now_ms - 86_400_000)
+        .fetch_one(&mut **tx).await.map_err(unavailable)
 }
 
 /// Admit one run for all pending events of a timer. `Ok(None)` means nothing
@@ -125,24 +158,34 @@ pub(crate) async fn admit_pending_in_transaction(
         settle_all(tx, owner, namespace, "suppressed", None).await?;
         return Ok(None);
     }
-    let last: Option<i64> = sqlx::query_scalar("SELECT max(c.due_ms) FROM timer_trigger_events e JOIN dormant_timer_claims c ON c.claim_id=e.claim_id WHERE e.owner_id=? AND e.namespace=? AND e.state='admitted'")
-        .bind(owner.to_string()).bind(namespace.to_string())
-        .fetch_one(&mut **tx).await.map_err(unavailable)?;
-    if last.is_some_and(|at| now_ms.saturating_sub(at) < i64::from(trigger.min_interval_s) * 1000) {
+    let (starts, last) = recent_starts(tx, owner, namespace, timer.generation, now_ms).await?;
+    if last.is_some_and(|at| now_ms.saturating_sub(at) < i64::from(trigger.min_interval_s) * 1000)
+        || (trigger.mail.is_some() && starts >= super::mail_start::DAILY_MAX)
+    {
         return Ok(None);
     }
-    let events = sqlx::query("SELECT event_key,source,received_ms FROM timer_trigger_events WHERE owner_id=? AND namespace=? AND state='pending' ORDER BY received_ms,event_key")
+    let events = sqlx::query("SELECT event_key,source,received_ms FROM timer_trigger_events INDEXED BY timer_trigger_events_pending WHERE owner_id=? AND namespace=? AND state='pending' ORDER BY received_ms,event_key")
         .bind(owner.to_string()).bind(namespace.to_string())
         .fetch_all(&mut **tx).await.map_err(unavailable)?;
     let Some(first) = events.first() else {
         return Ok(None);
     };
     let received: i64 = first.get("received_ms");
-    let keys: Vec<&str> = events.iter().map(|event| event.get("event_key")).collect();
-    let mail = super::mail_start::note(tx, owner, &keys).await?;
-    if mail.is_some() && now_ms.saturating_sub(received) < super::mail_start::GATHER_MS {
+    let mails: Vec<&str> = events
+        .iter()
+        .filter(|event| event.get::<&str, _>("source") == TriggerSource::Email.text())
+        .map(|event| event.get("event_key"))
+        .collect();
+    if !mails.is_empty() && now_ms.saturating_sub(received) < super::mail_start::GATHER_MS {
         return Ok(None);
     }
+    let mail = match &trigger.mail {
+        Some(filter) if !mails.is_empty() => {
+            let room = TEXT_MAX.saturating_sub(instruction.len() + 2);
+            Some(super::mail_start::note(tx, owner, &filter.account, &mails, room).await?)
+        }
+        _ => None,
+    };
     let first_key: String = first.get("event_key");
     let source: String = first.get("source");
     let mut due = now_ms;
@@ -163,6 +206,10 @@ pub(crate) async fn admit_pending_in_transaction(
         format!("[Trigger: new inbound {source} event{more}]")
     });
     let text = format!("{instruction}\n\n{note}");
+    // The instruction is never cut. The events wait until it is shorter.
+    if text.len() > TEXT_MAX {
+        return Err(HistoryError::Conflict);
+    }
     let request = TimerInputRequest {
         claim: TimerClaimRequest {
             namespace,

@@ -624,7 +624,7 @@ mod event_triggers {
         let f = setup().await;
         let mut policy = quiet();
         policy.trigger = Some(TriggerConfig {
-            sources: vec![TriggerSource::Message, TriggerSource::Email],
+            sources: vec![TriggerSource::Other],
             min_interval_s: 3600,
             mail: None,
             other: Default::default(),
@@ -648,18 +648,13 @@ mod event_triggers {
                     .unwrap()
             }
         };
-        assert_eq!(record(TriggerSource::Message, "wa-1").await, 1);
+        assert_eq!(record(TriggerSource::Other, "wa-1").await, 1);
         assert_eq!(
-            record(TriggerSource::Message, "wa-1").await,
+            record(TriggerSource::Other, "wa-1").await,
             0,
             "replay is idempotent"
         );
-        assert_eq!(record(TriggerSource::Email, "mail-9").await, 1);
-        assert_eq!(
-            record(TriggerSource::Other, "x").await,
-            0,
-            "not a listened source"
-        );
+        assert_eq!(record(TriggerSource::Other, "hook-9").await, 1);
         assert_eq!(
             f.handle.pending_timer_trigger_namespaces(10).await.unwrap(),
             vec![namespace]
@@ -704,7 +699,7 @@ mod event_triggers {
             1
         );
         // Inside the minimum interval a new event waits instead of running.
-        assert_eq!(record(TriggerSource::Message, "wa-2").await, 1);
+        assert_eq!(record(TriggerSource::Other, "wa-2").await, 1);
         assert!(f
             .handle
             .admit_authorized_trigger_turn(&issuer, namespace, true)

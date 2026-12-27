@@ -53,6 +53,7 @@ impl TriggerSource {
 
 /// Run on inbound events instead of (or as well as) the clock. Events inside
 /// `min_interval_s` of the previous trigger run are coalesced into it.
+/// A field of a newer Core is ignored, so going back keeps the timer readable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggerConfig {
     pub sources: Vec<TriggerSource>,
@@ -133,6 +134,9 @@ fn validate(update: &mut PolicyUpdate, old: Option<&TriggerConfig>, now_ms: i64)
                 return Err(HistoryError::Invalid);
             }
             mail.normalize(old.and_then(|old| old.mail.as_ref()), now_ms)?;
+            trigger.min_interval_s = trigger
+                .min_interval_s
+                .max(super::mail_start::MIN_INTERVAL_S);
         }
     }
     Ok(())
@@ -205,6 +209,11 @@ pub(super) async fn write_in(
         }
     }
     validate(&mut update, old.trigger.as_ref(), now_ms)?;
+    // Mail that waits under the old filter must not start the timer under the new one.
+    let mail = |trigger: &Option<TriggerConfig>| trigger.as_ref().and_then(|t| t.mail.clone());
+    if mail(&old.trigger) != mail(&update.trigger) {
+        super::trigger::drop_mail(tx, owner, namespace).await?;
+    }
     let revision = old.revision.checked_add(1).ok_or(HistoryError::Conflict)?;
     let trigger_json = update
         .trigger
