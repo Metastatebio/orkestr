@@ -222,3 +222,56 @@ async fn zeros_that_nobody_chose_leave_two_retries_a_day() {
     assert!(!count(soon() + DAY_MS).await, "the next day");
     case.finish().await;
 }
+
+#[tokio::test]
+async fn a_provider_that_stays_down_gets_three_tries() {
+    let case = LedgerCase::new().await;
+    let (c, _) = timer_turn(&case).await;
+    let other = case.conversation("Other").await;
+    let insert = "INSERT INTO production_failure_classes(event_id,run_id,class) VALUES(?1,?1,?2)";
+    for attempt in 1..=4 {
+        let run = case.running_run(&c).await.0.to_string();
+        case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
+        execute(&case, insert, &[run, "provider".into()]).await;
+        assert_eq!(pass(&case).await, 0, "still down");
+        let key = format!("other-{attempt}");
+        case.running_turn(&other, &key).await;
+        case.finish_turn(&other, &key).await;
+        if attempt == 4 {
+            assert_eq!(pass(&case).await, 0, "three tries are used up");
+        } else {
+            assert_eq!(pass(&case).await, 1, "try {attempt}");
+            case.start_turn(&c, &format!("try-{attempt}")).await;
+        }
+    }
+    case.finish().await;
+}
+
+#[tokio::test]
+async fn a_turn_the_host_job_took_is_left_to_it() {
+    for taken in [true, false] {
+        let case = LedgerCase::new().await;
+        let (c, run) = timer_turn(&case).await;
+        case.stop_turn(&c, LIMIT, Cut::Platform).await;
+        let named = if taken { run } else { Uuid::new_v4() };
+        let key = format!("deadline-continuation-{named}");
+        case.message(&c, &key, "go on", None, true).await;
+        assert_eq!(pass(&case).await, usize::from(!taken));
+        case.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_turn_of_a_timer_turned_off_stays_ended() {
+    for change in [
+        "UPDATE dormant_timers SET state='disabled',next_due_ms=NULL",
+        "UPDATE dormant_timer_claims SET cancelled=1",
+    ] {
+        let case = LedgerCase::new().await;
+        let (c, _) = timer_turn(&case).await;
+        case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
+        execute(&case, change, &[]).await;
+        assert_eq!(pass(&case).await, 0, "{change}");
+        case.finish().await;
+    }
+}
