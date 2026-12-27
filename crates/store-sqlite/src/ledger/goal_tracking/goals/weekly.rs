@@ -1,8 +1,5 @@
 //! One short overview of all goals per week, written by Core from its records.
-use super::{
-    read::{self, LINKED_PAUSE},
-    *,
-};
+use super::{read, *};
 use crate::{ledger::task_center::visible, timers::zoned};
 use jiff::civil;
 use orkestr_v2_contracts::ledger::GoalPace;
@@ -63,15 +60,15 @@ pub(crate) async fn draft_weekly_overview(
         return Ok(None);
     }
     let since = now - 7 * DAY_MS;
-    let goals = sqlx::query_as(&visible(&format!(
+    let goals = sqlx::query_as(&visible(
         "SELECT g.state,v.name,g.id IN (SELECT e.goal_id FROM ledger_goal_events e
              WHERE e.owner_id=?1 AND e.occurred_ms>=?2 AND (e.goal_revision=1
                OR e.event IN ('goal.set','goal.approved','goal.retargeted'))) AS changed
          FROM ledger_goals g JOIN visible v ON v.conversation_id=g.conversation_id
          WHERE g.owner_id=?1 AND (json_extract(g.state,'$.done_ms')>=?2
-           OR (json_extract(g.state,'$.status') NOT IN ('paused','done') AND NOT {LINKED_PAUSE}))
-         ORDER BY json_extract(g.state,'$.due'),g.id"
-    )))
+           OR json_extract(g.state,'$.status') NOT IN ('paused','done'))
+         ORDER BY json_extract(g.state,'$.due'),g.id",
+    ))
     .bind(&owner)
     .bind(since)
     .fetch_all(&mut *c)

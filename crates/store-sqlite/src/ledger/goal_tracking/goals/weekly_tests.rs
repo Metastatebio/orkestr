@@ -151,6 +151,77 @@ async fn only_a_goal_that_became_done_this_week_counts_as_reached() {
 }
 
 #[tokio::test]
+async fn a_paused_task_hides_no_late_goal_and_a_goal_created_as_done_is_reached() {
+    let lab = Lab::new().await;
+    let fields = |title: &str, status| GoalFields {
+        title: title.into(),
+        objective: "Synthetic outcome".into(),
+        status,
+        progress: None,
+        next_step: None,
+    };
+    let create = |fields| {
+        LedgerCommand::GoalSet(GoalSet {
+            target: GoalSetTarget::Create {
+                conversation_id: lab.c.clone(),
+            },
+            position: None,
+            tell_thread: false,
+            fields,
+        })
+    };
+    let done = create(fields("Owner done", GoalStatus::Done));
+    lab.owner("owner-done", done).await.unwrap();
+    for (key, more) in [
+        ("agent-done", serde_json::json!({"status": "done"})),
+        (
+            "late",
+            serde_json::json!({"status": "active", "due": "2020-01-31"}),
+        ),
+    ] {
+        let mut command = more;
+        command["kind"] = "goal.update".into();
+        command["goal_id"] = serde_json::json!(Uuid::new_v4());
+        command["title"] = key.into();
+        lab.agent(key, serde_json::from_value(command).unwrap())
+            .await
+            .unwrap();
+    }
+    let task = lab.task("step").await;
+    let late: String = sqlx::query_scalar(
+        "SELECT id FROM ledger_goals WHERE json_extract(state,'$.title')='late'",
+    )
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    let link = LedgerCommand::TaskSetGoal(TaskSetGoal {
+        task_id: task,
+        expected_revision: lab.detail(task).await.task.revision,
+        goal_id: Some(LedgerGoalId(Uuid::parse_str(&late).unwrap())),
+    });
+    lab.owner("link", link).await.unwrap();
+    lab.owner("pause", control(task, TaskControlOp::Pause, None))
+        .await
+        .unwrap();
+    let now = now_ms();
+    let today = Timestamp::from_millisecond(now)
+        .unwrap()
+        .to_zoned(TimeZone::UTC);
+    let due = WeeklyOverview {
+        weekday: today.date().weekday().to_monday_one_offset() as u8,
+        minute_of_day: 0,
+        timezone: "UTC".into(),
+        ..setting(lab.c.clone())
+    };
+    let mut c = lab.store().pool.acquire().await.unwrap();
+    let draft = draft_weekly_overview(&mut c, lab.case.owner(), &due, LINK, now).await;
+    let text = draft.unwrap().unwrap().1;
+    drop(c);
+    assert!(text.contains("2 reached this week · 1 late"), "{text}");
+    lab.finish().await;
+}
+
+#[tokio::test]
 async fn two_triggers_and_a_restart_write_one_post() {
     let lab = Lab::new().await;
     let store = lab
