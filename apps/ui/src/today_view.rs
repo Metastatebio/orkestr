@@ -112,7 +112,9 @@ pub fn TodayList(csrf: String) -> Element {
     let running = groups.running.rows.as_deref().unwrap_or_default();
     let not_in_list = groups.not_in_list.rows.as_deref().unwrap_or_default();
     let blocked = groups.blocked.rows.as_deref().unwrap_or_default();
-    let (checked, unchecked): (Vec<_>, Vec<_>) = blocked.iter().partition(|row| row.checked);
+    // Only what names nobody is put away when it gets old.
+    let (unchecked, checked): (Vec<_>, Vec<_>) =
+        (blocked.iter()).partition(|row| row.on.is_none() && unchecked(row, now));
     let (on_owner, on_others): (Vec<_>, Vec<_>) =
         (checked.into_iter()).partition(|row| row.on == Some(BlockedOn::Owner));
     rsx! {
@@ -167,7 +169,7 @@ pub fn TodayList(csrf: String) -> Element {
             }
             if !unchecked.is_empty() {
                 details {
-                    summary { "Older blockers that were not checked in the last week" }
+                    summary { "Older blockers that do not say who must act" }
                     p { "Each chat checks its own in its next session. They may be over." }
                     ul {
                         for row in unchecked {
@@ -305,6 +307,12 @@ fn StuckRow(row: StuckChat, csrf: String, now: i64, ondone: EventHandler<()>) ->
     }
 }
 
+/// Nobody looked at it for a week: it may be over.
+fn unchecked(row: &Blocked, now: i64) -> bool {
+    row.checked_ms
+        .is_none_or(|at| now - at >= 7 * 24 * 60 * 60 * 1000)
+}
+
 /// What blocks a goal, who must act and since when.
 #[component]
 fn BlockedRow(row: Blocked, now: i64) -> Element {
@@ -315,7 +323,13 @@ fn BlockedRow(row: Blocked, now: i64) -> Element {
             a { href: chat(&id), {chat_title(&row.conversation)} }
             if let Some(at) = row.since_ms { Since { at, now } }
             p { "{row.text}" span { class: "ledger-meta", " · {row.title}" } }
-            if row.checked {
+            if row.on.is_some() && unchecked(&row, now) {
+                p { class: "ledger-meta",
+                    if let Some(at) = row.checked_ms { "Not checked since {message_time::short(at, now)}" }
+                    else { "Not checked yet" }
+                }
+            }
+            if row.on.is_some() || row.checked_ms.is_some() {
                 p { class: "today-next",
                     "Next: {next}"
                     if let Some(at) = row.until_ms { ", until {message_time::short(at, now)}" }

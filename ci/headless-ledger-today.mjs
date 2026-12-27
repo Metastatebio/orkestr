@@ -53,9 +53,9 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
       running: [{ ...chat(4207, 'Assistant', 5, work), conversation: { id: A, title: 'Assistant' } },
         chat(4208, 'Sample list', 5, work), chat(4209, 'Late start', 2, { waiting_for_room: true })],
       blocked: [
-        chat(4210, 'Invoices', 60, { title: 'Pay on time', text: 'The bank form is missing', on: 'owner', checked: true }),
-        chat(4207, 'Assistant', 180, { title: 'Offer', text: 'No price yet', on: { person: 'Supplier' }, checked: true }),
-        { ...chat(4211, 'Old notes', 0, { title: 'Archive', text: 'Something was missing', checked: false }), since_ms: undefined }],
+        chat(4210, 'Invoices', 60, { title: 'Pay on time', text: 'The bank form is missing', on: 'owner', checked_ms: now - 9 * 86_400_000 }),
+        chat(4207, 'Assistant', 180, { title: 'Offer', text: 'No price yet', on: { person: 'Supplier' }, checked_ms: now }),
+        { ...chat(4211, 'Old notes', 0, { title: 'Archive', text: 'Something was missing' }), since_ms: undefined }],
       threads: [
       thread(A, 'Assistant'),
       thread(uuid(4204), 'Quiet thread'),
@@ -77,7 +77,10 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
     const question1 = ['Assistant', await page.$eval(`${needsYou} time`, node => node.textContent),
       question.request.question, `Next: ${question.request.after_answer}`, 'Open in the chat'];
     const toChat = 'Open the chat';
-    assert.deepEqual(await lines(needsYou), [question1, ['Invoices', '1 h', 'The bank form is missing · Pay on time',
+    const needs = await lines(needsYou);
+    // It names the owner, so it stays here however old the check is.
+    assert.match(needs[1].splice(3, 1)[0], /^Not checked since ./);
+    assert.deepEqual(needs, [question1, ['Invoices', '1 h', 'The bank form is missing · Pay on time',
       'Next: tell the chat; it asks you in its next session', toChat]]);
     assert.deepEqual(await lines(waiting), [
       ['Assistant', '3 h', 'No price yet · Offer', 'Next: Supplier must act', toChat],

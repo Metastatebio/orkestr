@@ -124,8 +124,9 @@ pub struct Blocked {
     /// The day the wait ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until_ms: Option<i64>,
-    /// The chat looked at it in the last week and said who must act.
-    pub checked: bool,
+    /// When the chat last looked at it. None for a text that never said who must act.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

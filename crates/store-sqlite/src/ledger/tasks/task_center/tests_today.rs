@@ -265,14 +265,14 @@ async fn record_blockers(lab: &Lab, key: &str, blockers: serde_json::Value) {
     lab.agent(key, command).await.unwrap();
 }
 
-/// Text, who must act, and whether it was checked, in the order of the list.
-async fn blockers(lab: &Lab) -> Vec<(String, Option<BlockedOn>, bool)> {
+/// Text, who must act, and when it was checked, in the order of the list.
+async fn blockers(lab: &Lab) -> Vec<(String, Option<BlockedOn>, Option<i64>)> {
     let rows = read(lab).await.blocked.unwrap().into_iter();
-    rows.map(|row| (row.text, row.on, row.checked)).collect()
+    rows.map(|row| (row.text, row.on, row.checked_ms)).collect()
 }
 
 #[tokio::test]
-async fn each_blocker_says_who_must_act_until_nobody_checks_it_for_a_week() {
+async fn each_blocker_says_who_must_act_and_when_it_was_checked() {
     let lab = Lab::named("Invoices").await;
     lab.store()
         .set_task_center_goals(lab.case.browser(), lab.case.owner(), &lab.c, true)
@@ -283,42 +283,40 @@ async fn each_blocker_says_who_must_act_until_nobody_checks_it_for_a_week() {
         {"text": "c", "owner": "person:Supplier", "since_ms": 3}, {"text": "d", "owner": "machine:Export", "since_ms": 4},
         "old text", {"text": "new", "owner": "person:Bank"}]);
     record_blockers(&lab, "first", all.clone()).await;
-    let named = |text: &str, on| (text.to_owned(), Some(on), true);
-    let others = [
-        named("b", BlockedOn::Chat("Grants".into())),
-        named("c", BlockedOn::Person("Supplier".into())),
-        named("d", BlockedOn::Machine("Export".into())),
-        named("new", BlockedOn::Person("Bank".into())),
-    ];
-    let unsaid = [("old text".to_owned(), None, false)];
-    let on_owner = [named("a", BlockedOn::Owner)];
-    let listed = [&unsaid[..], &on_owner, &others].concat();
-    assert_eq!(blockers(&lab).await, listed);
+    let listed = blockers(&lab).await;
+    let checked = listed[1].2;
+    assert!(checked.is_some());
+    let named = |text: &str, on| (text.to_owned(), Some(on), checked);
+    assert_eq!(
+        listed,
+        [
+            ("old text".to_owned(), None, None),
+            named("a", BlockedOn::Owner),
+            named("b", BlockedOn::Chat("Grants".into())),
+            named("c", BlockedOn::Person("Supplier".into())),
+            named("d", BlockedOn::Machine("Export".into())),
+            named("new", BlockedOn::Person("Bank".into())),
+        ]
+    );
     let since = read(&lab).await.blocked.unwrap()[5].since_ms;
     assert!(since.is_some(), "Core dates a new blocker");
 
-    // An open question of the chat stands for its blocker on the owner. His
-    // answer clears it, until the chat looks again.
+    // A question says nothing about a blocker: neither it nor its answer hides one.
     let request = lab.open("ask-1", ask("first", None)).await;
-    let without = [&unsaid[..], &others].concat();
-    assert_eq!(blockers(&lab).await, without);
+    assert_eq!(blockers(&lab).await, listed);
     lab.owner("answer", respond(request.id, 1, text("Yes")))
         .await
         .unwrap();
-    assert!(read(&lab).await.needs_you.unwrap().requests.is_empty());
-    assert_eq!(blockers(&lab).await, without);
+    assert_eq!(blockers(&lab).await, listed);
 
-    // A week without a check. The same list again is a check, and keeps the dates.
-    let week = "UPDATE ledger_goals SET state=json_set(state,'$.blockers_checked_ms',?)";
-    let old = lab_now() - 7 * 24 * 60 * 60 * 1000;
-    sqlx::query(week)
-        .bind(old)
+    // The same list again is a check, and keeps the dates.
+    sqlx::query("UPDATE ledger_goals SET state=json_set(state,'$.blockers_checked_ms',5)")
         .execute(&lab.store().pool)
         .await
         .unwrap();
-    assert!(blockers(&lab).await.iter().all(|row| !row.2));
+    assert_eq!(blockers(&lab).await[1].2, Some(5));
     record_blockers(&lab, "again", all).await;
-    assert_eq!(blockers(&lab).await, listed);
+    assert!(blockers(&lab).await[1].2 >= checked);
     assert_eq!(read(&lab).await.blocked.unwrap()[5].since_ms, since);
 
     record_blockers(&lab, "over", serde_json::json!([])).await;
@@ -327,29 +325,34 @@ async fn each_blocker_says_who_must_act_until_nobody_checks_it_for_a_week() {
 }
 
 #[tokio::test]
-async fn a_fact_a_task_waits_for_is_listed_unless_the_chat_says_who_must_act() {
+async fn every_wait_of_a_task_is_listed_and_the_same_one_only_once() {
     let lab = Lab::named("Invoices").await;
     let task = lab.task("task").await;
-    lab.agent("wait", record(task, "offer", None))
-        .await
-        .unwrap();
-    assert_eq!(
-        blockers(&lab).await,
-        [("The synthetic condition offer holds".into(), None, true)]
-    );
+    for key in ["offer", "price"] {
+        let wait = lab.agent(key, record(task, key, None));
+        wait.await.unwrap();
+    }
+    lab.task("other").await;
+    let other = "UPDATE ledger_dependencies SET kind='task_outcome',
+        upstream_task_id=(SELECT id FROM ledger_tasks WHERE id<>task_id) WHERE dependency_key='price'";
+    sqlx::query(other).execute(&lab.store().pool).await.unwrap();
     lab.store()
         .set_task_center_goals(lab.case.browser(), lab.case.owner(), &lab.c, true)
         .await
         .unwrap();
-    let supplier = serde_json::json!([{"text": "No offer yet", "owner": "person:Supplier"}]);
-    record_blockers(&lab, "goal", supplier).await;
+    let blocked = serde_json::json!([{"text": "No samples yet", "owner": "person:Supplier"},
+        {"text": "The synthetic condition offer holds", "owner": "person:Supplier"}]);
+    record_blockers(&lab, "goal", blocked).await;
+    let listed = blockers(&lab).await.into_iter();
+    let mut texts: Vec<_> = listed.map(|row| (row.0, row.1.is_some())).collect();
+    texts.sort();
     assert_eq!(
-        blockers(&lab).await,
-        [(
-            "No offer yet".into(),
-            Some(BlockedOn::Person("Supplier".into())),
-            true
-        )]
+        texts,
+        [
+            ("No samples yet".into(), true),
+            ("The synthetic condition offer holds".into(), true),
+            ("The synthetic condition price holds".into(), false),
+        ]
     );
     lab.finish().await;
 }
