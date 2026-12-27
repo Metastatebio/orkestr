@@ -68,7 +68,7 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
             return self._reply(201, {'changed': True, 'timer': timer('n', body['label'])})
         if path == '/agent-timers/upsert' and self.command == 'POST':
             if body['label'] == 'Busy':
-                return self._reply(409, {'code': 'agent_timer_busy'})
+                return self._reply(409, {'code': 'agent_timer_busy', 'message': 'Try again later'})
             # The server moves the timer with this label: always the same one.
             return self._reply(200, {'changed': True, 'timer': timer(CHECK, body['label'])})
         if path == f'/agent-timers/{CHECK}/control':
@@ -221,6 +221,9 @@ class AgentTimerClient(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(FakeV2.calls[-1][2]['schedule'], {
             'kind': 'mail', 'account': 'Work', 'from': 'bank.example', 'subject': ['loan', 'offer']})
+        code, _, err = self.run_cli('upsert', '--label', 'Busy', '--mail', 'Work', '--subject', 'loan', '--text', 'x')
+        self.assertNotEqual(code, 0)
+        self.assertIn('Try again later', err)
         calls = len(FakeV2.calls)
         for extra, refused in ((('--mail', 'Work'), 'mail_needs_sender_or_subject'),
                                (('--daily', '08:00', '--timezone', 'UTC', '--sender', 'a.example'),

@@ -68,6 +68,11 @@ fn error(e: HistoryError) -> Error {
             "conversation_archived",
             "This chat is archived. Its timers stay stopped.",
         ),
+        HistoryError::UnknownMailbox => Error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "timer_mailbox_unknown",
+            "No mail was copied from a mailbox with this name yet. Use the name that the Inbox shows. A new mailbox works after its first copied mail.",
+        ),
         HistoryError::Unavailable => Error(
             StatusCode::SERVICE_UNAVAILABLE,
             "timer_unavailable",

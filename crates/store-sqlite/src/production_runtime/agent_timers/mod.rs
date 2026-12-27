@@ -34,6 +34,7 @@ use crate::timers::{
     },
     authority::store_clock,
     local_time_label,
+    policy::TriggerConfig,
     policy::FOREVER_MS,
     TimerSchedule, TimerState,
 };
@@ -155,26 +156,29 @@ fn describe(schedule: &TimerSchedule) -> String {
         TimerSchedule::Dormant { .. } => "dormant legacy cadence".into(),
     }
 }
-fn view(facts: &AgentTimerFacts, now: i64) -> AgentTimerView {
+/// `member`: another person started the turn, who may not see the mailboxes.
+fn view(facts: &AgentTimerFacts, now: i64, member: bool) -> AgentTimerView {
     let listing = &facts.listing;
     let receipt = &listing.detail.receipt;
     AgentTimerView {
         namespace: receipt.namespace,
         label: listing.label.clone(),
         state: state_text(receipt.state).into(),
-        schedule: match listing
-            .policy
-            .trigger
-            .as_ref()
-            .and_then(|t| t.mail.as_ref())
-        {
-            Some(mail) if listing.detail.schedule == TimerSchedule::Event => mail.describe(),
-            Some(mail) => format!(
-                "{}, {}",
-                describe(&listing.detail.schedule),
-                mail.describe()
-            ),
-            None => describe(&listing.detail.schedule),
+        schedule: match &listing.policy.trigger {
+            Some(TriggerConfig {
+                mail: Some(mail), ..
+            }) => {
+                let mail = if member {
+                    "on mail".into()
+                } else {
+                    mail.describe()
+                };
+                match &listing.detail.schedule {
+                    TimerSchedule::Event => mail,
+                    clock => format!("{}, {mail}", describe(clock)),
+                }
+            }
+            _ => describe(&listing.detail.schedule),
         },
         next_due_ms: receipt.next_due_ms.filter(|due| *due < FOREVER_MS),
         pause_until_ms: listing.policy.pause_until_ms.filter(|until| *until > now),
@@ -213,6 +217,31 @@ async fn timer_started(tx: &mut SqliteConnection, input: &str) -> Step<bool> {
     Ok(n != 0)
 }
 
+/// Whether another person of a group started the running turn. The owner's
+/// mailboxes are not theirs to see or to use.
+async fn member_turn(tx: &mut SqliteConnection, run: Option<&str>) -> R<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM production_runs r JOIN message_authors a ON a.message_id=r.message_id WHERE r.id=? AND a.author IN ('member','v1_external'))")
+        .bind(run)
+        .fetch_one(tx)
+        .await
+        .map_err(unavailable)
+}
+
+async fn mail_allowed(
+    tx: &mut SqliteConnection,
+    schedule: &AgentTimerSchedule,
+    run: &str,
+) -> Step<()> {
+    if matches!(schedule, AgentTimerSchedule::Mail { .. })
+        && member_turn(tx, Some(run))
+            .await
+            .map_err(|_| "agent_timer_unavailable")?
+    {
+        return Err("agent_timer_mail_owner_only");
+    }
+    Ok(())
+}
+
 /// Refusal codes of one step; mapped to HTTP statuses by the server.
 type Step<T> = std::result::Result<T, &'static str>;
 
@@ -248,7 +277,7 @@ async fn settle(
                 .await
                 .map_err(|_| ResourceError::Unavailable)?;
             match agent_timer_one(&mut savepoint, owner, conversation, namespace).await {
-                Ok(facts) => view(&facts, now),
+                Ok(facts) => view(&facts, now, member_turn(&mut savepoint, run).await?),
                 Err(refusal) => {
                     savepoint.rollback().await.map_err(unavailable)?;
                     return Ok(Err(refusal.code()));
@@ -408,26 +437,28 @@ impl Store {
         conversation: &ConversationId,
     ) -> R<AgentTimerList> {
         let (mut tx, caller) = self.agent_timer_scope(grant, conversation, false).await?;
-        if running_deep(&mut tx, &caller.owner, conversation)
-            .await?
-            .is_none()
-        {
+        let Some((run, _)) = running_deep(&mut tx, &caller.owner, conversation).await? else {
             return Err(ResourceError::Conflict("agent_timer_no_running_turn"));
-        }
+        };
+        let member = member_turn(&mut tx, Some(&run)).await?;
         let now = store_clock(&mut tx)
             .await
             .map_err(|_| ResourceError::Unavailable)?;
         let facts = agent_timer_list(&mut tx, &caller.owner, conversation)
             .await
             .map_err(|r| ResourceError::Conflict(r.code()))?;
-        let mail_accounts = crate::timers::mail_start::accounts(&mut tx, &caller.owner.to_string())
-            .await
-            .map_err(|_| ResourceError::Unavailable)?;
+        let mail_accounts = if member {
+            Vec::new()
+        } else {
+            crate::timers::mail_start::accounts(&mut tx, &caller.owner.to_string())
+                .await
+                .map_err(|_| ResourceError::Unavailable)?
+        };
         tx.commit().await.map_err(unavailable)?;
         Ok(AgentTimerList {
             conversation_id: conversation.clone(),
             mail_accounts,
-            timers: facts.iter().map(|f| view(f, now)).collect(),
+            timers: facts.iter().map(|f| view(f, now, member)).collect(),
         })
     }
 
@@ -487,6 +518,7 @@ impl Store {
             {
                 return Err("agent_timer_timer_turn");
             }
+            mail_allowed(&mut savepoint, &request.schedule, run).await?;
             let now = store_clock(&mut savepoint)
                 .await
                 .map_err(|_| "agent_timer_unavailable")?;
@@ -583,6 +615,7 @@ impl Store {
             {
                 return Err("agent_timer_timer_turn");
             }
+            mail_allowed(&mut savepoint, &request.schedule, run).await?;
             let now = store_clock(&mut savepoint)
                 .await
                 .map_err(|_| "agent_timer_unavailable")?;

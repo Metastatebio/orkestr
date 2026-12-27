@@ -33,7 +33,7 @@ pub struct RuleForm {
     pub on_email: bool,
     pub mail_account: String,
     pub mail_from: String,
-    /// Comma separated.
+    /// One phrase per line.
     pub mail_subject: String,
     /// Another event source of an existing timer; kept, not offered.
     pub on_other: bool,
@@ -177,7 +177,7 @@ impl RuleForm {
         if account.is_empty() {
             return Err("Name the mailbox, as the Inbox shows it.".into());
         }
-        let parts = self.mail_subject.split(',').map(str::trim);
+        let parts = self.mail_subject.lines().map(str::trim);
         let subject: Vec<String> = parts.filter(|p| !p.is_empty()).map(str::to_owned).collect();
         let from = Some(self.mail_from.trim().to_owned()).filter(|from| !from.is_empty());
         if from.is_none() && subject.is_empty() {
@@ -254,7 +254,7 @@ impl RuleForm {
     }
 
     /// Bodies for an edit: changed schedule/instructions and the policy.
-    pub fn edit_bodies(&self) -> Result<(Option<Value>, Value), String> {
+    pub fn edit_request(&self) -> Result<(&'static str, &'static str, Value), String> {
         let editing = self.editing.as_ref().ok_or("Nothing is being edited.")?;
         let built = self.build()?;
         let text_changed = editing
@@ -274,7 +274,14 @@ impl RuleForm {
                 body
             });
         let policy = json!({"expected_revision": editing.policy_revision, "policy": built.policy});
-        Ok((schedule, policy))
+        // One request, so a refused filter leaves the old rule and text.
+        Ok(match schedule {
+            Some(mut body) => {
+                body["policy"] = policy;
+                ("POST", "schedule", body)
+            }
+            None => ("PUT", "policy", policy),
+        })
     }
 
     /// A form pre-filled from an existing timer.
@@ -335,7 +342,7 @@ impl RuleForm {
                 if let Some(mail) = &trigger.mail {
                     form.mail_account.clone_from(&mail.account);
                     form.mail_from = mail.from.clone().unwrap_or_default();
-                    form.mail_subject = mail.subject.join(", ");
+                    form.mail_subject = mail.subject.join("\n");
                 }
                 form.min_interval_s = trigger.min_interval_s.to_string();
             }

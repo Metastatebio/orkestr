@@ -78,6 +78,7 @@ impl From<HistoryError> for AgentTimerRefusal {
     fn from(error: HistoryError) -> Self {
         match error {
             HistoryError::Invalid => Self::InvalidSchedule,
+            HistoryError::UnknownMailbox => Self::MailAccount,
             HistoryError::NotFound => Self::NotFound,
             HistoryError::Conflict | HistoryError::Archived => Self::Conflict,
 
@@ -135,8 +136,8 @@ pub(crate) fn agent_schedule(value: &AgentTimerSchedule, now_ms: i64) -> Step<Ti
 }
 
 /// Make the timer start on the mail its schedule names. A mail timer moved to
-/// a time loses its mail; mail the owner added to a timed one stays. Another event source the owner chose stays. Mail
-/// starts keep the smallest distance of recurring timers.
+/// a time loses its mail; mail the owner added to a timed one stays, and so
+/// does another event source.
 pub(crate) async fn agent_timer_mail(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
@@ -167,9 +168,6 @@ pub(crate) async fn agent_timer_mail(
     if let Some(mail) = &mut mail {
         mail.normalize(old_mail, now_ms)
             .map_err(|_| AgentTimerRefusal::MailFilter)?;
-        if !mail_start::known(tx, &owner.to_string(), &mail.account).await? {
-            return Err(AgentTimerRefusal::MailAccount);
-        }
     }
     if mail.as_ref() == old_mail {
         return Ok(false);
@@ -182,8 +180,6 @@ pub(crate) async fn agent_timer_mail(
     trigger.sources.retain(|s| *s != TriggerSource::Email);
     if mail.is_some() {
         trigger.sources.push(TriggerSource::Email);
-        let least = (AGENT_TIMER_MIN_INTERVAL_MS / 1000) as u32;
-        trigger.min_interval_s = trigger.min_interval_s.max(least);
     }
     trigger.mail = mail;
     write_in(tx, owner, namespace, None, now_ms, |policy, _| {

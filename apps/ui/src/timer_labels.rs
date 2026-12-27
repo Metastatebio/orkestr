@@ -127,17 +127,19 @@ pub fn schedule_label(schedule: &crate::timers::Schedule) -> String {
 /// What starts the timer besides (or instead of) the clock.
 pub fn trigger_label(policy: Option<&crate::timers::Policy>) -> Option<String> {
     let trigger = policy?.trigger.as_ref()?;
+    // Older timers name sources that start nothing any more.
     let names: Vec<String> = trigger
         .sources
         .iter()
-        .map(|s| match s.as_str() {
-            "email" => trigger
-                .mail
-                .as_ref()
-                .map_or("on new mail".into(), |mail| mail.words()),
-            _ => "on another event".into(),
+        .filter_map(|source| match source.as_str() {
+            "email" => trigger.mail.as_ref().map(|mail| mail.words()),
+            "other" => Some("on another event".into()),
+            _ => None,
         })
         .collect();
+    if names.is_empty() {
+        return Some("Needs a new start condition".into());
+    }
     let mut text = format!("Also runs {}", names.join(" or "));
     if trigger.min_interval_s > 0 {
         text.push_str(&format!(
@@ -190,6 +192,17 @@ pub fn silent_runs_label(stats: Option<&crate::timers::Stats>) -> Option<String>
             if n == 1 { "" } else { "s" }
         )
     })
+}
+
+/// An event that has waited over 15 minutes for its run, whatever the reason.
+pub fn waiting_label(stats: Option<&crate::timers::Stats>, now_ms: i64) -> Option<String> {
+    let stats = stats?;
+    let since = utc_time(stats.waiting_since_ms?);
+    if stats.mail_limit {
+        return Some(format!("Since {since}: 24 mail starts in 24 hours reached"));
+    }
+    (now_ms - stats.waiting_since_ms? > 900_000)
+        .then(|| format!("Since {since}: did not start yet"))
 }
 
 /// Whether the timer is running, and if not, why and until when.

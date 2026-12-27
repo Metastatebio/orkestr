@@ -68,9 +68,9 @@ class CoreResponseProcessor(request.HTTPErrorProcessor):
 
 
 class TimerError(RuntimeError):
-    def __init__(self, status, code):
+    def __init__(self, status, code, message=None):
         super().__init__(f'{status}:{code}')
-        self.status, self.code = status, code
+        self.status, self.code, self.message = status, code, message
 
 
 AGENT_INSTRUCTIONS = """Timers of this thread (Orkestr agent timer tool)
@@ -259,16 +259,19 @@ class Client:
             with request.build_opener(CoreResponseProcessor()).open(req, timeout=self.timeout) as response:
                 raw = response.read()
         except error.HTTPError as failure:
+            message = None
             try:
                 if 300 <= failure.code < 400:
                     code = 'unexpected_redirect'
                 else:
-                    code = str(json.loads(failure.read()).get('code') or 'http_error')[:64]
+                    reply = json.loads(failure.read())
+                    code = str(reply.get('code') or 'http_error')[:64]
+                    message = str(reply.get('message') or '')[:300]
             except (ValueError, AttributeError):
                 code = 'http_error'
             finally:
                 failure.close()
-            raise TimerError(failure.code, code) from None
+            raise TimerError(failure.code, code, message) from None
         except (error.URLError, OSError):
             raise TimerError(0, 'unreachable') from None
         return json.loads(raw) if raw else None
@@ -435,6 +438,8 @@ def main(argv=None):
                     'skip_next': 'skips its next run'}[operation]
     except TimerError as failure:
         line = {'ok': False, 'status': failure.status, 'code': failure.code}
+        if failure.message:
+            line['message'] = failure.message
         key = getattr(failure, 'request_key', None)
         if key:
             # Rerun with --request-key KEY: the same key never applies twice.

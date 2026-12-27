@@ -11,6 +11,8 @@ pub enum HistoryError {
     Conflict,
     /// The timer's conversation is archived.
     Archived,
+    /// No mail was ever copied from this mailbox.
+    UnknownMailbox,
     Unavailable,
 }
 pub type Result<T> = std::result::Result<T, HistoryError>;
