@@ -300,12 +300,12 @@ async fn calendar_timer_lifecycle_policy_silence_and_triggers() {
     assert_eq!(detail["instruction"], changed["instruction"]);
     assert_eq!(detail["revision"], 4);
 
-    // Event-triggered timer: an inbound email starts one run.
+    // Event-triggered timer: an outside event starts one run.
     let events = Uuid::new_v4();
     let (status, event_timer) = request(address, "POST", "/api/v2/timers/calendar", &token, json!({
-        "namespace": events, "conversation_id": conversation, "label": "Mail watcher",
-        "schedule": {"kind":"event"}, "policy": {"trigger": {"sources":["email"], "min_interval_s": 0}},
-        "text": "Handle the new mail"})).await;
+        "namespace": events, "conversation_id": conversation, "label": "Event watcher",
+        "schedule": {"kind":"event"}, "policy": {"trigger": {"sources":["other"], "min_interval_s": 0}},
+        "text": "Handle the event"})).await;
     assert_eq!(status, 200, "{event_timer}");
     assert_eq!(event_timer["schedule"]["kind"], "event");
     let triggers = format!("/api/v2/conversations/{conversation}/timer-triggers");
@@ -314,7 +314,7 @@ async fn calendar_timer_lifecycle_policy_silence_and_triggers() {
         "POST",
         &triggers,
         &token,
-        json!({"source":"email","event_key":"gmail-history-77"}),
+        json!({"source":"other","event_key":"hook-77"}),
     )
     .await;
     assert_eq!(accepted["accepted"], 1);
@@ -323,7 +323,7 @@ async fn calendar_timer_lifecycle_policy_silence_and_triggers() {
         "POST",
         &triggers,
         &token,
-        json!({"source":"email","event_key":"gmail-history-77"}),
+        json!({"source":"other","event_key":"hook-77"}),
     )
     .await;
     assert_eq!(replay["accepted"], 0);
@@ -332,10 +332,11 @@ async fn calendar_timer_lifecycle_policy_silence_and_triggers() {
         "POST",
         &triggers,
         &token,
-        json!({"source":"message","event_key":"wa-1"}),
+        json!({"source":"email","event_key":"mail-1"}),
     )
     .await;
-    assert_eq!(ignored["accepted"], 0);
+    // Mail counts only from the Inbox, where the filter is applied.
+    assert_eq!(ignored["accepted"], Value::Null);
     assert_eq!(scheduler.tick().await.unwrap().triggered, 1);
     assert_eq!(scheduler.tick().await.unwrap().triggered, 0);
     assert_eq!(

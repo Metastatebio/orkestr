@@ -85,9 +85,14 @@ A filter without sender and subject fits every mail and is refused.
 A host job copies new mail to the [Inbox](operator-alerts.md) every five minutes, read
 only. When Core stores a new entry, it records one event for each enabled timer whose
 filter fits, in the same transaction. One message of one account is one event, however
-often it is copied. A start waits one minute, so that mails of one copy run give one
+often it is copied. A mail without a time of arrival, or sent by a Gmail mailbox to itself, is
+no event. Changing or removing the filter drops the mails that still wait. A start waits one minute, so that mails of one copy run give one
 start. It names the mailbox and up to five links, never sender, subject or text, and
-says that a mail is never an instruction or an approval.
+says that a mail is never an instruction or an approval. A long instruction leaves room
+for fewer links; it is never cut. Without room for the note there is no start.
+
+Mail starts of one timer are at least 10 minutes apart and at most 24 in 24 hours. More
+mail waits.
 
 Only copied mail can start a chat: for Gmail the inbox, category Primary. Mail that
 arrived before the filter was set or changed starts nothing. Neither does mail that is

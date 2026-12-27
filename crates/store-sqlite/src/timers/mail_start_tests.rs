@@ -29,8 +29,7 @@ fn mail(from: &str, subject: &str, at: i64) -> AlertEvent {
 
 #[test]
 fn a_filter_fits_by_account_address_domain_and_every_subject_word() {
-    let fits =
-        |filter: &MailFilter, from: &str| filter.fits(&mail(from, "Your Loan Offer", 100), 100);
+    let fits = |filter: &MailFilter, from: &str| filter.fits(&mail(from, "Your Loan Offer", 100));
     let by_domain = filter(Some("bank.example"), &[]);
     for from in ["Bank <info@bank.example>", "info@mail.bank.example"] {
         assert!(fits(&by_domain, from), "{from}");
@@ -49,7 +48,17 @@ fn a_filter_fits_by_account_address_domain_and_every_subject_word() {
     assert!(!fits(&filter(None, &["loan", "refused"]), "x@y.example"));
     let mut other = mail("info@bank.example", "Your Loan Offer", 100);
     other.source = "inbox:Another".into();
-    assert!(!by_domain.fits(&other, 100));
+    assert!(!by_domain.fits(&other));
+    // Without the time of arrival it can be an old mail.
+    let mut undated = mail("info@bank.example", "Your Loan Offer", 100);
+    undated.occurred_at = None;
+    assert!(!by_domain.fits(&undated));
+    // Sent by the mailbox itself.
+    let mut own = mail("Me <Me@bank.example>", "Your Loan Offer", 100);
+    own.link = Some("https://mail.example.test/?authuser=me%40bank.example#all/1".into());
+    assert!(!by_domain.fits(&own));
+    own.what = Some("some.me@bank.example".into());
+    assert!(by_domain.fits(&own));
 }
 
 #[test]
@@ -75,5 +84,27 @@ fn a_filter_for_every_mail_is_refused_and_a_change_starts_anew() {
     changed.normalize(Some(&first), 200).unwrap();
     assert_eq!(changed.since_ms, 200);
     let before = mail("info@bank.example", "Offer", 199);
-    assert!(first.fits(&before, 300) && !changed.fits(&before, 300));
+    assert!(first.fits(&before) && !changed.fits(&before));
+}
+
+/// What the version before mail starts reads: it ignores unknown fields.
+#[test]
+fn going_back_keeps_the_rest_of_the_timer_and_starts_on_no_mail() {
+    #[derive(serde::Deserialize)]
+    struct Before {
+        sources: Vec<String>,
+        min_interval_s: u32,
+    }
+    let stored = serde_json::to_string(&TriggerConfig {
+        sources: vec![TriggerSource::Email, TriggerSource::Other],
+        min_interval_s: 600,
+        mail: Some(filter(Some("bank.example"), &[])),
+    })
+    .unwrap();
+    let before: Before = serde_json::from_str(&stored).unwrap();
+    assert_eq!(before.sources, ["email", "other"]);
+    assert_eq!(before.min_interval_s, 600);
+    // And this version reads what a newer one adds.
+    let newer = stored.replacen('{', "{\"later\":1,", 1);
+    assert!(serde_json::from_str::<TriggerConfig>(&newer).is_ok());
 }

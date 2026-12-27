@@ -6,7 +6,7 @@ async fn editing_queued_event_text_waits_for_a_new_real_trigger() {
     let f = setup().await;
     let mut policy = quiet();
     policy.trigger = Some(TriggerConfig {
-        sources: vec![TriggerSource::Message],
+        sources: vec![TriggerSource::Other],
         min_interval_s: 0,
         mail: None,
     });
@@ -18,7 +18,7 @@ async fn editing_queued_event_text_waits_for_a_new_real_trigger() {
             &f.token,
             &f.owner,
             &f.conversation,
-            TriggerSource::Message,
+            TriggerSource::Other,
             "before-edit",
         )
         .await
@@ -73,7 +73,7 @@ async fn editing_queued_event_text_waits_for_a_new_real_trigger() {
                 &f.token,
                 &f.owner,
                 &f.conversation,
-                TriggerSource::Message,
+                TriggerSource::Other,
                 "before-edit",
             )
             .await
@@ -94,7 +94,7 @@ async fn editing_queued_event_text_waits_for_a_new_real_trigger() {
                 &f.token,
                 &f.owner,
                 &f.conversation,
-                TriggerSource::Message,
+                TriggerSource::Other,
                 "after-edit",
             )
             .await
@@ -114,7 +114,7 @@ async fn editing_queued_event_text_waits_for_a_new_real_trigger() {
         .await
         .unwrap();
     assert!(text.starts_with("Current synthetic event instruction."));
-    assert!(text.contains("[Trigger: new inbound message event]"));
+    assert!(text.contains("[Trigger: new inbound other event]"));
     assert_eq!(next_due(&f, namespace).await, horizon);
     assert!(due_now(&f).await.is_empty());
     finish(f).await;
