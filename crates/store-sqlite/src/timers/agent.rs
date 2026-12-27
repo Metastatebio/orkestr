@@ -176,6 +176,7 @@ pub(crate) async fn agent_timer_mail(
         sources: Vec::new(),
         min_interval_s: 0,
         mail: None,
+        other: Default::default(),
     });
     trigger.sources.retain(|s| *s != TriggerSource::Email);
     if mail.is_some() {

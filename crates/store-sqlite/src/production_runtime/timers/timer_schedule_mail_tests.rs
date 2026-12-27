@@ -341,6 +341,7 @@ async fn an_older_message_or_mail_source_stays_readable_and_can_be_paused() {
         sources: vec![TriggerSource::Message],
         min_interval_s: 60,
         mail: None,
+        other: Default::default(),
     });
     let policy = f.store.timer_policy(&f.token, &f.owner, namespace);
     let revision = policy.await.unwrap().revision;
@@ -366,6 +367,7 @@ async fn a_refused_filter_leaves_the_old_text_and_a_known_mailbox_stays_valid() 
                 subject: vec![],
                 since_ms: 0,
             }),
+            other: Default::default(),
         });
         let f = &f;
         async move {
