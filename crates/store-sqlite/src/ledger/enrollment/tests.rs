@@ -1,5 +1,5 @@
 use super::*;
-use crate::ledger::tests_fixture::{ask, env, not_in_list, Lab};
+use crate::ledger::tests_fixture::{ask, env, Lab};
 use crate::production_runtime::ledger_fixture::LedgerCase;
 use orkestr_v2_contracts::{InputAuthor, SidebarKey};
 
@@ -123,9 +123,6 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
         .ledger_enroll(case.browser(), owner, &left, false)
         .await
         .unwrap();
-    for chat in [&new, &old] {
-        not_in_list(store, chat).await;
-    }
     let limits = LedgerSystemLimits {
         per_hour: 2,
         per_day: 5,
@@ -196,18 +193,52 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
     case.finish().await;
 }
 
+/// Zeros Core wrote carry no time, zeros the owner saved do.
 #[tokio::test]
-async fn the_first_turn_of_a_new_chat_can_already_ask() {
+async fn limits_nobody_chose_are_told_apart_from_the_owners_own() {
     let case = LedgerCase::new().await;
+    let (store, owner, browser) = (case.store(), case.owner(), case.browser());
     let chat = case.conversation("New").await;
     case.running_turn(&chat, "first").await;
-    let grant = case.grant(&chat).await;
-    let command = env("ask", LedgerCommand::RequestOpen(ask("question", None)));
-    let asked = case
-        .store()
-        .ledger_agent_command(&grant, &chat, &command)
-        .await;
-    assert!(asked.unwrap().applied);
+    store.ledger_take_in_chats().await.unwrap();
+    let saved = async || -> (i64, i64) {
+        sqlx::query_as(
+            "SELECT per_hour,updated_ms FROM ledger_system_limits WHERE conversation_id=?",
+        )
+        .bind(chat.to_string())
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(saved().await, (0, 0));
+    // The policy is rewritten, and the chat leaves and joins again.
+    update(&case, &chat, None, Some(FooterMode::Compact)).await;
+    for enrolled in [false, true] {
+        store
+            .ledger_enroll(browser, owner, &chat, enrolled)
+            .await
+            .unwrap();
+    }
+    store.ledger_take_in_chats().await.unwrap();
+    assert_eq!(saved().await, (0, 0));
+    let zeros = LedgerSystemLimits {
+        per_hour: 0,
+        per_day: 0,
+        max_hops: 0,
+    };
+    store
+        .set_ledger_system_limits(browser, owner, &chat, Some(&zeros))
+        .await
+        .unwrap();
+    let (_, chosen) = saved().await;
+    assert!(chosen > 0);
+    // Joining again leaves his choice alone.
+    sqlx::query("DELETE FROM ledger_enrollments")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    store.ledger_take_in_chats().await.unwrap();
+    assert_eq!(saved().await, (0, chosen));
     case.finish().await;
 }
 

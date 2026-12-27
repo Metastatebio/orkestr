@@ -194,18 +194,13 @@ impl Lab {
         let case = LedgerCase::new().await;
         let c = case.conversation(title).await;
         let grant = case.grant(&c).await;
-        // The first turn starts outside the list, the test after joining it.
-        let (browser, owner) = (case.browser(), case.owner());
-        let out = case.store().ledger_enroll(browser, owner, &c, false);
-        assert!(!out.await.unwrap());
         case.running_turn(&c, "turn-1").await;
         let (run, input) = case.running_run(&c).await;
-        not_in_list(case.store(), &c).await;
         // As the chats that joined by hand: default limits, with the footer.
         sqlx::query(
             "INSERT INTO ledger_enrollments(owner_id,conversation_id,enrolled_ms) VALUES(?,?,?)",
         )
-        .bind(owner.to_string())
+        .bind(case.owner().to_string())
         .bind(c.to_string())
         .bind(now_ms())
         .execute(&case.store().pool)

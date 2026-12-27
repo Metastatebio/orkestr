@@ -2029,6 +2029,9 @@ fn sentence(text: &str, rewrite: &dyn Fn(&str) -> String) -> String {
 
 fn goals_list(rows: &[Value], rewrite: &dyn Fn(&str) -> String) -> String {
     let mut lines = vec![format!("Goals ({})", rows.len())];
+    if rows.is_empty() {
+        lines.push("To start one: /goal add <title>".into());
+    }
     for row in rows.iter().take(GOAL_LIMIT) {
         let status = row["status"].as_str().unwrap_or_default();
         let mut status_word = status[..1].to_uppercase();

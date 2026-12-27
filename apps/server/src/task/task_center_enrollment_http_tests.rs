@@ -30,7 +30,7 @@ async fn task_center_policy_is_browser_only_and_keeps_legacy_enrollment() {
         (200, json!({"enrolled": true, "changed": true}))
     );
     let (status, policy) = send(&case.state, "GET", &path, &headers, "").await;
-    assert_eq!((status, &policy["enrolled"]), (200, &json!(false)));
+    assert_eq!((status, &policy["enrolled"]), (200, &json!(true)));
     let (_, legacy) = send(
         &case.state,
         "GET",

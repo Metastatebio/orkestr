@@ -71,7 +71,6 @@ async fn references_never_cross_conversations_or_predate_the_request_or_enrollme
     let other = case.conversation("Other").await;
     let other_grant = case.grant(&other).await;
     case.running_turn(&other, "turn-other").await;
-    not_in_list(store, &other).await;
     assert!(store
         .ledger_enroll(case.browser(), case.owner(), &other, true)
         .await

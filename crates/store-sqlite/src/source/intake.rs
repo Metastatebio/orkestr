@@ -376,12 +376,6 @@ async fn insert_input(
         disposition: None,
     };
     queue_admitted_input(tx, conversation, &receipt).await?;
-    crate::ledger::enrollment::with_first_input(
-        &mut *tx,
-        &owner.to_string(),
-        &conversation.to_string(),
-    )
-    .await;
     if !input.client_message_id.starts_with("mcp:")
         && !input
             .client_message_id

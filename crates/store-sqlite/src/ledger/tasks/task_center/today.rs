@@ -149,7 +149,7 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, H
 }
 
 async fn not_in_list(c: &mut Conn, owner: &str) -> Result<Vec<NotInList>> {
-    let rows = enrollment::outside(c, owner, None).await?.into_iter();
+    let rows = enrollment::outside(c, owner).await?.into_iter();
     rows.map(|(id, name, opted_out)| {
         let id = Uuid::parse_str(&id).map_err(unavailable)?;
         Ok(NotInList {
