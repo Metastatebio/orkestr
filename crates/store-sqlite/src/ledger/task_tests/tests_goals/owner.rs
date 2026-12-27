@@ -486,3 +486,38 @@ async fn whatsapp_goals_summary_is_the_footer_for_an_owner_session_and_none_unen
     ));
     lab.finish().await;
 }
+
+#[tokio::test]
+async fn a_pause_by_the_owner_holds_and_does_not_change_who_wrote_the_goal() {
+    let lab = Lab::new().await;
+    enabled(&lab, true).await.unwrap();
+    let id = LedgerGoalId(Uuid::new_v4());
+    let active = json!({"title": "Qualify a sample list", "status": "active"});
+    lab.agent("first", update(id, active.clone()))
+        .await
+        .unwrap();
+    for (key, status, revision) in [
+        ("pause", GoalStatus::Paused, 1),
+        ("resume", GoalStatus::Active, 2),
+        ("pause-again", GoalStatus::Paused, 3),
+    ] {
+        let target = GoalSetTarget::Edit {
+            goal_id: id,
+            expected_revision: revision,
+        };
+        let LedgerCommand::GoalSet(mut set) = owner_set(target, "Qualify a sample list") else {
+            unreachable!()
+        };
+        set.fields.title = "Qualify a sample list".into();
+        set.fields.status = status;
+        lab.owner(key, LedgerCommand::GoalSet(set)).await.unwrap();
+        let goal = page(&lab).await.goals.remove(0);
+        assert_eq!((goal.state.status, goal.revision), (status, revision + 1));
+        assert!(!goal.state.owner_authored && goal.state.objective.is_none());
+    }
+    assert_eq!(
+        lab.agent("restart", update(id, active)).await,
+        Err(ResourceError::Conflict("ledger_goal_paused"))
+    );
+    lab.finish().await;
+}

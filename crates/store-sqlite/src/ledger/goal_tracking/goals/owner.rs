@@ -134,6 +134,20 @@ pub(super) async fn edit(
     let id = LedgerGoalId(Uuid::parse_str(&stored.id).map_err(unavailable)?);
     state.owner = GoalOwner::Owner;
     state.owner_authored = true;
+    // Pausing or resuming a goal does not change who wrote it.
+    let switched = GoalState {
+        status: state.status,
+        ..old.clone()
+    };
+    let asked = GoalState {
+        objective: old.objective.clone().or(Some(old.title.clone())),
+        owner: GoalOwner::Owner,
+        owner_authored: true,
+        ..switched.clone()
+    };
+    if state == asked && [old.status, state.status].contains(&GoalStatus::Paused) {
+        state = switched;
+    }
     if state == old && !tell_thread {
         let mut receipt = ctx.receipt("goal.set");
         receipt.note = Some("unchanged".into());
