@@ -129,7 +129,7 @@ async fn natural_web_answers_commit_once_before_ack_and_survive_restart() {
 }
 
 #[tokio::test]
-async fn stale_or_conditional_quoted_approval_stays_unapproved_with_one_clarification() {
+async fn stale_or_conditional_quoted_approval_is_left_to_the_agent_without_an_automatic_question() {
     let lab = Lab::new().await;
     let request = lab
         .agent("publish", publish(approval("send", None, 'a')))
@@ -150,9 +150,9 @@ async fn stale_or_conditional_quoted_approval_stays_unapproved_with_one_clarific
         context(&lab, request.id).await.item.request.state,
         RequestState::Open
     );
-    assert_eq!(clarifications(&lab).await, 1);
+    assert_eq!(clarifications(&lab).await, 0);
     assert!(admit(&lab, lab.case.browser(), input).await.1);
-    assert_eq!(clarifications(&lab).await, 1);
+    assert_eq!(clarifications(&lab).await, 0);
     let conditional = quote_request(
         &Uuid::new_v4().to_string(),
         "Yes, only if the price is lower",
@@ -160,13 +160,13 @@ async fn stale_or_conditional_quoted_approval_stays_unapproved_with_one_clarific
     );
     let (message, _) = admit(&lab, lab.case.browser(), conditional).await;
     assert_eq!(responses(&lab, message).await, 0);
-    assert_eq!(clarifications(&lab).await, 2);
+    assert_eq!(clarifications(&lab).await, 0);
     let asked = quote_request(&Uuid::new_v4().to_string(), "Why?", latest);
     let (message, _) = admit(&lab, lab.case.browser(), asked).await;
     assert_eq!(responses(&lab, message).await, 0);
     assert_eq!(
         clarifications(&lab).await,
-        2,
+        0,
         "discussion is ordinary input"
     );
     let accepted = quote_request(&Uuid::new_v4().to_string(), "Approve", latest);
@@ -176,7 +176,7 @@ async fn stale_or_conditional_quoted_approval_stays_unapproved_with_one_clarific
     assert_eq!(current.state, RequestState::Satisfied);
     assert!(matches!(current.answer.unwrap().value,
         ResponseValue::Approval { action_digest, .. } if action_digest == "b".repeat(64)));
-    assert_eq!(clarifications(&lab).await, 2);
+    assert_eq!(clarifications(&lab).await, 0);
     lab.finish().await;
 }
 

@@ -170,10 +170,20 @@ words and discussion leave the request open.
 Existing explicit WhatsApp approval channels remain supported. For a newly
 source-linked information request, a WhatsApp reply uses an explicit `Answer:`
 marker, with either its request reference or its delivered question context.
-The numbered footer advertises `Reply 1 answer: your answer` for those requests.
 A quoted “Why?” or “looks better” is discussion. Legacy unlinked information
-requests retain their existing answer handling. Agents cannot bind an approval
-or turn discussion of a source-linked question into an owner answer.
+requests retain their existing answer handling. Agents cannot turn
+discussion of a source-linked question into an owner answer.
+
+An approval counts in any wording. The agent that serves the chat records it
+with `request.bind_message` and names the owner's message as the proof; one
+message may settle several requests. Core refuses unless the message is the
+owner's own (WhatsApp or the web composer; no timer, note, system input, API
+client or other person), was written after the request's current text was shown,
+and does not refuse, only ask, or name only other requests. The owner's words
+are stored with the answer. The message may be older than the turn or stand in
+another conversation of the same owner; it then starts no work of its own.
+No text tells the owner how to word an answer, and an unclear answer to an
+approval gets no automatic post: the agent asks about the matter once.
 
 ## Storage and rollback
 

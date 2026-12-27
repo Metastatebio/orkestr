@@ -92,6 +92,15 @@ impl OwnerMessage {
         capture_rendered(&self.text, label, AuthorRole::Owner, ingress_digest)
     }
 
+    /// The name that Core's WhatsApp intake may put before the words.
+    pub(super) fn whatsapp_label(&self) -> Option<&str> {
+        self.native_whatsapp_label.as_deref()
+    }
+
+    pub(super) fn is_ledger_input(&self) -> bool {
+        self.ledger_input
+    }
+
     pub(super) fn require_adapter_credential(&self, service: &str) -> Result<()> {
         if self.adapter_credential.as_deref() == Some(service) {
             Ok(())
@@ -132,6 +141,18 @@ fn check_adapter_input(found: &OwnerMessage) -> Result<()> {
     Ok(())
 }
 
+/// The owner's WhatsApp words, from the former adapter's session or from the
+/// intake of Core itself, which has no session but its own admitted event.
+fn check_whatsapp_input(found: &OwnerMessage) -> Result<()> {
+    if found.native_whatsapp_label.is_none() {
+        return check_adapter_input(found);
+    }
+    if note_header(&found.text, true) {
+        return Err(NOT_OWNER);
+    }
+    Ok(())
+}
+
 /// Check provenance before interpreting any answer syntax. A revision must
 /// target an eligible source and have a matching edit route and session.
 /// An eligible input that was replaced or deleted has no current words.
@@ -163,7 +184,7 @@ pub(super) async fn binding_input(
         }
         return Ok(Some(input));
     }
-    let revision = sqlx::query("SELECT v.target_message_id,v.kind,v.text,v.source,v.part,EXISTS(SELECT 1 FROM message_revisions w WHERE w.target_message_id=v.target_message_id AND w.revision>v.revision) AS superseded FROM message_revisions v WHERE v.notice_message_id=?")
+    let revision = sqlx::query("SELECT v.target_message_id,v.kind,v.text,v.source,v.part,EXISTS(SELECT 1 FROM message_revisions w WHERE w.target_message_id=v.target_message_id AND w.revision>v.revision) AS superseded,EXISTS(SELECT 1 FROM whatsapp_ingress_events e WHERE e.revision_id=v.id AND e.state='admitted' AND e.author_role='owner') AS native FROM message_revisions v WHERE v.notice_message_id=?")
         .bind(&id).fetch_optional(&mut *c).await.map_err(unavailable)?;
     let (text, quoting, edit_notice) = if let Some(revision) = revision {
         let target: String = revision.get("target_message_id");
@@ -174,8 +195,10 @@ pub(super) async fn binding_input(
             Uuid::parse_str(&target).map_err(unavailable)?,
         )
         .await?;
-        check_adapter_input(&original)?;
-        if !found.adapter_session || revision.get::<&str, _>("source") != "whatsapp" {
+        check_whatsapp_input(&original)?;
+        if !(found.adapter_session || revision.get::<bool, _>("native"))
+            || revision.get::<&str, _>("source") != "whatsapp"
+        {
             return Err(NOT_OWNER);
         }
         if revision.get::<&str, _>("kind") != "edit"
@@ -190,7 +213,7 @@ pub(super) async fn binding_input(
         }
         (text, target, Some(found.text))
     } else {
-        check_adapter_input(&found)?;
+        check_whatsapp_input(&found)?;
         let revised: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM message_revisions WHERE target_message_id=?)",
         )

@@ -155,8 +155,8 @@ async fn decide(
     } = candidate;
     let id = message.to_string();
     // The agent already bound this message (`request.bind_message`).
-    let bound: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT id,request_id,binding FROM ledger_responses WHERE owner_id=? AND source_message_id=? ORDER BY created_ms,id LIMIT 1")
-        .bind(owner).bind(&id)
+    let bound: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT r.id,r.request_id,r.binding FROM ledger_responses r JOIN ledger_requests q ON q.id=r.request_id AND q.owner_id=r.owner_id AND q.conversation_id=? WHERE r.owner_id=? AND r.source_message_id=? ORDER BY r.created_ms,r.id LIMIT 1")
+        .bind(conversation).bind(owner).bind(&id)
         .fetch_optional(&mut **tx).await.map_err(unavailable)?;
     if let Some((response, request, binding)) = bound {
         return Ok(Link {

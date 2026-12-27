@@ -65,7 +65,18 @@ pub(crate) async fn on_admission(
     .fetch_one(&mut **tx)
     .await
     .map_err(unavailable)?;
-    if ambiguous {
+    // The agent reads an approval in any wording and records it itself
+    // (`bind_approval.rs`), or asks about the substance once.
+    let approval_open: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM ledger_requests
+         WHERE owner_id=? AND conversation_id=? AND kind='approval' AND state='open')",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    if ambiguous && !approval_open {
         // One canonical delivery intent, including replay after a lost ACK.
         // This post creates no request, owner input or execution wake.
         sqlx::query(
@@ -78,7 +89,7 @@ pub(crate) async fn on_admission(
         .bind(owner)
         .bind(conversation)
         .bind(format!("ledger-reply-clarification:{message}"))
-        .bind("Which current question are you answering, and what is your decision?")
+        .bind("Which of the open questions do you mean, and what do you want?")
         .bind(sequence)
         .bind(now_ms())
         .execute(&mut **tx)

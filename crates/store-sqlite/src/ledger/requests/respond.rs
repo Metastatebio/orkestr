@@ -91,6 +91,7 @@ pub(super) async fn respond(
             Recorder {
                 channel: *channel,
                 source_message: *source_message,
+                carrier: *source_message,
                 binding: *binding,
                 value: None,
             },
@@ -244,7 +245,7 @@ pub(super) async fn respond(
                     &request,
                     task.as_ref(),
                     response_id,
-                    recorder.source_message,
+                    recorder.carrier,
                     &mut receipt.note,
                 )
                 .await?

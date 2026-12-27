@@ -1,9 +1,8 @@
 //! `request.bind_message`: what an agent may bind, and what is recorded.
 //!
 //! An agent binds only a verified owner message that its running Deep turn
-//! serves, accepted after the request's current revision was opened, and
-//! never an approval (the owner approves the exact digest in the web app or
-//! with the explicit WhatsApp form). The message must name the request's
+//! serves, accepted after the request's current revision was opened. An
+//! approval has its own checks (`bind_approval.rs`). The message must name the request's
 //! `R-n`, or the request must have been the conversation's only unresolved
 //! one when the message arrived. A choice must be named in the message; a
 //! text answer is recorded as the owner's own words, never the agent's.
@@ -15,6 +14,8 @@ use super::*;
 pub(super) struct Recorder {
     pub channel: LedgerChannel,
     pub source_message: Option<Uuid>,
+    /// The input that carries the continuation of an accepted answer.
+    pub carrier: Option<Uuid>,
     pub binding: Option<MessageBinding>,
     /// Replaces the submitted value (a bound text answer: the message).
     pub value: Option<ResponseValue>,
@@ -28,7 +29,7 @@ pub(super) async fn bind_checks(
     value: &ResponseValue,
 ) -> Result<Recorder> {
     if request.kind == RequestKind::Approval {
-        return Err(ResourceError::Conflict("ledger_approval_needs_owner_form"));
+        return super::bind_approval::check(c, ctx, request, message, value).await;
     }
     let conversation = request.conversation_id.to_string();
     let found = relayed_message(c, ctx.caller, &conversation, message).await?;
@@ -110,6 +111,7 @@ pub(super) async fn bind_checks(
     Ok(Recorder {
         channel: LedgerChannel::Whatsapp,
         source_message: Some(message),
+        carrier: Some(message),
         binding: Some(MessageBinding::AgentProposed),
         value: recorded,
     })

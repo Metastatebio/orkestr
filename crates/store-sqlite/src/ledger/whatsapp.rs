@@ -48,16 +48,7 @@ impl Store {
                 .bind(&owner).bind(&conversation).bind(now_ms())
                 .fetch_all(&mut *tx).await.map_err(unavailable)?;
             let requests = rows.iter().map(request).collect::<Result<Vec<_>>>()?;
-            let mut sourced = std::collections::HashSet::new();
-            for request in &requests {
-                if super::request_source::source(&mut tx, request, &owner)
-                    .await?
-                    .is_some()
-                {
-                    sourced.insert(request.id);
-                }
-            }
-            let mut footer = render(&requests, final_text, &sourced);
+            let mut footer = render(&requests, final_text);
             // Optional status must never prevent an answer or approval from
             // reaching the owner. Never include request text in the work list.
             if let Ok(Some(work)) = work_block(&mut tx, &owner, scope).await {
@@ -89,11 +80,7 @@ pub(super) fn answerable(request: &LedgerRequest) -> bool {
         )
 }
 
-fn render(
-    requests: &[LedgerRequest],
-    final_text: &str,
-    sourced: &std::collections::HashSet<LedgerRequestId>,
-) -> Option<WhatsappLedgerFooter> {
+fn render(requests: &[LedgerRequest], final_text: &str) -> Option<WhatsappLedgerFooter> {
     let normalized = question_words(final_text);
     let mut items = Vec::new();
     let mut lines = Vec::new();
@@ -114,30 +101,24 @@ fn render(
             continue;
         }
         let hint = match request.kind {
-            RequestKind::Approval => format!("Reply {number} yes / {number} no"),
-            RequestKind::Information if sourced.contains(&request.id) => {
-                format!("Reply {number} answer: your answer")
-            }
-            RequestKind::Information => format!("Reply {number} + answer"),
-            RequestKind::Choice => {
-                let options = request
-                    .options
-                    .iter()
-                    .map(|option| {
-                        if option.key.eq_ignore_ascii_case(&option.label) {
-                            format!("{number} {}", option.key)
-                        } else {
-                            format!(
-                                "{number} {} ({})",
-                                option.key,
-                                short_line(&option.label, OPTION_LABEL_MAX)
-                            )
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" / ");
-                format!("Reply {options}")
-            }
+            RequestKind::Approval => "yes / no".to_owned(),
+            RequestKind::Information => String::new(),
+            RequestKind::Choice => request
+                .options
+                .iter()
+                .map(|option| {
+                    if option.key.eq_ignore_ascii_case(&option.label) {
+                        option.key.clone()
+                    } else {
+                        format!(
+                            "{} ({})",
+                            option.key,
+                            short_line(&option.label, OPTION_LABEL_MAX)
+                        )
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" / "),
             _ => continue,
         };
         let attribution = if request.asked_by_coordinator {
@@ -145,10 +126,14 @@ fn render(
         } else {
             ""
         };
-        lines.push(format!(
-            "{number}{attribution} · {} {hint}",
-            short_line(&request.question, QUESTION_MAX)
-        ));
+        lines.push(
+            format!(
+                "{number}{attribution} · {} {hint}",
+                short_line(&request.question, QUESTION_MAX)
+            )
+            .trim_end()
+            .to_owned(),
+        );
         items.push(WhatsappLedgerItem {
             number,
             revision: request.revision,

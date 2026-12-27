@@ -13,6 +13,8 @@ pub(crate) mod agent_snapshot;
 mod answer_notice;
 #[path = "bindings/bind.rs"]
 mod bind;
+#[path = "bindings/bind_approval.rs"]
+mod bind_approval;
 #[path = "bindings/binding.rs"]
 mod binding;
 #[path = "bindings/binding_pass.rs"]
@@ -124,6 +126,9 @@ mod tests_auth;
 #[cfg(test)]
 #[path = "binding_tests/tests_bind.rs"]
 mod tests_bind;
+#[cfg(test)]
+#[path = "binding_tests/tests_bind_approval.rs"]
+mod tests_bind_approval;
 #[cfg(test)]
 #[path = "binding_tests/tests_binding.rs"]
 mod tests_binding;

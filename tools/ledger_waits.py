@@ -85,11 +85,14 @@ Rules
   have checked that message yourself.
 - Never tell the owner how to word an answer, and never ask for a number, a
   reference, a fixed phrase or the same approval again. If an answer is really
-  unclear, ask one short question about the matter itself. If the ledger still
-  shows an answered request as open, keep that internal, record the approval
-  in the task checkpoint and do not run the action twice.
-- The ledger records some replies automatically. `bind` cannot record an
-  approval. For other legacy unlinked requests use `bind` for the owner's own
+  unclear, ask one short question about the matter itself.
+- Record an answered approval that is still open: bind REQUEST_ID --revision N
+  --message MESSAGE_ID --approve DIGEST (or --decline DIGEST), once per
+  request, with the owner's message as the proof. It may be an earlier message
+  or one of another chat. A refusal changes nothing about what the owner said:
+  keep it internal and do not run the action twice.
+- The ledger records some replies automatically.
+  For other legacy unlinked requests use `bind` for the owner's own
   message you are serving in this turn, when it clearly answers the
   request. It must name the R-n unless it is the only open request. The
   server records the owner's words. For a choice request add --choice KEY.
@@ -372,6 +375,20 @@ def add_request_parsers(mutation, kinds):
     p.add_argument('--source-kind', choices=('post', 'result', 'update'), required=True)
     p.add_argument('--source-id', required=True)
     p.add_argument('--task')
+
+
+def bound_response(args, owner_text, is_digest, error):
+    """What the owner's message says. The server records the owner's own words with it."""
+    digest = args.approve or args.decline
+    if digest is not None:
+        if not is_digest(digest):
+            raise error(0, 'invalid_action_digest')
+        return {'kind': 'approval', 'decision': 'approve' if args.approve else 'decline', 'action_digest': digest}
+    if args.choice is not None:
+        return {'kind': 'choice', 'option': args.choice, **({} if args.note is None else {'note': args.note})}
+    if args.note is not None:
+        raise error(0, 'note_needs_choice')
+    return {'kind': 'text', 'text': owner_text}
 
 
 def request_command(args, uuid_arg, instant_ms, parse_option, is_digest, error):

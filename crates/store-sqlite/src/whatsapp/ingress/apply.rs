@@ -443,7 +443,7 @@ pub(super) fn header(label: &str) -> String {
 }
 
 /// The label preceding the body of an attributed input.
-pub(super) fn author_prefix(label: &str) -> String {
+pub(crate) fn author_prefix(label: &str) -> String {
     format!("{}: ", label.replace(['[', ']'], ""))
 }
 

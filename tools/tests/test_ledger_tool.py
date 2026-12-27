@@ -298,6 +298,10 @@ class LedgerCli(unittest.TestCase):
             (['bind', REQUEST, '--revision', '2', '--message', MESSAGE],
              {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
               'source_message_id': MESSAGE, 'response': {'kind': 'text', 'text': LEDGER.OWNER_TEXT_PLACEHOLDER}}),
+            (['bind', REQUEST, '--revision', '2', '--message', MESSAGE, '--approve', DIGEST],
+             {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
+              'source_message_id': MESSAGE,
+              'response': {'kind': 'approval', 'decision': 'approve', 'action_digest': DIGEST}}),
             (['bind', REQUEST, '--revision', '2', '--message', MESSAGE, '--choice', 'b', '--note', 'n'],
              {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
               'source_message_id': MESSAGE, 'response': {'kind': 'choice', 'option': 'b', 'note': 'n'}}),
@@ -459,6 +463,7 @@ class LedgerCli(unittest.TestCase):
                 (['task-checkpoint', 'T-1', '--checkpoint', 'C'], 'invalid_task_id'),
                 (['request-cancel', 'R-4'], 'invalid_request_id'),
                 (['bind', REQUEST, '--revision', '1', '--message', 'm'], 'invalid_message_id'),
+                (['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--decline', 'x'], 'invalid_action_digest'),
                 (['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--note', 'n'], 'note_needs_choice'),
                 (['task-create', '--key', 'k', '--title', 'T', '--outcome', 'O', '--acceptance', 'A',
                   '--deadline', '2026-12-24T12:00:00Z'], 'deadline_needs_timezone'),
@@ -474,7 +479,7 @@ class LedgerCli(unittest.TestCase):
 
     def test_usage_errors_exit_1(self):
         for argv in (['task-complete', TASK, '--summary', 'S'],
-                     ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--approve', DIGEST],
+                     ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--approve', DIGEST, '--choice', 'a'],
                      ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--text', 't'], ['bogus']):
             with self.subTest(argv=argv[0]), contextlib.redirect_stderr(io.StringIO()) as err, \
                     self.assertRaises(SystemExit) as caught:
