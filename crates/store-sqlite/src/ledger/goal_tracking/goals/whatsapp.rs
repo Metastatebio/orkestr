@@ -27,7 +27,12 @@ pub(in crate::ledger) async fn apply(
             next_step: None,
         };
         let n = order.len() as u32 + 1;
-        let receipt = owner::create(c, ctx, conversation, order, &fields, None, false).await?;
+        if !fields.is_valid() {
+            return Err(ResourceError::Invalid);
+        }
+        let mut state = owner::authored(&fields, GoalState::default());
+        state.aim(cmd.target.as_deref(), cmd.due.as_deref());
+        let receipt = owner::create(c, ctx, conversation, order, state, None, false).await?;
         (receipt, n, fields.title)
     } else {
         let selector = if let Some(n) = cmd.goal_n {
@@ -48,10 +53,15 @@ pub(in crate::ledger) async fn apply(
                 if let Some(done_when) = &cmd.done_when {
                     state.objective = Some(done_when.clone());
                 }
+                state.aim(cmd.target.as_deref(), cmd.due.as_deref());
                 index as u32 + 1
             }
             Pause => {
                 state.status = GoalStatus::Paused;
+                index as u32 + 1
+            }
+            Resume => {
+                state.status = GoalStatus::Active;
                 index as u32 + 1
             }
             Done => {

@@ -66,7 +66,7 @@ export async function taskCenterGoals({ page, state, origin }) {
     'required goal-related decisions retain their exact record');
 
   await page.goto(`${origin}/#conversation/${B}/current-work`, { waitUntil: 'domcontentloaded' });
-  await text('.current-work', 'Purpose');
+  await text('.current-work', 'Goals');
   await text('.current-work-questions', suggestion.request.question);
   await text('.current-work-questions', omitted.request.question);
   await text('.global-needs-you .ledger-count', '0');

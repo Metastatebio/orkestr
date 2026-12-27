@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::identity;
+use orkestr_v2_contracts::ledger::{valid_date, GoalPace, OPEN_GOALS_MAX};
 use orkestr_v2_store_sqlite::whatsapp_ingress::{self, CommandKind};
 
 /// Python exception class name for an input the adapter would fail on.
@@ -1366,7 +1367,8 @@ const MAX_GOALS_REPLY_CHARS: usize = 4300;
 const GOAL_LIMIT: usize = 8;
 const TASK_LIMIT: usize = 10;
 const GOAL_USAGE: &str =
-    "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first.";
+    "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date.";
+const GOAL_DATE_USAGE: &str = "Write the date like 31.01.2027 or 2027-01-31.";
 const TASK_USAGE: &str = "Use /tasks or /task N done|drop.";
 const GOALS_DENIED: &str =
     "Only the verified WhatsApp owner of this chat can use goals and tasks commands.";
@@ -1533,6 +1535,9 @@ fn goals_error(resource: Resource, fields: Option<&Value>, code: &str) -> String
             "Goals require a verified WhatsApp adapter connection for this chat.".into()
         }
         "ledger_not_enrolled" if goals => "Goals are off for this chat.".into(),
+        "goal_open_limit" => format!(
+            "This chat already has {OPEN_GOALS_MAX} active goals. Finish or pause one first: /goal N done or /goal N pause."
+        ),
         "refused" => format!(
             "Could not change that {}. Check {hint} and try again.",
             if goals { "goal" } else { "task" }
@@ -1576,7 +1581,14 @@ fn parse_goals(text: &str) -> Result<Parsed, String> {
                 Some(json!({"kind": "edit", "goal_n": n, "fields": {"title": title}})),
             ));
         }
-        if words.len() == 2 && matches!(word(1).as_str(), "pause" | "done" | "first") {
+        if words.len() >= 3 && matches!(word(1).as_str(), "target" | "by") {
+            let (field, value) = goal_aim(&words[1..].join(" ")).ok_or(GOAL_USAGE)??;
+            return Ok((
+                Resource::Goals,
+                Some(json!({"kind": "edit", "goal_n": n, "fields": {field: value}})),
+            ));
+        }
+        if words.len() == 2 && matches!(word(1).as_str(), "pause" | "resume" | "done" | "first") {
             let kind = match word(1).as_str() {
                 "first" => "make_main".to_owned(),
                 other => other.to_owned(),
@@ -1620,17 +1632,73 @@ fn goal_text(text: &str, label: &str, maximum: usize) -> Result<String, String> 
     Ok(text.to_owned())
 }
 
-/// `/goal add <title> [| done when <text>]`.
+/// `target <text>` or `by <date>` as the goal field and its value; "none"
+/// clears the field. `None` when the text is neither.
+fn goal_aim(text: &str) -> Option<Result<(&'static str, String), String>> {
+    let (verb, value) = text.split_once(' ')?;
+    let clear = value.eq_ignore_ascii_case("none");
+    match verb.to_lowercase().as_str() {
+        "target" if clear => Some(Ok(("target", String::new()))),
+        "target" => Some(goal_text(value, "Target", GOAL_TITLE_BYTES).map(|v| ("target", v))),
+        "by" if clear => Some(Ok(("due", String::new()))),
+        "by" => Some(
+            goal_date(value)
+                .map(|v| ("due", v))
+                .ok_or_else(|| GOAL_DATE_USAGE.into()),
+        ),
+        _ => None,
+    }
+}
+
+/// `2027-01-31` or `31.1.2027` as `2027-01-31`.
+fn goal_date(text: &str) -> Option<String> {
+    let iso = match text.split('.').collect::<Vec<_>>()[..] {
+        [day, month, year] => format!("{year}-{month:0>2}-{day:0>2}"),
+        _ => text.to_owned(),
+    };
+    valid_date(&iso).then_some(iso)
+}
+
+/// `31 Jan 2027` for a stored `2027-01-31`.
+pub(super) fn goal_day(due: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = due.splitn(3, '-').map(|part| part.parse().unwrap_or(0));
+    let mut part = || parts.next().unwrap_or(0_usize);
+    let (year, month, day) = (part(), part(), part());
+    let month = MONTHS.get(month.wrapping_sub(1)).unwrap_or(&"?");
+    format!("{day} {month} {year}")
+}
+
+/// `/goal add <title> [| target <text>] [| by <date>] [| done when <text>]`.
+/// Target and date can also follow the done condition.
 fn add_fields(words: &[&str]) -> Result<Value, String> {
     let joined = words.join(" ");
-    let (title, condition) = split_done_when(&joined);
+    let (mut title, mut condition) = split_done_when(&joined);
+    let mut aims = serde_json::Map::new();
+    for text in [Some(&mut title), condition.as_mut()].into_iter().flatten() {
+        while let Some((rest, aim)) = text
+            .rsplit_once(" | ")
+            .and_then(|(rest, last)| Some((rest, goal_aim(last)?)))
+        {
+            let (field, value) = aim?;
+            aims.insert(field.into(), value.into());
+            *text = rest;
+        }
+    }
     let title = goal_text(title, "Goal title", GOAL_TITLE_BYTES)?;
     let done_when = match condition {
         Some(condition) => condition.to_owned(),
         None => format!("Complete: {title}"),
     };
     let done_when = goal_text(&done_when, "Done condition", GOAL_CONDITION_BYTES)?;
-    Ok(json!({"title": title, "done_when": done_when}))
+    let mut fields = json!({"title": title, "done_when": done_when});
+    fields
+        .as_object_mut()
+        .into_iter()
+        .for_each(|f| f.append(&mut aims));
+    Ok(fields)
 }
 
 /// `re.split(r"(?:^| )\| (?ai:done when)(?: |$)", text, maxsplit=1)`.
@@ -1828,6 +1896,7 @@ fn failure_code(status: u16, value: Option<&Value>) -> &'static str {
     match (status, code) {
         (403, Some("adapter_required")) => "adapter_required",
         (409, Some("ledger_not_enrolled")) => "ledger_not_enrolled",
+        (409, Some("ledger_goal_open_limit")) => "goal_open_limit",
         (404, Some("ledger_not_found")) => "not_found",
         (404, _) => "route_missing",
         (401 | 403, _) => "unavailable",
@@ -1988,7 +2057,7 @@ fn confirmation(resource: Resource, fields: &Value, added: Option<i128>) -> Stri
     if kind == "add" {
         let n = added.unwrap_or_default();
         return format!(
-            "Added as goal {n}. Also: /goal {n} edit \u{2026}, /goal {n} pause, /goal {n} done, /goal {n} first"
+            "Added as goal {n}. Also: /goal {n} edit \u{2026}, /goal {n} target \u{2026}, /goal {n} by <date>, /goal {n} pause, /goal {n} done, /goal {n} first"
         );
     }
     if resource == Resource::Tasks {
@@ -2000,6 +2069,7 @@ fn confirmation(resource: Resource, fields: &Value, added: Option<i128>) -> Stri
         "make_main" => format!("Goal {goal_n} is now Goal 1."),
         "edit" => format!("Goal {goal_n} updated."),
         "pause" => format!("Goal {goal_n} paused."),
+        "resume" => format!("Goal {goal_n} active."),
         _ => format!("Goal {goal_n} done."),
     }
 }
@@ -2027,17 +2097,37 @@ fn sentence(text: &str, rewrite: &dyn Fn(&str) -> String) -> String {
     }
 }
 
+/// At most three active goals, then the paused and done ones.
 fn goals_list(rows: &[Value], rewrite: &dyn Fn(&str) -> String) -> String {
     let mut lines = vec![format!("Goals ({})", rows.len())];
-    for row in rows.iter().take(GOAL_LIMIT) {
+    let mut open = 0;
+    let shown = rows.iter().filter(|row| {
+        let active = row["status"] == "active";
+        open += usize::from(active);
+        !active || open <= OPEN_GOALS_MAX
+    });
+    for row in shown.take(GOAL_LIMIT) {
         let status = row["status"].as_str().unwrap_or_default();
         let mut status_word = status[..1].to_uppercase();
         status_word.push_str(&status[1..]);
+        if status != "done" {
+            if let Ok(pace) = GoalPace::deserialize(&row["pace"]) {
+                status_word.push_str(", ");
+                status_word.push_str(pace.label());
+            }
+        }
         let mut line = format!(
             "{}. {} {status_word}.",
             int_of(row.get("n")).unwrap_or_default(),
             sentence(row["title"].as_str().unwrap_or_default(), rewrite)
         );
+        if let Some(target) = row["target"].as_str() {
+            line.push_str(" Target: ");
+            line.push_str(&sentence(target, rewrite));
+        }
+        if let Some(due) = row["due"].as_str() {
+            line.push_str(&format!(" By {}.", goal_day(due)));
+        }
         if let Some(next) = row.get("next_step").and_then(Value::as_str) {
             if !next.is_empty() {
                 line.push_str(" Next: ");
@@ -2046,8 +2136,9 @@ fn goals_list(rows: &[Value], rewrite: &dyn Fn(&str) -> String) -> String {
         }
         lines.push(line);
     }
-    if rows.len() > GOAL_LIMIT {
-        lines.push(format!("+{} more", rows.len() - GOAL_LIMIT));
+    let hidden = rows.len() + 1 - lines.len();
+    if hidden > 0 {
+        lines.push(format!("+{hidden} more"));
     }
     lines.join("\n")
 }
@@ -3214,6 +3305,61 @@ mod tests {
             return Err(differ("pending", &pending_after, &case["pending_after"]));
         }
         Ok(())
+    }
+
+    #[test]
+    fn goal_targets_and_dates_are_read_from_plain_segments() {
+        let fields = |text: &str| parse_goals(text).map(|(_, change)| change.unwrap());
+        assert_eq!(
+            fields("/goal add Grow | by 31.1.2027 | target 50 per week | done when public"),
+            Ok(json!({"kind": "add", "goal_n": null, "fields": {
+                "title": "Grow", "done_when": "public", "target": "50 per week", "due": "2027-01-31"}}))
+        );
+        assert_eq!(
+            fields("/goal add Grow | done when public | by 2027-01-31").unwrap()["fields"],
+            json!({"title": "Grow", "done_when": "public", "due": "2027-01-31"})
+        );
+        assert_eq!(
+            fields("/goal 2 Target 50 a week").unwrap(),
+            json!({"kind": "edit", "goal_n": 2, "fields": {"target": "50 a week"}})
+        );
+        assert_eq!(
+            fields("/goal 2 by None").unwrap(),
+            json!({"kind": "edit", "goal_n": 2, "fields": {"due": ""}})
+        );
+        assert_eq!(fields("/goal 2 resume").unwrap()["kind"], "resume");
+        for bad in [
+            "/goal 2 by 30.2.2027",
+            "/goal 2 by friday",
+            "/goal add x | by soon",
+        ] {
+            assert_eq!(fields(bad), Err(GOAL_DATE_USAGE.into()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_goal_list_shows_target_date_and_state_and_at_most_three_active_goals() {
+        let row = |n: u32, status: &str| json!({"n": n, "title": "Goal", "status": status});
+        let mut late = row(1, "active");
+        late["target"] = json!("50 a week");
+        late["due"] = json!("2027-01-05");
+        late["pace"] = json!("late");
+        let mut open = row(2, "active");
+        open["pace"] = json!("no_date");
+        let rows = [
+            late,
+            open,
+            row(3, "active"),
+            row(4, "active"),
+            row(5, "done"),
+        ];
+        assert_eq!(
+            goals_list(&rows, &|text| text.to_owned()),
+            "Goals (5)\n1. Goal. Active, late. Target: 50 a week. By 5 Jan 2027.\n\
+             2. Goal. Active, no date.\n3. Goal. Active.\n5. Goal. Done.\n+1 more"
+        );
+        let refused = goals_error(Resource::Goals, None, "goal_open_limit");
+        assert!(refused.starts_with("This chat already has 3 active goals."));
     }
 
     #[test]
