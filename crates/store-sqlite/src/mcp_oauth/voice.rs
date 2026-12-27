@@ -9,8 +9,8 @@ use super::{
     bridge_tools::{
         admit_on, send_key, send_room, unrestricted, SendError, ToolResult, FAILED, THREAD_MISSING,
     },
-    issue_code, listed_conversations_on, principal_on, random_secret, scopes_json, secret_hash,
-    upsert_grant,
+    issue_code, listed_conversations_on, listed_on, principal_on, random_secret, scopes_json,
+    secret_hash, upsert_grant,
     voice_context::{clean, safe},
     BridgeConversation, CodeRecord, FilePermission, Grant, Permission, NO_END_MS,
 };
@@ -81,19 +81,25 @@ pub(super) async fn voice_of(conn: &mut SqliteConnection, grant: Grant) -> ToolR
         Permission::Threads(ids) if ids.len() == 1 => ids[0].clone(),
         _ => return Err(THREAD_MISSING),
     };
-    listed_conversations_on(&mut *conn, &grant.owner_id)
-        .await
-        .map_err(|_| FAILED)?
-        .into_iter()
-        .find(|chat| chat.conversation_id == conversation)
-        .ok_or(THREAD_MISSING)?;
-    unrestricted(conn, &conversation).await?;
+    open_chat(conn, &grant.owner_id, &conversation).await?;
     let device = grant.client_name.trim_end_matches(" voice key").to_owned();
     Ok(VoiceKey {
         grant,
         conversation,
         device,
     })
+}
+
+/// One listed, unrestricted chat.
+pub(super) async fn open_chat(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    chat: &str,
+) -> ToolResult<BridgeConversation> {
+    let listed = listed_on(&mut *conn, owner, Some(chat)).await;
+    let chat = listed.map_err(|_| FAILED)?.pop().ok_or(THREAD_MISSING)?;
+    unrestricted(conn, &chat.conversation_id).await?;
+    Ok(chat)
 }
 
 /// The listed, unrestricted chats of the owner, without any voice chat.
@@ -392,13 +398,13 @@ impl Store {
         Ok((question, text))
     }
 
-    /// Text and time of this device's newest answer.
+    /// Text, time and id of this device's newest answer.
     pub async fn mcp_voice_latest(
         &self,
         key: &str,
         resource: &str,
         now_ms: i64,
-    ) -> ToolResult<Option<(String, i64)>> {
+    ) -> ToolResult<Option<(String, i64, String)>> {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let voice = voice_on(&mut tx, key, resource, now_ms).await?;
         let newest: Option<(String, i64, String, Option<i64>)> = sqlx::query_as(
@@ -415,7 +421,7 @@ impl Store {
         if let Some((_, _, answer, None)) = &newest {
             self.mcp_voice_heard(answer, now_ms).await.ok();
         }
-        Ok(newest.map(|(text, at, ..)| (text, at)))
+        Ok(newest.map(|(text, at, id, _)| (text, at, id)))
     }
 
     /// Create a key with its own voice chat and return it once. `Conflict` at

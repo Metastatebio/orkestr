@@ -363,8 +363,9 @@ async fn latest(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let store = &voice.state.store;
     let newest = store.mcp_voice_latest(&voice.token, &voice.resource, now_ms());
     match voice.store(newest).await {
-        Ok(Some((text, at))) => {
+        Ok(Some((text, at, id))) => {
             let mut body = answered(&text);
+            body["id"] = id.into();
             body["at"] = jiff::Timestamp::from_millisecond(at)
                 .map(|at| format!("{at:.3}"))
                 .unwrap_or_default()
@@ -379,6 +380,7 @@ async fn latest(State(state): State<AppState>, headers: HeaderMap) -> Response {
 }
 
 const NO_CHAT: &str = "no_chat_has_this_id";
+
 /// The app's push address of this device. It replaces the one before.
 async fn address(State(state): State<AppState>, headers: HeaderMap, body: Body) -> Response {
     let (voice, _place) = match open(state, &headers).await {

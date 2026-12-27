@@ -90,10 +90,12 @@ there and start no run.
   another text it is refused with 409.
 - `GET /mcp/voice/turn/{id}` waits as long for the same question. The id of an
   answer, as in a push, gives that answer.
-- `GET /mcp/voice/latest` gives this device's newest answer.
-- `PUT /mcp/voice/push` with `{"token":"<hex>","sandbox":false}` keeps the app's
-  push address; `sandbox` is true for an app installed from Xcode. The app sends
-  it at every start.
+- `GET /mcp/voice/latest` gives this device's newest answer, with its `id` and the
+  time `at`.
+- `PUT /mcp/voice/push` with `{"token":"<hex>","sandbox":false,"watch":false}`
+  keeps the app's push address. `sandbox` is true for an app installed from Xcode,
+  `watch` for the Watch app (`com.orkestr.hush.watchkitapp`, else
+  `com.orkestr.hush`). The app sends it at every start.
 
 Core asks a Claude process without tools, memory, settings or a session
 (`voice_ask` in `provider-broker`). A question has at most 3 rounds and 50 seconds,
@@ -124,16 +126,19 @@ the return address `com.orkestr.hush:/signed-in` and the resource `/mcp/voice`.
 The code gives a voice key like the one above: no end date, no refresh token, one
 key and one chat for each sign-in. `/mcp-oauth/revoke` with the key signs out.
 
-An answer the device did not fetch within a few seconds is announced by one push
-within the hour. What a chat answers to a note within a day becomes such an
-answer too; it is kept out of what the model is told. The push says only that
-there is an answer, and carries its `id`. Addresses are in
+An answer the device did not fetch within a few seconds is announced by one push,
+unless it is older than an hour. What a chat answers to a note within a day
+becomes such an answer too, with the time the chat ended; it is kept out of what
+the model is told. The push says only that there is an answer, and carries its
+`id`. An answer counts as heard once Core gave it out, also when the line broke
+on the way: the app asks `latest` when it opens. Addresses are in
 `<home>/voice-push.json`; one goes when its key is disconnected or Apple says it
 is gone. After a network error or a restart in the middle of sending, a push can
 go out again; Apple is told to replace the first one. Pushes need
 `<home>/apple-push.json`, owned by Core's user and mode 0600, and a restart:
-`{"key_id":"...","team_id":"...","topic":"<bundle id>","key":"<text of the .p8>"}`.
-Without it answers are kept and nothing is sent.
+`{"key_id":"...","team_id":"...","key":"<text of the .p8>"}`. Without this file
+or without an address nothing is looked up, so answers to notes are only in
+their chats.
 
 Going back to a release without this: disconnect every voice key first, since a
 key that stays works again after the next upgrade. Notes that wait are ordinary

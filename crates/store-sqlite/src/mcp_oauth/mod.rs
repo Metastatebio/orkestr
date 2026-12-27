@@ -1050,17 +1050,28 @@ async fn listed_conversations_on(
     conn: &mut sqlx::SqliteConnection,
     owner_id: &str,
 ) -> Result<Vec<BridgeConversation>> {
+    listed_on(conn, owner_id, None).await
+}
+
+/// All of them, or only `conversation` if it is one.
+async fn listed_on(
+    conn: &mut sqlx::SqliteConnection,
+    owner_id: &str,
+    conversation: Option<&str>,
+) -> Result<Vec<BridgeConversation>> {
+    let only = conversation.map_or("", |_| "AND d.conversation_id = ?2");
     let rows = sqlx::query(&format!(
         "{UNLISTED_CONVERSATIONS}
              SELECT d.conversation_id, l.thread_id, d.name
                FROM conversation_directory d
                JOIN {THREADS} l
                  ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
-              WHERE d.owner_id = ?1
+              WHERE d.owner_id = ?1 {only}
                 AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
               ORDER BY d.row_sequence",
     ))
     .bind(owner_id)
+    .bind(conversation)
     .fetch_all(conn)
     .await
     .map_err(db)?;

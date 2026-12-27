@@ -25,7 +25,7 @@ fn key_file(home: &Path) -> Vec<u8> {
     (der[28], der[30]) = (0x79, 0x77);
     let edge = |word: &str| format!("-----{word} PRIVATE KEY-----");
     let key = format!("{} {} {}", edge("BEGIN"), STANDARD.encode(der), edge("END"));
-    let file = json!({"key_id":"KEY1","team_id":"TEAM1","topic":"com.example.voice","key":key});
+    let file = json!({"key_id":"KEY1","team_id":"TEAM1","key":key});
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -60,7 +60,7 @@ fn apple(says: Arc<Lock<(u16, &'static str)>>) -> (Connect, Asked) {
                     Ok::<_, std::convert::Infallible>((status, body).into_response())
                 }
             });
-            let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+            let _ = hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new())
                 .serve_connection(TokioIo::new(theirs), answer)
                 .await;
         });
@@ -70,10 +70,14 @@ fn apple(says: Arc<Lock<(u16, &'static str)>>) -> (Connect, Asked) {
 }
 
 async fn register(lab: &Lab, key: &str, token: &str) -> u16 {
+    register_app(lab, key, json!({"token":token})).await
+}
+
+async fn register_app(lab: &Lab, key: &str, address: Value) -> u16 {
     let request = axum::http::Request::put(PUSH)
         .header("host", "localhost")
         .header("authorization", format!("Bearer {key}"))
-        .body(Body::from(json!({"token":token}).to_string()))
+        .body(Body::from(address.to_string()))
         .unwrap();
     let app = lab.app.clone();
     let answer = tower::ServiceExt::oneshot(app, request).await.unwrap();
@@ -107,7 +111,7 @@ async fn what_a_chat_answers_to_a_note_is_pushed_once_without_its_text() {
     let key_of_apple = Apple::load(lab.dir.path()).unwrap().unwrap();
     let says = Arc::new(Lock::new((503, "")));
     let (connect, asked) = apple(says.clone());
-    let (store, apple) = (&lab.state.store, Some(&key_of_apple));
+    let (store, apple) = (&lab.state.store, &key_of_apple);
     let mut waits = Waits::new();
     let now = now_ms();
     // The note has no answer yet, and the device heard that it was sent.
@@ -141,7 +145,7 @@ async fn what_a_chat_answers_to_a_note_is_pushed_once_without_its_text() {
     assert_eq!(head.uri.path(), format!("/3/device/{TOKEN}"));
     let id = body["id"].as_str().unwrap();
     assert_eq!(head.headers["apns-collapse-id"], id);
-    assert_eq!(head.headers["apns-topic"], "com.example.voice");
+    assert_eq!(head.headers["apns-topic"], "com.orkestr.hush");
     let text = body.to_string();
     assert!(!text.contains("Fixture") && !text.contains("Synthetic"));
     let signed = head.headers["authorization"].to_str().unwrap();
@@ -161,6 +165,7 @@ async fn what_a_chat_answers_to_a_note_is_pushed_once_without_its_text() {
         let (status, answer) = call(&lab.app, &key, path, None).await;
         assert_eq!(status, 200);
         assert_eq!(answer["spoken"], "Fixture: Synthetic accepted reply");
+        assert_eq!(answer["id"], id);
     }
     lab.disconnect().await;
     round(push, store, apple, &connect, &mut waits, now + 20_000)
@@ -186,12 +191,13 @@ async fn an_answer_the_device_got_is_not_pushed_and_a_gone_address_is_forgotten(
     assert_eq!(register(&lab, &key, TOKEN).await, 200);
     // The same app under a new key is still one address.
     let other = lab.key("Phone").await;
-    assert_eq!(register(&lab, &other, TOKEN).await, 200);
+    let watch = json!({"token":TOKEN,"watch":true});
+    assert_eq!(register_app(&lab, &other, watch).await, 200);
     assert_eq!(push.load().unwrap().len(), 1);
     let key_of_apple = Apple::load(lab.dir.path()).unwrap().unwrap();
     let says = Arc::new(Lock::new((400, r#"{"reason":"BadDeviceToken"}"#)));
     let (connect, asked) = apple(says);
-    let (store, apple) = (&lab.state.store, Some(&key_of_apple));
+    let (store, apple) = (&lab.state.store, &key_of_apple);
     let mut waits = Waits::new();
     assert_eq!(lab.ask(&other, "q-1", "Fast").await.1["spoken"], "Hi.");
     let now = now_ms() + 10_000;
@@ -200,20 +206,78 @@ async fn an_answer_the_device_got_is_not_pushed_and_a_gone_address_is_forgotten(
         .unwrap();
     assert!(asked.lock().unwrap().is_empty());
 
-    let asking = lab.ask(&other, "q-2", "Slow");
-    assert!(timeout(Duration::from_millis(200), asking).await.is_err());
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    for id in ["q-2", "q-3"] {
+        let asking = lab.ask(&other, id, "Slow");
+        assert!(timeout(Duration::from_millis(200), asking).await.is_err());
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
+    // Two answers wait, but the address is gone after the first.
     let now = now_ms() + 10_000;
     round(push, store, apple, &connect, &mut waits, now)
         .await
         .unwrap();
     assert_eq!(asked.lock().unwrap().len(), 1);
+    let head = asked.lock().unwrap().remove(0).0;
+    assert_eq!(head.headers["apns-topic"], "com.orkestr.hush.watchkitapp");
     assert!(push.load().unwrap().is_empty());
-    // An answer is pushed within an hour or not at all.
-    let (_, unheard) = store.mcp_voice_unheard(now).await.unwrap();
-    assert_eq!(unheard.len(), 1);
-    let (_, unheard) = store.mcp_voice_unheard(now + 3_600_000).await.unwrap();
-    assert!(unheard.is_empty());
+}
+
+#[tokio::test]
+async fn an_old_answer_is_kept_without_a_push_and_nothing_is_done_without_an_address() {
+    let lab = lab(|_, _| note("c0", "Hello", "en")).await;
+    let push = &lab.state.voice_push;
+    push.home.set(lab.dir.path().to_owned()).unwrap();
+    key_file(lab.dir.path());
+    let key = lab.key("Phone").await;
+    lab.ask(&key, "q-1", "Tell Fixture hello").await;
+    accept_synthetic_reply(&lab.state, &lab.grant, &lab.chat, &note_id(&lab).await).await;
+    let key_of_apple = Apple::load(lab.dir.path()).unwrap().unwrap();
+    let (connect, asked) = apple(Arc::new(Lock::new((200, ""))));
+    let (store, apple) = (&lab.state.store, &key_of_apple);
+    let mut waits = Waits::new();
+    let newest = || async { call(&lab.app, &key, "/mcp/voice/latest", None).await.1 };
+    // Core was down for two hours.
+    let later = now_ms() + 2 * 3_600_000;
+    round(push, store, apple, &connect, &mut waits, later)
+        .await
+        .unwrap();
+    assert_eq!(newest().await["spoken"], "Sent to “Fixture”: “Hello”");
+    assert_eq!(register(&lab, &key, TOKEN).await, 200);
+    for later in [later, later + 10_000] {
+        round(push, store, apple, &connect, &mut waits, later)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        newest().await["spoken"],
+        "Fixture: Synthetic accepted reply"
+    );
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_send_without_an_answer_ends_its_connection() {
+    let home = std::env::temp_dir().join(format!("voice-push-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&home).unwrap();
+    key_file(&home);
+    let apple = Apple::load(&home).unwrap().unwrap();
+    std::fs::remove_dir_all(home).unwrap();
+    // Too small for the first write, and nobody reads.
+    let (ours, mut theirs) = tokio::io::duplex(16);
+    let ours = Lock::new(Some(ours));
+    let connect: Connect = Arc::new(move |_| {
+        let ours = ours.lock().unwrap().take().unwrap();
+        Box::pin(async { Ok(Box::new(ours) as Box<dyn Stream>) })
+    });
+    let address = serde_json::from_value(json!({"token":TOKEN})).unwrap();
+    let sending = send(&connect, &apple, &address, "a-1", 1);
+    assert!(timeout(Duration::from_millis(200), sending).await.is_err());
+    let mut rest = Vec::new();
+    let read = tokio::io::AsyncReadExt::read_to_end(&mut theirs, &mut rest);
+    timeout(Duration::from_secs(5), read)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[test]
