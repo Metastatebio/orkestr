@@ -216,12 +216,14 @@ mod calendar_labels {
     #[test]
     fn triggers_are_named() {
         let listed = row(
-            policy(json!({"trigger":{"sources":["message","email"],"min_interval_s":300}})),
+            policy(
+                json!({"trigger":{"sources":["email","other"],"min_interval_s":300,"mail":{"account":"Work","from":"bank.example","subject":["loan"],"since_ms":5}}}),
+            ),
             "enabled",
         );
         assert_eq!(
             trigger_label(listed.policy.as_ref()).unwrap(),
-            "Also runs on a new message or a new email, at most every 5 min"
+            "Also runs on mail in Work from bank.example with \"loan\" in the subject or on another event, at most every 5 min"
         );
         assert!(trigger_label(row(policy(json!({})), "enabled").policy.as_ref()).is_none());
     }

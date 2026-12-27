@@ -127,16 +127,18 @@ pub fn schedule_label(schedule: &crate::timers::Schedule) -> String {
 /// What starts the timer besides (or instead of) the clock.
 pub fn trigger_label(policy: Option<&crate::timers::Policy>) -> Option<String> {
     let trigger = policy?.trigger.as_ref()?;
-    let names: Vec<&str> = trigger
+    let names: Vec<String> = trigger
         .sources
         .iter()
         .map(|s| match s.as_str() {
-            "message" => "a new message",
-            "email" => "a new email",
-            _ => "another event",
+            "email" => trigger
+                .mail
+                .as_ref()
+                .map_or("on new mail".into(), |mail| mail.words()),
+            _ => "on another event".into(),
         })
         .collect();
-    let mut text = format!("Also runs on {}", names.join(" or "));
+    let mut text = format!("Also runs {}", names.join(" or "));
     if trigger.min_interval_s > 0 {
         text.push_str(&format!(
             ", at most every {}",

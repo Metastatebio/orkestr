@@ -136,19 +136,24 @@ fn update_validation_normalizes_and_refuses_bad_input() {
         skip_timezone: None,
         trigger: Some(TriggerConfig {
             sources: vec![
+                TriggerSource::Other,
                 TriggerSource::Email,
-                TriggerSource::Message,
-                TriggerSource::Email,
+                TriggerSource::Other,
             ],
             min_interval_s: 30,
-            mail: None,
+            mail: Some(MailFilter {
+                account: "Synthetic".into(),
+                from: Some("bank.example".into()),
+                subject: vec![],
+                since_ms: 0,
+            }),
         }),
     };
     validate(&mut ok, None, 0).unwrap();
     assert_eq!(ok.skip_dates, ["2026-12-25", "2026-12-26"]);
     assert_eq!(
         ok.trigger.as_ref().unwrap().sources,
-        [TriggerSource::Email, TriggerSource::Message]
+        [TriggerSource::Email, TriggerSource::Other]
     );
     for mutate in [
         (|u: &mut PolicyUpdate| u.skip_dates = vec!["2026-02-30".into()]) as fn(&mut PolicyUpdate),
@@ -158,6 +163,8 @@ fn update_validation_normalizes_and_refuses_bad_input() {
                 .map(|i| format!("2026-01-{:02}", i % 28 + 1))
                 .collect()
         },
+        |u| u.trigger.as_mut().unwrap().mail = None,
+        |u| u.trigger.as_mut().unwrap().sources = vec![TriggerSource::Other],
         |u| u.pause_until_ms = Some(-1),
         |u| u.pause_until_ms = Some(FOREVER_MS + 1),
         |u| u.skip_timezone = Some("Mars/Olympus".into()),

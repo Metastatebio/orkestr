@@ -137,6 +137,7 @@ agent_timer.py list
 agent_timer.py create --label "Biocytogen 12:15" --at 2026-10-27T12:00:00+01:00 --text "..."
 agent_timer.py create --label "CHECK 08:00" --daily 08:00 --timezone Europe/Berlin --text "..."
 agent_timer.py create --label "Inbox check" --every 10 --from 08:00 --to 20:00 --timezone Europe/Berlin --text "..."
+agent_timer.py create --label "Bank answers" --mail "Mailbox name" --sender bank.example --subject "loan" --text "..."
 agent_timer.py cancel "Biocytogen 12:15"
 agent_timer.py pause "CHECK 08:00" --until 2026-11-03T08:00:00+01:00
 agent_timer.py resume "CHECK 08:00"
@@ -161,6 +162,11 @@ spread (up to 8 minutes, never past `--to`); on a daylight-saving change day a
 nonexistent local time runs shifted, which can put a run after `--to` or, in a
 zone with a 30-minute shift, closer than N to the next run once a year (the
 create check previews only the next 20 runs).
+
+`--mail` runs the timer when a fitting [mail](calendar-timers.md#mail) comes, at most every
+10 minutes. It needs `--sender` (address or domain) or `--subject` (repeatable; all must
+be in the subject); without both every mail would fit, and that is refused. `list` names
+the mailboxes in `mail_accounts`. A turn started by a timer cannot create one.
 
 When the conversation has no installed grant file the tool stops with
 `grant_file_missing` (a file that is present but unusable stays

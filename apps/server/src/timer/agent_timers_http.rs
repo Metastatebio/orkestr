@@ -105,6 +105,14 @@ pub(crate) fn failure(error: ResourceError) -> Error {
                 "agent_timer_invalid_schedule" => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "Invalid timer schedule")
                 }
+                "agent_timer_mail_filter" => (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Name the mailbox and a sender (address or domain) or at least three letters of the subject",
+                ),
+                "agent_timer_mail_account" => (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "No new mail is copied from a mailbox with that name; the timer list names them",
+                ),
                 "agent_timer_pause_invalid" => (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "A pause must end in the future and within 60 days",
