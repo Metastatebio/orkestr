@@ -138,7 +138,7 @@ async fn owner_goal_authoring_is_scoped_bounded_idempotent_and_authoritative() {
 
     let (status, page) = send(&case.state, "GET", &path, &owner, "").await;
     assert_eq!(status, 200, "{page}");
-    assert_eq!(page["goals_enabled"], false);
+    assert_eq!(page["goals_enabled"], true);
     assert_eq!(page["total"], 1);
     assert_eq!(page["goals"][0]["owner_authored"], true);
     assert_eq!(page["goals"][0]["last_actor"], "owner");

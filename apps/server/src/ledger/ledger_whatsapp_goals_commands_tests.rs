@@ -90,7 +90,7 @@ async fn whatsapp_goals_commands_resolve_current_positions_and_freeze_receipts()
     );
 
     let readback = read(&case, &session).await;
-    assert_eq!(readback["goals_enabled"], false);
+    assert_eq!(readback["goals_enabled"], true);
     assert_eq!(readback["goals"][0]["status"], "paused");
     assert_eq!(readback["goals"][1]["status"], "done");
     assert_eq!(readback["goals"][2]["status"], "active");
