@@ -256,7 +256,7 @@ mod worker_tasks;
 pub use worker::*;
 pub use worker_tasks::WorkerTaskClaim;
 mod agent_timers;
-pub(crate) use agent_timers::{agent_grant_turn, agent_has_ledger_read};
+pub(crate) use agent_timers::{agent_grant_turn, agent_has_ledger_read, member_turn};
 #[cfg(test)]
 #[path = "production_runtime/fixtures/ledger_fixture.rs"]
 pub(crate) mod ledger_fixture;

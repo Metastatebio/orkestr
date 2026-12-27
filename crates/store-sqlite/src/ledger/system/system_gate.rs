@@ -7,7 +7,8 @@
 use super::rows::load_task;
 use super::system_admit::{render, system_event, Due, SYSTEM_INPUT_KEY};
 use super::system_limits::{
-    chain, limits_in, needs_direction, next_step, open_direction, RAN_OR_MAY_RUN,
+    chain, limits_for_deadline, limits_in, needs_direction, next_step, open_direction,
+    waits_for_owner, RAN_OR_MAY_RUN,
 };
 use super::*;
 use crate::timers::input::stop_revoked;
@@ -68,13 +69,20 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
         close(c, &me, due, SystemClosed::OwnerStop, facts.now).await?;
         return Ok(Gate::Closed);
     }
-    let (limits, _) = limits_in(c, &me, &conversation).await?;
     let now = facts.now;
     let deadline = super::system_deadline::of(c, &me, &due.dependency).await?;
-    if deadline.is_some_and(|at| at <= now || task.deadline_ms != Some(at)) {
-        close(c, &me, due, SystemClosed::Replaced, now).await?;
-        return Ok(Gate::Closed);
+    if let Some(at) = deadline {
+        let current = at > now && task.deadline_ms == Some(at);
+        if !current || !super::system_deadline::planned(c, task.id).await? {
+            close(c, &me, due, SystemClosed::Replaced, now).await?;
+            return Ok(Gate::Closed);
+        }
     }
+    let limits = if deadline.is_some() {
+        limits_for_deadline(c, &me, &conversation).await?
+    } else {
+        limits_in(c, &me, &conversation).await?.0
+    };
     let iteration = super::continuous::admission(c, &me, &due.id, now).await?;
     if iteration == super::continuous::Admission::Stale {
         close(c, &me, due, SystemClosed::Replaced, now).await?;
@@ -134,9 +142,18 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
     // Continuous work records a hold at the hop limit. Ordinary waits use
     // the existing direction request path.
     let continuous = iteration == super::continuous::Admission::Ready;
-    if needs_direction(c, &me, task.id).await?
-        || chain(c, &me, &conversation).await? >= i64::from(limits.max_hops)
-    {
+    let asked = if deadline.is_some() {
+        sqlx::query_scalar(&format!("SELECT {}", waits_for_owner("?1", "?2", "?3")))
+            .bind(&me)
+            .bind(task.id.to_string())
+            .bind(now)
+            .fetch_one(&mut *c)
+            .await
+            .map_err(unavailable)?
+    } else {
+        needs_direction(c, &me, task.id).await?
+    };
+    if asked || chain(c, &me, &conversation).await? >= i64::from(limits.max_hops) {
         if continuous {
             sqlx::query("UPDATE ledger_goal_iterations SET recovery_hold='continuous_conversation_hop_limit'
                 WHERE owner_id=?1 AND (execution_id=?2 OR planning_id=?2)")

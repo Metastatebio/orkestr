@@ -61,9 +61,13 @@ is over, a dependency is satisfied, or the deadline of an open task is near.
 - At the hourly or daily limit the run waits for a free place. At the limit for runs
   in a row Core asks the owner for direction; a continuous goal is held instead.
 - A deadline gives one start: a day before it, or halfway when less than a day was left
-  at the task's last change. A moved deadline gives a new start, a closed, paused or
-  overdue task none. A task that waits for the owner's answer is not started. At a
-  limit the task shows "Deadline near, not started yet" and Core asks nothing.
+  when it was set. The setting plans the start as a `task.deadline_start:<ms>` event;
+  dates saved before that existed, or in a turn that another person of a group started,
+  are shown only. A moved deadline gives a new start, a closed, paused or overdue task
+  none, and a Stop after the setting holds. A task that waits for the owner's answer is
+  not started. At a limit the task shows "Deadline near, not started yet" and Core asks
+  nothing. A chat whose limits were set to 0 by the automatic take-in still gets two
+  deadline starts a day; zeros that the owner set give none.
 - A wait can be at most 90 days ahead. Dependencies cannot form a loop.
 - Before the run starts, Core checks the task, the last Stop, the limits, pauses,
   enrollment and open direction requests again, in one transaction.

@@ -19,14 +19,19 @@ async fn deadline(lab: &Lab, id: &str, task: LedgerTaskId, at: Option<i64>) -> L
         .unwrap()
 }
 
-/// The task's last change was `ago` ms before now.
+/// The deadline of the task was set `ago` ms before now.
 async fn changed(lab: &Lab, task: LedgerTaskId, ago: i64) {
-    sqlx::query("UPDATE ledger_tasks SET updated_ms=? WHERE id=?")
-        .bind(lab_now() - ago)
-        .bind(task.to_string())
-        .execute(&lab.store().pool)
-        .await
-        .unwrap();
+    let pool = &lab.store().pool;
+    let guard = "DROP TRIGGER IF EXISTS ledger_events_append_only";
+    sqlx::query(guard).execute(pool).await.unwrap();
+    sqlx::query(
+        "UPDATE ledger_events SET occurred_ms=? WHERE entity_id=? AND event GLOB 'task.deadline_*'",
+    )
+    .bind(lab_now() - ago)
+    .bind(task.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn supervisor(lab: &Lab) -> Store {
@@ -111,10 +116,18 @@ async fn a_moved_deadline_starts_at_the_new_time_only() {
 }
 
 async fn limits(lab: &Lab, max_hops: i64) {
-    sqlx::query("INSERT INTO ledger_system_limits(owner_id,conversation_id,per_hour,per_day,max_hops,updated_ms) VALUES(?,?,6,24,?,1)")
+    write_limits(lab, [6, 24, max_hops, 1]).await;
+}
+
+/// Limits per hour, per day and in a row, and when they were written.
+async fn write_limits(lab: &Lab, values: [i64; 4]) {
+    sqlx::query("INSERT OR REPLACE INTO ledger_system_limits(owner_id,conversation_id,per_hour,per_day,max_hops,updated_ms) VALUES(?,?,?,?,?,?)")
         .bind(lab.case.owner().to_string())
         .bind(lab.c.to_string())
-        .bind(max_hops)
+        .bind(values[0])
+        .bind(values[1])
+        .bind(values[2])
+        .bind(values[3])
         .execute(&lab.store().pool)
         .await
         .unwrap();
@@ -183,5 +196,114 @@ async fn a_dependency_met_near_the_deadline_takes_over_a_held_start() {
     assert!(met.system_continuation.is_some());
     let open = "SELECT count(*) FROM ledger_system_continuations WHERE state='scheduled'";
     assert_eq!(lab.count(open).await, 1);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn only_a_date_the_owner_side_set_starts_and_a_stop_after_it_holds() {
+    let lab = Lab::new().await;
+    let sup = supervisor(&lab).await;
+    // A date from before starts were planned.
+    let old = lab.task("old").await;
+    sqlx::query("UPDATE ledger_tasks SET deadline_ms=?,updated_ms=1 WHERE id=?")
+        .bind(lab_now() + 10 * MINUTE)
+        .bind(old.to_string())
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    // One that another person of the group asked for.
+    let author = "UPDATE message_authors SET author=?";
+    let pool = &lab.store().pool;
+    let guard = "DROP TRIGGER IF EXISTS message_authors_fixed";
+    sqlx::query(guard).execute(pool).await.unwrap();
+    let member = sqlx::query(author).bind("member");
+    let changed_rows = member.execute(pool).await.unwrap().rows_affected();
+    assert!(changed_rows > 0);
+    let task = lab.task("group").await;
+    let at = lab_now() + 10 * MINUTE;
+    let saved = deadline(&lab, "g", task, Some(at)).await;
+    assert_eq!(saved.note.as_deref(), Some("deadline_saved_without_start"));
+    assert_eq!(lab.detail(task).await.task.deadline_ms, Some(at));
+    changed(&lab, task, DAY).await;
+    assert_eq!(pass(&sup).await, LedgerSystemTick::default());
+
+    // The owner confirms the same date, stops, and the task is edited after that.
+    let owner = sqlx::query(author).bind("owner");
+    owner.execute(pool).await.unwrap();
+    let confirmed = deadline(&lab, "o", task, Some(at)).await;
+    assert_eq!((confirmed.applied, confirmed.note), (true, None));
+    changed(&lab, task, DAY).await;
+    lab.case.owner_stop(&lab.c).await;
+    sqlx::query("UPDATE ledger_tasks SET updated_ms=updated_ms+60000 WHERE id=?")
+        .bind(task.to_string())
+        .execute(pool)
+        .await
+        .unwrap();
+    let tick = pass(&sup).await;
+    assert_eq!((tick.admitted, tick.closed), (0, 1));
+    assert_eq!(pass(&sup).await, LedgerSystemTick::default());
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn zeros_of_the_take_in_leave_two_starts_a_day_and_zeros_of_the_owner_none() {
+    let mut lab = Lab::new().await;
+    let sup = supervisor(&lab).await;
+    write_limits(&lab, [0, 0, 0, 0]).await;
+    let at = lab_now() + 10 * MINUTE;
+    let mut tasks = Vec::new();
+    for key in ["one", "two", "three"] {
+        let task = lab.task(key).await;
+        assert_eq!(deadline(&lab, key, task, Some(at)).await.note, None);
+        changed(&lab, task, DAY).await;
+        tasks.push(task);
+    }
+    let tick = pass(&sup).await;
+    assert_eq!((tick.admitted, tick.deferred), (2, 1));
+    lab.next_turn("starts").await;
+
+    write_limits(&lab, [0, 0, 0, 1]).await;
+    let four = lab.task("four").await;
+    let saved = deadline(&lab, "four", four, Some(at)).await;
+    assert_eq!(saved.note.as_deref(), Some("deadline_starts_off"));
+    changed(&lab, four, DAY).await;
+    assert_eq!(pass(&sup).await.admitted, 0);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_replaced_start_is_planned_again_and_an_open_question_holds_it() {
+    let lab = Lab::new().await;
+    let sup = supervisor(&lab).await;
+    let task = lab.task("report").await;
+    deadline(&lab, "d", task, Some(lab_now() + 10 * MINUTE)).await;
+    changed(&lab, task, DAY).await;
+    limits(&lab, 1).await;
+    let pool = &lab.store().pool;
+    let pause = "INSERT INTO conversation_timer_pauses(owner_id,conversation_id,pause_until_ms,updated_ms) VALUES(?,?,?,1)";
+    sqlx::query(pause)
+        .bind(lab.case.owner().to_string())
+        .bind(lab.c.to_string())
+        .bind(lab_now() + DAY)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(pass(&sup).await.deferred, 1);
+    let replace = "UPDATE ledger_system_continuations SET state='superseded',closed='replaced',deferral=NULL,retry_ms=NULL WHERE state='scheduled'";
+    sqlx::query(replace).execute(pool).await.unwrap();
+    assert_eq!(pass(&sup).await.deferred, 1);
+
+    // The question came after the start was planned: it waits until the question expired.
+    lab.open("ask", ask("address", Some(task))).await;
+    let resume = "DELETE FROM conversation_timer_pauses";
+    sqlx::query(resume).execute(pool).await.unwrap();
+    let retry = "UPDATE ledger_system_continuations SET retry_ms=NULL WHERE state='scheduled'";
+    sqlx::query(retry).execute(pool).await.unwrap();
+    assert_eq!(pass(&sup).await.deferred, 1);
+    let expire = "UPDATE ledger_requests SET expires_ms=1";
+    sqlx::query(expire).execute(pool).await.unwrap();
+    sqlx::query(retry).execute(pool).await.unwrap();
+    assert_eq!(pass(&sup).await.admitted, 1);
+    assert_eq!(pass(&sup).await, LedgerSystemTick::default());
     lab.finish().await;
 }
