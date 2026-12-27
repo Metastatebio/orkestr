@@ -23,10 +23,19 @@ pub struct Today {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NeedsOwner {
-    /// Open required questions, oldest first.
-    pub requests: Vec<NeedsYouRequest>,
+    /// The oldest open required question of each chat, oldest first.
+    pub requests: Vec<OwnerQuestion>,
+    /// Further chats with a question that did not fit.
+    pub remaining: u32,
     /// Inbox entries that ask for an action, newest first.
     pub alerts: Vec<ActionAlert>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerQuestion {
+    pub item: NeedsYouRequest,
+    /// Further required questions of this chat.
+    pub more: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,8 +63,11 @@ pub struct NotStarted {
     /// How the message begins.
     pub text: String,
     pub since_ms: i64,
-    /// False while a stop holds it: then it can only be dropped.
+    /// Whether Core would accept it now.
     pub can_start: bool,
+    pub can_drop: bool,
+    /// The attempt this line is about. A drop of an older one does nothing.
+    pub attempt: String,
     /// Further messages of this chat that never started.
     pub more: u32,
 }

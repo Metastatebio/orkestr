@@ -499,7 +499,9 @@ impl Store {
 
     /// Enroll (or unenroll) a conversation in the ledger pilot (owner
     /// browser session). Returns whether this call changed the enrollment.
-    /// Existing ledger rows stay; only agent commands need the enrollment.
+    /// Leaving is the same opt-out as in the settings, so Core does not take
+    /// the chat in again. Existing ledger rows stay; only agent commands need
+    /// the enrollment.
     pub async fn ledger_enroll(
         &self,
         credential: &str,
@@ -512,6 +514,8 @@ impl Store {
         }
         let mut tx = self.ledger_owner_scope(credential, owner, true).await?;
         crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
+        let (me, id) = (owner.to_string(), conversation.to_string());
+        enrollment::change(&mut tx, &me, &id, Some(enrolled), None).await?;
         let changed = if enrolled {
             sqlx::query("INSERT OR IGNORE INTO ledger_enrollments(owner_id,conversation_id,enrolled_ms) VALUES(?,?,?)")
                 .bind(owner.to_string()).bind(conversation.to_string()).bind(now_ms())

@@ -21,8 +21,12 @@ async fn the_dispatch_reads_enrollment_for_each_deep_turn() {
     lab.message("m-3", "Another step", Some(InputAuthor::Owner))
         .await;
     assert!(!lab.case.start_turn_enrolled(&lab.c, "turn-3").await);
-    // A conversation that was never enrolled.
+    // A conversation the owner keeps out from the start.
     let other = lab.case.conversation("Other").await;
+    lab.store()
+        .ledger_enroll(lab.case.browser(), lab.case.owner(), &other, false)
+        .await
+        .unwrap();
     lab.case
         .message(&other, "o-1", "Hello", Some(InputAuthor::Owner), true)
         .await;

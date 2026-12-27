@@ -232,6 +232,7 @@ async fn sales_fixture_keeps_unknown_and_unchanged_turns_quiet() {
     let other = lab.case.conversation("Synthetic-Personal-Lane").await;
     let grant = lab.case.grant(&other).await;
     lab.case.running_turn(&other, "other-turn").await;
+    not_in_list(lab.store(), &other).await;
     assert!(lab
         .store()
         .set_task_center_goals(lab.case.browser(), lab.case.owner(), &other, true,)

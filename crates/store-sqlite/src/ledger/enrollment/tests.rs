@@ -1,5 +1,5 @@
 use super::*;
-use crate::ledger::tests_fixture::{ask, env, Lab};
+use crate::ledger::tests_fixture::{ask, env, not_in_list, Lab};
 use crate::production_runtime::ledger_fixture::LedgerCase;
 use orkestr_v2_contracts::{InputAuthor, SidebarKey};
 
@@ -109,7 +109,32 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
     sqlx::query("INSERT INTO restricted_threads(conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
         VALUES(?,?,1,1,'{}','synthetic-restricted',0)")
         .bind(restricted.to_string()).bind(owner.to_string()).execute(&store.pool).await.unwrap();
+    // The settings and the older route are the same choice.
     update(&case, &opted_out, Some(false), None).await;
+    let joined = case.conversation("Joined").await;
+    store
+        .ledger_enroll(case.browser(), owner, &joined, true)
+        .await
+        .unwrap();
+    let policy = store.task_center_enrollment_policy(case.browser(), owner, &joined);
+    assert_eq!(policy.await.unwrap().footer_mode, FooterMode::Off);
+    let left = case.conversation("Left").await;
+    store
+        .ledger_enroll(case.browser(), owner, &left, false)
+        .await
+        .unwrap();
+    for chat in [&new, &old] {
+        not_in_list(store, chat).await;
+    }
+    let limits = LedgerSystemLimits {
+        per_hour: 2,
+        per_day: 5,
+        max_hops: 1,
+    };
+    store
+        .set_ledger_system_limits(case.browser(), owner, &old, Some(&limits))
+        .await
+        .unwrap();
     let outside = async || {
         let today = store.today(case.browser(), owner, &[]).await.unwrap();
         let rows = today.not_in_list.unwrap().into_iter();
@@ -124,7 +149,13 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
         "New, Old and the owner's own chat"
     );
     assert_eq!(store.ledger_take_in_chats().await.unwrap(), 0);
-    assert_eq!(outside().await, [("Opted-out".into(), true)]);
+    let mut out = outside().await;
+    out.sort();
+    assert_eq!(out, [("Left".into(), true), ("Opted-out".into(), true)]);
+    for (chat, kept) in [(&new, false), (&old, true)] {
+        let view = store.ledger_system_limits(case.browser(), owner, chat);
+        assert_eq!(view.await.unwrap().limits == limits, kept);
+    }
     // The first message of a new chat counts; the history of an old one does not.
     for (chat, floor) in [(&new, 0), (&old, 1)] {
         let (found, since, first): (i64, i64, i64) = sqlx::query_as(
@@ -142,7 +173,8 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
             .task_center_enrollment_policy(case.browser(), owner, chat)
             .await
             .unwrap();
-        assert!(policy.enrolled && policy.system_caps_zero_at_enrollment);
+        assert!(policy.enrolled);
+        assert_eq!(policy.system_caps_zero_at_enrollment, chat == &new);
         assert_eq!(
             policy.footer_mode,
             FooterMode::Off,
@@ -158,9 +190,24 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
 
     update(&case, &opted_out, Some(true), None).await;
     assert_eq!(store.ledger_take_in_chats().await.unwrap(), 1);
-    assert!(outside().await.is_empty());
+    assert_eq!(outside().await, [("Left".into(), true)]);
     let lifted = store.task_center_enrollment_policy(case.browser(), owner, &opted_out);
     assert_eq!(lifted.await.unwrap().footer_mode, FooterMode::Off);
+    case.finish().await;
+}
+
+#[tokio::test]
+async fn the_first_turn_of_a_new_chat_can_already_ask() {
+    let case = LedgerCase::new().await;
+    let chat = case.conversation("New").await;
+    case.running_turn(&chat, "first").await;
+    let grant = case.grant(&chat).await;
+    let command = env("ask", LedgerCommand::RequestOpen(ask("question", None)));
+    let asked = case
+        .store()
+        .ledger_agent_command(&grant, &chat, &command)
+        .await;
+    assert!(asked.unwrap().applied);
     case.finish().await;
 }
 

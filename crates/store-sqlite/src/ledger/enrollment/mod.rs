@@ -9,5 +9,6 @@ mod take_in;
 mod tests;
 
 pub(crate) use policy::PARTICIPATING;
-pub(super) use policy::{enrollment_time, footer_enabled};
+pub(super) use policy::{change, enrollment_time, footer_enabled};
 pub(super) use take_in::outside;
+pub(crate) use take_in::with_first_input;

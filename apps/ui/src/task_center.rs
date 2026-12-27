@@ -1,7 +1,7 @@
 //! Task Center read models shared by navigation and rendering.
 use orkestr_v2_contracts::{
     ledger::NeedsYouRequest,
-    task_center::{Counters, SignalKind, TaskCenterState, TaskRow},
+    task_center::{SignalKind, TaskCenterState},
     ConversationId,
 };
 use std::collections::HashSet;
@@ -12,22 +12,6 @@ use TaskCenterState::*;
 /// answers already being checked stay available in the thread without badges.
 pub fn requires_owner(item: &NeedsYouRequest, now_ms: i64) -> bool {
     item.requires_owner(now_ms)
-}
-
-/// One line per chat: its oldest required question, and how many more it has.
-pub fn today_requests(items: &[NeedsYouRequest], now_ms: i64) -> Vec<(&NeedsYouRequest, u32)> {
-    let mut chats = Vec::<(&NeedsYouRequest, u32)>::new();
-    for item in items.iter().filter(|item| requires_owner(item, now_ms)) {
-        let chat = item.request.conversation_id;
-        match chats
-            .iter_mut()
-            .find(|(first, _)| first.request.conversation_id == chat)
-        {
-            Some((_, more)) => *more += 1,
-            None => chats.push((item, 0)),
-        }
-    }
-    chats
 }
 
 /// What is stuck and the next step, in the owner's words.
@@ -105,38 +89,6 @@ pub fn state_slug(state: TaskCenterState) -> &'static str {
 
 pub fn state_from_slug(slug: &str) -> Option<TaskCenterState> {
     STATES.into_iter().find(|&state| state_slug(state) == slug)
-}
-
-pub fn counter_unit(state: TaskCenterState, count: u64) -> &'static str {
-    match (state, count) {
-        (NeedsYou, 1) => "card",
-        (NeedsYou, _) => "cards",
-        (_, 1) => "task",
-        _ => "tasks",
-    }
-}
-
-pub fn counts(counters: &Counters) -> impl Iterator<Item = (TaskCenterState, u64)> {
-    STATES
-        .into_iter()
-        .zip([
-            counters.needs_you,
-            counters.working,
-            counters.waiting,
-            counters.idle,
-            counters.ready_for_review,
-            counters.stalled,
-            counters.completed,
-            counters.unknown,
-        ])
-        .filter(|&(state, count)| !matches!(state, Unknown | Idle) || count > 0)
-}
-
-pub fn groups(rows: &[TaskRow]) -> impl Iterator<Item = (TaskCenterState, Vec<&TaskRow>)> {
-    STATES.into_iter().filter_map(|state| {
-        let group: Vec<_> = rows.iter().filter(|row| row.state == state).collect();
-        (!group.is_empty()).then_some((state, group))
-    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

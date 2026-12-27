@@ -290,7 +290,6 @@ async fn close_quiet(
 }
 
 async fn prune(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, owner: &str, now: i64) -> Result<()> {
-    ended::close(tx, Some(owner), now).await?;
     close_quiet(tx, owner, now).await?;
     let expired = sqlx::query(
         "DELETE FROM operator_alerts WHERE owner_id=? AND state='resolved' AND resolved_at<?",

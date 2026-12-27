@@ -1,5 +1,9 @@
 use super::*;
-use crate::production_runtime::tests::{setup, Case};
+use crate::production_runtime::{
+    observation_tests::input,
+    tests::{setup, Case},
+    thread_asks::tests::next_turn,
+};
 use crate::timers::{
     authority::DurableTimerEnable,
     calendar_timer::CalendarTimerCreate,
@@ -7,6 +11,7 @@ use crate::timers::{
     policy::{DigestConfig, PolicyUpdate, SilentMode, TriggerConfig, TriggerSource},
     *,
 };
+use orkestr_v2_application::runtime::ProviderEvent;
 use orkestr_v2_contracts::{CalendarRule, ConversationId};
 
 #[path = "timer_schedule_event_edit_tests.rs"]
@@ -641,6 +646,32 @@ mod event_triggers {
             assert_eq!(counted.next().map(|c| c.value), Some(value), "{outcome}");
         }
         assert!(read.levels.iter().all(|level| level.met() != Some(false)));
+
+        // A claim is no start: both events stay late until the Deep run starts.
+        let levels = |minutes: i64| {
+            let store = &f.store;
+            async move {
+                sqlx::query("UPDATE timer_trigger_events SET received_ms=(julianday('now')-2440587.5)*86400000-60000*?")
+                    .bind(minutes)
+                    .execute(&store.pool)
+                    .await
+                    .unwrap();
+                let read = store.check_service_levels().await.unwrap().unwrap();
+                let value = |name| read.levels.iter().find(|l| l.name == name).unwrap().value;
+                (value("events_waiting"), value("mail_started"))
+            }
+        };
+        assert_eq!(levels(1).await, (Some(0.0), None));
+        assert_eq!(levels(1000).await, (Some(2.0), Some(0.0)));
+        let turn = next_turn(&f, &f.conversation, "mail").await;
+        assert_eq!(levels(1000).await, (Some(2.0), Some(0.0)));
+        let started = input(&turn, 1, ProviderEvent::Started);
+        f.handle
+            .append_provider_event(&f.owner, &turn, &started)
+            .await
+            .unwrap();
+        assert_eq!(levels(1000).await, (Some(0.0), Some(0.0)));
+        assert_eq!(levels(1).await, (Some(0.0), Some(100.0)));
         finish(f).await;
     }
 }

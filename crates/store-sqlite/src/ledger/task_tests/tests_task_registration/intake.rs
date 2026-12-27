@@ -114,6 +114,10 @@ async fn task_registration_intake_uses_own_words_once_and_only_after_enrollment(
     )
     .await;
     let other = lab.case.conversation("Unenrolled-fixture").await;
+    lab.store()
+        .ledger_enroll(lab.case.browser(), lab.case.owner(), &other, false)
+        .await
+        .unwrap();
     lab.case
         .message(&other, "unrolled", "Task: ineligible", Some(owner), true)
         .await;

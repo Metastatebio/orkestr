@@ -197,7 +197,7 @@ async fn a_chat_that_joins_later_gets_no_notice_about_an_earlier_answer() {
     let lab = Lab::new().await;
     let r = lab.open("ask-1", ask("address", None)).await;
     let original = strand(&lab, &r).await;
-    unenroll(&lab).await;
+    not_in_list(lab.store(), &lab.c).await;
     observe_aged(&lab, original).await;
     lab.store().ledger_take_in_chats().await.unwrap();
     let joined = lab
