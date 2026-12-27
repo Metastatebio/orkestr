@@ -186,6 +186,29 @@ async fn old_reset_and_rejected_windows() {
     );
 }
 
+#[tokio::test]
+async fn a_second_goal_session_needs_a_fifth_and_the_weeks_share_of_the_allowance() {
+    let (dir, owner, now) = (Dir::new(), owner(), now());
+    let (path, source) = (dir.path().join("codex.json"), source(dir.path(), &owner));
+    let day = 86_400;
+    // (used, days until the reset, age of the reading) and whether there is room.
+    for (used, days, age, room) in [
+        (10.0, 6, 0, true),
+        (30.0, 6, 0, false),
+        (79.0, 1, 0, true),
+        (81.0, 1, 0, false),
+        (10.0, 6, 7 * HOUR, false),
+    ] {
+        let week = window(Some(used), Some(now / 1000 + days * day), now - age);
+        let text = reading(&owner, "codex", serde_json::json!({"seven_day":week})).to_string();
+        write(&path, &text, 0o640);
+        let found = source.goal_sessions(now).await;
+        assert_eq!(found.codex, room, "{used} {days} {age}");
+        // No file is no reading.
+        assert!(!found.claude);
+    }
+}
+
 #[test]
 fn sources_are_closed_absolute_and_owner_bound() {
     let good = serde_json::json!({"owner_id":owner(),"writer_uid":1,"codex":{"path":"/q/codex.json","account_ref":ACCOUNT}});

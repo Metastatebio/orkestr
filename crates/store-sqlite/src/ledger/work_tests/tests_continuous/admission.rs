@@ -30,14 +30,7 @@ async fn queued_continuous_input_is_rechecked_when_deep_claims_it() {
             .authorize_timer_supervisor(lab.case.token())
             .await
             .unwrap();
-        assert_eq!(
-            supervisor
-                .advance_ledger_system(true, &[])
-                .await
-                .unwrap()
-                .admitted,
-            1
-        );
+        assert_eq!(day_pass(&supervisor, true).await.unwrap().admitted, 1);
         supervisor.retire_timer_supervisor().await.unwrap();
         let message: String =
             sqlx::query_scalar("SELECT message_id FROM ledger_system_continuations WHERE id=?")
@@ -170,21 +163,21 @@ async fn earlier_wait_wakes_before_pending_iteration_planning() {
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
+    let tick = day_pass(&supervisor, false).await.unwrap();
     assert_eq!((tick.admitted, tick.recovered), (0, 0));
     sqlx::query("UPDATE ledger_system_continuations SET due_ms=1 WHERE id=?")
         .bind(wait.id.to_string())
         .execute(&lab.store().pool)
         .await
         .unwrap();
-    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
+    let tick = day_pass(&supervisor, false).await.unwrap();
     assert_eq!((tick.admitted, tick.recovered), (1, 0));
     lab.case.run_queued_turn(&lab.c, "ordinary-check").await;
     lab.case.finish_turn(&lab.c, "check-done").await;
     lab.store().ledger_observe(5).await.unwrap();
-    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
+    let tick = day_pass(&supervisor, false).await.unwrap();
     assert_eq!((tick.admitted, tick.recovered), (1, 1));
-    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
+    let tick = day_pass(&supervisor, false).await.unwrap();
     assert_eq!((tick.admitted, tick.recovered), (0, 0));
     supervisor.retire_timer_supervisor().await.unwrap();
     lab.finish().await;

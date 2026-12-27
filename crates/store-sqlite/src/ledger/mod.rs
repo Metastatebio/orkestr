@@ -45,6 +45,7 @@ pub use disposition_rollback::*;
 mod continue_web;
 #[path = "work_flow/continuous.rs"]
 pub(crate) mod continuous;
+pub use continuous::GoalSessions;
 mod control;
 mod coordinator;
 #[path = "work_flow/current_work.rs"]
@@ -62,11 +63,8 @@ pub(crate) mod goal_recovery;
 mod goal_recovery_evidence;
 #[path = "goal_tracking/goals.rs"]
 mod goals;
-#[path = "work_flow/iteration_setup.rs"]
-mod iteration_setup;
 #[path = "requests/needs_you_chat.rs"]
 mod needs_you_chat;
-pub use iteration_setup::{IterationPlan, IterationSetup, IterationSetupView};
 mod observe;
 pub(crate) mod orientation;
 #[path = "requests/post_approval.rs"]

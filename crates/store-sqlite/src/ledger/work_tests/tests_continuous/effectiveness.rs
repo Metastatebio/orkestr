@@ -6,7 +6,7 @@ use super::{
 #[tokio::test]
 async fn execution_result_credits_verified_evidence_once() {
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 5).await;
+    let (goal, task) = setup(&lab, 3).await;
     let initial = evidence(&lab, goal, task, "baseline").await;
     let initial = submit(&lab, "baseline-result", initial).await;
     let baseline = status(&lab).await;
@@ -123,7 +123,7 @@ async fn outcome_delta_requires_a_changed_metric_and_fresh_verified_outcome() {
         "stale outcome",
     ] {
         let lab = Lab::new().await;
-        let (goal, task) = setup(&lab, 5).await;
+        let (goal, task) = setup(&lab, 3).await;
         let priorities = vec!["Check sample A".into(), "Check sample B".into()];
         let mut baseline = evidence(&lab, goal, task, "baseline").await;
         baseline.iteration.priorities = Some(priorities.clone());
@@ -238,7 +238,7 @@ async fn verified_checkpoint(
 #[tokio::test]
 async fn verified_outcome_from_another_task_or_conversation_is_rejected() {
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 5).await;
+    let (goal, task) = setup(&lab, 3).await;
     let other_task = lab.task("another-sample").await;
     let local_mark = outcome_mark(&lab, other_task, "another-sample").await;
 

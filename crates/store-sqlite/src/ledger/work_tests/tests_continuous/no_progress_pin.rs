@@ -6,7 +6,7 @@ use super::{
 #[tokio::test]
 async fn reported_checkpoints_hold_until_a_verified_deliverable() {
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 5).await;
+    let (goal, task) = setup(&lab, 3).await;
 
     let first = evidence(&lab, goal, task, "first-checkpoint").await;
     let first = submit(&lab, "first-result", first).await;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ledger::system_limits::NOBODYS_LIMITS;
 
 #[derive(sqlx::FromRow)]
 struct Missing {
@@ -90,12 +91,7 @@ async fn record_missing(c: &mut Conn, owner: &str, now: i64) -> Result<()> {
             evidence,
         )
         .await?;
-        let (request, hold) = if used(c, owner, &row.goal_id).await? >= i64::from(policy.max_wakes)
-        {
-            (None, Some(BUDGET_EXHAUSTED))
-        } else {
-            score::stop(c, &log, &task, evidence, &mut score, false).await?
-        };
+        let (request, hold) = score::stop(c, &log, &task, evidence, &mut score, false).await?;
         let decision = score::owner_decision(request.as_ref())?;
         sqlx::query("INSERT INTO ledger_goal_iterations
             (owner_id,conversation_id,goal_id,evidence_id,task_id,policy_revision,goal_revision,task_revision,
@@ -130,7 +126,8 @@ pub(crate) async fn recover(c: &mut Conn, owner: &str, now: i64) -> Result<u32> 
                AND r.state IN ('succeeded','failed','cancelled','blocked'))
            AND NOT EXISTS (SELECT 1 FROM ledger_system_limits lim
              WHERE lim.owner_id=i.owner_id AND lim.conversation_id=i.conversation_id
-               AND (lim.per_hour=0 OR lim.per_day=0 OR lim.max_hops=0))
+               AND (lim.per_hour=0 OR lim.per_day=0 OR lim.max_hops=0)
+               AND NOT {NOBODYS_LIMITS})
            AND NOT EXISTS (SELECT 1 FROM ledger_system_continuations s WHERE s.owner_id=i.owner_id
              AND s.task_id=i.task_id AND s.state='scheduled')
            AND NOT EXISTS (SELECT 1 FROM ledger_continuations q

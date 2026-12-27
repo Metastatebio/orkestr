@@ -78,6 +78,7 @@ pub struct DurableTimerController {
     thread_ask_refusal: Option<String>,
     /// Last logged ledger pass refusal, likewise.
     ledger_refusal: Option<String>,
+    goal_sessions: ledger_pass::GoalSessionClock,
     /// The release cuts this process accepted (ORK-902): the ledger pass
     /// admits nothing in a conversation they still hold inputs of.
     cut_releases: Option<Arc<crate::cut_release::CutReleases>>,
@@ -118,6 +119,7 @@ impl DurableTimerController {
             timeout_retry: None,
             thread_ask_refusal: None,
             ledger_refusal: None,
+            goal_sessions: Default::default(),
             cut_releases: None,
             thread_ask_cursor: Default::default(),
             #[cfg(test)]
@@ -135,6 +137,14 @@ impl DurableTimerController {
             #[cfg(test)]
             test_ledger_cuts: None,
         }
+    }
+    /// The quota files that say whether goals may have a second session today.
+    pub(crate) fn with_provider_quota(
+        mut self,
+        quota: Option<Arc<crate::provider_quota_http::Source>>,
+    ) -> Self {
+        self.goal_sessions.quota = quota;
+        self
     }
     pub(crate) fn with_tracker_mail(
         mut self,
@@ -370,6 +380,7 @@ impl DurableTimerController {
             &self.supervisor,
             self.queue_window,
             &release_cuts,
+            &mut self.goal_sessions,
             &mut self.ledger_refusal,
         )
         .await;

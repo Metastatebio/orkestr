@@ -28,7 +28,7 @@ pub(crate) use order::take_notice;
 pub(super) use order::ORDER as GOAL_ORDER;
 pub(super) use owner::{authorize_set, set};
 pub(crate) use read::enabled;
-pub(super) use read::{list, write_setting, LINKED_PAUSE};
+pub(super) use read::{list, LINKED_PAUSE};
 pub(crate) use weekly::{draft_weekly_overview, write_weekly_overview};
 pub use weekly::{WeeklyOverview, WEEKLY_OVERVIEW_KEY};
 pub(super) use whatsapp::apply as apply_whatsapp;

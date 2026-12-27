@@ -24,7 +24,7 @@ async fn continuous_respects_owner_hourly_and_daily_caps_across_ordinary_and_goa
         ),
     ] {
         let lab = Lab::new().await;
-        let (goal, task) = setup(&lab, 24).await;
+        let (goal, task) = setup(&lab, 3).await;
         set_limits(&lab, limits).await;
         let other = lab.task("ordinary").await;
         lab.agent("ordinary-wait", wait(other, now_ms() + 60_000))
@@ -43,9 +43,18 @@ async fn continuous_respects_owner_hourly_and_daily_caps_across_ordinary_and_goa
             .authorize_timer_supervisor(lab.case.token())
             .await
             .unwrap();
-        let tick = sup.advance_ledger_system(true, &[]).await.unwrap();
+        let tick = day_pass(&sup, true).await.unwrap();
         assert_eq!((tick.admitted, tick.deferred), (0, 1));
-        assert_eq!(status(&lab).await.hold.as_deref(), Some(expected));
+        let current = status(&lab).await;
+        assert_eq!(current.hold, None);
+        assert!(current.next_ms.unwrap() > now_ms());
+        let why: String = sqlx::query_scalar(
+            "SELECT deferral FROM ledger_system_continuations WHERE state='scheduled'",
+        )
+        .fetch_one(&lab.store().pool)
+        .await
+        .unwrap();
+        assert_eq!(why, expected);
         assert!(lab.detail(task).await.requests.is_empty());
         sqlx::query("UPDATE ledger_system_continuations SET admitted_ms=1 WHERE state='admitted'")
             .execute(&lab.store().pool)
@@ -55,59 +64,8 @@ async fn continuous_respects_owner_hourly_and_daily_caps_across_ordinary_and_goa
             .execute(&lab.store().pool)
             .await
             .unwrap();
-        assert_eq!(
-            sup.advance_ledger_system(true, &[]).await.unwrap().admitted,
-            1
-        );
+        assert_eq!(day_pass(&sup, true).await.unwrap().admitted, 1);
         sup.retire_timer_supervisor().await.unwrap();
         lab.finish().await;
     }
-}
-
-#[tokio::test]
-async fn continuous_hop_limit_stops_visibly_without_opening_a_settings_or_direction_card() {
-    let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 24).await;
-    set_limits(
-        &lab,
-        LedgerSystemLimits {
-            max_hops: 1,
-            ..LedgerSystemLimits::DEFAULT
-        },
-    )
-    .await;
-    for key in ["first", "second"] {
-        let result = submit(&lab, key, verified_evidence(&lab, goal, task, key).await).await;
-        lab.agent(&format!("{key}-next"), next(&result))
-            .await
-            .unwrap();
-        if key == "first" {
-            follow_up(&lab, key).await;
-        } else {
-            finish(&lab, key).await;
-        }
-    }
-    let sup = lab
-        .store()
-        .authorize_timer_supervisor(lab.case.token())
-        .await
-        .unwrap();
-    let tick = sup.advance_ledger_system(true, &[]).await.unwrap();
-    assert_eq!((tick.admitted, tick.closed), (0, 1));
-    let goal_status = status(&lab).await;
-    assert_eq!(
-        goal_status.hold.as_deref(),
-        Some("continuous_conversation_hop_limit")
-    );
-    assert!(goal_status
-        .status_line
-        .unwrap()
-        .contains("consecutive-run limit"));
-    assert!(lab.detail(task).await.requests.is_empty());
-    assert_eq!(
-        sup.advance_ledger_system(true, &[]).await.unwrap().admitted,
-        0
-    );
-    sup.retire_timer_supervisor().await.unwrap();
-    lab.finish().await;
 }

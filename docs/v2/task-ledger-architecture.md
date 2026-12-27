@@ -44,22 +44,23 @@ A wait for another system is a dependency, not a request to a person.
   ones per hour. Its credential cannot open a browser session.
 - **WhatsApp service.** Commands that the verified owner sent in that chat.
 
-A chat takes part only after it is enrolled. Goal proposals and continuous work are off
-until the owner switches goal tracking on. Switching off keeps all records.
+A chat takes part only after it is enrolled. Goal proposals and goal sessions need
+goal tracking, which the owner can switch off. Switching off keeps all records.
 
 The agent gives each task its goal. It cannot move a task that the owner linked.
 
 ## Automatic continuation
 
-Core can start a follow-up run without a new message in three cases: a scheduled wait
-is over, a dependency is satisfied, or the deadline of an open task is near.
+Core can start a follow-up run without a new message in four cases: a scheduled wait
+is over, a dependency is satisfied, the deadline of an open task is near, or an open
+goal is due for a session.
 
 - Such a run has the same standing rights as the chat's timers. It is never an owner
   message and never counts as an approval.
 - Default limits per chat: 6 per hour, 24 per day, and 3 in a row. The owner can
   change them up to 12, 48 and 5; 0 switches automatic runs off.
 - At the hourly or daily limit the run waits for a free place. At the limit for runs
-  in a row Core asks the owner for direction; a continuous goal is held instead.
+  in a row Core asks the owner for direction. Goal sessions do not count for that one.
 - A deadline gives one start: a day before it, or halfway when less than a day was left
   when it was set. The setting plans the start as a `task.deadline_start:<ms>` event;
   dates saved before that existed, or in a turn that another person of a group started,
@@ -73,14 +74,31 @@ is over, a dependency is satisfied, or the deadline of an open task is near.
   enrollment and open direction requests again, in one transaction.
 - The history shows what triggered the run.
 
-### Continuous goals
+### Goal sessions
 
-The owner can let one standing task of a goal continue by itself. After each pass the
-agent records a result. Two passes in a row without verified progress end that path;
-Core then takes the next allowed action, or asks the owner once if it needs a
-decision. After 8 follow-ups in an hour or 24 in a day the next one is held until the
-owner writes **continue**. The number of runs the owner allowed for a goal is a
-lifetime limit, and restarts do not reset it.
+A chat works on its open goals by itself, whoever wrote them. Core gives a goal one
+standing task ("Work on: ...") and one scheduled start. In a session the agent reads the
+goal, its target, date and blockers, takes the next useful step and records a result and
+one decision.
+
+- **When.** Between 07:00 and 22:00 Berlin time, one session a day per chat. A second and
+  a third follow only after progress, at least 4 hours after the one before, and while
+  the provider's weekly allowance is at least 20 % and no smaller than the part of the
+  week that is left. Without a reading there is one a day. Goals of a chat take turns;
+  two sessions of a chat never run together.
+- **What it may do.** The same as any automatic run: outside actions keep their
+  approvals. A session is never an owner message and approves nothing.
+- **When it rests.** While a question to the owner or a wait is open; after a decision
+  to stop, two passes without verified progress, or two sessions without a result, until
+  the owner writes in the chat or changes the goal, or 7 days have passed; after a Stop,
+  until the owner writes there again or changes the goal.
+- **Switching off.** Pausing the goal, its switch in the chat settings (0 sessions a day),
+  goal tracking, and limits that the owner set to 0. Limits a chat joined the list with
+  do not count.
+- A goal that the chat wrote is first checked for whether it still makes sense.
+
+After two passes in a row without verified progress Core takes the next allowed action,
+or asks the owner once if it needs a decision.
 
 ## Task Center
 

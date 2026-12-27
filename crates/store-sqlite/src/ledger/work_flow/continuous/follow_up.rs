@@ -176,14 +176,11 @@ pub(in crate::ledger) async fn decide(
         }
         return Err(ResourceError::Conflict("continuous_decision_conflict"));
     }
-    if iteration.recovery_hold.as_deref() == Some(BUDGET_EXHAUSTED) && !stopping && !completing {
-        receipt.note = Some(BUDGET_EXHAUSTED.into());
-        return Ok(receipt);
-    }
-    if iteration.recovery_hold.as_deref().is_some_and(|hold| {
-        !(hold == CONTINUOUS_NO_PROGRESS && stopping
-            || hold == BUDGET_EXHAUSTED && (stopping || completing))
-    }) || (!completing && !iteration.current(c, owner, &policy, true).await?)
+    if iteration
+        .recovery_hold
+        .as_deref()
+        .is_some_and(|hold| !(hold == CONTINUOUS_NO_PROGRESS && stopping))
+        || (!completing && !iteration.current(c, owner, &policy, true).await?)
     {
         return Err(ResourceError::Conflict("continuous_iteration_stale"));
     }
@@ -320,20 +317,19 @@ async fn wake(
 ) -> Result<SystemContinuationRef> {
     let owner = log.owner;
     let task = policy.task(c, owner).await?;
-    if used(c, owner, &iteration.goal_id).await? >= i64::from(policy.max_wakes) {
-        return Err(ResourceError::Conflict(BUDGET_EXHAUSTED));
-    }
     if held(c, owner, policy, &iteration.goal_id, log.now, None).await?
-        || super::super::system_limits::limits_in(c, owner, &policy.conversation_id)
+        || super::super::system_limits::limits_for_goals(c, owner, &policy.conversation_id)
             .await?
-            .0
             .disabled()
     {
         return Err(ResourceError::Conflict("continuous_wait_or_limits"));
     }
+    // A start that Core scheduled for the open goal gives way to the decision.
     let existing: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM ledger_system_continuations
-        WHERE owner_id=?1 AND (task_id=?2 AND state='scheduled' OR (NOT ?5 AND created_run_id=?3)))
+        "SELECT EXISTS(SELECT 1 FROM ledger_system_continuations s
+        JOIN ledger_dependencies d ON d.id=s.dependency_id
+        WHERE s.owner_id=?1 AND (s.task_id=?2 AND s.state='scheduled'
+            AND NOT (d.satisfied_by='system' AND d.dependency_key GLOB 'session:*') OR (NOT ?5 AND s.created_run_id=?3)))
         OR EXISTS(SELECT 1 FROM ledger_continuations q LEFT JOIN reasoning_inbox inbox ON inbox.message_id=q.message_id
                   WHERE q.owner_id=?1 AND q.task_id=?2 AND q.state IN ('pending','queued')
                     AND inbox.admitted_run_id IS NOT ?3 AND q.message_id IS NOT ?4)",
@@ -407,11 +403,11 @@ pub(in crate::ledger) async fn render(
     )
     .bind(owner)
     .bind(id)
-    .fetch_optional(c)
+    .fetch_optional(&mut *c)
     .await
     .map_err(unavailable)?;
     let Some((goal, evidence, summary, decision, planning)) = row else {
-        return Ok(None);
+        return session::render(c, owner, id).await;
     };
     let action = if planning {
         "Evaluate up to three distinct options and record one decision with goal-iteration-decide. Do not repeat the underlying task or perform the selected action in this planning turn.".to_owned()

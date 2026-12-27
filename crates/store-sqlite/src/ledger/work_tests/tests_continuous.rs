@@ -1,5 +1,48 @@
 use super::{tests_fixture::*, *};
 
+/// A moment from now on in which every chat may work: after 09:00, before 22:00.
+fn daytime() -> i64 {
+    let mut at = now_ms();
+    let hour = |at| {
+        let at = jiff::Timestamp::from_millisecond(at).unwrap();
+        at.in_tz("Europe/Berlin").unwrap().hour()
+    };
+    while !(9..22).contains(&hour(at)) {
+        at += 30 * 60_000;
+    }
+    at
+}
+
+async fn day_pass(
+    supervisor: &Store,
+    window: bool,
+) -> std::result::Result<
+    crate::production_runtime::LedgerSystemTick,
+    orkestr_v2_application::runtime::RuntimeStoreError,
+> {
+    supervisor
+        .advance_ledger(window, &[], GoalSessions::default(), daytime())
+        .await
+}
+
+/// Every session so far was yesterday.
+async fn next_day(lab: &Lab) {
+    sqlx::query(
+        "UPDATE ledger_system_continuations SET admitted_ms=admitted_ms-86400000,retry_ms=NULL",
+    )
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
+}
+
+/// A limit the owner sets now is his own, not one the chat joined with.
+async fn joined_long_ago(lab: &Lab) {
+    sqlx::query("UPDATE ledger_enrollments SET enrolled_ms=1")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+}
+
 async fn setup(lab: &Lab, cap: u8) -> (LedgerGoalId, LedgerTaskId) {
     lab.store()
         .set_task_center_goals(lab.case.browser(), lab.case.owner(), &lab.c, true)
@@ -281,14 +324,7 @@ async fn continuous_negative_result_reaches_one_new_run_with_a_distinct_action()
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    assert_eq!(
-        supervisor
-            .advance_ledger_system(false, &[])
-            .await
-            .unwrap()
-            .admitted,
-        1
-    );
+    assert_eq!(day_pass(&supervisor, false).await.unwrap().admitted, 1);
     supervisor.retire_timer_supervisor().await.unwrap();
 
     let reopened = crate::Store::open(&lab.case.database()).await.unwrap();
@@ -296,14 +332,7 @@ async fn continuous_negative_result_reaches_one_new_run_with_a_distinct_action()
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    assert_eq!(
-        supervisor
-            .advance_ledger_system(false, &[])
-            .await
-            .unwrap()
-            .admitted,
-        0
-    );
+    assert_eq!(day_pass(&supervisor, false).await.unwrap().admitted, 0);
     supervisor.retire_timer_supervisor().await.unwrap();
     reopened.close().await;
 
@@ -405,6 +434,7 @@ async fn recovery_waits_for_temporary_limits_and_plans_once_after_they_clear() {
     lab.agent("result", LedgerCommand::ContinuousGoalResult(result))
         .await
         .unwrap();
+    joined_long_ago(&lab).await;
     let disabled = LedgerSystemLimits {
         per_hour: 0,
         ..LedgerSystemLimits::DEFAULT
@@ -424,7 +454,7 @@ async fn recovery_waits_for_temporary_limits_and_plans_once_after_they_clear() {
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
+    let tick = day_pass(&supervisor, false).await.unwrap();
     assert_eq!((tick.recovered, tick.admitted), (0, 0));
     assert_eq!(
         lab.count("SELECT count(*) FROM ledger_goal_iterations WHERE recovery_hold IS NOT NULL")
@@ -435,9 +465,9 @@ async fn recovery_waits_for_temporary_limits_and_plans_once_after_they_clear() {
         .set_ledger_system_limits(lab.case.browser(), lab.case.owner(), &lab.c, None)
         .await
         .unwrap();
-    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
+    let tick = day_pass(&supervisor, false).await.unwrap();
     assert_eq!((tick.recovered, tick.admitted), (1, 1));
-    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
+    let tick = day_pass(&supervisor, false).await.unwrap();
     assert_eq!((tick.recovered, tick.admitted), (0, 0));
     supervisor.retire_timer_supervisor().await.unwrap();
     lab.finish().await;
@@ -461,14 +491,7 @@ async fn execution_without_an_iteration_result_recovers_planning_without_replay(
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    assert_eq!(
-        supervisor
-            .advance_ledger_system(false, &[])
-            .await
-            .unwrap()
-            .admitted,
-        1
-    );
+    assert_eq!(day_pass(&supervisor, false).await.unwrap().admitted, 1);
     supervisor.retire_timer_supervisor().await.unwrap();
 
     lab.case.run_queued_turn(&lab.c, "missing-result").await;
@@ -491,7 +514,7 @@ async fn execution_without_an_iteration_result_recovers_planning_without_replay(
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap();
-    let tick = supervisor.advance_ledger_system(false, &[]).await.unwrap();
+    let tick = day_pass(&supervisor, false).await.unwrap();
     assert_eq!((tick.recovered, tick.admitted), (1, 1));
     assert_eq!(lab.count("SELECT count(*) FROM ledger_goal_iterations WHERE planning_id IS NOT NULL AND execution_id IS NULL").await, 1);
     supervisor.retire_timer_supervisor().await.unwrap();
@@ -551,6 +574,8 @@ mod no_progress_pin;
 mod outcomes;
 #[path = "tests_continuous/resource_limits.rs"]
 mod resource_limits;
+#[path = "tests_continuous/sessions.rs"]
+mod sessions;
 #[path = "tests_continuous/settling.rs"]
 mod settling;
 #[path = "tests_continuous/stale_evidence.rs"]

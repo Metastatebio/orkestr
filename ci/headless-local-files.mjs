@@ -173,21 +173,8 @@ try {
   const other = await browser.newPage();
   other.on('pageerror', error => errors.push(`other tab: ${error.message}`));
   await other.setViewport({width: 1280, height: 860});
-  const sidebarQueries = [];
-  other.on('request', request => {
-    const url = new URL(request.url());
-    if (url.pathname === '/api/v2/sidebar') sidebarQueries.push(url.search);
-  });
-  state.rejectSidebarGoalPreviews = true;
-  try {
-    await other.goto(`${origin}/#conversation/${B}`, {waitUntil: 'domcontentloaded'});
-    await other.waitForSelector('.conversation-row');
-    assert.ok(sidebarQueries.length > 0, 'the conversation list is loaded');
-    assert.ok(sidebarQueries.every(query => query === '?include_hidden=true'),
-      'the conversation list does not request goal previews');
-  } finally {
-    state.rejectSidebarGoalPreviews = false;
-  }
+  await other.goto(`${origin}/#conversation/${B}`, {waitUntil: 'domcontentloaded'});
+  await other.waitForSelector('.conversation-row');
   await other.bringToFront();
   await setHidden(true);
   const hiddenWrite = lf.enqueue('write', {path: 'a.txt', content: 'hidden'});

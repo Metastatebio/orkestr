@@ -8,6 +8,7 @@ use axum::{
     Json,
 };
 use orkestr_v2_contracts::OwnerId;
+use orkestr_v2_store_sqlite::ledger::GoalSessions;
 use serde::{Deserialize, Serialize};
 
 #[path = "provider_quota_files.rs"]
@@ -94,11 +95,30 @@ impl Source {
         let snapshot = self.snapshot().await;
         Some(footer_quotas(&snapshot.quota))
     }
+
+    /// The providers whose weekly allowance has room for more than one goal session a day.
+    pub(crate) async fn goal_sessions(&self, now: i64) -> GoalSessions {
+        let (codex, claude) = footer_quotas(&self.snapshot().await.quota);
+        GoalSessions {
+            codex: has_spare(&codex, now),
+            claude: has_spare(&claude, now),
+        }
+    }
 }
 
 use crate::whatsapp::rendering::{
     ProviderQuota as FooterQuota, QuotaStatus as FooterStatus, QuotaWindow as FooterWindow,
 };
+
+/// A fifth of the week's allowance is left, and no less of it than of the week.
+fn has_spare(quota: &FooterQuota, now: i64) -> bool {
+    const WEEK_MS: f64 = 7.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+    let (Some(left), Some(resets)) = (quota.weekly.remaining_pct, quota.weekly.resets_at_ms) else {
+        return false;
+    };
+    let week_left = (resets as f64 - now as f64) / WEEK_MS * 100.0;
+    !quota.stale && !quota.limited && left >= 20.0 && left >= week_left
+}
 
 fn footer_quotas(quota: &Quotas) -> (FooterQuota, FooterQuota) {
     (

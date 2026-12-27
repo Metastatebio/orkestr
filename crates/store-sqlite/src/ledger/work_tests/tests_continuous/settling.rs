@@ -21,7 +21,7 @@ async fn continuous_action_change_requires_a_new_action_and_fresh_admitted_progr
         ("performed-action", true, Proof::Fresh, 0),
     ] {
         let lab = Lab::new().await;
-        let (goal, task) = setup(&lab, 24).await;
+        let (goal, task) = setup(&lab, 3).await;
         let first_action = "Inspect the sample manifest";
         let second_action = "Compare the local reference";
         let priorities = &[first_action, second_action];
@@ -121,7 +121,7 @@ async fn activity_counts(lab: &Lab) -> Vec<i64> {
 async fn continuous_stop_settles_current_and_no_progress_iterations_without_recovery() {
     for after_no_progress in [false, true] {
         let lab = Lab::new().await;
-        let (goal, task) = setup(&lab, 24).await;
+        let (goal, task) = setup(&lab, 3).await;
         let first = pass(
             &lab,
             goal,
@@ -205,7 +205,7 @@ async fn continuous_stop_settles_current_and_no_progress_iterations_without_reco
             .await
             .unwrap();
         for _ in 0..3 {
-            let tick = supervisor.advance_ledger_system(true, &[]).await.unwrap();
+            let tick = day_pass(&supervisor, true).await.unwrap();
             assert_eq!((tick.admitted, tick.deferred, tick.closed), (0, 0, 0));
             assert_eq!(activity_counts(&lab).await, counts);
         }

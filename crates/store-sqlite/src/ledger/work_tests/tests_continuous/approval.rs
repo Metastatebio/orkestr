@@ -19,7 +19,7 @@ async fn continuous_refusal_and_revised_direction_close_the_proposal_without_rea
         ),
     ] {
         let lab = Lab::new().await;
-        let (goal, task) = setup(&lab, 24).await;
+        let (goal, task) = setup(&lab, 3).await;
         let first = "Check the sample manifest";
         let second = "Validate the clean synthetic dataset";
         let priorities = &[first, second, action];

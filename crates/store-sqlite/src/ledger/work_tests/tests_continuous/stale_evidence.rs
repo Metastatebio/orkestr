@@ -14,7 +14,7 @@ async fn goal_page(lab: &Lab) -> LedgerGoal {
 #[tokio::test]
 async fn newer_scoped_research_outcome_supersedes_the_old_wait_in_task_labels_and_footer() {
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 24).await;
+    let (goal, task) = setup(&lab, 3).await;
     lab.agent("older-wait", record(task, "old-source", None))
         .await
         .unwrap();
@@ -71,7 +71,7 @@ async fn newer_scoped_research_outcome_supersedes_the_old_wait_in_task_labels_an
 #[tokio::test]
 async fn a_fresh_review_supersedes_a_failed_action_gate_until_it_is_reasserted() {
     let lab = Lab::new().await;
-    let (goal, task) = setup(&lab, 24).await;
+    let (goal, task) = setup(&lab, 3).await;
     let gate = |revision| {
         serde_json::from_value(json!({
         "kind":"work.fields.update", "subject":{"kind":"goal","id":goal},
@@ -112,7 +112,7 @@ async fn a_fresh_review_supersedes_a_failed_action_gate_until_it_is_reasserted()
 #[tokio::test]
 async fn a_gate_linked_to_completed_work_is_superseded() {
     let lab = Lab::new().await;
-    let (goal, _) = setup(&lab, 24).await;
+    let (goal, _) = setup(&lab, 3).await;
     let work = lab.task("publish-sample").await;
     let command = serde_json::from_value(json!({
         "kind":"work.fields.update", "subject":{"kind":"goal","id":goal},
