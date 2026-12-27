@@ -82,7 +82,9 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
     assert.match(needs[1].splice(3, 1)[0], /^Not checked since ./);
     assert.deepEqual(needs, [question1, ['Invoices', '1 h', 'The bank form is missing · Pay on time',
       'Next: tell the chat; it asks you in its next session', toChat]]);
-    assert.deepEqual(await lines(waiting), [
+    const others = await lines(waiting);
+    assert.match(others[0].splice(3, 1)[0], /^Checked ./);
+    assert.deepEqual(others, [
       ['Assistant', '3 h', 'No price yet · Offer', 'Next: Supplier must act', toChat],
       ['Old notes', 'Something was missing · Archive', toChat]]);
     assert.equal(await page.$eval(`${waiting} details`, node => node.open), false);

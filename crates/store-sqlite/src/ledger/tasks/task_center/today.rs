@@ -6,7 +6,9 @@ use crate::ledger::{
 };
 use crate::production_runtime::{broken_turn, cut_release::occurred_ms, not_started};
 use orkestr_v2_contracts::{
-    ledger::{GoalBlocker, GoalState, LEDGER_PAGE_MAX},
+    ledger::{
+        BlockedOn, GoalBlocker, GoalState, RecordedCondition, ResponsibleParty, LEDGER_PAGE_MAX,
+    },
     task_center::{
         ActionAlert, Blocked, BrokenRun, NeedsOwner, NotInList, NotStarted, OwnerQuestion,
         RunningChat, SignalKind, StuckChat, TaskCenterConversation, Today,
@@ -141,7 +143,8 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, H
     Ok((needs, chats))
 }
 
-/// What blocks each active goal, and what its tasks wait for. A wait past its date is in `stuck`.
+/// What blocks each active goal, and what goals and tasks wait for. Each blocker, wait and
+/// condition is its own row: nothing says that two of them are the same. A wait past its date is in `stuck`.
 async fn blocked(
     c: &mut Conn,
     owner: &str,
@@ -190,16 +193,12 @@ async fn blocked(
     ))
     .bind(owner)
     .bind(now)
-    .fetch_all(c)
+    .fetch_all(&mut *c)
     .await
     .map_err(unavailable)?;
     for (id, title, text, since_ms, updated_ms, until_ms) in waits {
         let id = Uuid::parse_str(&id).map_err(unavailable)?;
         let Some(name) = names.get(&id) else { continue };
-        // The same wait, also written down as what blocks the goal.
-        if (rows.iter()).any(|row| row.conversation.id.0 == id && row.text == text) {
-            continue;
-        }
         rows.push(Blocked {
             conversation: conversation(id, name),
             title,
@@ -208,6 +207,49 @@ async fn blocked(
             since_ms: Some(since_ms),
             until_ms,
             checked_ms: Some(updated_ms),
+        });
+    }
+    // What the chat recorded as the conditions of a wait, and who must act on each.
+    let recorded: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(&format!(
+        "SELECT f.conversation_id,f.title,j.value,f.at FROM (
+           SELECT w.owner_id,w.conversation_id,t.title,w.fields,(SELECT max(e.occurred_ms) FROM ledger_events e
+               WHERE e.owner_id=w.owner_id AND e.entity='task' AND e.entity_id=w.task_id
+                 AND e.event='work.fields.update') AS at
+           FROM ledger_work_fields w JOIN ledger_tasks t ON t.id=w.task_id AND t.owner_id=w.owner_id
+           WHERE t.lifecycle IN ('active','planned') AND t.control<>'paused'
+           UNION ALL
+           SELECT w.owner_id,w.conversation_id,json_extract(g.state,'$.title'),w.fields,
+             (SELECT max(e.occurred_ms) FROM ledger_goal_events e
+               WHERE e.owner_id=w.owner_id AND e.goal_id=w.goal_id AND e.event='work.fields.update')
+           FROM ledger_work_fields w JOIN ledger_goals g ON g.id=w.goal_id AND g.owner_id=w.owner_id
+           WHERE json_extract(g.state,'$.status')='active' AND NOT ({LINKED_PAUSE})) f
+         JOIN ledger_enrollments USING(owner_id,conversation_id), json_each(f.fields,'$.wait.conditions') j
+         WHERE f.owner_id=? AND json_extract(f.fields,'$.wait.kind')='conditions'"
+    ))
+    .bind(owner)
+    .fetch_all(c)
+    .await
+    .map_err(unavailable)?;
+    for (id, title, condition, at) in recorded {
+        let id = Uuid::parse_str(&id).map_err(unavailable)?;
+        let Some(name) = names.get(&id) else { continue };
+        let condition: RecordedCondition = serde_json::from_str(&condition).map_err(unavailable)?;
+        rows.push(Blocked {
+            conversation: conversation(id, name),
+            title,
+            text: condition.condition,
+            on: match condition.actor {
+                ResponsibleParty::Owner => Some(BlockedOn::Owner),
+                ResponsibleParty::Agent { conversation_id }
+                | ResponsibleParty::Thread { conversation_id } => {
+                    names.get(&conversation_id.0).cloned().map(BlockedOn::Chat)
+                }
+                ResponsibleParty::External { label } => Some(BlockedOn::Person(label)),
+                ResponsibleParty::Unknown => None,
+            },
+            since_ms: at,
+            until_ms: None,
+            checked_ms: at,
         });
     }
     rows.sort_by(|a, b| (a.since_ms, &a.text).cmp(&(b.since_ms, &b.text)));

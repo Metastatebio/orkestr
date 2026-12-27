@@ -129,8 +129,8 @@ pub fn TodayList(csrf: String) -> Element {
                 for row in requests {
                     Question { key: "{row.item.request.id}", item: row.item.clone(), more: row.more, now }
                 }
-                for row in on_owner {
-                    BlockedRow { key: "{row.conversation.id}{row.text}", row: row.clone(), now }
+                for (n, row) in on_owner.into_iter().enumerate() {
+                    BlockedRow { key: "{n}", row: row.clone(), now }
                 }
                 for alert in alerts {
                     li { key: "{alert.id}", class: "today-row",
@@ -163,8 +163,8 @@ pub fn TodayList(csrf: String) -> Element {
             GroupState { read_ms: groups.blocked.read_ms, failed: groups.blocked.failed, now,
                 empty: groups.blocked.rows.is_some() && on_others.is_empty(), nothing: "Nothing waits for others" }
             ul {
-                for row in on_others {
-                    BlockedRow { key: "{row.conversation.id}{row.text}", row: row.clone(), now }
+                for (n, row) in on_others.into_iter().enumerate() {
+                    BlockedRow { key: "{n}", row: row.clone(), now }
                 }
             }
             if !unchecked.is_empty() {
@@ -172,8 +172,8 @@ pub fn TodayList(csrf: String) -> Element {
                     summary { "Older blockers that do not say who must act" }
                     p { "Each chat checks its own in its next session. They may be over." }
                     ul {
-                        for row in unchecked {
-                            BlockedRow { key: "{row.conversation.id}{row.text}", row: row.clone(), now }
+                        for (n, row) in unchecked.into_iter().enumerate() {
+                            BlockedRow { key: "{n}", row: row.clone(), now }
                         }
                     }
                 }
@@ -323,11 +323,13 @@ fn BlockedRow(row: Blocked, now: i64) -> Element {
             a { href: chat(&id), {chat_title(&row.conversation)} }
             if let Some(at) = row.since_ms { Since { at, now } }
             p { "{row.text}" span { class: "ledger-meta", " · {row.title}" } }
-            if row.on.is_some() && unchecked(&row, now) {
+            if let Some(at) = row.checked_ms {
                 p { class: "ledger-meta",
-                    if let Some(at) = row.checked_ms { "Not checked since {message_time::short(at, now)}" }
-                    else { "Not checked yet" }
+                    if unchecked(&row, now) { "Not checked since " } else { "Checked " }
+                    {message_time::short(at, now)}
                 }
+            } else if row.on.is_some() {
+                p { class: "ledger-meta", "Not checked yet" }
             }
             if row.on.is_some() || row.checked_ms.is_some() {
                 p { class: "today-next",

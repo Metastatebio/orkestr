@@ -325,7 +325,7 @@ async fn each_blocker_says_who_must_act_and_when_it_was_checked() {
 }
 
 #[tokio::test]
-async fn every_wait_of_a_task_is_listed_and_the_same_one_only_once() {
+async fn every_wait_is_listed_whatever_its_wording() {
     let lab = Lab::named("Invoices").await;
     let task = lab.task("task").await;
     for key in ["offer", "price"] {
@@ -340,18 +340,39 @@ async fn every_wait_of_a_task_is_listed_and_the_same_one_only_once() {
         .set_task_center_goals(lab.case.browser(), lab.case.owner(), &lab.c, true)
         .await
         .unwrap();
+    let same = "The synthetic condition offer holds";
     let blocked = serde_json::json!([{"text": "No samples yet", "owner": "person:Supplier"},
-        {"text": "The synthetic condition offer holds", "owner": "person:Supplier"}]);
+        {"text": same, "owner": "person:Supplier"}]);
     record_blockers(&lab, "goal", blocked).await;
-    let listed = blockers(&lab).await.into_iter();
-    let mut texts: Vec<_> = listed.map(|row| (row.0, row.1.is_some())).collect();
+    // Recorded conditions of the task: each has its own actor.
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM ledger_tasks WHERE id=?")
+        .bind(task.to_string())
+        .fetch_one(&lab.store().pool)
+        .await
+        .unwrap();
+    let actor = |kind: &str| serde_json::json!({"kind": kind});
+    let conditions = serde_json::json!([
+        {"condition": same, "actor": actor("unknown"), "reason": "r"},
+        {"condition": "Sign the form", "actor": actor("owner"), "reason": "r"}]);
+    let command = serde_json::json!({"kind": "work.fields.update", "expected_revision": revision,
+        "subject": {"kind": "task", "id": task}, "wait": {"kind": "conditions", "conditions": conditions}});
+    lab.owner("fields", serde_json::from_value(command).unwrap())
+        .await
+        .unwrap();
+    let listed = read(&lab).await.blocked.unwrap().into_iter();
+    let mut texts: Vec<_> = listed
+        .map(|row| (row.text, row.on == Some(BlockedOn::Owner), row.on.is_some()))
+        .collect();
     texts.sort();
     assert_eq!(
         texts,
         [
-            ("No samples yet".into(), true),
-            ("The synthetic condition offer holds".into(), true),
-            ("The synthetic condition price holds".into(), false),
+            ("No samples yet".into(), false, true),
+            ("Sign the form".into(), true, true),
+            (same.into(), false, false),
+            (same.into(), false, false),
+            (same.into(), false, true),
+            ("The synthetic condition price holds".into(), false, false),
         ]
     );
     lab.finish().await;
