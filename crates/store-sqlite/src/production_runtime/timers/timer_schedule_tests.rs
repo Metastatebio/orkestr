@@ -11,6 +11,8 @@ use orkestr_v2_contracts::CalendarRule;
 
 #[path = "timer_schedule_event_edit_tests.rs"]
 mod event_edits;
+#[path = "timer_schedule_mail_tests.rs"]
+mod mail_starts;
 
 fn every_hour_utc() -> CalendarRule {
     CalendarRule {
@@ -522,6 +524,7 @@ mod event_triggers {
         policy.trigger = Some(TriggerConfig {
             sources: vec![TriggerSource::Message, TriggerSource::Email],
             min_interval_s: 3600,
+            mail: None,
         });
         let namespace = create(&f, TimerSchedule::Event, policy, "events").await;
         // Never due by the clock.

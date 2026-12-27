@@ -141,9 +141,10 @@ fn update_validation_normalizes_and_refuses_bad_input() {
                 TriggerSource::Email,
             ],
             min_interval_s: 30,
+            mail: None,
         }),
     };
-    validate(&mut ok).unwrap();
+    validate(&mut ok, None, 0).unwrap();
     assert_eq!(ok.skip_dates, ["2026-12-25", "2026-12-26"]);
     assert_eq!(
         ok.trigger.as_ref().unwrap().sources,
@@ -164,17 +165,19 @@ fn update_validation_normalizes_and_refuses_bad_input() {
             u.trigger = Some(TriggerConfig {
                 sources: vec![],
                 min_interval_s: 0,
+                mail: None,
             })
         },
         |u| {
             u.trigger = Some(TriggerConfig {
                 sources: vec![TriggerSource::Other],
                 min_interval_s: 90_000,
+                mail: None,
             })
         },
     ] {
         let mut bad = ok.clone();
         mutate(&mut bad);
-        assert_eq!(validate(&mut bad), Err(HistoryError::Invalid));
+        assert_eq!(validate(&mut bad, None, 0), Err(HistoryError::Invalid));
     }
 }

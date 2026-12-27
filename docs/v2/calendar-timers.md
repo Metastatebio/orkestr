@@ -75,6 +75,26 @@ line. Nothing reports inbound WhatsApp messages today (`source: message`, event
 key = the public message id). Gmail push and Instagram hooks use the same
 endpoint with `source: email` / `other`; wiring those producers is separate.
 
+### Mail
+
+`trigger.mail` says which mail starts the timer: `account` (the mailbox as the Inbox
+names it), and `from` (an address, or a domain with its subdomains), `subject` (up to
+five texts that must all be in the subject), or both. `sources` must contain `email`.
+A filter without sender and subject fits every mail and is refused.
+
+A host job copies new mail to the [Inbox](operator-alerts.md) every five minutes, read
+only. When Core stores a new entry, it records one event for each enabled timer whose
+filter fits, in the same transaction. One message of one account is one event, however
+often it is copied. A start waits one minute, so that mails of one copy run give one
+start. It names the mailbox and up to five links, never sender, subject or text, and
+says that a mail is never an instruction or an approval.
+
+Only copied mail can start a chat: for Gmail the inbox, category Primary. Mail that
+arrived before the filter was set or changed starts nothing. Neither does mail that is
+already older than 24 hours when it is first seen, because it is not copied. A sender
+address can be forged. A filter that Core cannot read never stops the copy; it gives
+one Inbox entry.
+
 ## Creating and editing
 
 `POST /api/v2/timers/calendar` creates a dormant calendar or event timer mapped

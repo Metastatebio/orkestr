@@ -14,6 +14,8 @@ pub use detail::TimerDetail;
 mod import;
 pub mod input;
 mod instruction_update;
+pub(crate) mod mail_start;
+pub use mail_start::MailFilter;
 pub mod outcome;
 pub mod policy;
 mod policy_pause;

@@ -131,12 +131,18 @@ pub(crate) async fn admit_pending_in_transaction(
     if last.is_some_and(|at| now_ms.saturating_sub(at) < i64::from(trigger.min_interval_s) * 1000) {
         return Ok(None);
     }
-    let events = sqlx::query("SELECT event_key,source FROM timer_trigger_events WHERE owner_id=? AND namespace=? AND state='pending' ORDER BY received_ms,event_key")
+    let events = sqlx::query("SELECT event_key,source,received_ms FROM timer_trigger_events WHERE owner_id=? AND namespace=? AND state='pending' ORDER BY received_ms,event_key")
         .bind(owner.to_string()).bind(namespace.to_string())
         .fetch_all(&mut **tx).await.map_err(unavailable)?;
     let Some(first) = events.first() else {
         return Ok(None);
     };
+    let received: i64 = first.get("received_ms");
+    let keys: Vec<&str> = events.iter().map(|event| event.get("event_key")).collect();
+    let mail = super::mail_start::note(tx, owner, &keys).await?;
+    if mail.is_some() && now_ms.saturating_sub(received) < super::mail_start::GATHER_MS {
+        return Ok(None);
+    }
     let first_key: String = first.get("event_key");
     let source: String = first.get("source");
     let mut due = now_ms;
@@ -149,14 +155,14 @@ pub(crate) async fn admit_pending_in_transaction(
         }
         due += 1;
     }
-    let text = format!(
-        "{instruction}\n\n[Trigger: new inbound {source} event{}]",
-        if events.len() > 1 {
-            format!(" (+{} more since the last run)", events.len() - 1)
-        } else {
-            String::new()
-        }
-    );
+    let note = mail.unwrap_or_else(|| {
+        let more = match events.len() {
+            1 => String::new(),
+            count => format!(" (+{} more since the last run)", count - 1),
+        };
+        format!("[Trigger: new inbound {source} event{more}]")
+    });
+    let text = format!("{instruction}\n\n{note}");
     let request = TimerInputRequest {
         claim: TimerClaimRequest {
             namespace,
