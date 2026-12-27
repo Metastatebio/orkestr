@@ -1069,7 +1069,10 @@ async fn decide(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
             resource: pending.resource.clone(),
             scopes: vec!["threads:read".into()],
         };
-        let code = state.store.mcp_approve_voice(&owner, device, asked, now);
+        let app = &pending.client_id;
+        let code = state
+            .store
+            .mcp_approve_voice(&owner, app, device, asked, now);
         return approved(&state, &pending, code.await);
     }
     let Ok(accounts) = whatsapp_accounts(&state, &runtime.config, &owner).await else {
@@ -1122,18 +1125,12 @@ Nothing was approved. Check the list and decide again.</strong></p>";
 
 /// Sends the browser back to the client with its code.
 fn approved(state: &AppState, pending: &Pending, code: Result<String, StoreError>) -> Response {
-    let code = match code {
-        Ok(code) => code,
-        Err(error) => {
-            let (status, text) = match error {
-                StoreError::Conflict => (StatusCode::CONFLICT, TOO_MANY_KEYS),
-                _ => (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Approval failed. Try again.",
-                ),
-            };
-            return message(status, "Connect an assistant", text);
-        }
+    let Ok(code) = code else {
+        return message(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Connect an assistant",
+            "Approval failed. Try again.",
+        );
     };
     redirect(&with_params(
         &pending.redirect_uri,
@@ -1244,12 +1241,60 @@ fn store_unavailable() -> Response {
     )
 }
 
-fn token_answer(answer: serde_json::Value) -> Response {
-    let mut response = Json(answer).into_response();
+fn token_answer(pair: oauth::TokenPair) -> Response {
+    let mut response = Json(json!({
+        "access_token": pair.access_token,
+        "token_type": "Bearer",
+        "expires_in": pair.expires_in_s,
+        "refresh_token": pair.refresh_token,
+        "scope": pair.scopes.join(" "),
+    }))
+    .into_response();
     response
         .headers_mut()
         .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
     response
+}
+
+/// The voice app exchanges its code for the key of its device.
+async fn voice_token(
+    state: &AppState,
+    client: &Client,
+    fields: &HashMap<String, String>,
+) -> Response {
+    let grant = counters::grant_type("authorization_code");
+    let refused = |text: &str| {
+        counters::token(grant, counters::Outcome::InvalidGrant);
+        oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", text)
+    };
+    let verifier = field(fields, "code_verifier");
+    let resource = bridge::voice_resource(state);
+    let asked = field(fields, "resource");
+    if !valid_verifier(verifier) || !(asked.is_empty() || asked == resource) {
+        return refused("Invalid or expired code.");
+    }
+    let challenge = oauth::pkce_s256(verifier);
+    let key = state.store.mcp_exchange_voice(
+        field(fields, "code"),
+        &client.client_id,
+        field(fields, "redirect_uri"),
+        &challenge,
+        &resource,
+        now_ms(),
+    );
+    match key.await {
+        Ok(key) => {
+            counters::token(grant, counters::Outcome::Issued);
+            let answer = json!({"access_token":key,"token_type":"Bearer"});
+            ([(header::PRAGMA, "no-cache")], Json(answer)).into_response()
+        }
+        Err(StoreError::NotFound) => refused("Invalid or expired code."),
+        Err(StoreError::Conflict) => refused(TOO_MANY_KEYS),
+        Err(_) => {
+            counters::token(grant, counters::Outcome::Unavailable);
+            store_unavailable()
+        }
+    }
 }
 
 async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
@@ -1276,23 +1321,19 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
             return error.response(&headers);
         }
     };
+    if voice_device(&client.client_id).is_some()
+        && field(&fields, "grant_type") == "authorization_code"
+    {
+        return voice_token(&state, &client, &fields).await;
+    }
     let now = now_ms();
     let invalid_grant = |text: &str| {
         counters::token(grant, counters::Outcome::InvalidGrant);
         oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", text)
     };
-    let answered = |answer| {
+    let issued = |pair| {
         counters::token(grant, counters::Outcome::Issued);
-        token_answer(answer)
-    };
-    let issued = |pair: oauth::TokenPair| {
-        answered(json!({
-            "access_token": pair.access_token,
-            "token_type": "Bearer",
-            "expires_in": pair.expires_in_s,
-            "refresh_token": pair.refresh_token,
-            "scope": pair.scopes.join(" "),
-        }))
+        token_answer(pair)
     };
     match field(&fields, "grant_type") {
         "authorization_code" => {
@@ -1300,14 +1341,9 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
             else {
                 return invalid_grant("Invalid or expired code.");
             };
-            // A voice code belongs to the device it made, not to the app.
-            let voice = voice_device(&client.client_id).is_some();
-            let own = if voice {
-                code.resource == bridge::voice_resource(&state)
-            } else {
-                code.client_id == client.client_id
-            };
-            if !own || code.redirect_uri != field(&fields, "redirect_uri") {
+            if code.client_id != client.client_id
+                || code.redirect_uri != field(&fields, "redirect_uri")
+            {
                 return invalid_grant("Invalid or expired code.");
             }
             let verifier = field(&fields, "code_verifier");
@@ -1323,12 +1359,6 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
                     "invalid_target",
                     "Resource mismatch.",
                 );
-            }
-            if voice {
-                return match state.store.mcp_voice_key_for(&code).await {
-                    Ok(key) => answered(json!({"access_token":key,"token_type":"Bearer"})),
-                    Err(_) => invalid_grant("Invalid or expired code."),
-                };
             }
             match state
                 .store

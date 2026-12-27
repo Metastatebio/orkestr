@@ -741,20 +741,19 @@ async fn the_voice_app_signs_in_and_gets_only_a_voice_key() {
         format!("grant_type=authorization_code&client_id={client}&code={}&redirect_uri={}&code_verifier={verifier}", enc(code), enc(back))
     };
     let iphone = "orkestr-voice-iphone";
-    // Another app that caught the code has no verifier, and uses the code up.
+    // Another app that caught the code has no verifier, and the Watch's client
+    // cannot use it either. Both leave it to the app that asked.
     let code = sign_in().await;
-    assert_eq!(
-        lab.token(&form(&code, iphone, &"x".repeat(43)), None)
-            .await
-            .0,
-        400
-    );
-    assert_eq!(lab.token(&form(&code, iphone, VERIFIER), None).await.0, 400);
+    for bad in [
+        form(&code, iphone, &"x".repeat(43)),
+        form(&code, "orkestr-voice-watch", VERIFIER),
+        format!("{}&resource=other", form(&code, iphone, VERIFIER)),
+    ] {
+        assert_eq!(lab.token(&bad, None).await.0, 400);
+    }
     let now = super::now_ms;
     let connections = || lab.store.mcp_connections(&lab.owner, now());
     assert!(connections().await.unwrap().is_empty());
-
-    let code = sign_in().await;
     let (status, answer) = lab.token(&form(&code, iphone, VERIFIER), None).await;
     assert_eq!(status, 200);
     let key = answer["access_token"].as_str().unwrap();
@@ -769,12 +768,56 @@ async fn the_voice_app_signs_in_and_gets_only_a_voice_key() {
         connections().await.unwrap()[0].client_name,
         "iPhone voice key"
     );
+    assert_eq!(lab.token(&form(&code, iphone, VERIFIER), None).await.0, 400);
+
+    // Signing in again keeps the device; the old key works until the exchange.
+    let voice = "http://localhost/mcp/voice";
+    let store = &lab.store;
+    let grant = |key: String| async move {
+        let found = store.mcp_principal(&key, voice, now()).await;
+        found.unwrap().map(|one| one.grant)
+    };
+    let first = grant(key.into()).await.unwrap();
+    let code = sign_in().await;
+    assert!(grant(key.into()).await.is_some());
+    let (_, answer) = lab.token(&form(&code, iphone, VERIFIER), None).await;
+    assert!(grant(key.into()).await.is_none());
+    let key = answer["access_token"].as_str().unwrap();
+    let second = grant(key.into()).await.unwrap();
+    assert_eq!(
+        (&second.grant_id, &second.observe),
+        (&first.grant_id, &first.observe)
+    );
+    assert_eq!(connections().await.unwrap().len(), 1);
+    let bearer = format!("Bearer {key}");
+    let latest = || lab.call("GET", "/mcp/voice/latest", None, None, Some(&bearer));
     let out = format!("client_id={iphone}&token={key}");
     let headers = [("content-type", "application/x-www-form-urlencoded")];
     let (status, _, _) = browser(&lab, "POST", super::REVOKE, &headers, Some(out)).await;
     assert_eq!(status, 200);
     assert_eq!(latest().await.0, 401);
     assert!(connections().await.unwrap().is_empty());
+
+    // Only live keys count, when a key is made: the signed-out one does not.
+    let code = sign_in().await;
+    let mut pasted = Vec::new();
+    for _ in 0..16 {
+        let made = lab
+            .store
+            .mcp_issue_voice_key(&lab.owner, "Pad", voice, now());
+        pasted.push(made.await.unwrap());
+    }
+    let (status, full) = lab.token(&form(&code, iphone, VERIFIER), None).await;
+    assert_eq!(
+        (status, &full["error_description"]),
+        (400, &json!(super::TOO_MANY_KEYS))
+    );
+    let pad = grant(pasted.remove(0)).await.unwrap();
+    let ended = lab
+        .store
+        .mcp_revoke_connection(&lab.owner, &pad.grant_id, now());
+    assert!(ended.await.unwrap());
+    assert_eq!(lab.token(&form(&code, iphone, VERIFIER), None).await.0, 200);
 
     // A code of a device that was disconnected in between gives no key.
     let code = sign_in().await;
