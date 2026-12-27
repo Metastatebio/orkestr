@@ -68,7 +68,8 @@ the last result and the number of silent runs since the last delivered result.
 durable event (`timer_trigger_events`, idempotent by `event_key`) for every
 enabled timer of the chat whose policy listens to `source`. The supervisor
 admits one run per timer with pending events, under the same grant and fences
-as a clock run: events during a pause or on a skip date are dropped, bursts
+as a clock run: events during a pause or on a skip date wait and give one run after
+it, those of a timer that is switched off end, bursts
 coalesce into one run, and `min_interval_s` spaces runs (events wait, they are
 not lost). The run's instruction gets a trailing `[Trigger: new inbound ...]`
 line. Only `source: other` is accepted here; mail comes from the Inbox.

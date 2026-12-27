@@ -406,3 +406,28 @@ async fn a_refused_filter_leaves_the_old_text_and_a_known_mailbox_stays_valid() 
     assert_eq!(trigger.min_interval_s, 600);
     finish(f).await;
 }
+
+#[tokio::test]
+async fn mails_of_a_pause_give_one_start_after_it() {
+    let f = setup().await;
+    let namespace = waiting(&f).await;
+    let pause = |until| f.store.pause_timer(&f.token, &f.owner, namespace, until);
+    let now = clock(&f).await;
+    pause(Some(now + 3_600_000)).await.unwrap();
+    for id in ["a", "b"] {
+        copy(&f, &[mail("one", id, "info@bank.example", now)]).await;
+    }
+    gathered(&f).await;
+    let issuer = f.handle.authorize_timer_scheduler(namespace).await.unwrap();
+    let admit = || {
+        f.handle
+            .admit_authorized_trigger_turn(&issuer, namespace, true)
+    };
+    assert!(admit().await.unwrap().is_none());
+    assert_eq!(count(&f, WAITING).await, 2);
+    pause(None).await.unwrap();
+    assert!(admit().await.unwrap().is_some());
+    assert!(admit().await.unwrap().is_none());
+    assert_eq!(count(&f, WAITING).await, 0);
+    finish(f).await;
+}

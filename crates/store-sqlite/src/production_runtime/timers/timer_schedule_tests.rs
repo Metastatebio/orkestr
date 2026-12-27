@@ -609,28 +609,59 @@ mod event_triggers {
         );
         // The clock cadence is untouched by event runs.
         assert!(next_due(&f, namespace).await >= policy::FOREVER_MS);
-        // A pause drops what arrives during it.
-        f.store
-            .pause_timer(
-                &f.token,
-                &f.owner,
-                namespace,
-                Some(clock(&f).await + 3_600_000),
-            )
-            .await
-            .unwrap();
+        // A pause of the timer or of the chat keeps what arrives during it.
+        let until = Some(clock(&f).await + 3_600_000);
+        let pause = |until| f.store.pause_timer(&f.token, &f.owner, namespace, until);
+        let pause_chat = |until| {
+            f.store
+                .pause_conversation_timers(&f.token, &f.owner, &f.conversation, until)
+        };
+        pause(until).await.unwrap();
+        pause_chat(until).await.unwrap();
+        assert_eq!(record(TriggerSource::Other, "wa-3").await, 1);
         assert!(f
             .handle
             .admit_authorized_trigger_turn(&issuer, namespace, true)
             .await
             .unwrap()
             .is_none());
-        assert!(f
-            .handle
-            .pending_timer_trigger_namespaces(10)
+        let pending = || async { f.handle.pending_timer_trigger_namespaces(10).await.unwrap() };
+        let listed = || async {
+            let timers = f
+                .store
+                .conversation_timers(&f.token, &f.owner, &f.conversation);
+            timers.await.unwrap().remove(0).stats.waiting_since_ms
+        };
+        assert!(pending().await.is_empty());
+        assert!(listed().await.is_some());
+        pause(None).await.unwrap();
+        assert!(pending().await.is_empty(), "the chat is still paused");
+        pause_chat(None).await.unwrap();
+        assert_eq!(pending().await, vec![namespace]);
+        // The end of the pause gives one start for both, once the last run is long ago.
+        sqlx::query(
+            "UPDATE timer_policies SET trigger_json=json_set(trigger_json,'$.min_interval_s',0)",
+        )
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+        let admit = || {
+            f.handle
+                .admit_authorized_trigger_turn(&issuer, namespace, true)
+        };
+        assert!(admit().await.unwrap().is_some());
+        assert!(admit().await.unwrap().is_none());
+        assert!(pending().await.is_empty() && listed().await.is_none());
+        // Switched off during a pause: its events end and start nothing later.
+        pause(until).await.unwrap();
+        assert_eq!(record(TriggerSource::Other, "wa-4").await, 1);
+        sqlx::query("UPDATE dormant_timers SET state='disabled'")
+            .execute(&f.store.pool)
             .await
-            .unwrap()
-            .is_empty());
+            .unwrap();
+        assert_eq!(pending().await, vec![namespace]);
+        assert!(admit().await.unwrap().is_none());
+        assert!(pending().await.is_empty());
         finish(f).await;
     }
 }
