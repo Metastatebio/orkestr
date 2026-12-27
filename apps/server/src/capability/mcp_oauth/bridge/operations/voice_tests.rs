@@ -336,6 +336,8 @@ async fn a_disconnected_key_gets_nothing_from_a_running_request() {
     });
     assert_eq!((status, &body["status"]), (401, &json!("disconnected")));
     // An answer that was already read does not go out either.
+    let permits = || state.voice_calls.database.available_permits();
+    assert_eq!(permits(), AT_DATABASE);
     let late = running.give(answered("Synthetic secret")).await;
     assert_eq!(late.status(), 401);
     let bytes = to_bytes(late.into_body(), 1 << 20).await.unwrap();
@@ -362,7 +364,56 @@ async fn one_key_and_all_keys_have_few_requests_at_a_time() {
     let gave_up = tokio::time::timeout(Duration::from_millis(200), waiting).await;
     assert!(gave_up.is_err());
     assert_eq!(call(&app, &first, LATEST, None).await.0, 200);
-    assert!(state.voice_calls.0.lock().unwrap().is_empty());
+    assert!(state.voice_calls.running.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn few_requests_are_at_the_database_and_none_while_it_waits() {
+    let (dir, state, grant, _, chat) = fixture().await;
+    let state = state.with_mcp_oauth(dir.path());
+    let app = crate::router(state.clone());
+    let key = key(&state, &grant.owner_id, &chat).await;
+    let database = &state.voice_calls.database;
+    let busy = database.acquire_many(AT_DATABASE as u32).await.unwrap();
+    let brief = Duration::from_millis(300);
+    let blocked = tokio::time::timeout(brief, call(&app, &key, LATEST, None));
+    assert!(blocked.await.is_err());
+    drop(busy);
+    assert_eq!(call(&app, &key, LATEST, None).await.0, 200);
+    let mut free = false;
+    let turn = call(&app, &key, TURN, question("q-1", "Hello"));
+    let ((status, _), ()) = tokio::join!(turn, async {
+        // Between its looks at the store the request holds nothing.
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            let waiting = !state.voice_calls.running.lock().unwrap().is_empty();
+            free |= waiting && database.available_permits() == AT_DATABASE;
+        }
+    });
+    assert_eq!((status, free), (200, true));
+}
+
+#[tokio::test]
+async fn sending_needs_the_message_permission_and_reading_the_other() {
+    let (dir, state, grant, _, chat) = fixture().await;
+    let state = state.with_mcp_oauth(dir.path());
+    let app = crate::router(state.clone());
+    let key = key(&state, &grant.owner_id, &chat).await;
+    let mut db = database(dir.path()).await;
+    let narrow = |column: &str| {
+        format!("UPDATE delegated_agent_grants SET {column}='[]' WHERE client_name LIKE 'Watch %'")
+    };
+    sqlx::query(&narrow("message"))
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(call(&app, &key, TURN, question("q-1", "Hi")).await.0, 404);
+    assert_eq!(call(&app, &key, LATEST, None).await.0, 200);
+    sqlx::query(&narrow("observe"))
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(call(&app, &key, LATEST, None).await.0, 404);
 }
 
 #[tokio::test]

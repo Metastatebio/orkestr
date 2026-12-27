@@ -7,9 +7,10 @@ use super::{
     bridge_tools::{unrestricted, ToolResult, FAILED, THREAD_MISSING},
     listed_conversations_on, principal_on, random_secret, scopes_json, secret_hash,
     timeline::Timeline,
-    upsert_grant, BridgeConversation, FilePermission, Grant, Permission, Principal, NO_END_MS,
+    upsert_grant, Access, BridgeConversation, FilePermission, Grant, Permission, Principal,
+    NO_END_MS, THREADS,
 };
-use crate::{db, Store};
+use crate::{db, sidebar_visibility::UNLISTED_CONVERSATIONS, Store};
 use orkestr_v2_application::{Result, StoreError};
 use sqlx::SqliteConnection;
 
@@ -27,14 +28,20 @@ pub(super) fn is_voice(resource: &str) -> bool {
 pub(super) async fn target(
     conn: &mut SqliteConnection,
     principal: &Principal,
+    access: Access,
     id: &str,
 ) -> ToolResult<BridgeConversation> {
     let grant = &principal.grant;
+    let permission = match access {
+        Access::Observe => &grant.observe,
+        Access::Reply => &grant.reply,
+        Access::Message => &grant.message,
+    };
     let chat = listed_conversations_on(conn, &grant.owner_id)
         .await
         .map_err(|_| FAILED)?
         .into_iter()
-        .find(|chat| chat.conversation_id == id && grant.observe.allows(id))
+        .find(|chat| chat.conversation_id == id && permission.allows(id))
         .ok_or(THREAD_MISSING)?;
     unrestricted(conn, id).await?;
     Ok(chat)
@@ -58,8 +65,39 @@ impl Store {
             Permission::Threads(ids) if ids.len() == 1 => ids[0].clone(),
             _ => return Err(THREAD_MISSING),
         };
-        target(&mut tx, &principal, &chat).await?;
+        target(&mut tx, &principal, Access::Observe, &chat).await?;
         Ok((principal, chat))
+    }
+
+    /// Whether the key is live and still reads its chat, asked at once: the
+    /// last check before an answer goes out.
+    pub async fn mcp_voice_live(
+        &self,
+        owner: &str,
+        key: &str,
+        resource: &str,
+        conversation: &str,
+        now_ms: i64,
+    ) -> ToolResult<bool> {
+        sqlx::query_scalar(&format!(
+            "{UNLISTED_CONVERSATIONS}
+             SELECT EXISTS(SELECT 1 FROM mcp_oauth_tokens t
+               JOIN delegated_agent_grants g ON g.grant_id=t.grant_id AND g.owner_id=?1
+               JOIN {THREADS} l ON l.owner_id=g.owner_id AND l.conversation_id=?4
+              WHERE t.token_hash=?2 AND t.kind='access' AND t.resource=?3 AND t.status='active'
+                AND t.expires_at_ms>?5 AND g.revoked_at_ms IS NULL AND g.expires_at_ms>?5
+                AND EXISTS(SELECT 1 FROM json_each(g.observe) WHERE value=?4)
+                AND NOT EXISTS(SELECT 1 FROM unlisted WHERE id=?4)
+                AND NOT EXISTS(SELECT 1 FROM restricted_threads WHERE conversation_id=?4 AND enabled=1))"
+        ))
+        .bind(owner)
+        .bind(secret_hash(key))
+        .bind(resource)
+        .bind(conversation)
+        .bind(now_ms)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| FAILED)
     }
 
     /// Text and time of the newest answer in a voice key's chat.
@@ -69,7 +107,7 @@ impl Store {
         conversation: &str,
     ) -> ToolResult<Option<(String, String)>> {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
-        let chat = target(&mut tx, principal, conversation).await?;
+        let chat = target(&mut tx, principal, Access::Observe, conversation).await?;
         let timeline = Timeline {
             owner: &principal.grant.owner_id,
             conversation: &chat.conversation_id,

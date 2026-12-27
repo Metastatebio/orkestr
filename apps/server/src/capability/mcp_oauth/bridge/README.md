@@ -94,7 +94,8 @@ files and WhatsApp refuse it. Its input has the author `v1_agent`: a spoken
 
 The key's chat is found by its Core conversation id only. Every read checks
 that the chat is listed and not restricted, and the key once more before an
-answer goes out. One key has at most 3 requests at a time, all keys 12.
+answer goes out. One key has at most 3 requests at a time, all keys 12;
+two of them use the database at the same time.
 
 Each answer has a `status` (`answered`, `working`, `done`, `failed`, `none`)
 and `spoken`, up to 600 characters without Markdown; `more` says that the chat

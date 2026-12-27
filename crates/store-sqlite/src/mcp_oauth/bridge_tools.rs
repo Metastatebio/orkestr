@@ -124,7 +124,7 @@ pub(super) async fn target(
         return Err(THREAD_MISSING);
     }
     if principal.voice {
-        return super::voice::target(conn, principal, id).await;
+        return super::voice::target(conn, principal, access, id).await;
     }
     bridge_conversations_on(conn, &principal.grant, access)
         .await

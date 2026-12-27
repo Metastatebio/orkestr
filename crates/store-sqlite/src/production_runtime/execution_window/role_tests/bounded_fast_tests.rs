@@ -611,12 +611,12 @@ async fn warm_fast_receives_only_the_deep_answers_accepted_since_its_previous_tu
         .text()
         .starts_with("Conversation update since your previous turn"));
     assert!(cap.text().contains("DEEP_ANSWER_SINCE"));
-    // Each input keeps its stored author: dictation is not the owner's word.
+    // Dictation is not the owner's word; an input without an author stays one.
     for (author, text) in inputs {
         let digest = cap.text().split("\n").nth(1).unwrap();
         let items: Vec<serde_json::Value> = serde_json::from_str(digest).unwrap();
         let item = items.iter().find(|item| item["excerpt"] == text).unwrap();
-        assert_eq!(item["role"], author.unwrap_or("unattributed"));
+        assert_eq!(item["role"], author.unwrap_or("owner"));
     }
     assert!(!cap.text().contains("WARM_OWN_ANSWER"));
     assert!(!cap.text().contains("synthetic window input"));

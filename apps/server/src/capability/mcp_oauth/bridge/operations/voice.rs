@@ -1,7 +1,7 @@
 //! One question and its spoken answer, for a phone or watch holding a voice
 //! key. The key reaches one chat. What is said is stored as delegated input,
 //! never as the owner's own words, so it cannot answer an approval.
-use super::{wait, Call};
+use super::{wait_until, Call};
 use crate::mcp_oauth::{base, now_ms, runtime};
 use crate::AppState;
 use axum::{
@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
 use tokio::time::Instant;
 
 pub(crate) const PREFIX: &str = "/mcp/voice/";
@@ -24,7 +25,7 @@ pub(crate) const TURN: &str = "/mcp/voice/turn";
 pub(crate) const ANSWER: &str = "/mcp/voice/turn/{id}";
 pub(crate) const LATEST: &str = "/mcp/voice/latest";
 /// Siri gives a request about 30 seconds.
-const WAIT_SECONDS: u32 = if cfg!(test) { 1 } else { 20 };
+const WAIT_SECONDS: u64 = if cfg!(test) { 1 } else { 20 };
 /// The guard's limit for these routes: the wait and the work around it.
 pub(crate) const LIMIT: Duration = Duration::from_secs(28);
 /// The longest answer read aloud.
@@ -32,6 +33,8 @@ const SPOKEN: usize = 600;
 /// Requests answered at the same time, of one key and of all.
 const CALLS_PER_KEY: usize = 3;
 const CALLS: usize = 12;
+/// Those that use the database at the same time.
+const AT_DATABASE: usize = 2;
 
 pub(crate) fn resource(state: &AppState) -> String {
     format!("{}/mcp/voice", base(state))
@@ -100,8 +103,22 @@ fn refusal(code: &str) -> Response {
 }
 
 /// The voice requests being answered now, by the hash of their key.
-#[derive(Clone, Default)]
-pub(crate) struct Calls(Arc<Mutex<Vec<[u8; 32]>>>);
+#[derive(Clone)]
+pub(crate) struct Calls {
+    running: Arc<Mutex<Vec<[u8; 32]>>>,
+    /// Held around each piece of database work, never while waiting for an
+    /// answer: Core keeps most of its few connections.
+    database: Arc<Semaphore>,
+}
+
+impl Default for Calls {
+    fn default() -> Self {
+        Self {
+            running: Arc::default(),
+            database: Arc::new(Semaphore::new(AT_DATABASE)),
+        }
+    }
+}
 
 /// One place among them, given back when the request ends or the device hangs up.
 struct Place(Calls, [u8; 32]);
@@ -109,7 +126,7 @@ struct Place(Calls, [u8; 32]);
 impl Calls {
     fn enter(&self, key: &str) -> Option<Place> {
         let hash: [u8; 32] = Sha256::digest(key).into();
-        let mut calls = self.0.lock().ok()?;
+        let mut calls = self.running.lock().ok()?;
         let own = calls.iter().filter(|call| **call == hash).count();
         if calls.len() >= CALLS || own >= CALLS_PER_KEY {
             return None;
@@ -121,7 +138,7 @@ impl Calls {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        if let Ok(mut calls) = self.0 .0.lock() {
+        if let Ok(mut calls) = self.0.running.lock() {
             if let Some(at) = calls.iter().position(|call| *call == self.1) {
                 calls.swap_remove(at);
             }
@@ -143,8 +160,11 @@ async fn open(state: AppState, headers: &HeaderMap) -> Result<Voice, &'static st
     let (token, resource) = (super::super::bearer(headers).to_owned(), resource(&state));
     // Before any work on the database.
     let place = state.voice_calls.enter(&token).ok_or("busy")?;
-    let store = &state.store;
-    let (principal, chat) = store.mcp_voice_chat(&token, &resource, now_ms()).await?;
+    let (principal, chat) = {
+        let _permit = state.voice_calls.database.acquire().await;
+        let store = &state.store;
+        store.mcp_voice_chat(&token, &resource, now_ms()).await?
+    };
     let cx = Call {
         state,
         token,
@@ -160,14 +180,37 @@ async fn open(state: AppState, headers: &HeaderMap) -> Result<Voice, &'static st
 }
 
 impl Voice {
+    async fn database(&self) -> Result<SemaphorePermit<'_>, AcquireError> {
+        self.cx.state.voice_calls.database.acquire().await
+    }
+
+    /// The state of one question, looked up every second until it is answered.
+    async fn wait(&self, id: &str) -> Result<Value, &'static str> {
+        let cx = &self.cx;
+        let deadline = Instant::now() + Duration::from_secs(WAIT_SECONDS);
+        wait_until(deadline.min(cx.deadline), || async {
+            let _permit = self.database().await;
+            let current = cx.current().await.ok_or("bridge_grant_revoked")?;
+            let store = &cx.state.store;
+            store.mcp_sent_state(&current, &self.chat, id).await
+        })
+        .await
+    }
+
     /// Gives `body` out only if the key still opens the chat now, after the
     /// answer was read.
     async fn give(&self, body: Value) -> Response {
-        let (cx, now) = (&self.cx, now_ms());
-        let store = &cx.state.store;
-        match store.mcp_voice_chat(&cx.token, &cx.resource, now).await {
-            Ok((_, chat)) if chat == self.chat => Json(body).into_response(),
-            Ok(_) => refusal("bridge_thread_not_found"),
+        let _permit = self.database().await;
+        let (cx, store) = (&self.cx, &self.cx.state.store);
+        let (key, resource, owner) = (&cx.token, &cx.resource, &cx.principal.grant.owner_id);
+        let live = store.mcp_voice_live(owner, key, resource, &self.chat, now_ms());
+        match live.await {
+            Ok(true) => Json(body).into_response(),
+            // Only for what to say: disconnected, or no such chat.
+            Ok(false) => match store.mcp_voice_chat(key, resource, now_ms()).await {
+                Ok(_) => refusal("bridge_error"),
+                Err(code) => refusal(code),
+            },
             Err(code) => refusal(code),
         }
     }
@@ -175,7 +218,7 @@ impl Voice {
     /// Wait for the answer to one question. Each look at the store checks the
     /// key and the chat again, so a disconnected device stops waiting.
     async fn follow(&self, id: &str) -> Response {
-        let state = match wait(&self.cx, &self.chat, id, WAIT_SECONDS).await {
+        let state = match self.wait(id).await {
             Ok(state) => state,
             // A slow store after the question was stored: it is still worked on.
             Err("bridge_error") => json!({"status":"still_working"}),
@@ -214,8 +257,12 @@ async fn turn(
     };
     let cx = &voice.cx;
     let store = &cx.state.store;
-    let sent = store.mcp_send(&cx.token, &cx.resource, request, now_ms());
-    match sent.await {
+    let sent = {
+        let _permit = voice.database().await;
+        let sent = store.mcp_send(&cx.token, &cx.resource, request, now_ms());
+        sent.await
+    };
+    match sent {
         Ok(sent) => voice.follow(&sent.message_id).await,
         Err(SendError::RateLimited { .. }) => say(
             StatusCode::TOO_MANY_REQUESTS,
@@ -244,8 +291,12 @@ async fn latest(State(state): State<AppState>, headers: HeaderMap) -> Response {
         Err(code) => return refusal(code),
     };
     let store = &voice.cx.state.store;
-    let newest = store.mcp_voice_answer(&voice.cx.principal, &voice.chat);
-    let body = match newest.await {
+    let newest = {
+        let _permit = voice.database().await;
+        let answer = store.mcp_voice_answer(&voice.cx.principal, &voice.chat);
+        answer.await
+    };
+    let body = match newest {
         Ok(Some((text, at))) => {
             let mut body = answered(&text);
             body["at"] = at.into();
