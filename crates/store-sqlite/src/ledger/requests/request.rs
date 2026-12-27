@@ -361,7 +361,11 @@ pub(super) async fn cancel(
         super::command::check_revision(command.expected_request_revision, request.revision)?;
     }
     let mut receipt = ctx.receipt("request.cancel");
-    if request.state.is_unresolved() {
+    // The host broker uses a yes to its post later; until then it can be
+    // withdrawn.
+    let unused_yes = request.state == RequestState::Satisfied
+        && super::post_approval::reserved_key(&request.request_key);
+    if request.state.is_unresolved() || unused_yes {
         sqlx::query("UPDATE ledger_requests SET state='cancelled',updated_ms=? WHERE id=?")
             .bind(ctx.now)
             .bind(request.id.to_string())

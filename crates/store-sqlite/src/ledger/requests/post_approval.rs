@@ -2,7 +2,9 @@
 //!
 //! The host broker asks the owner before it runs an action. The post is the
 //! request's source, so an answer binds like any other approval, and the
-//! broker reads the recorded answer instead of the owner's words.
+//! broker reads the recorded answer instead of the owner's words. No other
+//! request can have this post as its source. Until the broker uses a yes, a
+//! later recorded no or `request.cancel` withdraws it.
 use super::rows::load_request;
 use super::*;
 use crate::conversation_posts::PostReceipt;
@@ -12,6 +14,32 @@ const KEY_PREFIX: &str = "post-approval:";
 
 pub(super) fn reserved_key(key: &str) -> bool {
     key.starts_with(KEY_PREFIX)
+}
+
+/// A post that asks for an approval is the source of that request only.
+pub(super) async fn check_source(
+    c: &mut Conn,
+    owner: &str,
+    request: &LedgerRequest,
+    source: &RequestSourceRef,
+) -> Result<()> {
+    if source.kind != RequestSourceKind::Post {
+        return Ok(());
+    }
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM ledger_requests WHERE owner_id=? AND conversation_id=? AND request_key=? AND id<>?)",
+    )
+    .bind(owner)
+    .bind(request.conversation_id.to_string())
+    .bind(format!("{KEY_PREFIX}{}", source.id))
+    .bind(request.id.to_string())
+    .fetch_one(c)
+    .await
+    .map_err(unavailable)?;
+    if taken {
+        return Err(ResourceError::Conflict("ledger_question_source_reserved"));
+    }
+    Ok(())
 }
 
 pub(crate) async fn apply(

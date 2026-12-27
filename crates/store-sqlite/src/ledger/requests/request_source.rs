@@ -119,6 +119,7 @@ pub(super) async fn insert(
     source: &RequestSource,
     now: i64,
 ) -> Result<()> {
+    super::post_approval::check_source(c, owner, request, &source.reference).await?;
     sqlx::query("INSERT INTO ledger_request_sources(request_id,owner_id,conversation_id,request_revision,source_kind,source_id,text_sha256,created_ms) VALUES(?,?,?,?,?,?,?,?)")
         .bind(request.id.to_string()).bind(owner).bind(request.conversation_id.to_string())
         .bind(source.request_revision).bind(source.reference.kind.as_str())

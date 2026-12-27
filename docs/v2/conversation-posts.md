@@ -50,7 +50,9 @@ session cookie (writes also need the `x-orkestr-csrf` header), or
 `approval` is optional: `{"question", "action_digest", "after_answer"}`. Core
 then opens an approval request in the same transaction, with the post as its
 source. The post's text must contain the question. The owner's answer binds to
-that request like to any other approval. A conversation without the ledger is
+that request like to any other approval. No other request can have this post as
+its source. A recorded yes can be withdrawn by a later recorded no or by
+`request.cancel`; the reader of the answer checks both. A conversation without the ledger is
 refused with `409 ledger_not_enrolled`, and nothing is written.
 
 - `201` with the post: created.

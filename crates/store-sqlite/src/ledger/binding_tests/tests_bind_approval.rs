@@ -938,5 +938,67 @@ async fn a_post_that_asks_for_an_approval_opens_its_request() {
     .await
     .unwrap();
     assert_eq!(recorded, ("satisfied".into(), "approve".into()));
+    // No other request can have this post as its source.
+    let sibling = lab
+        .open(
+            "a2",
+            RequestOpen {
+                question: request.question.clone(),
+                ..approval("sibling", None, 'a')
+            },
+        )
+        .await;
+    let attach = LedgerCommand::RequestAttachSource(RequestAttachSource {
+        request_id: sibling.id,
+        expected_request_revision: sibling.revision,
+        source: RequestSourceRef {
+            kind: RequestSourceKind::Post,
+            id: first.post.id,
+        },
+        task_id: None,
+    });
+    assert_eq!(
+        lab.agent("a3", attach).await,
+        refused("ledger_question_source_reserved")
+    );
+    // A later no is kept next to the yes, and the broker looks for it.
+    let no = said(&lab, "no", "Stop, better not").await;
+    lab.next_turn("turn-no").await;
+    let withdrawn = lab
+        .agent(
+            "b2",
+            bind(
+                request.id,
+                request.revision,
+                answer(ApprovalDecision::Decline, 'a'),
+                no,
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(!withdrawn.applied);
+    let later: String = sqlx::query_scalar(
+        "SELECT json_extract(value,'$.decision') FROM ledger_responses WHERE request_id=? AND actor='owner' AND source_message_id=?",
+    )
+    .bind(request.id.to_string())
+    .bind(no.to_string())
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(later, "decline");
+    // An unused yes can also be cancelled.
+    let cancel = |id, revision| {
+        LedgerCommand::RequestCancel(RequestCancel {
+            reason: None,
+            request_id: id,
+            expected_request_revision: Some(revision),
+        })
+    };
+    let receipt = lab
+        .agent("c1", cancel(request.id, request.revision))
+        .await
+        .unwrap();
+    assert!(receipt.applied);
+    assert_eq!(receipt.request.unwrap().state, RequestState::Cancelled);
     lab.finish().await;
 }
