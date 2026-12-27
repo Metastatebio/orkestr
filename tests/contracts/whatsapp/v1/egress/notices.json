@@ -1486,24 +1486,6 @@
   },
   {
    "input": {
-    "digest": true,
-    "origin": "timer",
-    "reason": "window_refused",
-    "recent": [
-     "de",
-     "de"
-    ],
-    "retry_withheld": "run_exists",
-    "text": "Scheduled digest"
-   },
-   "lang": "de",
-   "name": "timer_digest_withheld",
-   "refusal": "window_refused",
-   "technical": true,
-   "text": "Die Aufgabe wurde vor dem Abschluss unterbrochen. Sie wird nicht automatisch neu gestartet, weil ein Teil womöglich schon erledigt ist. Falls ein Schritt noch lief, kann hier noch eine Antwort dazu folgen. Schreib \"nochmal versuchen\", um die Aufgabe erneut auszuführen."
-  },
-  {
-   "input": {
     "exhausted": {
      "attempts": 5,
      "minutes": 9

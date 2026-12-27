@@ -4,10 +4,10 @@ use crate::timers::{
     authority::DurableTimerEnable,
     calendar_timer::CalendarTimerCreate,
     outcome::OutcomeKind,
-    policy::{DigestConfig, PolicyUpdate, SilentMode, TriggerConfig, TriggerSource},
+    policy::{PolicyUpdate, SilentMode, TriggerConfig, TriggerSource},
     *,
 };
-use orkestr_v2_contracts::{CalendarRule, ConversationId};
+use orkestr_v2_contracts::CalendarRule;
 
 #[path = "timer_schedule_event_edit_tests.rs"]
 mod event_edits;
@@ -30,7 +30,6 @@ fn quiet() -> PolicyUpdate {
         pause_until_ms: None,
         skip_dates: vec![],
         skip_timezone: None,
-        digest: None,
         trigger: None,
     }
 }
@@ -733,121 +732,6 @@ mod quiet_delivery {
             .await
             .unwrap();
         assert_eq!(b.kind, OutcomeKind::Silent);
-        finish(f).await;
-    }
-
-    #[tokio::test]
-    async fn digest_collects_quiet_runs_once_per_slot() {
-        let f = setup().await;
-        let mut policy = quiet();
-        // Every hour is a digest slot, so one is always due.
-        policy.digest = Some(DigestConfig {
-            timezone: "Europe/Istanbul".into(),
-            minutes: (0..24).map(|h| h * 60).collect(),
-        });
-        let namespace = create(
-            &f,
-            TimerSchedule::Calendar(every_hour_utc()),
-            policy,
-            "digest",
-        )
-        .await;
-        let mut claims = Vec::new();
-        for _ in 0..4 {
-            make_overdue(&f, namespace).await;
-            claims.push(fire(&f, namespace).await.claim.claim_id);
-        }
-        let marker = "[orkestr-attachment manifest=6a0e0c1a-0000-4000-8000-000000000001 reference=6a0e0c1a-0000-4000-8000-000000000002 name=\"list.pdf\"]";
-        let with_file = format!("LOW_SIGNAL: two promo mails\n{marker}");
-        for (claim, text) in claims.iter().zip([
-            "NO_NEWS",
-            "NO_NEWS",
-            with_file.as_str(),
-            "NO_NEWS: nothing from recruiters",
-        ]) {
-            let outcome = f
-                .store
-                .record_timer_outcome(&f.token, &f.owner, &f.conversation, *claim, text)
-                .await
-                .unwrap();
-            assert!(!outcome.kind.deliver());
-            assert!(!outcome.summary.contains("orkestr-attachment"));
-        }
-        // A result stored before file names were kept: its marker is cut.
-        sqlx::query("UPDATE timer_outcomes SET summary=summary || ' [orkestr-attachment manifest=6a0e' WHERE summary LIKE 'nothing from%'")
-            .execute(&f.store.pool)
-            .await
-            .unwrap();
-        // The digest only covers runs after it was configured: nothing due yet.
-        assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 0);
-        sqlx::query("UPDATE timer_policies SET digest_since_ms=digest_since_ms-172800000")
-            .execute(&f.store.pool)
-            .await
-            .unwrap();
-        assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 1);
-        // Same slot: no second digest.
-        assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 0);
-        let pending = f
-            .store
-            .pending_timer_digests(&f.token, &f.owner, &f.conversation, 10)
-            .await
-            .unwrap();
-        assert_eq!(pending.len(), 1);
-        let text = &pending[0].text;
-        assert_eq!(pending[0].item_count, 4);
-        assert!(
-            text.contains("Digest: Synthetic digest - 4 quiet runs"),
-            "{text}"
-        );
-        assert!(text.contains("Nothing new in 2 runs."), "{text}");
-        assert!(
-            text.contains("two promo mails") && text.contains("nothing from recruiters"),
-            "{text}"
-        );
-        // The file goes with the digest; the timer screen only names it.
-        assert!(text.ends_with(&format!("\n{marker}")), "{text}");
-        assert_eq!(text.matches("orkestr-attachment").count(), 1, "{text}");
-        let screen = f
-            .store
-            .recent_timer_digests(&f.token, &f.owner, &f.conversation, 10)
-            .await
-            .unwrap();
-        assert!(screen[0].text.contains("list.pdf"));
-        assert!(!screen[0].text.contains("orkestr-attachment"));
-        assert!(f
-            .store
-            .acknowledge_timer_digest(
-                &f.token,
-                &f.owner,
-                &ConversationId(Uuid::new_v4()),
-                pending[0].id
-            )
-            .await
-            .is_err());
-        f.store
-            .acknowledge_timer_digest(&f.token, &f.owner, &f.conversation, pending[0].id)
-            .await
-            .unwrap();
-        assert!(f
-            .store
-            .pending_timer_digests(&f.token, &f.owner, &f.conversation, 10)
-            .await
-            .unwrap()
-            .is_empty());
-        assert_eq!(
-            f.store
-                .recent_timer_digests(&f.token, &f.owner, &f.conversation, 10)
-                .await
-                .unwrap()
-                .len(),
-            1
-        );
-        // The held runs were consumed by that digest and are not repeated.
-        sqlx::query("DELETE FROM timer_digests")
-            .execute(&f.store.pool)
-            .await
-            .unwrap();
-        assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 0);
         finish(f).await;
     }
 }

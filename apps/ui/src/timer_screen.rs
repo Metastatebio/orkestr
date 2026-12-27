@@ -154,16 +154,6 @@ pub fn Timers(
                         }
                     }
                 }
-                if !listing.digests.is_empty() {
-                    details { class: "timer-digests", summary { "Recent digests ({listing.digests.len()})" }
-                        for digest in listing.digests.iter() {
-                            article { key: "{digest.id}", class: "timer-digest",
-                                p { class: "field-help", "{utc_time(digest.created_ms)} · {digest.item_count} quiet runs · " if digest.delivered_ms.is_some() { "sent" } else { "waiting to be sent" } }
-                                pre { "{digest.text}" }
-                            }
-                        }
-                    }
-                }
             } else {
                 p { class: "field-help", if list_notice().is_empty() { "Loading timers…" } else { "{list_notice}" } }
             }

@@ -48,21 +48,6 @@ pub fn TimerCard(
         .policy
         .as_ref()
         .is_some_and(|p| p.silent_mode == "unless_changed");
-    let digest = row
-        .policy
-        .as_ref()
-        .and_then(|p| p.digest.as_ref())
-        .map(|d| {
-            format!(
-                "Digest at {} ({})",
-                d.minutes
-                    .iter()
-                    .map(|m| orkestr_v2_ui::timer_rules::clock(*m))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                d.timezone
-            )
-        });
     let skips = row.policy.as_ref().map(|p| p.skip_dates.len()).unwrap_or(0);
     let namespace = row.detail.namespace.clone();
     let editable = row.native;
@@ -84,7 +69,6 @@ pub fn TimerCard(
             }
             div { class: "timer-tags",
                 if silent_mode { span { class: "source-badge", "Silent unless new" } }
-                if let Some(text) = digest { span { class: "source-badge", "{text}" } }
                 if skips > 0 { span { class: "source-badge", "{skips} skipped date(s)" } }
             }
             div { class: "timer-actions",
