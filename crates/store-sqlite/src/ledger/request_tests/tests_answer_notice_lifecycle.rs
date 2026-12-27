@@ -193,6 +193,23 @@ async fn an_unenrolled_conversation_gets_no_stranded_notice() {
 }
 
 #[tokio::test]
+async fn a_chat_that_joins_later_gets_no_notice_about_an_earlier_answer() {
+    let lab = Lab::new().await;
+    let r = lab.open("ask-1", ask("address", None)).await;
+    let original = strand(&lab, &r).await;
+    unenroll(&lab).await;
+    observe_aged(&lab, original).await;
+    lab.store().ledger_take_in_chats().await.unwrap();
+    let joined = lab
+        .store()
+        .ledger_enrollment(lab.case.browser(), lab.case.owner(), &lab.c);
+    assert!(joined.await.unwrap());
+    lab.store().ledger_observe(50).await.unwrap();
+    assert!(notices(&lab).await.is_empty());
+    lab.finish().await;
+}
+
+#[tokio::test]
 async fn an_unenrolled_conversation_gets_no_cut_notice() {
     let (lab, _, original, _) = held_by(RELEASE, true).await;
     unenroll(&lab).await;

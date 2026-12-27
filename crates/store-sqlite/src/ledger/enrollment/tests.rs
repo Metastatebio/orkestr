@@ -159,5 +159,77 @@ async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_o
     update(&case, &opted_out, Some(true), None).await;
     assert_eq!(store.ledger_take_in_chats().await.unwrap(), 1);
     assert!(outside().await.is_empty());
+    let lifted = store.task_center_enrollment_policy(case.browser(), owner, &opted_out);
+    assert_eq!(lifted.await.unwrap().footer_mode, FooterMode::Off);
+    case.finish().await;
+}
+
+/// Everything that reaches a chat or starts a turn is a row in one of these.
+async fn effects(case: &LedgerCase) -> Vec<(&'static str, i64)> {
+    let mut found = Vec::new();
+    for table in [
+        "messages",
+        "events",
+        "outbox",
+        "conversation_posts",
+        "execution_window_queue",
+        "production_runs",
+        "ledger_requests",
+        "ledger_continuations",
+        "ledger_system_continuations",
+    ] {
+        let sql = format!("SELECT count(*) FROM {table}");
+        let count = sqlx::query_scalar(&sql).fetch_one(&case.store().pool).await;
+        found.push((table, count.unwrap()));
+    }
+    found
+}
+
+/// Every pass of the ledger observer, more than once.
+async fn passes(case: &LedgerCase) {
+    let store = case.store();
+    for _ in 0..3 {
+        store.ledger_observe(50).await.unwrap();
+        store.ledger_take_in_chats().await.unwrap();
+        store.ledger_reconcile_turns(50).await.unwrap();
+        store.ledger_bind_owner_messages(50).await.unwrap();
+        store.ledger_rebind(50).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn joining_the_list_sends_nothing_and_starts_no_turn() {
+    let case = LedgerCase::new().await;
+    let store = case.store();
+    // A chat with a finished turn, one whose turn failed, one that works.
+    let done = case.conversation("Done").await;
+    let failed = case.conversation("Failed").await;
+    let works = case.conversation("Works").await;
+    for chat in [&done, &failed, &works] {
+        case.running_turn(chat, "before").await;
+    }
+    case.finish_turn(&done, "before").await;
+    case.fail_turn(&failed).await;
+    let before = effects(&case).await;
+    passes(&case).await;
+    for chat in [&done, &failed, &works] {
+        let joined = store.ledger_enrollment(case.browser(), case.owner(), chat);
+        assert!(joined.await.unwrap());
+    }
+    assert_eq!(effects(&case).await, before, "joining alone");
+
+    // The turn that was running when its chat joined, and the next one, end
+    // like in any chat: nothing follows them and no footer goes out.
+    case.finish_turn(&works, "before").await;
+    case.running_turn(&done, "after").await;
+    case.finish_turn(&done, "after").await;
+    let before = effects(&case).await;
+    passes(&case).await;
+    assert_eq!(effects(&case).await, before, "after a turn");
+    for chat in [&done, &failed, &works] {
+        let (adapter, owner) = (case.adapter(), case.owner());
+        let footer = store.ledger_whatsapp_footer(adapter, owner, chat, "Finished.");
+        assert!(footer.await.unwrap().is_none());
+    }
     case.finish().await;
 }

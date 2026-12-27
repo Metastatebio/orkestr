@@ -59,10 +59,14 @@ impl Policy {
         new: bool,
         now: i64,
     ) -> Result<()> {
-        let mut policy = Self::read(c, owner, conversation).await?.unwrap_or(Self {
-            footer_mode: "off".into(),
-            ..Self::default()
-        });
+        let mut policy = Self::read(c, owner, conversation)
+            .await?
+            .unwrap_or_default();
+        // A chat that never took part joins without a footer, also after a
+        // lifted opt-out. The owner can switch it on afterwards.
+        if policy.source.is_none() {
+            policy.footer_mode = "off".into();
+        }
         policy.source = Some("import".into());
         policy.caps_zero = true;
         if !new {

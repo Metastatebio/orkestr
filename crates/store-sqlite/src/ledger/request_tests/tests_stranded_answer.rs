@@ -20,6 +20,12 @@ async fn age_hold(lab: &Lab, message: Uuid, age_ms: i64) {
         .unwrap()
         .rows_affected();
     assert_eq!(rows, 1);
+    // The chat took part before the answer it is about.
+    sqlx::query("UPDATE ledger_enrollments SET enrolled_ms=min(enrolled_ms,?)")
+        .bind(lab_now() - 2 * AFTER_GRACE)
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
 }
 
 pub(super) async fn notices(lab: &Lab) -> Vec<LedgerRequest> {
