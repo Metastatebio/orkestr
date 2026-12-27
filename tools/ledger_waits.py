@@ -89,9 +89,11 @@ Rules
 - Record an answered approval that is still open: bind REQUEST_ID --revision N
   --message MESSAGE_ID --approve DIGEST (or --decline DIGEST), once per
   request, with the owner's message as the proof. It may be an earlier message
-  or one of another chat.
+  or one of another chat. "Not applied (already_used_for_R-n)": if the message
+  clearly answers this request too, repeat the call with --covers-several.
 - Record first, then act once, within your normal rules, when the receipt says
-  applied. Only the chat that owns the request acts. A request of another chat
+  applied. The chat that owns the request decides and acts; it may hand the
+  work to another chat with one peer note. A request of another chat
   that the owner answered here is under named_elsewhere in snapshot: record it
   with bind, and that chat gets the answer as its own input ("[Task ledger]
   Answer to R-n"); do not do its work. Already recorded: do not run it again.

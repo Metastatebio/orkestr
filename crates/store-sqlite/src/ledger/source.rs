@@ -134,6 +134,30 @@ pub(super) struct OwnerInput {
     pub accepted_ms: Option<i64>,
 }
 
+/// When WhatsApp received an owner message that Core's own intake admitted.
+/// `None` for text of a connector or another service session: nothing proves
+/// that the owner typed it, so it approves nothing.
+pub(super) async fn received_ms(
+    c: &mut Conn,
+    owner: &str,
+    conversation: &str,
+    message: Uuid,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT CAST(w.observed_at_ms AS INTEGER) FROM whatsapp_ingress_events w
+         JOIN whatsapp_ingress_bindings b ON b.binding_id=w.binding_id
+           AND b.owner_id=?2 AND b.conversation_id=?3
+         WHERE w.state='admitted' AND w.author_role='owner' AND (w.message_id=?1
+           OR w.revision_id IN (SELECT id FROM message_revisions WHERE notice_message_id=?1))",
+    )
+    .bind(message.to_string())
+    .bind(owner)
+    .bind(conversation)
+    .fetch_optional(c)
+    .await
+    .map_err(unavailable)
+}
+
 fn check_adapter_input(found: &OwnerMessage) -> Result<()> {
     if !found.adapter_input || note_header(&found.text, true) {
         return Err(NOT_OWNER);

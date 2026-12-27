@@ -324,6 +324,7 @@ async fn apply_validated(
                 value: &command.response,
                 source: command.source.as_ref(),
                 bound_message: None,
+                covers_several: false,
             };
             super::respond::respond(c, &ctx, answer).await
         }
@@ -334,6 +335,7 @@ async fn apply_validated(
                 value: &command.response,
                 source: None,
                 bound_message: Some(command.source_message_id),
+                covers_several: command.covers_several,
             };
             super::respond::respond(c, &ctx, answer).await
         }

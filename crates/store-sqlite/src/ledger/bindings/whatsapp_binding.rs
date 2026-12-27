@@ -21,8 +21,12 @@ pub(super) fn form<'a>(
         return pasted_card_reply(evidence, words);
     }
     if let Some((digits, answer)) = words.split_once(char::is_whitespace) {
-        if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            let number: i64 = digits.parse().ok()?;
+        let number = if digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            digits.parse().ok()
+        } else {
+            parse_request_ref(digits)
+        };
+        if let Some(number) = number {
             let item = evidence.items.iter().find(|item| item.number == number)?;
             return no_other_refs(answer.trim(), item.number).map(|answer| (item, answer));
         }

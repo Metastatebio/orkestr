@@ -12,42 +12,14 @@
 //! agent of the chat where it stands may record it for the chat that asked,
 //! which then gets the answer as an input of its own.
 use super::bind::{names_request, Recorder};
-use super::binding::discussion;
 use super::binding_text::{approval_decision, body, request_numbers, unclipped_quote};
 use super::command::Ctx;
-use super::source::{task_input, NOT_OWNER, UNKNOWN};
+use super::source::{received_ms, task_input, NOT_OWNER, UNKNOWN};
 use super::whatsapp::question_words;
 use super::*;
 use crate::intake::ReplyContext;
 use crate::whatsapp_ingress::author_prefix;
 use orkestr_v2_contracts::ReplyTo;
-
-/// Words that make an answer cover requests it does not name.
-const ALL: [&str; 23] = [
-    "all",
-    "both",
-    "every",
-    "everything",
-    "rest",
-    "others",
-    "other",
-    "alle",
-    "alles",
-    "allen",
-    "beide",
-    "beides",
-    "andere",
-    "anderen",
-    "hepsi",
-    "hepsini",
-    "hepsine",
-    "tümü",
-    "tümünü",
-    "tamamı",
-    "ikisi",
-    "ikisini",
-    "diğerleri",
-];
 
 /// Before or after a number: this one is left out ("all except 2", "2 hariç").
 const EXCEPT: [&str; 10] = [
@@ -62,10 +34,6 @@ const EXCEPT: [&str; 10] = [
     "haric",
     "dışında",
 ];
-const ONLY: [&str; 5] = ["only", "nur", "sadece", "yalnız", "yalnızca"];
-const NOT: [&str; 8] = [
-    "no", "not", "none", "nicht", "kein", "keine", "keinen", "hiç",
-];
 
 pub(super) async fn check(
     c: &mut Conn,
@@ -73,6 +41,7 @@ pub(super) async fn check(
     request: &LedgerRequest,
     message: Uuid,
     value: &ResponseValue,
+    covers_several: bool,
 ) -> Result<Recorder> {
     let ResponseValue::Approval {
         decision,
@@ -136,8 +105,11 @@ pub(super) async fn check(
         .filter(|quote| quote.is_own_reply && !quote.unavailable);
     if let Some(quote) = quote {
         let quoted = quoted_question(c, ctx, request, quote, revised).await?;
-        if quoted == Quoted::Older || (quoted == Quoted::Other && !covers_all(words)) {
+        if quoted == Quoted::Older {
             return Err(too_old);
+        }
+        if quoted == Quoted::Other && !covers_several {
+            return Err(ResourceError::Conflict("ledger_binding_ambiguous"));
         }
     }
     // A bare "yes" speaks of the card it quotes. Other words may answer a whole
@@ -146,16 +118,16 @@ pub(super) async fn check(
         .filter(|_| exact.is_some())
         .map_or("", |quote| unclipped_quote(&quote.text));
     let named = named_requests(c, request, &home, words, quoted, received).await?;
-    if !named.is_empty() && !named.contains(&number) && !covers_all(words) {
+    if !named.is_empty() && !named.contains(&number) && !covers_several {
         return Err(ResourceError::Conflict("ledger_binding_ambiguous"));
     }
-    // A bare "yes" is one answer; it cannot approve a second request.
-    if exact.is_some()
-        && named.is_empty()
-        && answered_other(c, &ctx.owner, message, request).await?
-    {
-        return Err(ResourceError::Conflict("ledger_binding_ambiguous"));
-    }
+    // An answer that names no request settles one, unless the agent says that
+    // it clearly covers several.
+    let already_used = if named.is_empty() && !covers_several {
+        answered_other(c, &ctx.owner, message, request).await?
+    } else {
+        None
+    };
     Ok(Recorder {
         channel: input.channel,
         source_message: Some(message),
@@ -171,6 +143,7 @@ pub(super) async fn check(
             action_digest: action_digest.clone(),
             note: one_line(words),
         }),
+        already_used,
     })
 }
 
@@ -211,19 +184,7 @@ async fn typed(c: &mut Conn, owner: &str, message: Uuid) -> Result<Typed> {
     let received = if input.channel == LedgerChannel::Web {
         input.accepted_ms
     } else {
-        sqlx::query_scalar(
-            "SELECT CAST(w.observed_at_ms AS INTEGER) FROM whatsapp_ingress_events w
-             JOIN whatsapp_ingress_bindings b ON b.binding_id=w.binding_id
-               AND b.owner_id=?2 AND b.conversation_id=?3
-             WHERE w.state='admitted' AND w.author_role='owner' AND (w.message_id=?1
-               OR w.revision_id IN (SELECT id FROM message_revisions WHERE notice_message_id=?1))",
-        )
-        .bind(message.to_string())
-        .bind(owner)
-        .bind(&home)
-        .fetch_optional(c)
-        .await
-        .map_err(unavailable)?
+        received_ms(c, owner, &home, message).await?
     };
     Ok(Typed {
         home,
@@ -274,8 +235,8 @@ async fn shown(
     let sent: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT json_extract(s.action_json,'$.text') FROM whatsapp_sends s
          WHERE s.owner_id=?1 AND s.conversation_id IN (?2,?3) AND s.created_ms BETWEEN ?4 AND ?5
-           AND EXISTS(SELECT 1 FROM whatsapp_send_attempts a JOIN whatsapp_send_evidence v ON v.attempt_id=a.attempt_id
-             WHERE a.send_id=s.send_id AND v.outcome IN ('accepted','delivered','read') AND v.observed_ms<=?5)
+           AND (SELECT min(v.observed_ms) FROM whatsapp_send_attempts a JOIN whatsapp_send_evidence v ON v.attempt_id=a.attempt_id
+             WHERE a.send_id=s.send_id AND v.outcome IN ('accepted','delivered','read')) BETWEEN ?4+999 AND ?5
          ORDER BY s.created_ms,s.sequence",
     )
     .bind(&ctx.owner)
@@ -392,12 +353,7 @@ async fn named_requests(
 ) -> Result<Vec<i64>> {
     let mut refs = request_numbers(words);
     refs.extend(request_numbers(quoted));
-    let mut numbers = Vec::new();
-    for word in words.split(|ch: char| !(ch.is_alphanumeric() || ch == '-')) {
-        if let Ok(number) = word.trim_matches('-').parse::<i64>() {
-            numbers.push(number);
-        }
-    }
+    let numbers = plain_numbers(words);
     if refs.is_empty() && numbers.is_empty() {
         return Ok(refs);
     }
@@ -508,15 +464,16 @@ async fn answered_other(
     owner: &str,
     message: Uuid,
     request: &LedgerRequest,
-) -> Result<bool> {
+) -> Result<Option<i64>> {
     sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM ledger_responses
-         WHERE owner_id=? AND source_message_id=? AND request_id<>? AND validation='accepted')",
+        "SELECT q.number FROM ledger_responses r JOIN ledger_requests q ON q.id=r.request_id
+         WHERE r.owner_id=? AND r.source_message_id=? AND r.request_id<>? AND r.validation='accepted'
+         ORDER BY r.created_ms LIMIT 1",
     )
     .bind(owner)
     .bind(message.to_string())
     .bind(request.id.to_string())
-    .fetch_one(c)
+    .fetch_optional(c)
     .await
     .map_err(unavailable)
 }
@@ -572,6 +529,14 @@ fn refuses(words: &str, number: i64) -> bool {
         .map(|part| decision_of(part, number));
     parts.next().flatten() == Some(ApprovalDecision::Decline)
         && !parts.any(|part| part == Some(ApprovalDecision::Approve))
+}
+
+/// Numbers that stand alone in the words, such as the 79 of "79 yes".
+pub(super) fn plain_numbers(words: &str) -> Vec<i64> {
+    words
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '-'))
+        .filter_map(|word| word.trim_matches('-').parse().ok())
+        .collect()
 }
 
 /// Each number in `words` with its place: `2`, `R-2`.
@@ -635,7 +600,7 @@ fn contradicts(words: &str, number: i64, decision: ApprovalDecision) -> bool {
                     .is_some_and(|word| EXCEPT[7..].contains(&word.as_str()))
                 || (last == "but"
                     && lead.len() > 1
-                    && ALL.contains(&lead[lead.len() - 2].as_str())))
+                    && ["all", "both", "everything"].contains(&lead[lead.len() - 2].as_str())))
         {
             return true;
         }
@@ -653,32 +618,15 @@ fn contradicts(words: &str, number: i64, decision: ApprovalDecision) -> bool {
     opposite && !same
 }
 
-/// "All", "both", "the others"; not "only 2, no others".
-fn covers_all(words: &str) -> bool {
-    let words = lower_words(words);
-    !words.iter().any(|word| ONLY.contains(&word.as_str()))
-        && words.iter().enumerate().any(|(at, word)| {
-            ALL.contains(&word.as_str()) && !(at > 0 && NOT.contains(&words[at - 1].as_str()))
-        })
-}
-
-/// A lone question or a remark is no decision; "Yes, can you send it now?" is.
+/// The whole message is one question; it decides nothing. The agent reads
+/// everything else, such as "Go ahead, can you send it now?".
 fn only_asks(words: &str, number: i64) -> bool {
-    let words = words.trim();
-    let clauses: Vec<&str> = words
-        .split_inclusive([',', '.', '!', '?', ';', ':', '\n'])
-        .map(str::trim)
-        .collect();
-    if clauses
-        .iter()
-        .any(|clause| decision_of(clause, number).is_some())
-    {
-        return false;
-    }
-    let lone = words
-        .strip_suffix('?')
-        .is_some_and(|rest| !rest.trim_end_matches('?').contains(['.', '!', '?', '\n']));
-    words.is_empty() || lone || discussion(&words.replace('?', ""))
+    let asked = words.trim_end_matches(['?', ' ']);
+    let first = words.split_whitespace().next().unwrap_or("");
+    asked.is_empty()
+        || (asked.len() < words.len()
+            && !asked.contains([',', '.', '!', '?', ';', ':', '\n'])
+            && decision_of(first, number).is_none())
 }
 
 /// The words as one line of at most `LEDGER_LINE_MAX` bytes.

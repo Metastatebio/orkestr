@@ -39,7 +39,7 @@ async fn footer_counts_open_requests_and_keeps_stable_numbers_and_question_dedup
     let rendered = footer(&lab, "Ready for review.").await.unwrap();
     assert_eq!(
         rendered.text,
-        "—\n*Needs you here (4)*\n2 · Which value for publish? yes / no\n3 · Which value for mode? Reply 3 a (Benchmark) / 3 b (Robustness)\n4 · Which value for address? Reply 4 + answer\nAll open: app.orkestr.de › Needs you"
+        "—\n*Needs you here (4)*\n2 · Which value for publish? yes / no\n3 · Which value for mode? Reply R-3 a (Benchmark) / R-3 b (Robustness)\n4 · Which value for address? Reply R-4 + answer\nAll open: app.orkestr.de › Needs you"
     );
     assert_eq!(
         rendered
@@ -188,6 +188,7 @@ pub(super) async fn owner_reply(
 #[tokio::test]
 async fn request_link_refuses_an_old_whatsapp_footer_and_accepts_the_new_revision() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let task = lab.task("synthetic-footer-task").await;
     let draft = approval("synthetic-footer-approval", None, 'a');
     let opened = lab.open("open-footer-request", draft.clone()).await;
@@ -258,6 +259,7 @@ async fn request_link_refuses_an_old_whatsapp_footer_and_accepts_the_new_revisio
 #[tokio::test]
 async fn numbered_and_quoted_forms_record_only_one_owner_response() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let task = lab.task("draft").await;
     lab.open("approval", approval("draft", Some(task), 'a'))
         .await;
@@ -376,6 +378,7 @@ async fn unlisted_wrong_ambiguous_stale_and_unverified_forms_cannot_bind() {
 #[tokio::test]
 async fn numbered_and_quoted_forms_skip_notes_and_inputs_without_adapter_provenance() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     lab.open("address", ask("address", None)).await;
     lab.open("approval", approval("publish", None, 'a')).await;
     let adapter = lab.case.adapter();
@@ -440,6 +443,7 @@ async fn numbered_and_quoted_forms_skip_notes_and_inputs_without_adapter_provena
 #[tokio::test]
 async fn dispatch_presents_the_original_input_once_as_a_carried_answer() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let task = lab.task("publish").await;
     lab.open("approve", approval("publish", Some(task), 'a'))
         .await;
@@ -516,6 +520,7 @@ async fn dispatch_keeps_unbound_numeric_prose_plain() {
 #[tokio::test]
 async fn dispatch_binds_earlier_replies_first_and_annotates_a_grouped_quote() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     lab.open("approve", approval("publish", None, 'a')).await;
     lab.open("address", ask("address", None)).await;
     let earlier = lab

@@ -603,7 +603,21 @@ impl Store {
         let (receipt, woken) = match command::apply_unstored(&mut tx, &caller, envelope).await? {
             command::Applied::Replay(receipt) => (receipt, Vec::new()),
             command::Applied::Fresh(mut fresh) => {
-                let woken = if matches!(envelope.command, LedgerCommand::RequestBindMessage(_)) {
+                // This turn carries an answer of its own chat. One recorded
+                // for another chat becomes an input there.
+                let elsewhere = match &envelope.command {
+                    LedgerCommand::RequestBindMessage(bind) => {
+                        let request = rows::load_request(
+                            &mut tx,
+                            &caller.owner().to_string(),
+                            bind.request_id.0,
+                        )
+                        .await?;
+                        request.conversation_id != conversation.0
+                    }
+                    _ => false,
+                };
+                let woken = if elsewhere {
                     let owner = caller.owner();
                     continue_web::continue_web(&mut tx, None, owner, &envelope.command, &mut fresh)
                         .await?

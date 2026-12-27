@@ -91,6 +91,7 @@ pub(super) fn bind(
         expected_request_revision: revision,
         response: value,
         source_message_id: message,
+        covers_several: false,
     })
 }
 
@@ -274,4 +275,43 @@ impl Lab {
     pub async fn finish(self) {
         self.case.finish().await;
     }
+}
+
+/// The owner's WhatsApp messages and edits of this test also have the admitted
+/// event of Core's own intake, without which they approve nothing.
+pub(super) async fn received_by_core(store: &Store) {
+    let event = |table: &str, when: &str, kind: &str, message: &str, revision: &str, from: &str| {
+        format!(
+            "CREATE TRIGGER synthetic_{table} AFTER INSERT ON {table} WHEN {when} BEGIN
+             INSERT OR IGNORE INTO whatsapp_transport_accounts(account_id,peer_id) VALUES('synthetic','synthetic');
+             INSERT OR IGNORE INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,pending_limit)
+              SELECT 'binding-'||m.conversation_id,'synthetic','chat-'||m.conversation_id,'group',m.owner_id,m.conversation_id,8 {from};
+             INSERT OR IGNORE INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label)
+              SELECT 'binding-'||m.conversation_id,'sender','participant','owner','Owner' {from};
+             INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,metadata_sha256,content_sha256,receipt_json,message_id,accepted_event_id,revision_id)
+              SELECT 'binding-'||m.conversation_id,'{kind}-'||NEW.rowid,m.id,printf('%019d',1+(SELECT count(*) FROM whatsapp_ingress_events)),'{kind}','sender','participant','owner','Owner',0,0,printf('%019d',1),1,
+               printf('%019d',round(unixepoch('now','subsec')*1000)),'admitted',printf('%064d',0),printf('%064d',0),'{{}}',{message},{revision} {from};
+             END;"
+        )
+    };
+    let message = event(
+        "message_request_sources",
+        "NEW.owner_input_source='whatsapp_adapter'",
+        "message",
+        "m.id,(SELECT id FROM events WHERE message_id=m.id AND kind='message_accepted')",
+        "NULL",
+        "FROM messages m WHERE m.id=NEW.message_id",
+    );
+    let edit = event(
+        "message_revisions",
+        "NEW.source='whatsapp'",
+        "edit",
+        "NULL,NULL",
+        "NEW.id",
+        "FROM messages m WHERE m.id=NEW.target_message_id",
+    );
+    sqlx::raw_sql(&format!("{message}{edit}"))
+        .execute(&store.pool)
+        .await
+        .unwrap();
 }

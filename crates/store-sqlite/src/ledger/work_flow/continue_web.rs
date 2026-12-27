@@ -343,16 +343,24 @@ async fn latest_run(c: &mut Conn, owner: &str, task: Option<LedgerTaskId>) -> Re
 }
 
 /// The request's applied answer: its response id and value.
+/// The recorded answer. An approval's note is one short line, so the input
+/// carries the owner's whole message: a condition may stand at its end.
 async fn answer(
     c: &mut Conn,
     owner: &str,
     request: LedgerRequestId,
 ) -> Result<Option<(String, ResponseValue)>> {
-    let row: Option<(String, String)> = sqlx::query_as("SELECT r.id,r.value FROM ledger_responses r JOIN ledger_requests q ON q.answer_response_id=r.id AND q.owner_id=r.owner_id WHERE q.id=? AND q.owner_id=?")
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT r.id,r.value,m.text FROM ledger_responses r JOIN ledger_requests q ON q.answer_response_id=r.id AND q.owner_id=r.owner_id LEFT JOIN messages m ON m.id=r.source_message_id AND m.owner_id=r.owner_id AND r.binding='agent_proposed' WHERE q.id=? AND q.owner_id=?")
         .bind(request.to_string()).bind(owner)
         .fetch_optional(&mut *c).await.map_err(unavailable)?;
-    row.map(|(id, value)| Ok((id, serde_json::from_str(&value).map_err(unavailable)?)))
-        .transpose()
+    row.map(|(id, value, message)| {
+        let mut value = serde_json::from_str(&value).map_err(unavailable)?;
+        if let (ResponseValue::Approval { note, .. }, Some(message)) = (&mut value, message) {
+            *note = Some(super::binding_text::body(&message).trim().to_owned());
+        }
+        Ok((id, value))
+    })
+    .transpose()
 }
 
 /// The run to fence the input to: the conversation's current Deep run when

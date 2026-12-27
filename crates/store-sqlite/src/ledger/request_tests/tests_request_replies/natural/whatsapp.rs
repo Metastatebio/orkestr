@@ -106,6 +106,7 @@ async fn whatsapp_reminder_needs_an_answer_to_the_current_delivered_revision() {
 #[tokio::test]
 async fn whatsapp_cannot_upgrade_a_delivered_revision_or_borrow_browser_provenance() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let opened = lab
         .agent("publish", publish(approval("send", None, 'a')))
         .await

@@ -274,7 +274,8 @@ def build_command(args):
         response = WAITS.bound_response(args, OWNER_TEXT_PLACEHOLDER, is_digest, LedgerError)
         return {'kind': 'request.bind_message', 'request_id': uuid_arg(args.request_id, 'invalid_request_id'),
                 'expected_request_revision': args.revision, 'response': response,
-                'source_message_id': uuid_arg(args.message, 'invalid_message_id')}
+                'source_message_id': uuid_arg(args.message, 'invalid_message_id'),
+                **({'covers_several': True} if args.covers_several else {})}
     command = {'kind': 'task.control', 'task_id': uuid_arg(args.task_id, 'invalid_task_id'),
                **revision, 'operation': action}
     if getattr(args, 'until', None) is not None:
@@ -444,6 +445,7 @@ def parser():
     said.add_argument('--choice', metavar='KEY', help='the option the owner chose (choice requests only)')
     for word in ('approve', 'decline'):
         said.add_argument(f'--{word}', metavar='DIGEST', help='approval requests: the action digest that snapshot shows')
+    p.add_argument('--covers-several', action='store_true', help='the message names none, but clearly answers several')
     p.add_argument('--note', help='short note, only together with --choice')
 
     for name in ('pause', 'resume', 'cancel'):

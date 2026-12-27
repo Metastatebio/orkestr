@@ -116,19 +116,19 @@ fn render(
         let hint = match request.kind {
             RequestKind::Approval => "yes / no".to_owned(),
             RequestKind::Information if sourced.contains(&request.id) => {
-                format!("Reply {number} answer: your answer")
+                format!("Reply R-{number} answer: your answer")
             }
-            RequestKind::Information => format!("Reply {number} + answer"),
+            RequestKind::Information => format!("Reply R-{number} + answer"),
             RequestKind::Choice => {
                 let options = request
                     .options
                     .iter()
                     .map(|option| {
                         if option.key.eq_ignore_ascii_case(&option.label) {
-                            format!("{number} {}", option.key)
+                            format!("R-{number} {}", option.key)
                         } else {
                             format!(
-                                "{number} {} ({})",
+                                "R-{number} {} ({})",
                                 option.key,
                                 short_line(&option.label, OPTION_LABEL_MAX)
                             )

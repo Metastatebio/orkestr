@@ -15,6 +15,7 @@ use super::binding_text::{
     unclipped_quote, REFS_MAX,
 };
 use super::rows::load_request;
+use super::source::received_ms;
 use super::*;
 use crate::intake::ReplyContext;
 use sqlx::Connection;
@@ -134,7 +135,9 @@ pub(super) async fn consider(
     if goal_source {
         return Ok(false);
     }
-    let link = decide(tx, candidate, input.as_ref(), accepted).await?;
+    // When WhatsApp received it, not when a waiting input was admitted.
+    let received = received_ms(tx, owner, conversation, *message).await?;
+    let link = decide(tx, candidate, input.as_ref(), received.unwrap_or(accepted)).await?;
     sqlx::query("INSERT INTO ledger_message_links(owner_id,message_id,conversation_id,binding,request_id,response_id,considered_ms) VALUES(?,?,?,?,?,?,?)")
         .bind(owner).bind(message.to_string()).bind(conversation).bind(link.binding.as_str())
         .bind(link.request.map(|r| r.to_string())).bind(link.response.map(|r| r.to_string())).bind(now_ms())
@@ -341,6 +344,22 @@ async fn apply_channel(
     } else {
         MessageBinding::ExplicitRef
     };
+    if channel == LedgerChannel::Whatsapp
+        && matches!(value, ResponseValue::Approval { .. })
+        && received_ms(
+            tx,
+            &candidate.owner,
+            &candidate.conversation,
+            candidate.message,
+        )
+        .await?
+        .is_none()
+    {
+        return Ok(Link::unbound(
+            MessageBinding::Ambiguous,
+            Some(named.request),
+        ));
+    }
     let caller = Caller::Owner {
         owner: OwnerId(Uuid::parse_str(&candidate.owner).map_err(unavailable)?),
         channel,

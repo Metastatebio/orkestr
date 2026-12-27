@@ -21,7 +21,12 @@ pub(super) async fn named_elsewhere(
     .fetch_optional(&mut *c)
     .await
     .map_err(unavailable)?;
-    let numbers = text.map_or_else(Vec::new, |text| super::binding_text::request_numbers(&text));
+    let numbers = text.map_or_else(Vec::new, |text| {
+        let mut numbers = super::binding_text::request_numbers(&text);
+        let words = super::binding_text::body(&text);
+        numbers.extend(super::bind_approval::plain_numbers(words));
+        numbers
+    });
     if numbers.is_empty() {
         return Ok(Vec::new());
     }

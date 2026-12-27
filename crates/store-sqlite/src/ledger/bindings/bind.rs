@@ -19,6 +19,8 @@ pub(super) struct Recorder {
     pub binding: Option<MessageBinding>,
     /// Replaces the submitted value (a bound text answer: the message).
     pub value: Option<ResponseValue>,
+    /// `R-n` that this answer settled already, although it names none.
+    pub already_used: Option<i64>,
 }
 
 pub(super) async fn bind_checks(
@@ -27,9 +29,10 @@ pub(super) async fn bind_checks(
     request: &LedgerRequest,
     message: Uuid,
     value: &ResponseValue,
+    covers_several: bool,
 ) -> Result<Recorder> {
     if request.kind == RequestKind::Approval {
-        return super::bind_approval::check(c, ctx, request, message, value).await;
+        return super::bind_approval::check(c, ctx, request, message, value, covers_several).await;
     }
     let conversation = request.conversation_id.to_string();
     let found = relayed_message(c, ctx.caller, &conversation, message).await?;
@@ -114,6 +117,7 @@ pub(super) async fn bind_checks(
         carrier: Some(message),
         binding: Some(MessageBinding::AgentProposed),
         value: recorded,
+        already_used: None,
     })
 }
 

@@ -21,6 +21,8 @@ pub(super) struct Answer<'a> {
     pub source: Option<&'a QuestionAnchor>,
     /// `request.bind_message`: the owner's message the agent binds.
     pub bound_message: Option<Uuid>,
+    /// The agent says that this message clearly answers several requests.
+    pub covers_several: bool,
 }
 
 /// Largest stored response value (the column's CHECK).
@@ -101,10 +103,19 @@ pub(super) async fn respond(
                 carrier: *source_message,
                 binding: *binding,
                 value: None,
+                already_used: None,
             },
         ),
         (Caller::Agent { .. }, Some(message)) => {
-            let recorder = bind_checks(c, ctx, &request, message, answer.value).await?;
+            let recorder = bind_checks(
+                c,
+                ctx,
+                &request,
+                message,
+                answer.value,
+                answer.covers_several,
+            )
+            .await?;
             // The reply binder already answered this request with this
             // message: the agent's binding is that answer, not a new one.
             if let Some(response) = bound_answer(c, &ctx.owner, message, request.id).await? {
@@ -119,6 +130,12 @@ pub(super) async fn respond(
                     }
                     receipt.task = Some(ref_of_task(&load_task(c, &ctx.owner, task.0).await?));
                 }
+                receipt.request = Some(ref_of_request(&request));
+                return Ok(receipt);
+            }
+            if let Some(number) = recorder.already_used {
+                let mut receipt = ctx.receipt("request.bind_message");
+                receipt.note = Some(format!("already_used_for_R-{number}"));
                 receipt.request = Some(ref_of_request(&request));
                 return Ok(receipt);
             }

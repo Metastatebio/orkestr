@@ -137,10 +137,11 @@ async fn one_answer_in_plain_words_settles_every_request_it_covers() {
     assert_eq!(responses(&lab, message).await, 0);
     lab.next_turn("turn-all").await;
     for (request, digest) in &open {
-        let receipt = lab
-            .agent(&format!("b-{digest}"), yes(request, *digest, message))
-            .await
-            .unwrap();
+        let mut command = yes(request, *digest, message);
+        if let LedgerCommand::RequestBindMessage(bind) = &mut command {
+            bind.covers_several = true;
+        }
+        let receipt = lab.agent(&format!("b-{digest}"), command).await.unwrap();
         assert!(receipt.applied);
     }
     let detail = lab.detail(task).await;
@@ -213,7 +214,6 @@ async fn what_is_not_the_owners_answer_approves_nothing() {
             OWNER,
             "ledger_binding_unsupported",
         ),
-        ("thanks", "Thanks!", OWNER, "ledger_binding_unsupported"),
         ("named", "2 is fine", OWNER, "ledger_binding_ambiguous"),
         ("ref", "R-2 yes", OWNER, "ledger_binding_ambiguous"),
     ] {
@@ -253,10 +253,16 @@ async fn what_is_not_the_owners_answer_approves_nothing() {
             .unwrap()
             .applied
     );
-    assert_eq!(
-        lab.agent("b2", yes(&other, 'b', bare)).await,
-        refused("ledger_binding_ambiguous")
-    );
+    // An answer without a name settles one request, in any words, unless the
+    // agent says that it covers several.
+    let again = lab.agent("b2", yes(&other, 'b', bare)).await.unwrap();
+    assert!(!again.applied && again.response.is_none());
+    assert_eq!(again.note.as_deref(), Some("already_used_for_R-1"));
+    let mut several = yes(&other, 'b', bare);
+    if let LedgerCommand::RequestBindMessage(bind) = &mut several {
+        bind.covers_several = true;
+    }
+    assert!(lab.agent("b3", several).await.unwrap().applied);
     lab.finish().await;
 }
 
@@ -406,6 +412,22 @@ async fn an_answer_to_an_older_text_approves_nothing_even_with_all() {
             "{key}"
         );
     }
+    // WhatsApp took the old card in the second of the revision.
+    let known: i64 = sqlx::query_scalar("SELECT max(occurred_ms) FROM ledger_events WHERE entity='request' AND event='request.revised'")
+        .fetch_one(&lab.store().pool).await.unwrap();
+    sent(&lab, &lab.c, card, Some(known - 1)).await;
+    sqlx::query("UPDATE whatsapp_sends SET created_ms=?")
+        .bind(known / 1000 * 1000)
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let same = said(&lab, "same", "Yes, fine").await;
+    assert_eq!(
+        lab.agent("b-same", yes(&revised, 'b', same)).await,
+        refused("ledger_source_too_old")
+    );
+    sent(&lab, &lab.c, card, Some(now_ms())).await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
     // Without a sign of the revision there is no refusal.
     let unknown = quoting(&lab, "unknown", "yes", card, true).await;
     native(&lab, unknown).await;
@@ -462,7 +484,7 @@ async fn one_message_can_approve_one_request_and_refuse_another() {
 #[tokio::test]
 async fn a_yes_with_a_question_counts_and_a_polite_no_does_not() {
     let mut lab = Lab::new().await;
-    for n in 0..3 {
+    for n in 0..4 {
         lab.open(&format!("a{n}"), approval(&format!("send{n}"), None, 'a'))
             .await;
     }
@@ -495,7 +517,8 @@ async fn a_yes_with_a_question_counts_and_a_polite_no_does_not() {
     }
     for (n, words) in [
         "Yes, can you send it now?",
-        "Ja, kannst du es jetzt senden?",
+        "Go ahead, can you send it now?",
+        "Ja kannst du es jetzt senden?",
         "Evet, şimdi gönderebilir misin?",
     ]
     .into_iter()
@@ -518,11 +541,16 @@ async fn the_agent_of_the_answering_chat_records_it_for_the_asking_chat() {
     let mut lab = Lab::new().await;
     let task = lab.task("send").await;
     let request = lab.open("a1", approval("send", Some(task), 'a')).await;
+    // An answer names a request by its number alone, here R-79.
+    sqlx::query("UPDATE ledger_requests SET number=79")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
     shown(&mut lab, "seen").await;
     let other = lab.case.conversation("Other").await;
     let grant = lab.case.grant(&other).await;
     lab.case
-        .message(&other, "there", "Yes, send R-1", OWNER, true)
+        .message(&other, "there", "79 yes", OWNER, true)
         .await;
     lab.case.run_queued_turn(&other, "there").await;
     let (_, message) = lab.case.running_run(&other).await;
@@ -561,7 +589,7 @@ async fn the_agent_of_the_answering_chat_records_it_for_the_asking_chat() {
     .await
     .unwrap();
     assert_eq!((input.0, input.2), (lab.c.to_string(), 1));
-    assert!(input.1.starts_with("[Task ledger] Answer to R-1"));
+    assert!(input.1.starts_with("[Task ledger] Answer to R-79"));
     // The other chat's run did none of the task's work, and once is enough.
     let foreign = format!("SELECT count(*) FROM ledger_task_runs t JOIN production_runs r ON r.id=t.run_id WHERE r.conversation_id='{other}'");
     assert_eq!(lab.count(&foreign).await, 0);
@@ -594,5 +622,101 @@ async fn a_no_in_any_words_never_continues_continuous_work() {
         lab.count("SELECT count(*) FROM ledger_continuations").await,
         0
     );
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn the_automatic_binder_takes_approvals_only_from_what_the_owner_typed_in_time() {
+    let lab = Lab::new().await;
+    lab.open("a1", approval("send", None, 'a')).await;
+    let before = now_ms();
+    // A connector with its own service session writes as the owner.
+    lab.message("connector", "[WhatsApp: Group]\n\nR-1 approve", OWNER)
+        .await;
+    lab.open("a2", approval("send", None, 'b')).await;
+    // Typed before the new text, admitted after an outage.
+    let late = said(&lab, "late", "[WhatsApp: Group]\n\nR-1 approve").await;
+    sqlx::query("UPDATE whatsapp_ingress_events SET observed_at_ms=? WHERE message_id=?")
+        .bind(format!("{before:019}"))
+        .bind(late.to_string())
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    pass(lab.store()).await;
+    assert_eq!(
+        lab.count("SELECT count(*) FROM ledger_requests WHERE state='open'")
+            .await,
+        1
+    );
+    let now = said(&lab, "now", "[WhatsApp: Group]\n\nR-1 approve").await;
+    pass(lab.store()).await;
+    assert_eq!(responses(&lab, now).await, 1);
+    assert_eq!(
+        lab.count("SELECT count(*) FROM ledger_requests WHERE state='satisfied'")
+            .await,
+        1
+    );
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn an_answer_of_the_own_chat_queues_no_second_turn() {
+    let mut lab = Lab::new().await;
+    let task = lab.task("send").await;
+    let first = lab.open("a1", approval("send", Some(task), 'a')).await;
+    shown(&mut lab, "seen").await;
+    let message = said(&lab, "one", "Yes, fine").await;
+    assert!(
+        lab.agent("b1", yes(&first, 'a', message))
+            .await
+            .unwrap()
+            .applied
+    );
+    // An earlier answer could not run because the queue was full.
+    sqlx::query("UPDATE ledger_continuations SET state='held',hold='queue_full',message_id=NULL")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let second = lab.open("a2", approval("publish", Some(task), 'b')).await;
+    shown(&mut lab, "again").await;
+    let queued = "SELECT count(*) FROM messages WHERE request_key GLOB 'ledger:*'";
+    let message = said(&lab, "two", "Go ahead").await;
+    let receipt = lab.agent("b2", yes(&second, 'b', message)).await.unwrap();
+    assert!(receipt.applied);
+    assert_eq!(lab.count(queued).await, 0);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_condition_at_the_end_of_a_long_answer_reaches_the_other_chat() {
+    let mut lab = Lab::new().await;
+    let request = lab.open("a1", approval("send", None, 'a')).await;
+    shown(&mut lab, "seen").await;
+    let other = lab.case.conversation("Other").await;
+    let grant = lab.case.grant(&other).await;
+    lab.store()
+        .ledger_enroll(lab.case.browser(), lab.case.owner(), &other, true)
+        .await
+        .unwrap();
+    let words = format!(
+        "Yes, send it. {}Only if it is cheaper.",
+        "Some words. ".repeat(60)
+    );
+    lab.case.message(&other, "there", &words, OWNER, true).await;
+    lab.case.run_queued_turn(&other, "there").await;
+    let (_, message) = lab.case.running_run(&other).await;
+    native(&lab, message).await;
+    let receipt = lab
+        .store()
+        .ledger_agent_command(&grant, &other, &env("b1", yes(&request, 'a', message)))
+        .await
+        .unwrap();
+    let input = receipt.continuation.unwrap().message_id.unwrap();
+    let text: String = sqlx::query_scalar("SELECT text FROM messages WHERE id=?")
+        .bind(input.to_string())
+        .fetch_one(&lab.store().pool)
+        .await
+        .unwrap();
+    assert!(text.ends_with("Only if it is cheaper."), "{text}");
     lab.finish().await;
 }

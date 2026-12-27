@@ -11,6 +11,7 @@ import type { AckCorrelations, SendCorrelation } from './ack-correlations.mjs';
 import type { CorePort } from './core-peer.mjs';
 import type { GroupJournal } from './group-journal.mjs';
 import { GroupCommands } from './groups.mjs';
+import { editTime } from './gap-changes.mjs';
 import { ACK_PLAYED, ACK_SERVER, createMessageMedia, type Provider, type ProviderMessage } from './provider.mjs';
 import { MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, sameChat, sequence, sha256, stableId, timed, wireId } from './wire.mjs';
 
@@ -570,7 +571,9 @@ export class WhatsAppTransport implements ReplaySession {
     const editKey = message.latestEditMsgKey?._serialized ?? message.latestEditMsgKey?.id;
     const missingMutationKey = type === 'edit' && !wireId(editKey);
     const eventId = stableId(this.physical.accountId, chatId, providerId, type, type === 'edit' ? editKey ?? '' : '');
-    const observed = String(Date.now());
+    // A replay after an outage keeps the time WhatsApp received the message (whole seconds).
+    const received = type === 'edit' ? editTime(message) : type === 'message' ? message.timestamp * 1000 + 999 : undefined;
+    const observed = String(Math.min(Date.now(), received || Date.now()));
     const mediaKind = MEDIA_CLASS.get(message.type);
     const chat = { account_id: this.physical.accountId, chat_id: chatId, chat_kind: kind };
     const raw = record(message.rawData) ? message.rawData : {};

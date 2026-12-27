@@ -170,18 +170,20 @@ words and discussion leave the request open.
 Existing explicit WhatsApp approval channels remain supported. For a newly
 source-linked information request, a WhatsApp reply uses an explicit `Answer:`
 marker, with either its request reference or its delivered question context.
-The numbered footer advertises `Reply 1 answer: your answer` for those requests.
+The footer advertises `Reply R-1 answer: your answer` for those requests.
 A quoted “Why?” or “looks better” is discussion. Legacy unlinked information
 requests retain their existing answer handling. Agents cannot turn
 discussion of a source-linked question into an owner answer.
 
 An approval counts in any wording. The agent that serves the chat records it
 with `request.bind_message` and names the owner's message as the proof; one
-message may settle several requests. Core refuses unless the message is the
-owner's own (its own WhatsApp intake or the web composer; no timer, note, system
-input, connector, API client or other person), arrived after the request's
-current text was shown, and does not refuse, only ask, quote or name an earlier
-text, or name only other requests. In a chat on WhatsApp, shown means that
+message may settle several requests: one that names none settles a second
+request only when the agent repeats the call with `covers_several`. Core refuses
+unless the message is the owner's own (its own WhatsApp intake or the web
+composer; no timer, note, system input, connector, API client or other person),
+arrived after the request's current text was shown, and does not refuse, consist
+of one question, quote an earlier text, or name only other requests. The
+automatic binder follows the same proof and receive time. In a chat on WhatsApp, shown means that
 WhatsApp had taken a message with the request before the answer arrived. The
 owner's words are stored with the answer.
 

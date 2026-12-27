@@ -18,6 +18,7 @@ fn approved(digest: char) -> ResponseValue {
 #[tokio::test]
 async fn the_explicit_form_approves_or_declines_the_current_action() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let task = lab.task("send").await;
     let send = lab
         .open("appr-1", approval("send-v3", Some(task), 'a'))
@@ -85,6 +86,7 @@ async fn the_explicit_form_approves_or_declines_the_current_action() {
 #[tokio::test]
 async fn an_approval_written_for_an_older_action_is_stale() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let task = lab.task("send").await;
     let r = lab
         .open("appr-1", approval("send-v3", Some(task), 'a'))
