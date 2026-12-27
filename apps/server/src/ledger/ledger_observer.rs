@@ -8,7 +8,7 @@
 // stranded, or retires it visibly. It then wakes the dispatcher, which repeats every check.
 // Each tick also releases the queue holds of the release cuts this process accepted
 // (`cut_release::CutReleases`), and a separate sweep retires deferred host results after their
-// cut has left the release pass. Once a minute it measures the service levels.
+// cut has left the release pass. A task of its own measures the service levels once a minute.
 use crate::cut_release::CutReleases;
 use orkestr_v2_store_sqlite::Store;
 use std::{sync::Arc, time::Duration};
@@ -54,9 +54,18 @@ pub fn start_waking(
     cut_releases: Option<Arc<CutReleases>>,
 ) -> LedgerObserver {
     let (stop, mut stopped) = watch::channel(false);
+    let (levels, mut measuring) = (store.clone(), stopped.clone());
+    tokio::spawn(async move {
+        while !*measuring.borrow() {
+            crate::status::service_levels::measure(&levels).await;
+            tokio::select! {
+                _ = measuring.changed() => return,
+                _ = tokio::time::sleep(SERVICE_LEVELS_PERIOD) => {}
+            }
+        }
+    });
     let handle = tokio::spawn(async move {
         let mut next_host_result_sweep = Instant::now();
-        let mut next_service_levels = Instant::now();
         loop {
             for _ in 0..PASSES {
                 if *stopped.borrow() {
@@ -91,10 +100,6 @@ pub fn start_waking(
                         next_host_result_sweep = Instant::now() + HOST_RESULT_SWEEP_PERIOD;
                     }
                 }
-            }
-            if Instant::now() >= next_service_levels {
-                crate::status::service_levels::measure(&store).await;
-                next_service_levels = Instant::now() + SERVICE_LEVELS_PERIOD;
             }
             let rebound = match store.ledger_rebind(BATCH).await {
                 Ok(moved) => moved,

@@ -76,5 +76,28 @@ async fn one_answer_changes_the_counts_by_one_and_a_late_one_breaks_the_level_un
     .unwrap();
     read(&lab).await;
     assert_eq!(lab.count(OPEN_ENTRIES).await, 0);
+
+    // A recorded answer that never closed its request is a miss.
+    sqlx::query("DROP TRIGGER ledger_responses_fixed")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let stuck = "UPDATE ledger_responses SET validation='pending',created_ms=created_ms-20000,source_message_id=NULL,request_revision=9 WHERE request_id=?";
+    let id = second.id.to_string();
+    sqlx::query(stuck)
+        .bind(&id)
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(value(&read(&lab).await, "answer_recorded"), Some(50.0));
+    assert_eq!(lab.count(OPEN_ENTRIES).await, 1);
+
+    // Nothing left to measure says nothing: the entry stays as it is.
+    sqlx::query("UPDATE ledger_responses SET created_ms=1")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(value(&read(&lab).await, "answer_recorded"), None);
+    assert_eq!(lab.count(OPEN_ENTRIES).await, 1);
     lab.finish().await;
 }
