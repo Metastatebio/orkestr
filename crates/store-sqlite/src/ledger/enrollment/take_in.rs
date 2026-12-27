@@ -4,7 +4,6 @@
 use super::policy::Policy;
 use super::*;
 use crate::ledger::{system_limits::write_limits, task_center::visible};
-use std::collections::BTreeSet;
 
 /// At most so many chats in one pass; the next pass takes the rest.
 const PASS: usize = 25;
@@ -48,10 +47,9 @@ pub(in crate::ledger) async fn outside(
 }
 
 impl Store {
-    /// Take in chats that are still missing, except `reserved` ones (internal
-    /// background pass). One that fails does not keep the others out; it stays
-    /// in `outside`.
-    pub async fn ledger_take_in_chats(&self, reserved: &BTreeSet<Uuid>) -> Result<u32> {
+    /// Take in chats that are still missing (internal background pass).
+    /// One that fails does not keep the others out; it stays in `outside`.
+    pub async fn ledger_take_in_chats(&self) -> Result<u32> {
         if self.authority.is_some() {
             return Err(ResourceError::Unauthorized);
         }
@@ -63,8 +61,7 @@ impl Store {
         let mut missing = Vec::new();
         for owner in owners {
             for (conversation, _, opted_out) in outside(&mut read, &owner, None).await? {
-                let id = Uuid::parse_str(&conversation).map_err(unavailable)?;
-                if !opted_out && !reserved.contains(&id) {
+                if !opted_out {
                     missing.push((owner.clone(), conversation));
                 }
             }

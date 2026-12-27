@@ -81,10 +81,7 @@ class Case:
             return reply.status, json.loads(raw) if raw else None, reply.headers
 
     def start(self, configured=False, refused=False, config_set=False):
-        # The scripts check exact provider input, and a chat in the list gets work
-        # context with its turns. With a reserved pool that is not usable none joins.
-        environment = {"ORKESTR_V2_TASK_CENTER_REQUIRED_RESERVED": "none",
-                       "PATH": "/usr/local/bin:/usr/bin:/bin", "ORKESTR_V2_HOME": str(self.home),
+        environment = {"PATH": "/usr/local/bin:/usr/bin:/bin", "ORKESTR_V2_HOME": str(self.home),
                        "ORKESTR_V2_BIND": f"127.0.0.1:{self.port}", "ORKESTR_V2_ORIGIN": self.origin,
                        "ORKESTR_V2_BOOTSTRAP_TOKEN": self.bootstrap}
         if configured:
@@ -141,8 +138,15 @@ class Case:
         self.cookie = headers["Set-Cookie"].split(";", 1)[0]
         self.csrf = body["csrf_token"]
         self.path = f"/api/v2/conversations/{self.conversation}"
+        self.leave_the_list(self.conversation)
         assert self.request(self.path + "/execution")[0] == 204
         assert not (self.home / "owned-execution").exists()
+
+    def leave_the_list(self, conversation):
+        """The scripts check exact provider input; a chat in the list gets work context."""
+        path = f"/api/v2/task-center/enrollment-policy?conversation={conversation}"
+        code, body, _ = self.request(path, "PUT", {"conversation": conversation, "enrolled": False})
+        assert code == 200 and body["opted_out"], (code, body)
 
     def stop(self):
         if self.process is not None:

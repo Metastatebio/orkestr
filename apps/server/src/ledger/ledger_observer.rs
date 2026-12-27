@@ -9,7 +9,7 @@
 // Each tick also releases the queue holds of the release cuts this process accepted
 // (`cut_release::CutReleases`), and a separate sweep retires deferred host results after their
 // cut has left the release pass. A task of its own measures the service levels once a minute.
-use crate::{cut_release::CutReleases, task::reserved_pool};
+use crate::cut_release::CutReleases;
 use orkestr_v2_store_sqlite::Store;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -83,10 +83,8 @@ pub fn start_waking(
                     }
                 }
             }
-            if let Some(reserved) = reserved_pool::get() {
-                if let Err(error) = store.ledger_take_in_chats(reserved).await {
-                    eprintln!("orkestr-v2-server ledger_take_in pass_failed error={error:?}");
-                }
+            if let Err(error) = store.ledger_take_in_chats().await {
+                eprintln!("orkestr-v2-server ledger_take_in pass_failed error={error:?}");
             }
             // Work-accountability recovery is independent of continuation admission.
             // A missing disposition is visible, but never launches a repair loop.

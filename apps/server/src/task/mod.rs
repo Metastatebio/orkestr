@@ -1,7 +1,6 @@
 //! Task center, thread asks and worker operations.
 
 pub(crate) mod accepted_results_http;
-pub(crate) mod reserved_pool;
 pub(crate) mod task_center_enrollment_http;
 pub(crate) mod task_center_http;
 #[cfg(test)]
