@@ -87,6 +87,7 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<NeedsOwner> {
     let answered = needs_you_chat::answered(c, owner, None).await?;
     let mut requests = query::needs_you(c, owner, query::OLDEST_FIRST, &answered).await?;
     requests.retain(|item| item.requires_owner(now));
+    query::attach_question_anchors(c, owner, &mut requests).await?;
     query::fit_card_bytes(&mut requests)?;
     let alerts: Vec<(String, String, Option<String>, i64)> = sqlx::query_as(
         "SELECT id,title,action,first_seen FROM operator_alerts

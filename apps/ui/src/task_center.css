@@ -14,6 +14,9 @@
 .today-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .15rem .75rem; align-items: baseline; }
 .today-row > :not(:first-child, time) { grid-column: 1 / -1; justify-self: start; max-width: 100%; }
 .ledger-today .ledger-error { margin-bottom: .45rem; padding: .4rem .6rem; }
+.today-row > .ledger-answer { justify-self: stretch; }
+.today-row textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.today-row .ledger-actions button { min-height: 44px; }
 .today-next { color: var(--muted); font-size: .9rem; }
 .ledger-today time { color: var(--muted); font-size: .85rem; }
 .app-shell:has(.ledger-today) .global-needs-you :is(.ledger-count, .ledger-update-error) { display: none; }

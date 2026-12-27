@@ -1,7 +1,7 @@
 //! The one list: needs you, stuck, running. One line per chat.
 use crate::{
-    task_center_client, task_center_controller::TaskCenterAccess, task_center_rows::chat_title,
-    transport,
+    ledger_card::AnswerControls, task_center_client, task_center_controller::TaskCenterAccess,
+    task_center_rows::chat_title, transport,
 };
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
@@ -12,6 +12,7 @@ use orkestr_v2_ui::{
     ledger, message_time,
     route::{Route, Tab},
     task_center::{stuck_text, today_requests},
+    thread_answer::answer_in_list,
 };
 
 /// Read again this long after the last answer, while the page is visible.
@@ -168,6 +169,7 @@ fn Question(item: NeedsYouRequest, more: u32, now: i64) -> Element {
         id: id.clone(),
         request: item.request.id.to_string(),
     };
+    let in_list = answer_in_list(&item);
     rsx! {
         li { class: "today-row", "data-thread": "{id}", "data-request": "{item.request.short_ref}",
             a { href: chat(&id), "{title}" }
@@ -176,7 +178,12 @@ fn Question(item: NeedsYouRequest, more: u32, now: i64) -> Element {
             if !item.request.after_answer.trim().is_empty() {
                 p { class: "today-next", "Next: {item.request.after_answer}" }
             }
-            a { class: "today-answer", href: answer.hash(), "Answer" }
+            if let Some(action) = &item.request.action { p { class: "ledger-action", strong { "Action " } "{action.summary}" } }
+            if let Some(recommended) = item.request.recommended.as_deref() { p { class: "ledger-recommended", strong { "Recommended: " } "{recommended}" } }
+            if in_list {
+                AnswerControls { item: item.clone(), answerable: true, in_list: true }
+            }
+            a { class: "today-answer", href: answer.hash(), if in_list { "Open in the chat" } else { "Answer in the chat" } }
         }
     }
 }

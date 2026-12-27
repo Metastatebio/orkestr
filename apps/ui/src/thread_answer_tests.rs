@@ -159,3 +159,30 @@ fn text_mode_cannot_approve_choose_answer_closed_or_unavailable_requests() {
     answer.source_available = false;
     assert!(answer.blocked(10).unwrap().contains("unavailable"));
 }
+
+#[test]
+fn the_list_answers_only_what_it_shows_completely() {
+    let item = |change: fn(&mut serde_json::Value)| {
+        let mut value = serde_json::json!({ "request": request() });
+        change(&mut value);
+        answer_in_list(&serde_json::from_value(value).unwrap())
+    };
+    assert!(item(|_| ()));
+    assert!(!item(|v| v["request"]["delivery"] = "in_reply".into()));
+    let posted = |revision: i64| {
+        let mut value = serde_json::json!({ "request": request(), "source": {
+            "reference": {"kind": "post", "id": "00000000-0000-4000-8000-000000000009"},
+            "request_revision": revision, "text_sha256": "a".repeat(64),
+        } });
+        value["request"]["delivery"] = "in_reply".into();
+        answer_in_list(&serde_json::from_value(value).unwrap())
+    };
+    assert!(posted(1));
+    assert!(!posted(2), "the source shows another revision");
+    assert!(!item(|v| v["request"]["kind"] = "review".into()));
+    assert!(
+        !item(|v| v["request"]["kind"] = "approval".into()),
+        "an approval without its action"
+    );
+    assert!(!item(|v| v["request"]["question"] = " ".into()));
+}

@@ -20,7 +20,11 @@ group only, the first that applies, with one line: what, since when, and the
 next step. A group that cannot be read says so and keeps its last good reading;
 it is never shown as empty. The page reads again every five seconds while it is
 visible, and at once when a question changes. Links to the former second
-overview open Today. Current work is an on-demand
+overview open Today. The owner can answer approvals, choices and
+text questions on the line. This is the same `request.respond` as in the
+conversation: it stores the answer and starts the waiting thread in one step.
+The line goes when the answer is stored, here or anywhere else. A question whose
+original message or result is not on the line links to its conversation. Current work is an on-demand
 read of the existing scoped projection. Schedules retain the existing timer
 controls, and Execution details retain the existing run and worker controls.
 Automatic-follow-up settings and limits remain under Chat settings.

@@ -444,7 +444,7 @@ try {
       stage = `${label}:task-center`;
       await taskCenter({ page, state, origin, phone });
       stage = `${label}:today`;
-      await ledgerToday({ page, state, origin, screenshot: name => screenshot(label, name, 'today') });
+      await ledgerToday({ page, state, origin, phone, screenshot: name => screenshot(label, name, 'today') });
     }
     if (label === '768') {
       stage = `${label}:needs-you-live-and-truncated`;
