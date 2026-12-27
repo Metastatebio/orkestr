@@ -5,6 +5,7 @@
 # subcommands `wait`, `dependency-record` and `dependency-satisfy`, and the
 # wording of the system continuations they schedule.
 import datetime as dt
+import zoneinfo
 
 AGENT_INSTRUCTIONS = """Task ledger of this thread (Orkestr ledger tool)
 
@@ -130,7 +131,8 @@ Waits, dependencies and automatic continuations
   --deadline ISO-TIME --timezone ZONE, or task-set-deadline TASK_ID
   --expected-revision REV with the same two options. The system starts the
   task once before the deadline (a day before, or halfway when less is
-  left). Add no wait or timer for that.
+  left). Add no wait or timer for that. Without a time of day, ask for it.
+  In a group a date that another person names is saved without a start.
 - dependency-record TASK_ID --key KEY --kind task_outcome --upstream TASK_ID
   (or --kind fact) --description TEXT records what a task waits for;
   dependency-satisfy TASK_ID --key KEY --evidence KIND:REFERENCE:VALIDATION
@@ -160,6 +162,11 @@ ACTIONS = ('wait', 'dependency-record', 'dependency-satisfy', *TASK_ACTIONS)
 DEPENDENCY_KINDS = ('task_outcome', 'fact')
 
 HINTS = {
+    'deadline_needs_time': 'A date alone is not enough. Ask for the time of day, then give both with the offset.',
+    'deadline_offset_wrong': 'That offset is not valid in the zone at that moment. Check summer time and the date.',
+    'deadline_needs_timezone': 'Give --deadline and --timezone together.',
+    'deadline_command_unknown': 'Nothing was saved: this server does not know task-set-deadline yet. It comes with '
+                                'the next version; say so in your reply.',
     'ledger_question_publication_pending': 'This key is prepared for an accepted reply. Check snapshot; '
                                            'do not publish a second question or post.',
     'ledger_question_publication_unverified': 'The accepted question is obsolete or cannot be published. '
@@ -187,9 +194,36 @@ NOTES = {
                                     'scheduled.',
     'hop_limit_direction_requested': 'Automatic continuations reached their limit: the owner was asked for '
                                      'direction ({request}). Say so in your reply.',
+    'deadline_saved_without_start': 'The date is saved and shown, but starts nothing: another person of the group '
+                                    'asked for it. The owner can confirm the date to have it started.',
+    'deadline_starts_off': 'The date is saved and shown, but starts nothing: automatic runs are off in this '
+                           'conversation.',
     'system_continuations_off': 'The owner turned automatic continuations off in this conversation; nothing was '
                                 'scheduled.',
 }
+
+
+def deadline(args, instant_ms, error):
+    """The deadline fields of a command; empty without one."""
+    if (args.deadline is None) != (args.timezone is None):
+        raise error(0, 'deadline_needs_timezone')
+    if args.deadline is None:
+        return {}
+    try:
+        dt.date.fromisoformat(args.deadline.strip())
+    except ValueError:
+        pass
+    else:
+        raise error(0, 'deadline_needs_time')
+    at = instant_ms(args.deadline)
+    given = dt.datetime.fromisoformat(args.deadline.strip().replace('Z', '+00:00'))
+    try:
+        local = given.astimezone(zoneinfo.ZoneInfo(args.timezone))
+    except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
+        raise error(0, 'invalid_timezone') from None
+    if local.utcoffset() != given.utcoffset():
+        raise error(0, 'deadline_offset_wrong')
+    return {'deadline_ms': at, 'deadline_timezone': args.timezone}
 
 
 def add_registration(parser):
@@ -291,10 +325,7 @@ def build(args, uuid_arg, instant_ms, parse_evidence, error):
         if action == 'set_goal':
             command['goal_id'] = uuid_arg(args.goal_id, 'invalid_goal_id') if args.goal_id else None
         if action == 'set_deadline':
-            if (args.deadline is None) != (args.timezone is None):
-                raise error(0, 'deadline_needs_timezone')
-            command['deadline_ms'] = None if args.deadline is None else instant_ms(args.deadline)
-            command['deadline_timezone'] = args.timezone
+            command.update(deadline(args, instant_ms, error) or {'deadline_ms': None, 'deadline_timezone': None})
         return command
     if args.action == 'wait':
         return {'kind': 'task.wait', 'task_id': task, 'until_ms': instant_ms(args.until),

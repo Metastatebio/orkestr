@@ -555,6 +555,7 @@ pub(super) async fn task_create(
         }
     }
     let task = super::task_owner::insert_task(c, ctx, &conversation, command).await?;
+    receipt.note = super::system_deadline::plan(c, ctx, &task).await?;
     receipt.applied = true;
     receipt.task = Some(ref_of_task(&task));
     Ok(receipt)

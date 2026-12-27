@@ -302,6 +302,11 @@ pub(super) async fn set_deadline(
             .await
             .map_err(unavailable)?;
         task = record_change(c, ctx, &task, "task.deadline_set").await?;
+        receipt.note = super::system_deadline::plan(c, ctx, &task).await?;
+    } else if task.deadline_ms.is_some() && !super::system_deadline::planned(c, task.id).await? {
+        // The same date again: it may only have been saved until now.
+        receipt.note = super::system_deadline::plan(c, ctx, &task).await?;
+        receipt.applied = true;
     }
     receipt.task = Some(ref_of_task(&task));
     Ok(receipt)

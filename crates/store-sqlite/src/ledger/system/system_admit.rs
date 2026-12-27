@@ -200,7 +200,10 @@ pub(super) async fn render(
         let zone = task.deadline_timezone.as_deref().unwrap_or("UTC");
         let label = crate::timers::local_time_label(zone, at);
         let at = label.unwrap_or_else(|| format!("{at} ms UTC"));
-        format!("the task is due {at} ({zone}); finish it, or say briefly what is missing")
+        format!(
+            "the task is due {at} ({zone}); finish it, or say briefly what is \
+             missing. If that moment is past, the date was changed or the task is done, do nothing"
+        )
     } else {
         match (due.cause, until, zone) {
             (SystemCause::WaitElapsed, Some(until), Some(zone)) => {
