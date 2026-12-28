@@ -205,5 +205,7 @@ show `16:42`; older ones `21 Oct, 16:42` or `21 Oct 2025, 16:42`. Hovering
 - **Native conversations.** `GET /api/v2/conversations/{id}/message-times?after=&limit=`
   returns the durable event time (`events.occurred_at`) of each owner input
   (`message_accepted`) and each accepted reply (`execution_accepted`), keyed
-  by conversation sequence.
+  by conversation sequence. A reply also carries `whatsapp`: `sent` when
+  WhatsApp took every part, `not_sent` when a part was refused. The state is
+  Core's own; while a send is open or its outcome is unknown there is no mark.
 - **Archived (imported) messages** show their V1 `createdAt` the same way.

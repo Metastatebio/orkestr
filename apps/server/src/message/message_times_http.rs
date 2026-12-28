@@ -1,6 +1,7 @@
 //! `GET /api/conversations/{id}/message-times`: durable event times of owner inputs and
-//! accepted replies. Observation only.
+//! accepted replies, and whether a reply reached WhatsApp. Observation only.
 use crate::archived_history_http::owner_credential;
+use crate::whatsapp::egress::replies::reply_effects;
 use crate::*;
 use axum::extract::{rejection::QueryRejection, Path, Query};
 use orkestr_v2_store_sqlite::ResourceError;
@@ -62,9 +63,23 @@ pub(crate) async fn read(
         .message_times(&credential, &owner, &conversation, after, limit)
         .await
         .map_err(failure)?;
+    let effects: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| match &r.answers {
+            Some(input) => reply_effects(input, &r.event_id),
+            None => Vec::new(),
+        })
+        .collect();
+    let outcomes = state
+        .store
+        .whatsapp_outcomes(&credential, &owner, &conversation, &effects.concat())
+        .await
+        .map_err(failure)?;
     let times: Vec<MessageTime> = rows
         .into_iter()
-        .filter_map(|r| {
+        .zip(&effects)
+        .filter_map(|(r, effects)| {
+            let sent = effects.iter().find_map(|effect| outcomes.get(effect));
             Some(MessageTime {
                 sequence: r.sequence,
                 kind: if r.reply {
@@ -73,6 +88,13 @@ pub(crate) async fn read(
                     MessageTimeKind::Input
                 },
                 at_ms: crate::live_map::timestamp_ms(&r.occurred_at).filter(|t| *t > 0)?,
+                whatsapp: sent.map(|sent| {
+                    if *sent {
+                        WhatsappMark::Sent
+                    } else {
+                        WhatsappMark::NotSent
+                    }
+                }),
             })
         })
         .collect();
