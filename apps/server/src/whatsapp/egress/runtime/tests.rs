@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 mod archive;
 mod cut_notice;
+mod early_refusal;
 mod host_results;
 mod intake_dispatch;
 mod presentation;
