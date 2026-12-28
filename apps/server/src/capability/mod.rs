@@ -6,7 +6,6 @@ pub(crate) mod capability_registry_http;
 pub(crate) mod google_connect;
 pub(crate) mod intelligence_http;
 pub(crate) mod local_files_http;
-pub(crate) mod local_files_waiting_http;
 pub(crate) mod mcp_oauth;
 pub(crate) mod memory_service;
 pub(crate) mod sites_http;

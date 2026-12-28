@@ -43,8 +43,6 @@ mod agent_timers;
 pub use agent_timers::*;
 mod local_files;
 pub use local_files::*;
-mod local_files_waiting;
-pub use local_files_waiting::*;
 mod workspace_files;
 pub use workspace_files::*;
 mod sidebar;
