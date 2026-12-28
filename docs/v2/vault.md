@@ -78,7 +78,9 @@ Consequences, stated so nobody is surprised:
 All owner routes accept **only a password-signed-in browser session** (session
 kind `browser`). Machine Bearer sessions and service-credential sessions (the
 adapter's) are refused with 401. Every mutation goes through the router's
-Origin, Host and `x-orkestr-csrf` guard.
+Origin, Host and `x-orkestr-csrf` guard. While the Credentials page uses another
+store (`credentials.md`), every change below answers `409 vault_read_only`; reads
+still work.
 
 | Method | Path | Notes |
 | --- | --- | --- |

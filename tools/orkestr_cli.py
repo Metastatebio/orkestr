@@ -62,7 +62,7 @@ RETIRED = {
     ('watch', 'watches'): ('web app live view (GET /api/v2/live)', ''),
     ('setup', 'setups', 'init', 'connect'): ('web app setup (GET /api/v2/setup)', ''),
     ('security',): ('web app sign-in (single sign-on)', 'browser pairing challenges are retired'),
-    ('secret', 'secrets', 'vault'): ('orkestr-cred / web app vault (GET /api/v2/vault)', ''),
+    ('secret', 'secrets', 'vault'): ('orkestr-cred / web app Credentials page (GET /api/v2/credentials)', ''),
     ('mailboxes', 'mailbox'): ('mailbox capability', 'owned by the mailbox migration'),
     ('jobs', 'job', 'run'): ('agent timers and Core runs', 'V1 agent jobs are retired'),
     ('update', 'rollback', 'release-train', 'service', 'services', 'start', 'stop', 'restart', 'logs', 'serve'): ('the release train and host service control', 'not a chat operation'),
