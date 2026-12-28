@@ -1,5 +1,4 @@
-//! Shared verifier codec and irreversible dispatch CAS. Table names are closed,
-//! internal constants; neither caller SQL nor a fixture bootstrap grants authority.
+//! Shared verifier codec and irreversible dispatch CAS.
 use super::*;
 use sha2::{Digest, Sha256};
 pub(crate) fn hash(domain: &str, parts: &[&str]) -> String {
@@ -13,38 +12,21 @@ pub(crate) fn hash(domain: &str, parts: &[&str]) -> String {
 pub(crate) fn secret() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
-pub(crate) enum Ledger {
-    Fixture,
-    Production,
-}
-impl Ledger {
-    fn table(&self) -> &'static str {
-        match self {
-            Self::Fixture => "fixture_runs",
-            Self::Production => "production_runs",
-        }
-    }
-}
 pub(crate) async fn reserve(
     conn: &mut SqliteConnection,
-    ledger: Ledger,
     run: &str,
     verifier: &str,
     key: &str,
 ) -> Result<()> {
-    let changed=sqlx::query(&format!("UPDATE {} SET dispatch_state='reserved',reservation_hash=?,reserve_key=? WHERE id=? AND dispatch_state='candidate'",ledger.table()))
+    let changed=sqlx::query("UPDATE production_runs SET dispatch_state='reserved',reservation_hash=?,reserve_key=? WHERE id=? AND dispatch_state='candidate'")
         .bind(verifier).bind(key).bind(run).execute(conn).await.map_err(db)?.rows_affected();
     if changed != 1 {
         return Err(RuntimeStoreError::Conflict);
     }
     Ok(())
 }
-pub(crate) async fn consume(
-    conn: &mut SqliteConnection,
-    ledger: Ledger,
-    run: &str,
-) -> Result<bool> {
-    let changed=sqlx::query(&format!("UPDATE {} SET dispatch_state='delivery_unknown',candidate_hash=NULL,reservation_hash=NULL WHERE id=? AND dispatch_state='reserved'",ledger.table()))
+pub(crate) async fn consume(conn: &mut SqliteConnection, run: &str) -> Result<bool> {
+    let changed=sqlx::query("UPDATE production_runs SET dispatch_state='delivery_unknown',candidate_hash=NULL,reservation_hash=NULL WHERE id=? AND dispatch_state='reserved'")
         .bind(run).execute(conn).await.map_err(db)?.rows_affected();
     Ok(changed == 1)
 }
@@ -73,14 +55,6 @@ pub(crate) fn input_digest(
     )
 }
 
-pub(crate) async fn validate_claim(
-    conn: &mut SqliteConnection,
-    claim: &InboxClaim,
-    binding: &SessionId,
-    clock: i64,
-) -> Result<()> {
-    validate_window_claim(conn, claim, binding, clock, None).await
-}
 pub(crate) async fn validate_window_claim(
     conn: &mut SqliteConnection,
     claim: &InboxClaim,

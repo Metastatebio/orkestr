@@ -19,6 +19,8 @@ mod read;
 pub(crate) mod session;
 #[path = "goals/sidebar.rs"]
 mod sidebar;
+#[path = "goals/switch_on.rs"]
+mod switch_on;
 #[path = "goals/weekly.rs"]
 mod weekly;
 #[path = "goals/whatsapp.rs"]
@@ -31,6 +33,7 @@ pub(super) use order::ORDER as GOAL_ORDER;
 pub(super) use owner::{authorize_set, set};
 pub(crate) use read::enabled;
 pub(super) use read::{list, LINKED_PAUSE};
+pub(super) use switch_on::switch_on;
 pub(crate) use weekly::{draft_weekly_overview, write_weekly_overview};
 pub use weekly::{WeeklyOverview, WEEKLY_OVERVIEW_KEY};
 pub(super) use whatsapp::apply as apply_whatsapp;

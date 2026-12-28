@@ -377,3 +377,109 @@ async fn every_wait_is_listed_whatever_its_wording() {
     );
     lab.finish().await;
 }
+
+#[tokio::test]
+async fn the_voice_app_gets_what_waits_from_the_chats_it_may_read() {
+    let lab = Lab::named("Invoices").await;
+    let (store, owner) = (lab.store(), lab.case.owner());
+    store
+        .set_task_center_goals(lab.case.browser(), owner, &lab.c, true)
+        .await
+        .unwrap();
+    let now = lab_now();
+    let resource = "https://synthetic.example/mcp/voice";
+    let me = owner.to_string();
+    let key = store.mcp_issue_voice_key(&me, "Test", resource, now);
+    let key = key.await.unwrap();
+    let today = || async { store.mcp_voice_today(&key, resource, lab_now()).await };
+    let empty = serde_json::json!({"rows": [], "more": 0});
+    let value = today().await.unwrap();
+    for group in ["questions", "blockers", "inbox"] {
+        assert_eq!(value[group], empty, "{group}");
+    }
+
+    let request = lab.open("ask-1", ask("first", None)).await;
+    let blockers = serde_json::json!([{"text": "No samples yet", "owner": "person:Supplier"},
+        "old text", {"text": "Set the new password", "owner": "owner"}]);
+    record_blockers(&lab, "goal", blockers).await;
+    sqlx::query(
+        "INSERT INTO operator_alerts(id,owner_id,source,name,severity,state,action_item,title,action,
+             first_seen,last_seen,count,updated_ms)
+         SELECT '90000000-0000-4000-8000-00000000000'||value,?1,'disk',value,'crit','firing',value,'Disk full','Free space',7,7,1,7
+         FROM json_each('[0,1]')",
+    )
+    .bind(owner.to_string())
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let value = today().await.unwrap();
+    let chat = format!("/#conversation/{}", lab.c);
+    let question = &value["questions"]["rows"][0];
+    assert_eq!(question["title"], "Invoices");
+    assert_eq!(question["link"], format!("{chat}/request/{}", request.id));
+    let rows = value["blockers"]["rows"].as_array().unwrap();
+    let texts: Vec<_> = (rows.iter())
+        .map(|row| (&row["text"], &row["note"]))
+        .collect();
+    assert_eq!(
+        serde_json::json!(texts),
+        serde_json::json!([
+            ["[left out]", "Waits for you"],
+            ["No samples yet", "Waits for Supplier"]
+        ])
+    );
+    assert_eq!(value["blockers"]["more"], 1, "the old text is only counted");
+    assert_eq!(rows[0]["link"], chat);
+    let disk = serde_json::json!({"title": "Disk full", "text": "Free space", "since_ms": 7,
+        "link": "/#ledger/alerts"});
+    let inbox = serde_json::json!({"rows": [disk.clone()], "more": 0});
+    assert_eq!(value["inbox"], inbox, "only what needs an action");
+
+    // Entries that do not fit are counted.
+    sqlx::query(
+        "INSERT INTO operator_alerts(id,owner_id,source,name,severity,state,action_item,title,
+             first_seen,last_seen,count,updated_ms)
+         SELECT 'b'||value,?1,'more',value,'warn','firing',1,'More',1,1,1,1
+         FROM json_each('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]')",
+    )
+    .bind(&me)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    // The first entry is about this chat, which the key may still read.
+    sqlx::query(
+        "INSERT INTO sidebar_read_marks(owner_id,entry_key,marker,updated_at_ms)
+         VALUES(?1,'inbox:named:90000000-0000-4000-8000-000000000001:'||?2,1,1)",
+    )
+    .bind(&me)
+    .bind(lab.c.to_string())
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let inbox = today().await.unwrap()["inbox"].take();
+    assert_eq!(inbox["rows"].as_array().unwrap().len(), 20);
+    assert_eq!((&inbox["rows"][0], &inbox["more"]), (&disk, &5.into()));
+
+    // Nothing of a restricted chat, and nothing without a live key.
+    sqlx::query(
+        "INSERT INTO restricted_threads(conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
+         VALUES(?,?,1,1,'{}','synthetic',1)",
+    )
+    .bind(lab.c.to_string())
+    .bind(owner.to_string())
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    let value = today().await.unwrap();
+    let hidden = serde_json::json!({"rows": [], "more": 1});
+    assert_eq!((&value["questions"], &value["blockers"]), (&hidden, &empty));
+    let inbox = &value["inbox"];
+    assert_eq!(
+        (inbox["rows"].as_array().unwrap().len(), &inbox["more"]),
+        (19, &6.into())
+    );
+    assert!(!inbox.to_string().contains("Disk full"));
+    let other = store.mcp_voice_today("ovk_other", resource, now).await;
+    assert_eq!(other.unwrap_err(), "bridge_grant_revoked");
+    lab.finish().await;
+}

@@ -6,7 +6,7 @@
 //! `worker.py` (`timer_without_deep`, `continue_after_deadline`,
 //! `deep_terminal`, `answered_by_progress`, `refuse_orphaned`), the policy
 //! notice, `foreground.drive`, `recovery.recover`, `model_recovery`,
-//! `held_carry.collect`, `Ledger.expire_stale` and the notice paths of
+//! `held_carry.collect` and the notice paths of
 //! `auto_steer`. The decisions read Core through [`CoreView`]; the Core
 //! mutations a decision depends on (input retirement, the model switch) go
 //! through it as well, so every call happens in the adapter's order. The
@@ -15,7 +15,6 @@
 //! every timeline.
 
 mod carry;
-pub mod expiry;
 pub mod export;
 mod model;
 pub mod observe;
@@ -75,8 +74,6 @@ already happened and do not repeat steps that already succeeded.]\n\n";
 pub const CLOSE_WAIT_S: f64 = 150.0;
 /// `model_recovery.COOLDOWN_S`: one model alert per chat and model per hour.
 pub const ALERT_COOLDOWN_S: f64 = 3600.0;
-/// `ledger.DEFAULT_MAX_INPUT_AGE_S`.
-pub const DEFAULT_MAX_INPUT_AGE_S: f64 = 1800.0;
 /// `worker.TRANSIENT_CODES`.
 const TRANSIENT_CODES: [&str; 4] = [
     "transport_failed",

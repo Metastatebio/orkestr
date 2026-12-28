@@ -6,7 +6,7 @@ use crate::Store;
 /// Admission re-checks source continuations, ledger continuations, cut
 /// retries and the order of the queue, reading tables the historical schema lacks. CHECK(0) forbids
 /// every insert.
-const ADMISSION_GUARDS: [(&str, &str); 7] = [
+const ADMISSION_GUARDS: [(&str, &str); 6] = [
     (
         "source_admission_fences",
         "CREATE TABLE source_admission_fences (message_id TEXT CHECK(0), source_run_id TEXT, expected_provider_generation INTEGER, source_native_session_id TEXT, source_provider TEXT, source_binding_generation INTEGER)",
@@ -22,10 +22,6 @@ const ADMISSION_GUARDS: [(&str, &str); 7] = [
     (
         "ledger_system_continuations",
         "CREATE TABLE ledger_system_continuations (id TEXT CHECK(0), owner_id TEXT, conversation_id TEXT, message_id TEXT, state TEXT)",
-    ),
-    (
-        "ledger_goal_iterations",
-        "CREATE TABLE ledger_goal_iterations (owner_id TEXT CHECK(0), planning_id TEXT, execution_id TEXT)",
     ),
     (
         "message_authors",

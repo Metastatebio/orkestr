@@ -184,12 +184,16 @@ async fn withdrawal_and_first_attempt_exclude_each_other() {
 }
 
 #[tokio::test]
-async fn an_output_is_marked_only_when_whatsapp_took_or_refused_all_of_it() {
+async fn an_output_is_marked_once_every_part_of_it_is_settled() {
+    use orkestr_v2_contracts::WhatsappMark;
+    let named = "Not sent on WhatsApp: a.pdf (unavailable). It is in the Orkestr app.";
     let f = Case::new().await;
     for (identity, bodies, states) in [
         ("whole", vec!["a", "b"], vec!["accepted", "read"]),
         ("refused", vec!["a", "b"], vec!["refused", "refused"]),
         ("cut", vec!["a", "b"], vec!["delivered", "refused"]),
+        ("named", vec![named], vec!["read"]),
+        ("naming", vec!["a", named], vec!["read", "in_flight"]),
         (
             "unclear",
             vec!["a", "b"],
@@ -224,7 +228,8 @@ async fn an_output_is_marked_only_when_whatsapp_took_or_refused_all_of_it() {
         .unwrap();
     let effect = |identity: &str| format!("whatsapp-egress:web_answer:{identity}");
     let asked = [
-        "whole", "refused", "cut", "unclear", "sending", "open", "unknown", "long", "missing",
+        "whole", "refused", "cut", "named", "naming", "unclear", "sending", "open", "unknown",
+        "long", "missing",
     ]
     .map(effect);
     let marks = f
@@ -234,6 +239,11 @@ async fn an_output_is_marked_only_when_whatsapp_took_or_refused_all_of_it() {
         .unwrap();
     assert_eq!(
         marks.into_iter().collect::<Vec<_>>(),
-        vec![(effect("refused"), false), (effect("whole"), true)]
+        vec![
+            (effect("cut"), WhatsappMark::Partly),
+            (effect("named"), WhatsappMark::Partly),
+            (effect("refused"), WhatsappMark::NotSent),
+            (effect("whole"), WhatsappMark::Sent),
+        ]
     );
 }

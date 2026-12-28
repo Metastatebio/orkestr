@@ -122,19 +122,6 @@ fn permitted(caller: &Caller, command: &LedgerCommand) -> Result<()> {
     match (caller, command) {
         (Caller::Agent { .. }, C::WorkCommit(_)) => Ok(()),
         (_, C::WorkCommit(_)) => Err(ResourceError::Unauthorized),
-        (
-            Caller::Owner {
-                channel: LedgerChannel::Web,
-                source_message: None,
-                ..
-            },
-            C::ContinuousGoalPolicy(_),
-        )
-        | (Caller::Agent { .. }, C::ContinuousGoalResult(_) | C::ContinuousGoalDecide(_)) => Ok(()),
-        (
-            _,
-            C::ContinuousGoalPolicy(_) | C::ContinuousGoalResult(_) | C::ContinuousGoalDecide(_),
-        ) => Err(ResourceError::Unauthorized),
         (Caller::Owner { .. }, C::TurnDisposition(_)) => Err(ResourceError::Unauthorized),
         (
             Caller::Owner {
@@ -175,7 +162,8 @@ fn permitted(caller: &Caller, command: &LedgerCommand) -> Result<()> {
             | C::DependencySatisfy(_)
             | C::GoalUpdate(_)
             | C::GoalPropose(_)
-            | C::GoalEvent(_),
+            | C::GoalEvent(_)
+            | C::GoalsOn(_),
         ) => Err(ResourceError::Invalid),
         _ => Ok(()),
     }
@@ -354,13 +342,11 @@ async fn apply_validated(
             super::task_links::link_message(c, &ctx, command, false).await
         }
         C::TaskNotATask(command) => super::task_intake::undo(c, &ctx, command).await,
-        C::ContinuousGoalPolicy(command) => super::continuous::configure(c, &ctx, command).await,
-        C::ContinuousGoalResult(command) => super::continuous::result(c, &ctx, command).await,
-        C::ContinuousGoalDecide(command) => super::continuous::decide(c, &ctx, command).await,
         C::GoalSet(command) => super::goals::set(c, &ctx, command).await,
         C::GoalUpdate(command) => super::goals::update(c, &ctx, command).await,
         C::GoalPropose(command) => super::goals::propose(c, &ctx, command).await,
         C::GoalEvent(command) => super::goals::record_event(c, &ctx, command).await,
+        C::GoalsOn(command) => super::goals::switch_on(c, &ctx, command).await,
         C::WorkFieldsUpdate(command) => super::work::update_fields(c, &ctx, command).await,
         C::WorkEvidenceRecord(command) => super::work::record_evidence(c, &ctx, command).await,
         C::WorkProgressRecord(command) => super::work::record_progress(c, &ctx, command).await,

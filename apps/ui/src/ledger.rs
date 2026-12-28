@@ -7,11 +7,10 @@
 // as a continuation in state `started`.
 
 use orkestr_v2_contracts::ledger::{
-    opening_question, ApprovalDecision, ContinuationHold, ContinuationState, DisplayState,
-    LedgerCommand, LedgerCommandEnvelope, LedgerReceipt, LedgerRequest, LedgerTask, NeedsYouItem,
-    NeedsYouRequest, NeedsYouSnapshot, QuestionAnchor, RequestDelivery, RequestKind,
-    RequestRespond, RequestSourceKind, RequestState, ResponseValidation, ResponseValue,
-    TaskControlCommand, TaskControlOp, LEDGER_LINE_MAX, LEDGER_TEXT_MAX,
+    ApprovalDecision, ContinuationHold, ContinuationState, DisplayState, LedgerCommand,
+    LedgerCommandEnvelope, LedgerReceipt, LedgerRequest, NeedsYouRequest, NeedsYouSnapshot,
+    QuestionAnchor, RequestKind, RequestRespond, RequestSourceKind, ResponseValidation,
+    ResponseValue, LEDGER_LINE_MAX, LEDGER_TEXT_MAX,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -89,31 +88,6 @@ impl NeedsYou {
         self.threads.get(thread).map_or(&[], Vec::as_slice)
     }
 
-    /// Accepted-reply review projection retained for existing consumers.
-    pub fn anchored_requests<'a>(
-        &'a self,
-        thread: &str,
-        anchor: &'a QuestionAnchor,
-        source_text: &'a str,
-        now: i64,
-    ) -> impl Iterator<Item = &'a NeedsYouRequest> + 'a {
-        self.items(thread).iter().filter(move |item| {
-            let request = &item.request;
-            item.question_anchor.as_ref() == Some(anchor)
-                && request.state == RequestState::Open
-                && request.expires_ms.is_none_or(|expires| expires > now)
-                && match (request.delivery, request.kind) {
-                    (RequestDelivery::InReply, RequestKind::Approval | RequestKind::Review) => {
-                        opening_question(source_text, &request.short_ref, &request.question)
-                    }
-                    (RequestDelivery::WebOnly, RequestKind::Information) => {
-                        anchor.matches_historical_request(request, source_text)
-                    }
-                    _ => false,
-                }
-        })
-    }
-
     /// Read-only pointers back to canonical request context, never answers.
     /// A source repair can refer to an older result than the opening run.
     pub fn requests_at_source<'a>(
@@ -181,64 +155,6 @@ pub fn kind_label(kind: RequestKind) -> &'static str {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
-/// "3 requests across 2 tasks", with requests that belong to no task named.
-pub fn needs_you_summary(items: &[NeedsYouItem], open_total: u32) -> String {
-    let mut tasks: Vec<_> = items.iter().filter_map(|i| i.request.task_id).collect();
-    tasks.sort_unstable();
-    tasks.dedup();
-    let loose = items.iter().filter(|i| i.request.task_id.is_none()).count();
-    let requests = plural(items.len(), "request", "requests");
-    let more = if open_total as usize > items.len() {
-        format!(" ({open_total} open requests in all)")
-    } else {
-        String::new()
-    };
-    let text = match (tasks.len(), loose) {
-        (0, _) => format!("{requests}, none tied to a task"),
-        (t, 0) => format!("{requests} across {}", plural(t, "task", "tasks")),
-        (t, l) => format!(
-            "{requests} across {}, {l} not tied to a task",
-            plural(t, "task", "tasks")
-        ),
-    };
-    format!("{text}{more}")
-}
-
-/// "4 open tasks in 2 conversations"; `total` is the overview's count of
-/// open tasks, `shown` the rows this page loaded.
-pub fn tasks_summary(total: usize, shown: usize, conversations: usize) -> String {
-    let places = plural(conversations, "conversation", "conversations");
-    if total > shown {
-        format!(
-            "{}; {shown} shown in {places}",
-            plural(total, "open task", "open tasks")
-        )
-    } else {
-        format!("{} in {places}", plural(shown, "open task", "open tasks"))
-    }
-}
-
-/// Tasks that are not closed, from the overview's per-state counts.
-pub fn open_task_total(by_state: &[(DisplayState, u32)]) -> usize {
-    by_state
-        .iter()
-        .filter(|(s, _)| !matches!(s, DisplayState::Completed | DisplayState::Cancelled))
-        .map(|(_, n)| *n as usize)
-        .sum()
-}
-
-/// "waiting 5 min"; never "waiting just now".
-pub fn waiting_text(ms: i64) -> String {
-    match age_label(ms).as_str() {
-        "just now" => "waiting less than a minute".into(),
-        label => format!("waiting {label}"),
-    }
-}
-
 /// What the owner is told when a send failed. Only an unknown outcome may
 /// have been recorded; sending the same answer again is then safe.
 pub fn failure_text(label: &str, status: u16, message: &str) -> String {
@@ -253,34 +169,6 @@ pub fn failure_text(label: &str, status: u16, message: &str) -> String {
     } else {
         format!("{label}: {message}")
     }
-}
-
-/// "1 open request", "no open requests".
-pub fn open_requests_text(n: u32) -> String {
-    match n {
-        0 => "no open requests".into(),
-        n => plural(n as usize, "open request", "open requests"),
-    }
-}
-
-pub fn empty_text(enrolled: u32) -> String {
-    format!(
-        "Nothing needs you right now. {} enrolled in the ledger.",
-        plural(enrolled as usize, "conversation is", "conversations are")
-    )
-}
-
-/// Tasks grouped by conversation, first appearance first.
-pub fn group_by_conversation(tasks: &[LedgerTask]) -> Vec<(String, Vec<&LedgerTask>)> {
-    let mut groups: Vec<(String, Vec<&LedgerTask>)> = Vec::new();
-    for task in tasks {
-        let id = task.conversation_id.to_string();
-        match groups.iter_mut().find(|(g, _)| *g == id) {
-            Some((_, rows)) => rows.push(task),
-            None => groups.push((id, vec![task])),
-        }
-    }
-    groups
 }
 
 /// A conversation's title from the Needs-you items, else a short id.
@@ -423,18 +311,6 @@ pub fn respond_command(
     })
 }
 
-/// `task.control` against the revision the owner saw.
-pub fn control_command(task: &LedgerTask, operation: TaskControlOp) -> LedgerCommand {
-    LedgerCommand::TaskControl(TaskControlCommand {
-        task_id: task.id,
-        expected_revision: Some(task.revision),
-        operation,
-        until_ms: None,
-        reason: None,
-        source_message_id: None,
-    })
-}
-
 pub fn command_value(command: &LedgerCommand) -> Value {
     serde_json::to_value(command).unwrap_or(Value::Null)
 }
@@ -460,17 +336,4 @@ pub fn reuse_or_new(previous: Option<&(Value, String)>, command: &Value, fresh: 
 /// Whether a failed send may have reached the server (retry reuses its id).
 pub fn outcome_unknown(status: u16) -> bool {
     status == 0 || status >= 500
-}
-
-/// The control buttons a task offers: (operation, label).
-pub fn control_options(task: &LedgerTask) -> Vec<(TaskControlOp, &'static str)> {
-    use orkestr_v2_contracts::ledger::TaskControl;
-    if task.lifecycle.is_closed() {
-        return Vec::new();
-    }
-    let first = match task.control {
-        TaskControl::Enabled => (TaskControlOp::Pause, "Pause"),
-        TaskControl::Paused => (TaskControlOp::Resume, "Resume"),
-    };
-    vec![first, (TaskControlOp::Cancel, "Cancel task")]
 }

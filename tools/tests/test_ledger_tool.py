@@ -126,21 +126,6 @@ class LedgerCli(unittest.TestCase):
         self.assertEqual(self.sent(), {'command_id': 'stable-commit',
                                       'command': {'kind': 'work.commit', **payload}})
 
-    def test_goal_iteration_uses_exact_evidence_and_scoped_command(self):
-        FakeV2.answer = (200, receipt(kind='goal.iteration_result', applied=False,
-                                      note='continuous_result_already_recorded'))
-        code, _, err = self.run_cli('goal-iteration-result', TASK, MESSAGE,
-                                    '--expected-goal-revision', '2', '--expected-task-revision', '3',
-                                    '--expected-policy-revision', '4', '--outcome', 'negative',
-                                    '--command-id', 'stable-result')
-        self.assertEqual(code, 0)
-        self.assertIn('Already recorded', err)
-        self.assertEqual(self.sent(), {'command_id': 'stable-result', 'command': {
-            'kind': 'goal.iteration_result', 'goal_id': TASK, 'evidence_id': MESSAGE,
-            'expected_goal_revision': 2, 'expected_task_revision': 3,
-            'expected_policy_revision': 4, 'outcome': 'negative',
-        }})
-
     def test_audit_agent_tool_accepts_optional_notes_and_sends_action_gate(self):
         note = {'text': 'Optional sample note', 'owner': 'person:Reviewer'}
         command = {'kind': 'goal.update', 'goal_id': TASK, 'blockers': [note]}
@@ -246,6 +231,12 @@ class LedgerCli(unittest.TestCase):
                 self.assertFalse(json.loads(out)['applied'])
                 self.assertEqual(self.sent(), {'command_id': 'stable-goal-command',
                                                'command': {'kind': kind, 'goal_id': TASK, **expected}})
+
+    def test_goals_on_sends_only_the_owners_message(self):
+        FakeV2.answer = (201, receipt(kind='goals.on', applied=True))
+        self.assertEqual(self.run_cli('goals-on', MESSAGE, '--command-id', 'goals-on-1')[0], 0)
+        self.assertEqual(self.sent(), {'command_id': 'goals-on-1',
+                                       'command': {'kind': 'goals.on', 'source_message_id': MESSAGE}})
 
     def test_goal_snapshot_has_explicit_unknown_state(self):
         value = snapshot()

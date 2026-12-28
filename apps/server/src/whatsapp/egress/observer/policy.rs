@@ -2,14 +2,8 @@
 
 use super::super::adapter_exports::Audience;
 use super::super::sources::RelaySettings;
-use orkestr_v2_store_sqlite::whatsapp_egress::{AnswersSince, EgressPresentation, EgressSettings};
+use orkestr_v2_store_sqlite::whatsapp_egress::{AnswersSince, EgressSettings};
 use serde_json::Value;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PolicyError {
-    /// A field is missing or has the wrong type (`config_*` in the adapter).
-    Field(&'static str),
-}
 
 /// The binding settings of one chat, with the adapter's defaults.
 #[derive(Clone, Debug)]
@@ -33,8 +27,8 @@ pub struct BindingPolicy {
     pub work_notices: bool,
     /// The binding names participants other than the owner.
     pub participants: bool,
-    /// `attachments`: files are named and sent. Always, unless an adapter
-    /// document says otherwise: the stored settings have no such switch.
+    /// `attachments`: files are named and sent. Always: the stored settings
+    /// have no such switch.
     pub attachments: bool,
     /// Whether the operator allows staging reply files.
     pub reply_files_enabled: bool,
@@ -78,88 +72,6 @@ impl BindingPolicy {
             answers_since: AnswersSince::default(),
             switched_sequence,
             reviewed: None,
-        }
-    }
-
-    /// Read the adapter's binding document (`config.binding`). `enabled` is
-    /// the binding's state and `work_relay` whether
-    /// `ORKESTR_V2_WORK_RELAY_V1=1` was set for the adapter.
-    pub fn from_adapter_binding(
-        document: &Value,
-        relay: RelaySettings,
-        switched_sequence: i64,
-        work_relay: bool,
-    ) -> Result<Self, PolicyError> {
-        let object = document
-            .as_object()
-            .ok_or(PolicyError::Field("binding_fields"))?;
-        let flag = |key: &'static str, default: Option<bool>| match object.get(key) {
-            None => default.ok_or(PolicyError::Field(key)),
-            Some(Value::Bool(value)) => Ok(*value),
-            Some(_) => Err(PolicyError::Field(key)),
-        };
-        let mut policy = Self::new(relay, switched_sequence);
-        if let Some(value) = object.get("max_input_age_seconds") {
-            // The adapter closed an input this old. Core keeps it in line, so
-            // the value is only checked.
-            value
-                .as_u64()
-                .filter(|s| (60..=604800).contains(s))
-                .ok_or(PolicyError::Field("max_input_age_seconds"))?;
-        }
-        policy.progress_updates = flag("progress_updates", None)?;
-        policy.attachments = flag("attachments", None)?;
-        let enabled = flag("enabled", None)?;
-        policy.owner_only_verified = flag("owner_only_verified", Some(false))?;
-        policy.deep_heartbeat = flag("deep_heartbeat", Some(true))?;
-        policy.local_reply_mirror = flag("local_reply_mirror", Some(true))?;
-        policy.goal_footer = flag("goal_footer", Some(false))?;
-        policy.deep_updates = match object.get("deep_updates") {
-            None | Some(Value::Null) => None,
-            Some(Value::Bool(value)) => Some(*value),
-            Some(_) => return Err(PolicyError::Field("deep_updates")),
-        };
-        policy.participants = match object.get("participants") {
-            None => false,
-            Some(Value::Array(items)) => !items.is_empty(),
-            Some(_) => return Err(PolicyError::Field("participants")),
-        };
-        policy.connected_assistant_label = match object.get("connected_assistant_label") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(label)) => Some(label.clone()),
-            Some(_) => return Err(PolicyError::Field("connected_assistant_label")),
-        };
-        if let Some(label) = object.get("owner_label") {
-            policy.owner_label = label
-                .as_str()
-                .ok_or(PolicyError::Field("owner_label"))?
-                .to_owned();
-        }
-        policy.work_notices =
-            work_relay && enabled && policy.progress_updates && !policy.scrubs_paths();
-        Ok(policy)
-    }
-
-    pub fn reviewed_settings(&self, switched_ms: i64) -> EgressSettings {
-        EgressSettings {
-            owner_only_verified: self.owner_only_verified,
-            has_listed_participants: self.participants,
-            progress_updates: self.progress_updates,
-            deep_heartbeat: self.deep_heartbeat,
-            work_notices: self.work_notices,
-            presentation: EgressPresentation {
-                deep_updates: self.deep_updates,
-                local_reply_mirror: self.local_reply_mirror,
-                connected_assistant_label: self.connected_assistant_label.clone(),
-                goal_footer_default: self.goal_footer,
-                reply_prefix: Some(self.relay.reply_prefix.clone()),
-                max_reply_chars: i64::try_from(self.relay.limit).ok(),
-                append_debug_footer: self.relay.append_debug_footer,
-                footer_suppressed: self.relay.footer_suppressed,
-                acknowledgement: self.acknowledgement.clone(),
-                switched_sequence: self.switched_sequence,
-                switched_ms,
-            },
         }
     }
 
@@ -228,42 +140,5 @@ impl BindingPolicy {
     /// The ledger's work-notice gate (`Ledger.work_notices`).
     pub fn ledger_work_notices(&self) -> bool {
         self.work_notices && self.deep_heartbeat
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn relay() -> RelaySettings {
-        RelaySettings {
-            reply_prefix: "fixture:".into(),
-            limit: 40_000,
-            append_debug_footer: true,
-            footer_suppressed: false,
-        }
-    }
-
-    #[test]
-    fn adapter_document_defaults() {
-        let document = json!({"enabled": true, "revoked": false, "progress_updates": true,
-            "attachments": false, "owner_only_verified": true});
-        let policy = BindingPolicy::from_adapter_binding(&document, relay(), 7, true).unwrap();
-        assert!(policy.deep_heartbeat && policy.deep_updates_enabled());
-        assert!(!policy.scrubs_paths() && policy.work_notices);
-        assert_eq!(policy.switched_sequence, 7);
-        let shared = json!({"enabled": true, "progress_updates": true, "attachments": true,
-            "participants": [{"ids": ["49170000000@c.us"], "label": "A", "role": "member"}],
-            "deep_heartbeat": false, "goal_footer": true});
-        let policy = BindingPolicy::from_adapter_binding(&shared, relay(), 0, true).unwrap();
-        assert!(!policy.deep_updates_enabled() && policy.scrubs_paths());
-        assert!(!policy.work_notices && !policy.deep_heartbeat);
-        assert!(policy.routine_footer(None) && !policy.routine_footer(Some(false)));
-        assert_eq!(
-            BindingPolicy::from_adapter_binding(&json!({"enabled": true}), relay(), 0, false)
-                .unwrap_err(),
-            PolicyError::Field("progress_updates")
-        );
     }
 }

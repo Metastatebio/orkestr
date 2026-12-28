@@ -5,9 +5,8 @@
 //! already queued through the [`EgressLedger`], and runs each slice's step.
 //! Slices return [`Action`]s; [`drive_binding`] applies queue and withdraw
 //! actions to the egress store in order and returns the rest as data. A
-//! binding whose sender Core does not own is left alone. Nothing runs unless
-//! a caller drives it; [`run_binding`] loops only when [`ObserverConfig`]
-//! enables it.
+//! binding whose sender Core does not own is left alone. The egress runtime
+//! drives it.
 //!
 //! Adding a slice: give it a `State` field in [`ObserverState`] and one step
 //! call in [`drive_binding`] with the signature
@@ -30,7 +29,7 @@ pub mod work;
 pub use action::{Action, CoreAction, Decision};
 pub use extras::ExtrasView;
 pub use ledger::{EgressLedger, EgressOutput};
-pub use policy::{BindingPolicy, PolicyError};
+pub use policy::BindingPolicy;
 pub use view::{CoreView, GoalFooter, ViewError, ViewResult};
 
 use super::fence_alerts::Stage;
@@ -38,7 +37,6 @@ use super::sources::{self, SourceError};
 use apply_core::CoreEffects;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use std::path::Path;
-use std::time::Duration;
 
 /// One Core-owned binding: the post and digest context plus the binding's
 /// presentation policy.
@@ -344,64 +342,4 @@ async fn drive_with_effects<V: ExtrasView>(
         Err(error) => report.errors.push(("acknowledge", error)),
     }
     Ok(report)
-}
-
-/// Whether the observer loop may run (`ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER=1`).
-/// Off by default.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ObserverConfig {
-    pub enabled: bool,
-    pub pass: Duration,
-}
-
-impl ObserverConfig {
-    pub const ENV: &'static str = "ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER";
-
-    pub fn from_env() -> Self {
-        Self {
-            enabled: std::env::var(Self::ENV).is_ok_and(|value| value == "1"),
-            pass: Duration::from_secs(1),
-        }
-    }
-}
-
-/// Drive one binding every pass until `stop` turns true. Returns at once
-/// when the config does not enable the observer.
-pub async fn run_binding<V: ExtrasView>(
-    config: ObserverConfig,
-    binding: &Binding<'_>,
-    view: &V,
-    state: &mut ObserverState,
-    effects: &CoreEffects<'_>,
-    mut stop: tokio::sync::watch::Receiver<bool>,
-) {
-    if !config.enabled {
-        return;
-    }
-    let started = std::time::Instant::now();
-    let mut revision = 0;
-    let mut binding = binding.clone();
-    while !*stop.borrow() {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis() as i64);
-        let monotonic_ms = started.elapsed().as_millis() as i64;
-        // A policy read or pass that fails is retried on the next tick.
-        if let Ok(stored) = binding.store.whatsapp_egress_policy(&binding.scope).await {
-            if stored.revision > 0 {
-                if stored.revision != revision {
-                    revision = stored.revision;
-                    let restart = binding.policy.apply_reviewed(stored.settings);
-                    binding.sources.audience = binding.policy.audience();
-                    binding.sources.relay = binding.policy.relay.clone();
-                    binding.sources.work_notices = binding.policy.ledger_work_notices();
-                    if restart {
-                        state.restart().await;
-                    }
-                }
-                let _ = drive_and_apply(&binding, view, state, effects, now_ms, monotonic_ms).await;
-            }
-        }
-        let _ = tokio::time::timeout(config.pass, stop.changed()).await;
-    }
 }

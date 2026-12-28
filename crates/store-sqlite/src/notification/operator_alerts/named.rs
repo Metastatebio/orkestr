@@ -77,6 +77,21 @@ pub(super) async fn read(tx: &mut Tx<'_>, owner: &str) -> Result<Vec<(String, St
     .map_err(db)
 }
 
+/// Every recorded chat, also an archived or restricted one: (alert, chat).
+pub(crate) async fn chats(
+    c: &mut sqlx::SqliteConnection,
+    owner: &str,
+) -> Result<Vec<(String, String)>> {
+    sqlx::query_as(&format!(
+        "SELECT substr(entry_key,13,36),substr(entry_key,50) FROM sidebar_read_marks
+         WHERE owner_id=? AND {KEY}"
+    ))
+    .bind(owner)
+    .fetch_all(c)
+    .await
+    .map_err(db)
+}
+
 /// Forgets those of alerts that no longer exist.
 pub(super) async fn prune(tx: &mut Tx<'_>, owner: &str) -> Result<()> {
     sqlx::query(&format!(

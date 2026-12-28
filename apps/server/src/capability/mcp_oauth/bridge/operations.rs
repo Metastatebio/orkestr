@@ -12,7 +12,7 @@ pub(crate) use send_file::{page_origin, Link as Upload, UPLOAD, UPLOADS, UPLOAD_
 pub(crate) use voice::{
     resource as voice_resource, Calls as VoiceCalls, Model as VoiceModel, ANSWER as VOICE_ANSWER,
     LATEST as VOICE_LATEST, LIMIT as VOICE_LIMIT, PREFIX as VOICE, PUSH as VOICE_PUSH,
-    TURN as VOICE_TURN,
+    TODAY as VOICE_TODAY, TURN as VOICE_TURN,
 };
 pub(crate) use voice_push::Push as VoicePush;
 pub(crate) use whatsapp::GermanConfig;

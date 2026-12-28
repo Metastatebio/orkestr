@@ -1241,6 +1241,8 @@ mod tests {
                     provider_generation: None,
                 }],
                 runs: Vec::new(),
+                joined: false,
+                joining: Vec::new(),
                 waiting_behind: false,
                 waited_until_ms: None,
             }))

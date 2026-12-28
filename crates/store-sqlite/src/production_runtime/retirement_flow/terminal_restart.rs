@@ -289,8 +289,6 @@ impl Store {
                 sqlx::query("UPDATE session_bindings SET state='lost' WHERE id!=? AND state!='retired' AND id IN (SELECT session_id FROM production_readiness WHERE context_id=?)")
                     .bind(&session).bind(&context_id).execute(&mut *tx).await.map_err(db)?;
                 let store = Store {
-                    #[cfg(feature = "fixture-test-controls")]
-                    production_checkpoint: None,
                     deep_burst_quiet_ms: self.deep_burst_quiet_ms,
                     agent_timer_daily: self.agent_timer_daily,
                     goal_completion_pilot: self.goal_completion_pilot.clone(),

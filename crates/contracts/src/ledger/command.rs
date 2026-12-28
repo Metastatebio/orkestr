@@ -70,12 +70,6 @@ pub enum LedgerCommand {
     TaskUnlinkMessage(TaskMessageLink),
     #[serde(rename = "task.not_a_task")]
     TaskNotATask(TaskNotATask),
-    #[serde(rename = "goal.continuous_policy")]
-    ContinuousGoalPolicy(ContinuousGoalPolicy),
-    #[serde(rename = "goal.iteration_result")]
-    ContinuousGoalResult(ContinuousGoalResult),
-    #[serde(rename = "goal.iteration_decide")]
-    ContinuousGoalDecide(ContinuousGoalDecide),
     #[serde(rename = "goal.set")]
     GoalSet(GoalSet),
     #[serde(rename = "goal.update")]
@@ -84,6 +78,8 @@ pub enum LedgerCommand {
     GoalPropose(GoalPropose),
     #[serde(rename = "goal.event")]
     GoalEvent(GoalEvent),
+    #[serde(rename = "goals.on")]
+    GoalsOn(GoalsOn),
     #[serde(rename = "work.fields.update")]
     WorkFieldsUpdate(WorkFieldsUpdate),
     #[serde(rename = "work.evidence.record")]
@@ -122,13 +118,11 @@ impl LedgerCommand {
             Self::TaskLinkMessage(_) => "task.link_message",
             Self::TaskUnlinkMessage(_) => "task.unlink_message",
             Self::TaskNotATask(_) => "task.not_a_task",
-            Self::ContinuousGoalPolicy(_) => "goal.continuous_policy",
-            Self::ContinuousGoalResult(_) => "goal.iteration_result",
-            Self::ContinuousGoalDecide(_) => "goal.iteration_decide",
             Self::GoalSet(_) => "goal.set",
             Self::GoalUpdate(_) => "goal.update",
             Self::GoalPropose(_) => "goal.propose",
             Self::GoalEvent(_) => "goal.event",
+            Self::GoalsOn(_) => "goals.on",
             Self::WorkProgressRecord(_) => "work.progress.record",
             Self::WorkEvidenceRecord(_) => "work.evidence.record",
             Self::WorkFieldsUpdate(_) => "work.fields.update",
@@ -185,13 +179,11 @@ impl LedgerCommand {
             Self::TaskLinkMessage(c) => c.is_valid(),
             Self::TaskUnlinkMessage(c) => c.is_valid(),
             Self::TaskNotATask(c) => c.is_valid(),
-            Self::ContinuousGoalPolicy(c) => c.is_valid(),
-            Self::ContinuousGoalResult(c) => c.is_valid(),
-            Self::ContinuousGoalDecide(c) => c.is_valid(),
             Self::GoalSet(c) => c.is_valid(),
             Self::GoalUpdate(c) => c.is_valid(),
             Self::GoalPropose(c) => c.is_valid(),
             Self::GoalEvent(c) => c.is_valid(),
+            Self::GoalsOn(c) => !c.source_message_id.is_nil(),
             Self::WorkProgressRecord(c) => c.is_valid(),
             Self::WorkEvidenceRecord(c) => c.is_valid(),
             Self::WorkFieldsUpdate(c) => c.is_valid(),
