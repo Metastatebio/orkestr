@@ -19,7 +19,7 @@ pub(crate) const SOURCE_THREAD: &str = "orkestr:goals";
 /// Only the goals timer repeats under this name.
 pub(super) const LABEL: &str = "Work on goals";
 /// Sensible alone too: a release without goal sessions sends just this.
-const INSTRUCTION: &str = "Work on the open goals of this chat: take the next useful step for the goal that has waited longest, within the rules of this chat, and record the result in the goal. Reply NO_REPLY if there is nothing the owner must know.";
+const INSTRUCTION: &str = "Work on the open goals of this chat: take the next useful step for the goal that has waited longest, within the rules of this chat, and record the result in the goal. Send or submit nothing to anybody outside in the owner's name and spend no money without his yes in this chat for exactly that. Reply NO_REPLY if there is nothing the owner must know.";
 /// Control key of the switch-off at a Stop. Any other switch-off is somebody's decision.
 const REST: &str = "goal-rest:";
 const LATE_MS: i64 = 2 * 60 * 60 * 1000;

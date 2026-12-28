@@ -40,9 +40,10 @@ const WAITS: &str = "(json_extract(fields,'$.wait.kind')='conditions' AND json_a
 
 const RULES: &str = "Read the goal and its open tasks in the ledger, take the one next step that helps most, and finish it.
 - Actions outside this chat keep their approval rules. This turn approves nothing.
+- Send or submit nothing to anybody outside in the owner's name and spend no money without his yes in this chat for exactly that. A goal or its target is not that yes. Prepare it and ask him.
 - If only the owner can decide, ask him once and set the goal to waiting: work-fields for the goal with --next-check and the date to look again. Do the same when somebody else must act first. A question that is already open is not asked again.
 - At the end record with goal-update what came out, the next step, and the whole list of blockers again: drop what is over and say who must act.
-- If the next step is clear, possible today and really moves the goal, you may plan ONE more session for today with a one-time timer of this chat. Its text says that no further session follows from it.";
+- If the next step is clear, possible today and really moves the goal, you may plan ONE more session for today with a one-time timer of this chat. Its text repeats the rule about sending and money and says that no further session follows from it.";
 
 #[derive(FromRow)]
 struct Next {
