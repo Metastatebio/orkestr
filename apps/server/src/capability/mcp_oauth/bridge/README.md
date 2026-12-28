@@ -99,10 +99,11 @@ there and start no run.
 - `GET /mcp/voice/today` gives what waits for the owner: `questions`, `blockers`
   (those of the owner first) and `inbox`, the entries that need an action. Each is
   null if it could not be read, else has up to 20 `rows` with `title`, `text`,
-  `since_ms` and a `link` into the web app, and `more`, the number left out. Questions
-  and blockers come only from the chats a voice key may read; a question in a
-  restricted chat is only counted in `more`. Inbox entries are not
-  tied to a chat, so all of them count; an entry can name a restricted chat.
+  `since_ms` and a `link` into the web app. A blocker also has `note` (who must act)
+  and `goal`, a question `more` (further ones of its chat). The `more` of a group is
+  the number of chats, blockers or entries left out. The text of a question,
+  blocker or entry about a chat the key may not read is never given; questions and
+  entries of such a chat are counted. An entry can still name a chat in its own words.
 
 Core asks a Claude process without tools, memory, settings or a session
 (`voice_ask` in `provider-broker`). A question has at most 3 rounds and 50 seconds,

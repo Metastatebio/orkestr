@@ -6,7 +6,11 @@ use super::{
     voice::{reachable, voice_on},
     voice_context::clean,
 };
-use crate::{ledger::waiting, Store};
+use crate::{
+    ledger::waiting,
+    operator_alerts::{named_chats, needs_owner},
+    Store,
+};
 use orkestr_v2_contracts::{ledger::BlockedOn, task_center::Blocked};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -66,17 +70,34 @@ impl Store {
                 )
             });
             let rows: Vec<_> = rows.collect();
-            // A question in a restricted chat is only counted.
+            // A question in a chat this key may not read is only counted.
             let hidden = needs.requests.len() - rows.len();
             group(rows, needs.remaining as usize + hidden)
         });
+        let named = named_chats(&mut tx, owner).await.map_err(|_| FAILED)?;
+        let open: i64 = sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM operator_alerts WHERE owner_id=? AND {}",
+            needs_owner()
+        ))
+        .bind(owner)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| FAILED)?;
+        // So is an entry about such a chat.
+        let closed = |alert: &str| {
+            let mut own = named.iter().filter(|(id, _)| id == alert);
+            own.any(|(_, chat)| !chats.contains_key(chat))
+        };
         let inbox = needs.as_ref().map(|needs| {
-            let rows = needs.alerts.iter().map(|alert| {
+            let alerts = needs.alerts.iter().filter(|alert| !closed(&alert.id));
+            let rows = alerts.map(|alert| {
                 json!({"title":clean(&alert.title, 160),
                     "text":clean(alert.action.as_deref().unwrap_or_default(), TEXT),
                     "since_ms":alert.since_ms,"link":"/#ledger/alerts"})
             });
-            group(rows.collect(), 0)
+            let rows: Vec<_> = rows.collect();
+            let more = (open as usize).saturating_sub(rows.len());
+            group(rows, more)
         });
         let blockers = blocked.map(|mut rows| {
             rows.retain(|row| chats.contains_key(&row.conversation.id.to_string()));
