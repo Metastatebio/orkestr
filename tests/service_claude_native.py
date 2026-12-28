@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import uuid
 
 FULL_ACCESS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
@@ -69,6 +70,7 @@ if Path("signed-out").exists():
           "session_id": native, "uuid": str(uuid.uuid4()), "user_message_uuid": message,
           "result": "Not logged in"})
     assert not sys.stdin.read()
+    time.sleep(0.3)  # Ends after its broker, so the manager has to kill it.
     raise SystemExit(0)
 if Path("policy-refusal").exists():
     record("policy-refusal")

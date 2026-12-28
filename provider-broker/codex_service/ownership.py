@@ -134,6 +134,7 @@ class Children:
         self.managed_brokers = set()
         self.families = {}
         self.forced = self.uncertain = False
+        self.killed = False  # Like `forced`, but a stop starts with False again.
         self.uncertainty_reason = None
         # Descendants a failed walk saw but could not record, by pid+start:
         # an operator release (manager_uncertain) must prove them gone too.
@@ -391,7 +392,7 @@ class Children:
             self._observation_failed(error)
         live = [record for record in self.records.values() if not record.exited()]
         if live:
-            self.forced = True
+            self.forced = self.killed = True
             for record in reversed(live):
                 record.send(signal.SIGKILL)
         deadline = time.monotonic() + seconds
