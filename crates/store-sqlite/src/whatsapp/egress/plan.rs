@@ -179,10 +179,6 @@ pub(super) struct Plan {
     pub policy_revision: i64,
     pub slots: Vec<Slot>,
     pub silence: Option<(Silence, String)>,
-    /// Set by the reversal when a send of this plan was still queued: the
-    /// output was not delivered and was not refused by policy.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub pending_at_reversal: bool,
 }
 
 impl Store {
@@ -241,7 +237,6 @@ impl Store {
             policy_revision: policy.revision,
             slots: Vec::new(),
             silence: None,
-            pending_at_reversal: false,
         };
         plan.describe(input, &body)?;
         let encoded = canonical(&plan)?;
@@ -384,7 +379,7 @@ async fn latest_open_cut(tx: &mut SqliteConnection, account: &str) -> Result<Opt
 }
 
 /// The plan of one delegated reply: a `core` export of a single message, so
-/// the reversal inventory holds it like every other send.
+/// it is accounted for like every other send.
 pub(super) async fn plan_delegated_send_in(
     tx: &mut SqliteConnection,
     binding_row: &SqliteRow,
@@ -451,7 +446,6 @@ pub(super) async fn plan_delegated_send_in(
             file: None,
         }],
         silence: None,
-        pending_at_reversal: false,
     };
     let id = canonical_digest(&(1, &route.account_id, &plan.source.key))?;
     sqlx::query("INSERT INTO whatsapp_export_plans VALUES(?,?,?,?,?,?,?,?,?)")

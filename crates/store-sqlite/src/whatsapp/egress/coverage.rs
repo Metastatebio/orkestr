@@ -1,48 +1,28 @@
-//! The cut cohort Core opens at the switch, and the producer windows it
-//! seals at the reversal.
+//! The cut cohort Core opens when it takes an account.
 //!
-//! Every cohort binding has three producers:
+//! Every send belongs to a plan of the account's open cut, and every plan
+//! names one of the binding's producers and a cursor after its start:
 //!
-//! - `legacy_outbox`: the stopped adapter outbox's export sequence. Its start
-//!   is the handover's. The adapter units stay stopped while Core owns the
-//!   account and Core cannot list their exports, so the handback must repeat
-//!   the start; a moved outbox refuses the seal.
-//! - `legacy_rediscovery`: Core sources the restarted adapter would export
-//!   again, because it finds them through its own message cursor (timer and
-//!   ledger finals, web mirrors and answers, thread-ask answers, task
-//!   updates, questions of a rediscovered run). Each plan must name a
-//!   message of the binding's conversation after the cut, and its cursor
-//!   must be that message's sequence. The receipt then suppresses the
-//!   adapter's copy when it materializes the export again. A rediscoverable
-//!   source without a plan stays with the adapter: every cohort send is
-//!   mapped to a plan, so Core sent nothing for it and the adapter exports
-//!   it once.
-//! - `core`: output only Core produces. Every cohort send must belong to a
-//!   plan, so the window holds exactly the recorded plans.
+//! - `legacy_outbox`: the previous sender's export sequence at the handover.
+//!   Core plans nothing for it; a start re-checks it against the handover.
+//! - `legacy_rediscovery`: timer and ledger finals, web mirrors and answers,
+//!   thread-ask answers. The cursor is the source message's sequence.
+//! - `core`: every other output, with the cursor `start + 1`.
 //!
-//! The two Core producers start at the conversation's latest message
-//! sequence at the switch (the egress policy's switch point).
-//!
-//! - A `legacy_rediscovery` plan names the Core message its source belongs
-//!   to (`source_id`) and carries that message's sequence as its cursor, the
-//!   same cursor the adapter keeps. The window ends at the conversation's
-//!   latest message sequence at the seal.
-//! - A `core` plan carries the cursor `start + 1` and the window is
-//!   `(start, start + 1]`: completeness comes from the mapped sends, not
-//!   from a cursor.
+//! The last two start at the conversation's latest message sequence at the
+//! switch (the egress policy's switch point).
 use super::{
-    inventory::{seal_with_reason_in, ProducerCoverage, ProducerFence, SealRefusal},
-    plan::{cut_in, decode, sealed, CutBinding, Plan},
+    plan::{cut_in, sealed, CutBinding},
     *,
 };
-use crate::whatsapp::switch::{linked_handback_in, Handback, Handover};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::whatsapp::switch::Handover;
+use std::collections::BTreeMap;
 
 pub const LEGACY_OUTBOX: &str = "legacy_outbox";
 pub const LEGACY_REDISCOVERY: &str = "legacy_rediscovery";
 pub const CORE_PRODUCER: &str = "core";
 /// A chat created while Core owns the account joins the open cut under this
-/// Legacy thread prefix: it has no Legacy history, so no outbox to hand back.
+/// thread prefix, which no handover names.
 pub const CORE_CHAT_PREFIX: &str = "core-created-";
 
 fn core_chat(row: &CutBinding) -> bool {
@@ -97,32 +77,6 @@ pub(crate) async fn append_core_chat_in(
     .map_err(db)?;
     let _ = digest;
     Ok(generation)
-}
-
-/// The seal attempt's result for one account.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SealStatus {
-    /// The account has no export cut.
-    NoCut,
-    Sealed {
-        generation: i64,
-        digest: String,
-    },
-    Refused {
-        generation: i64,
-        reason: SealRefusal,
-    },
-}
-
-impl SealStatus {
-    /// `none`, `sealed:<digest12>` or `refused:<reason>`.
-    pub fn label(&self) -> String {
-        match self {
-            Self::NoCut => "none".into(),
-            Self::Sealed { digest, .. } => format!("sealed:{}", &digest[..12]),
-            Self::Refused { reason, .. } => format!("refused:{reason}"),
-        }
-    }
 }
 
 /// The open cut of an account, as producers see it.
@@ -323,257 +277,4 @@ impl Store {
         let mut tx = self.pool.begin().await.map_err(db)?;
         open_cut_in(&mut tx, account).await
     }
-}
-
-fn window(
-    binding: &str,
-    producer: &str,
-    start: i64,
-    through: i64,
-    exports: BTreeSet<String>,
-) -> std::result::Result<(ProducerFence, ProducerCoverage), SealRefusal> {
-    let mut coverage = ProducerCoverage {
-        binding_id: binding.to_owned(),
-        producer: producer.to_owned(),
-        through,
-        source_digest: String::new(),
-        exports,
-    };
-    coverage.source_digest = coverage
-        .export_digest(start)
-        .map_err(|_| "store_unavailable")?;
-    Ok((
-        ProducerFence {
-            binding_id: binding.to_owned(),
-            producer: producer.to_owned(),
-            through,
-            source_digest: coverage.source_digest.clone(),
-        },
-        coverage,
-    ))
-}
-
-async fn planned_exports(
-    tx: &mut SqliteConnection,
-    account: &str,
-    generation: i64,
-    binding: &str,
-    producer: &str,
-) -> std::result::Result<BTreeSet<String>, SealRefusal> {
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT export_id FROM whatsapp_export_plans
-         WHERE account_id=? AND cut_generation=? AND binding_id=? AND producer=?",
-    )
-    .bind(account)
-    .bind(generation)
-    .bind(binding)
-    .bind(producer)
-    .fetch_all(tx)
-    .await
-    .map_err(|_| "store_unavailable")?;
-    Ok(rows.into_iter().collect())
-}
-
-/// The validated `legacy_rediscovery` plans of a cohort binding and the
-/// window's end: the conversation's latest message sequence.
-async fn rediscovery_window(
-    tx: &mut SqliteConnection,
-    account: &str,
-    generation: i64,
-    member: &CutBinding,
-    start: i64,
-) -> std::result::Result<(i64, BTreeSet<String>), SealRefusal> {
-    let conversation = member.conversation.as_str();
-    let latest = conversation_sequence(tx, conversation)
-        .await
-        .map_err(|_| "store_unavailable")?
-        .max(start);
-    let plans: Vec<String> = sqlx::query_scalar(
-        "SELECT plan_json FROM whatsapp_export_plans
-         WHERE account_id=? AND cut_generation=? AND binding_id=? AND producer=?",
-    )
-    .bind(account)
-    .bind(generation)
-    .bind(&member.cohort.route.binding_id)
-    .bind(LEGACY_REDISCOVERY)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|_| "store_unavailable")?;
-    let mut exports = BTreeSet::new();
-    let mut through = latest;
-    for json in plans {
-        let plan: Plan = decode(&json).map_err(|_| "plan_invalid")?;
-        // The source cursor is the conversation sequence the producer stamped
-        // when it planned the export; it must lie after the cut.
-        let cursor = plan.source.source_cursor;
-        if cursor <= start {
-            return Err("rediscovery_source_invalid");
-        }
-        through = through.max(cursor);
-        exports.insert(plan.source.key.export_id);
-    }
-    Ok((through, exports))
-}
-
-/// The frozen producer windows of every cohort binding.
-async fn windows(
-    tx: &mut SqliteConnection,
-    account: &str,
-    generation: i64,
-    cohort: &[CutBinding],
-    handback: &Handback,
-) -> std::result::Result<(Vec<ProducerFence>, Vec<ProducerCoverage>), SealRefusal> {
-    let members = cohort
-        .iter()
-        .map(|row| row.cohort.route.binding_id.as_str())
-        .collect();
-    let handback = &linked_handback_in(tx, handback, &members)
-        .await
-        .map_err(|_| "store_unavailable")?;
-    if handback.cut_generation != generation
-        || handback.bindings.len() != cohort.iter().filter(|row| !core_chat(row)).count()
-        || !handback.valid()
-    {
-        return Err("handback_mismatch");
-    }
-    let (mut fences, mut coverage) = (Vec::new(), Vec::new());
-    for member in cohort {
-        let route = &member.cohort.route;
-        let binding = route.binding_id.as_str();
-        for (producer, start) in &member.cohort.producer_starts {
-            let (through, exports) = match producer.as_str() {
-                LEGACY_OUTBOX if core_chat(member) => (*start, BTreeSet::new()),
-                LEGACY_OUTBOX => {
-                    let through = handback
-                        .bindings
-                        .get(binding)
-                        .ok_or("handback_mismatch")?
-                        .legacy_outbox;
-                    if through != *start {
-                        return Err("legacy_outbox_moved");
-                    }
-                    (through, BTreeSet::new())
-                }
-                CORE_PRODUCER => (
-                    start + 1,
-                    planned_exports(tx, account, generation, binding, producer).await?,
-                ),
-                LEGACY_REDISCOVERY => {
-                    rediscovery_window(tx, account, generation, member, *start).await?
-                }
-                _ => return Err("producer_unknown"),
-            };
-            let (fence, window) = window(binding, producer, *start, through, exports)?;
-            fences.push(fence);
-            coverage.push(window);
-        }
-    }
-    Ok((fences, coverage))
-}
-
-/// Seal the account's latest cut if it is not sealed yet, inside the
-/// reversal's writer transaction or under its unchanged fence later. A
-/// refusal writes nothing and leaves the transaction usable.
-pub(crate) async fn seal_latest_cut_in(
-    tx: &mut SqliteConnection,
-    account: &str,
-    handback: Option<&Handback>,
-) -> Result<SealStatus> {
-    let Some(generation) = latest_cut(tx, account).await? else {
-        return Ok(SealStatus::NoCut);
-    };
-    let stored: Option<String> = sqlx::query_scalar(
-        "SELECT inventory_digest FROM whatsapp_reversal_inventories
-         WHERE account_id=? AND cut_generation=?",
-    )
-    .bind(account)
-    .bind(generation)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db)?;
-    if let Some(digest) = stored {
-        return Ok(SealStatus::Sealed { generation, digest });
-    }
-    let refused = |reason| SealStatus::Refused { generation, reason };
-    let Some(handback) = handback else {
-        return Ok(refused("handback_missing"));
-    };
-    let epoch: String = sqlx::query_scalar(
-        "SELECT session_epoch FROM whatsapp_transport_accounts WHERE account_id=?",
-    )
-    .bind(account)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db)?;
-    let fenced_epoch: i64 = epoch.parse().map_err(|_| RuntimeStoreError::Unavailable)?;
-    let (manifest, cohort) = cut_in(tx, account, generation).await?;
-    sqlx::query("SAVEPOINT whatsapp_seal")
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-    let attempt = match windows(tx, account, generation, &cohort, handback).await {
-        Ok((fences, coverage)) => {
-            seal_with_reason_in(
-                tx,
-                account,
-                generation,
-                &manifest,
-                fenced_epoch,
-                &fences,
-                &coverage,
-            )
-            .await
-        }
-        Err(reason) => Err(reason),
-    };
-    let status = match attempt {
-        Ok(sealed) => {
-            sqlx::query("RELEASE whatsapp_seal")
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            SealStatus::Sealed {
-                generation,
-                digest: sealed.digest,
-            }
-        }
-        Err("store_unavailable") => return Err(RuntimeStoreError::Unavailable),
-        Err(reason) => {
-            for statement in ["ROLLBACK TO whatsapp_seal", "RELEASE whatsapp_seal"] {
-                sqlx::query(statement).execute(&mut *tx).await.map_err(db)?;
-            }
-            refused(reason)
-        }
-    };
-    Ok(status)
-}
-
-/// The handback that repeats the cut's outbox starts: what a rollback
-/// writes while the Legacy units stayed stopped.
-pub(crate) async fn unchanged_handback_in(
-    tx: &mut SqliteConnection,
-    account: &str,
-) -> Result<Option<Handback>> {
-    let Some(generation) = latest_cut(tx, account).await? else {
-        return Ok(None);
-    };
-    let (_, cohort) = cut_in(tx, account, generation).await?;
-    let mut bindings = BTreeMap::new();
-    for row in cohort.into_iter().filter(|row| !core_chat(row)) {
-        let start = *row
-            .cohort
-            .producer_starts
-            .get(LEGACY_OUTBOX)
-            .ok_or(RuntimeStoreError::Conflict)?;
-        bindings.insert(
-            row.cohort.route.binding_id,
-            crate::whatsapp::switch::HandbackBinding {
-                legacy_outbox: start,
-            },
-        );
-    }
-    Ok(Some(Handback {
-        cut_generation: generation,
-        bindings,
-    }))
 }

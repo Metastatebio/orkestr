@@ -226,29 +226,6 @@ fn group(input: Uuid, export: &str, text: &str) -> ExportGroup {
     }
 }
 
-fn coverage(case: &Case) -> Vec<ProducerCoverage> {
-    [
-        ("reply", ["export-1".to_owned()].into()),
-        ("legacy_outbox", Default::default()),
-        ("legacy_rediscovery", Default::default()),
-    ]
-    .into_iter()
-    .map(|(producer, exports)| {
-        let mut row = ProducerCoverage {
-            binding_id: case.route.binding_id.clone(),
-            producer: producer.to_owned(),
-            through: 1,
-            source_digest: String::new(),
-            exports,
-        };
-        row.source_digest = row
-            .export_digest(i64::from(row.producer != "reply"))
-            .unwrap();
-        row
-    })
-    .collect()
-}
-
 async fn finish_part(case: &Case, send: &str, provider: &str) {
     let pending = case.begin(send, None).await.unwrap();
     let mut frames = Vec::new();
@@ -268,43 +245,6 @@ async fn finish_part(case: &Case, send: &str, provider: &str) {
         )
         .await
         .unwrap();
-}
-
-async fn fence(case: &Case) -> sqlx::Transaction<'static, sqlx::Sqlite> {
-    case.store.retire_whatsapp_sender(&case.peer).await.unwrap();
-    let mut tx = case.store.begin_writer().await.unwrap();
-    sqlx::raw_sql(
-        "UPDATE whatsapp_sender_accounts SET owner_kind='legacy',state='inactive';
-         UPDATE whatsapp_transport_accounts SET enabled=0,session_active=0,session_epoch='0000000000000000002';
-         UPDATE whatsapp_sends SET state='refused',retry_at_ms=NULL WHERE state IN ('queued','retry_wait');",
-    ).execute(&mut *tx).await.unwrap();
-    tx
-}
-
-async fn seal(
-    case: &Case,
-    tx: &mut SqliteConnection,
-    coverage: &[ProducerCoverage],
-) -> Result<SealedReversal> {
-    let fences = self::coverage(case)
-        .into_iter()
-        .map(|row| ProducerFence {
-            binding_id: row.binding_id,
-            producer: row.producer,
-            through: row.through,
-            source_digest: row.source_digest,
-        })
-        .collect::<Vec<_>>();
-    seal_whatsapp_reversal_in(
-        tx,
-        &case.route.account_id,
-        7,
-        MANIFEST,
-        2,
-        &fences,
-        coverage,
-    )
-    .await
 }
 
 #[tokio::test]
@@ -433,7 +373,7 @@ async fn reviewed_policy_requires_empty_full_list_and_revision_fences_a_prepared
 }
 
 #[tokio::test]
-async fn whole_export_records_all_group_ids_and_requires_exact_frozen_coverage() {
+async fn a_whole_export_is_queued_once_or_not_at_all() {
     let case = Case::new().await;
     open_cut(&case).await;
     let second = case
@@ -471,222 +411,6 @@ async fn whole_export_records_all_group_ids_and_requires_exact_frozen_coverage()
     assert_eq!(count, 0);
     let ids = queue(second).await.unwrap();
     assert_eq!(queue(second).await.unwrap(), ids);
-    finish_part(&case, &ids[0], "provider-first").await;
-    finish_part(&case, &ids[1], "provider-second").await;
-    let mut tx = fence(&case).await;
-    let all = coverage(&case);
-    assert!(seal(&case, &mut tx, &all[..1]).await.is_err());
-    let mut stale = all.clone();
-    stale[0].through = 0;
-    assert!(seal(&case, &mut tx, &stale).await.is_err());
-    let mut extra = all.clone();
-    extra[0].exports.insert("legacy-on-restart".into());
-    assert!(seal(&case, &mut tx, &extra).await.is_err());
-    sqlx::query("DELETE FROM whatsapp_export_parts WHERE ordinal=1")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    assert!(seal(&case, &mut tx, &all).await.is_err());
-    sqlx::query("INSERT INTO whatsapp_export_parts SELECT plan_id,1,?,account_id,chat_id FROM whatsapp_export_parts WHERE ordinal=0")
-        .bind(&ids[1]).execute(&mut *tx).await.unwrap();
-    let sealed = seal(&case, &mut tx, &all).await.unwrap();
-    assert!(
-        matches!(&sealed.inventory.receipts[0].disposition, ExportDisposition::Sent { provider_ids, .. }
-        if provider_ids == &["provider-first", "provider-second"])
-    );
-    assert_eq!(seal(&case, &mut tx, &all).await.unwrap(), sealed);
-    tx.commit().await.unwrap();
-    let reopened = Store::open(&case.db_path).await.unwrap();
-    assert_eq!(
-        reopened
-            .whatsapp_reversal_inventory(&case.route.account_id, 7, 2)
-            .await
-            .unwrap(),
-        sealed
-    );
-    assert!(reopened
-        .whatsapp_reversal_inventory(&case.route.account_id, 7, 3)
-        .await
-        .is_err());
-}
-
-#[tokio::test]
-async fn silent_and_unsent_are_explicit_and_partial_or_prepared_are_refused() {
-    for mode in ["silent", "unsent", "partially_accepted", "prepared"] {
-        let case = Case::new().await;
-        open_cut(&case).await;
-        let second = case
-            .handle
-            .register_automatic_reply_input(
-                &case.credential,
-                &case.producer,
-                Uuid::new_v4(),
-                "synthetic-second",
-            )
-            .await
-            .unwrap()
-            .input_id;
-        let ids = case
-            .handle
-            .queue_whatsapp_export(
-                &case.credential,
-                &case.producer,
-                &case.route,
-                &source(&case),
-                case.input,
-                |_| {
-                    if mode == "silent" {
-                        Ok(ExportBody::Silent {
-                            kind: Silence::NoReply,
-                            cause: "source-no-reply".into(),
-                        })
-                    } else {
-                        Ok(ExportBody::Output(vec![
-                            group(case.input, "export-1", "first"),
-                            group(second, "export-1#1", "second"),
-                        ]))
-                    }
-                },
-            )
-            .await
-            .unwrap();
-        if mode == "partially_accepted" {
-            finish_part(&case, &ids[0], "provider-first").await;
-        }
-        if mode == "prepared" {
-            let _prepared = case.begin(&ids[0], None).await.unwrap();
-        }
-        let mut tx = fence(&case).await;
-        let sealed = seal(&case, &mut tx, &coverage(&case)).await;
-        match mode {
-            "silent" => assert!(matches!(
-                &sealed.unwrap().inventory.receipts[0].disposition,
-                ExportDisposition::Silent {
-                    terminal: Silence::NoReply,
-                    ..
-                }
-            )),
-            "unsent" => assert!(
-                matches!(&sealed.unwrap().inventory.receipts[0].disposition, ExportDisposition::Unsent { adoption_ref } if adoption_ref == "durable-original")
-            ),
-            _ => assert!(matches!(sealed, Err(RuntimeStoreError::Conflict))),
-        }
-    }
-}
-
-#[tokio::test]
-async fn empty_binding_is_sealed_with_explicit_coverage_and_policy_projection() {
-    let case = Case::new().await;
-    enroll(&case).await;
-    open_cut(&case).await;
-    let mut empty = coverage(&case);
-    empty[0].exports.clear();
-    let mut tx = fence(&case).await;
-    // A caller cannot turn a nonempty frozen window into an empty one.
-    assert!(seal(&case, &mut tx, &empty).await.is_err());
-    let frozen: Vec<_> = empty
-        .iter_mut()
-        .map(|row| {
-            row.source_digest = row
-                .export_digest(i64::from(row.producer != "reply"))
-                .unwrap();
-            ProducerFence {
-                binding_id: row.binding_id.clone(),
-                producer: row.producer.clone(),
-                through: row.through,
-                source_digest: row.source_digest.clone(),
-            }
-        })
-        .collect();
-    let sealed = seal_whatsapp_reversal_in(
-        &mut tx,
-        &case.route.account_id,
-        7,
-        MANIFEST,
-        2,
-        &frozen,
-        &empty,
-    )
-    .await
-    .unwrap();
-    assert!(sealed.inventory.receipts.is_empty());
-    let policy = &sealed.inventory.policies[0];
-    assert_eq!(policy.scope, case.route);
-    assert_eq!(policy.binding_generation, 1);
-    assert_eq!(policy.policy.revision, 1);
-    assert!(policy.policy.settings.owner_only());
-    tx.commit().await.unwrap();
-
-    sqlx::raw_sql(
-        "UPDATE whatsapp_sender_accounts SET owner_kind='core';
-         UPDATE whatsapp_transport_accounts SET enabled=1,session_epoch='0000000000000000003';",
-    )
-    .execute(&case.store.pool)
-    .await
-    .unwrap();
-    assert!(case
-        .store
-        .whatsapp_reversal_inventory(&case.route.account_id, 7, 2)
-        .await
-        .is_err());
-}
-
-/// D1 settles only what policy refused. Output still queued at the reversal is
-/// never a silent receipt: a source Legacy cannot regenerate keeps the seal
-/// refused.
-#[tokio::test]
-async fn a_policy_refusal_is_silent_but_queued_output_at_the_reversal_is_not() {
-    for pending in [false, true] {
-        let case = Case::new().await;
-        open_cut(&case).await;
-        let mut plain = source(&case);
-        plain.adoption_ref = None;
-        let ids = case
-            .handle
-            .queue_whatsapp_export(
-                &case.credential,
-                &case.producer,
-                &case.route,
-                &plain,
-                case.input,
-                |_| {
-                    Ok(ExportBody::Output(vec![group(
-                        case.input, "export-1", "first",
-                    )]))
-                },
-            )
-            .await
-            .unwrap();
-        let mut tx = fence(&case).await;
-        if pending {
-            sqlx::query(
-                "UPDATE whatsapp_export_plans SET plan_json=json_set(plan_json,'$.pending_at_reversal',json('true'))",
-            )
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        }
-        sqlx::query("UPDATE whatsapp_sends SET state='refused' WHERE send_id=?")
-            .bind(&ids[0])
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        let sealed = seal(&case, &mut tx, &coverage(&case)).await;
-        if pending {
-            assert!(
-                matches!(sealed, Err(RuntimeStoreError::Conflict)),
-                "{sealed:?}"
-            );
-        } else {
-            assert!(matches!(
-                &sealed.unwrap().inventory.receipts[0].disposition,
-                ExportDisposition::Silent {
-                    terminal: Silence::Suppressed,
-                    ..
-                }
-            ));
-        }
-    }
 }
 
 /// An MCP-delegated reply is planned under an open cut and queues nothing for
@@ -1015,10 +739,10 @@ async fn a_presentation_edit_keeps_the_rest_and_loses_no_queued_send() {
     assert_eq!((stored.revision, stored.settings), (2, settings));
 }
 
-/// Archiving never leaves half a reply behind: an export with one sent and one
-/// refused part cannot be sealed, and that blocks the account's next cut.
+/// Archiving never leaves half a reply behind: every part of an export is sent,
+/// or none is.
 #[tokio::test]
-async fn archiving_waits_for_a_partly_sent_reply_and_the_export_seals() {
+async fn archiving_waits_for_a_partly_sent_reply() {
     use crate::archive_conflicts::*;
     use crate::conversation_resources::ResourceError;
     use orkestr_v2_contracts::{ConversationId, OwnerId};
@@ -1118,15 +842,12 @@ async fn archiving_waits_for_a_partly_sent_reply_and_the_export_seals() {
             }
         }
         assert!(archive().await.unwrap().archived, "{mode}");
-        let mut tx = fence(&case).await;
-        let sealed = seal(&case, &mut tx, &coverage(&case)).await.unwrap();
-        let disposition = &sealed.inventory.receipts[0].disposition;
-        assert!(
-            match mode {
-                "sent" | "link off" => matches!(disposition, ExportDisposition::Sent { .. }),
-                _ => matches!(disposition, ExportDisposition::Unsent { .. }),
-            },
-            "{mode}: {disposition:?}"
-        );
+        let expected = match mode {
+            "sent" | "link off" => "accepted",
+            _ => "refused",
+        };
+        for id in &ids {
+            assert_eq!(case.state(id).await, expected, "{mode}");
+        }
     }
 }

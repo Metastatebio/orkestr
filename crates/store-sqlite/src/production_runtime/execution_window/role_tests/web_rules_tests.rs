@@ -83,7 +83,7 @@ async fn only_an_adapter_line_counts_and_a_turn_with_its_own_line_is_unchanged()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn core_route_uses_its_rules_at_launch_without_any_earlier_whatsapp_turn() {
-    use crate::whatsapp_switch::{RouteManifest, RouteOwner};
+    use crate::whatsapp_switch::RouteManifest;
     let w = Window::open().await;
     let rules_dir = crate::capability_registry::tests::Scratch::new();
     let path = rules_dir.db().with_file_name("rules.md");
@@ -98,10 +98,7 @@ async fn core_route_uses_its_rules_at_launch_without_any_earlier_whatsapp_turn()
     })).unwrap();
     w.f.store.enroll_whatsapp_route(&manifest).await.unwrap();
     w.f.store.configure_whatsapp_route_rules(&manifest).unwrap();
-    w.f.store
-        .switch_whatsapp_route("sender", RouteOwner::Legacy, RouteOwner::Core)
-        .await
-        .unwrap();
+    w.f.store.take_whatsapp_route("sender").await.unwrap();
     let text = consume_deep(&w, "core-route").await;
     assert!(text.starts_with(&format!("[Chat rules vba7816bf8f01: before answering, read {} (cat it) unless you already read this version in this session, and follow it.]\n\n", path.display())), "{text}");
 }

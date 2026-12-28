@@ -1,6 +1,6 @@
 //! Archived chats of the route manifest that have no binding. A Core start
 //! skips them, so one archived chat never holds up the others.
-use super::{Handback, Handover, RouteManifest};
+use super::{Handover, RouteManifest};
 use crate::conversation::archive::archived_in;
 use crate::db;
 use orkestr_v2_application::Result;
@@ -46,20 +46,4 @@ pub(super) fn without(
         .retain(|binding| !skipped.contains(&binding.binding_id));
     handover.bindings.retain(|id, _| !skipped.contains(id));
     (manifest, handover)
-}
-
-/// The handback without entries outside the cut whose binding never existed:
-/// the host writes one for every chat of the manifest, skipped ones included.
-pub(crate) async fn linked_handback_in(
-    tx: &mut SqliteConnection,
-    handback: &Handback,
-    members: &BTreeSet<&str>,
-) -> Result<Handback> {
-    let mut linked = handback.clone();
-    for binding in handback.bindings.keys() {
-        if !members.contains(binding.as_str()) && !has_binding(&mut *tx, binding).await? {
-            linked.bindings.remove(binding);
-        }
-    }
-    Ok(linked)
 }

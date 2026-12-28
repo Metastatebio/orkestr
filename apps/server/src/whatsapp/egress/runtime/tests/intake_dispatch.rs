@@ -196,25 +196,9 @@ async fn the_credential_is_lent_only_while_core_owns_the_route() {
     let route = h.start_with_app(app.clone()).await;
     wait_authority(&route).await;
     assert!(window.has_dispatch_credential().await);
-    // The reversal commits while this process still runs.
-    let handed_back = h
-        .store
-        .switch_all_whatsapp_routes_to_legacy(None)
-        .await
-        .unwrap();
-    assert!(
-        matches!(
-            handed_back,
-            orkestr_v2_store_sqlite::whatsapp_switch::ReversalOutcome::Reversed { .. }
-        ),
-        "{handed_back:?}"
-    );
-    assert!(!window.has_dispatch_credential().await, "handed back");
-    route.shutdown().await;
-    h.select("legacy");
-    let route = h.start_with_app(app.clone()).await;
-    assert!(route.egress().is_none());
-    assert!(!window.has_dispatch_credential().await, "Legacy");
+    // The account changes hands while this process still runs.
+    h.lose_the_account().await;
+    assert!(!window.has_dispatch_credential().await);
     route.shutdown().await;
     let _ = app.shutdown_beta_window().await;
 }

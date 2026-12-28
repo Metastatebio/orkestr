@@ -1,10 +1,9 @@
-//! Route switch for one physical WhatsApp account between the adapter route
-//! and Core.
+//! Core's route for one physical WhatsApp account.
 //!
 //! A reviewed manifest enrolls every binding of the account in one transaction.
-//! An account owned by the adapter has its transport disabled, which fences
-//! leaf sessions. The switch moves the account with a compare-and-swap on the
-//! sender owner. Each move advances the epoch and fences earlier leaf sessions.
+//! A new account starts without an owner and with its transport disabled,
+//! which fences leaf sessions. Core takes it with a compare-and-swap that
+//! advances the epoch. There is no way back.
 use crate::conversation::archive::{archived_in, archived_links_in};
 use crate::{db, OwnerId, Store};
 use orkestr_v2_application::{Result, StoreError};
@@ -25,11 +24,10 @@ pub use policies::{ManifestEgressPolicy, PolicyEnrollment};
 #[cfg(test)]
 mod tests;
 
-pub(crate) use archived::linked_handback_in;
 #[cfg(test)]
 pub(crate) use handover::fixture_handover;
-pub use handover::{Handback, HandbackBinding, Handover, HandoverBinding};
-pub use owner::{Preseal, ReversalOutcome};
+pub use handover::{Handover, HandoverBinding};
+pub use owner::check_whatsapp_route;
 
 pub const MANIFEST_FORMAT: &str = "orkestr-whatsapp-route-manifest-v1";
 const MAX_BINDINGS: usize = 512;
@@ -115,22 +113,6 @@ impl ManifestRole {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum RouteOwner {
-    Legacy,
-    Core,
-}
-
-impl RouteOwner {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Legacy => "legacy",
-            Self::Core => "core",
-        }
-    }
-}
-
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct EnrollReceipt {
     pub manifest_sha256: String,
@@ -148,20 +130,17 @@ pub struct EnrollReceipt {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum SwitchOutcome {
     Switched {
-        owner: RouteOwner,
         transport_epoch: u64,
-        cancelled_sends: u64,
         unsettled_ingress: i64,
     },
-    Unchanged {
-        owner: RouteOwner,
-    },
+    /// Core already owns the account.
+    Unchanged,
     Refused {
         reason: &'static str,
     },
 }
 
-/// Read-only counters for the cut, the probe and the reversal.
+/// Read-only counters of one account's route.
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct RouteReport {
     pub account_id: String,
@@ -183,8 +162,7 @@ pub struct RouteReport {
 }
 
 impl RouteReport {
-    /// Messages Core accepted but has not admitted yet. Reversal keeps them in
-    /// Core custody; an operator reconciles them before deleting the route.
+    /// Messages Core accepted but has not admitted yet.
     pub fn ingress_unsettled(&self) -> i64 {
         ["reserved", "held"]
             .iter()
@@ -192,7 +170,7 @@ impl RouteReport {
             .sum()
     }
 
-    /// Core sends that are queued, waiting or ambiguous. Legacy never sends them.
+    /// Core sends that are queued, waiting or ambiguous.
     pub fn sends_unsettled(&self) -> i64 {
         ["queued", "in_flight", "retry_wait", "terminal_unknown"]
             .iter()
@@ -330,7 +308,7 @@ impl Store {
     /// Enroll every binding of the manifest at once, except those of archived
     /// chats that have none yet. A replay of the same rows
     /// preserves enrolled bindings. A leaf pin change requires an explicit
-    /// rotation. An account owned by Legacy has its transport disabled.
+    /// rotation. An account Core has not taken has its transport disabled.
     pub async fn enroll_whatsapp_route(&self, manifest: &RouteManifest) -> Result<EnrollReceipt> {
         let owner = manifest.validate()?;
         let owner = owner.to_string();
@@ -493,18 +471,36 @@ impl Store {
     }
 }
 
-async fn enroll_transport(tx: &mut SqliteConnection, manifest: &RouteManifest) -> Result<()> {
-    let account = manifest.account_id.as_str();
+/// What enrolling the manifest's leaf pin has to write.
+enum PinChange {
+    None,
+    Rotate { epoch: String },
+    Create,
+}
+
+async fn pin_change(tx: &mut SqliteConnection, manifest: &RouteManifest) -> Result<PinChange> {
     let transport: Option<(String, String)> = sqlx::query_as(
         "SELECT peer_id,session_epoch FROM whatsapp_transport_accounts WHERE account_id=?",
     )
-    .bind(account)
+    .bind(&manifest.account_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(db)?;
     match transport {
-        Some((peer, _)) if peer == manifest.peer_id => {}
+        Some((peer, _)) if peer == manifest.peer_id => Ok(PinChange::None),
         Some((peer, epoch)) if manifest.peer_rotation_from.as_ref() == Some(&peer) => {
+            Ok(PinChange::Rotate { epoch })
+        }
+        None if manifest.peer_rotation_from.is_none() => Ok(PinChange::Create),
+        _ => Err(StoreError::Conflict),
+    }
+}
+
+async fn enroll_transport(tx: &mut SqliteConnection, manifest: &RouteManifest) -> Result<()> {
+    let account = manifest.account_id.as_str();
+    match pin_change(tx, manifest).await? {
+        PinChange::None => {}
+        PinChange::Rotate { epoch } => {
             let renewed = epoch_after(&epoch)?;
             owner::retire_stale_sender(tx, account).await?;
             sqlx::query(
@@ -518,9 +514,7 @@ async fn enroll_transport(tx: &mut SqliteConnection, manifest: &RouteManifest) -
             .await
             .map_err(unique_conflict)?;
         }
-        Some(_) => return Err(StoreError::Conflict),
-        None if manifest.peer_rotation_from.is_some() => return Err(StoreError::Conflict),
-        None => {
+        PinChange::Create => {
             sqlx::query(
                 "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,enabled) VALUES(?,?,0)",
             )

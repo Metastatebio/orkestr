@@ -5,7 +5,8 @@ use crate::whatsapp::leaf_link::{FrameWriter, LeafHandle, LeafLink};
 use axum::body::to_bytes;
 use orkestr_v2_contracts::whatsapp_transport::group::{GroupEnvelopeV1, GroupSource};
 use orkestr_v2_contracts::whatsapp_transport::{Decimal, FailureCode};
-use orkestr_v2_store_sqlite::whatsapp_switch::{RouteManifest, RouteOwner, MANIFEST_FORMAT};
+use orkestr_v2_store_sqlite::whatsapp_switch::{RouteManifest, MANIFEST_FORMAT};
+use sqlx::Connection;
 use std::collections::HashMap;
 use std::sync::{Arc as StdArc, Mutex as StdMutex};
 use tokio::io::AsyncReadExt;
@@ -228,11 +229,7 @@ async fn core_fixture() -> CoreFixture {
         }],
     };
     state.store.enroll_whatsapp_route(&manifest).await.unwrap();
-    state
-        .store
-        .switch_whatsapp_route(ACCOUNT, RouteOwner::Legacy, RouteOwner::Core)
-        .await
-        .unwrap();
+    state.store.take_whatsapp_route(ACCOUNT).await.unwrap();
     let handle = LeafHandle::default();
     handle.set_account(ACCOUNT);
     state.whatsapp_leaf = Some(handle.clone());
@@ -523,9 +520,13 @@ async fn a_chat_is_not_continued_after_core_loses_the_route() {
     f.handle
         .links()
         .remove(&f.handle.links().current(ACCOUNT).unwrap());
-    state
-        .store
-        .switch_whatsapp_route(ACCOUNT, RouteOwner::Core, RouteOwner::Legacy)
+    let mut db = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(f.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy'")
+        .execute(&mut db)
         .await
         .unwrap();
     assert!(!listing(&state, &f.headers).await.available);

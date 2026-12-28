@@ -1,5 +1,5 @@
 //! Manifest egress policies at the switch: the switch point, restarts,
-//! drift, a re-cut after a reversal and a refused move.
+//! drift and a refused move.
 use super::super::*;
 use super::*;
 use crate::whatsapp::egress::SendScope;
@@ -185,7 +185,7 @@ async fn policies_enroll_with_the_switch_point_and_survive_restarts() {
     f.message(0, 4).await;
     f.message(0, 9).await;
     f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
-    // Legacy enrollment writes no policy.
+    // Enrollment alone writes no policy.
     assert_eq!(f.stored(0).await.revision, 0);
 
     let cut = fixture_handover(&f.manifest, 1);
@@ -195,10 +195,7 @@ async fn policies_enroll_with_the_switch_point_and_survive_restarts() {
         .await
         .unwrap();
     assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
-    assert_eq!(
-        (receipt.created, receipt.restarted, receipt.kept),
-        (2, 0, 0)
-    );
+    assert_eq!((receipt.created, receipt.kept), (2, 0));
     assert_eq!(receipt.missing, vec!["fixture-binding-2".to_string()]);
     let first = f.stored(0).await;
     assert_eq!(first.revision, 1);
@@ -219,7 +216,7 @@ async fn policies_enroll_with_the_switch_point_and_survive_restarts() {
         .switch_whatsapp_route_with_cut(&f.manifest, &cut)
         .await
         .unwrap();
-    assert!(matches!(outcome, SwitchOutcome::Unchanged { .. }));
+    assert_eq!(outcome, SwitchOutcome::Unchanged);
     assert_eq!((receipt.created, receipt.kept), (0, 2));
     assert_eq!(f.stored(0).await, first);
 
@@ -237,36 +234,6 @@ async fn policies_enroll_with_the_switch_point_and_survive_restarts() {
     assert_eq!(receipt.drifted, vec!["fixture-binding-0".to_string()]);
     assert_eq!(receipt.kept, 1);
     assert_eq!(f.stored(0).await, first);
-
-    // A reversal seals the cut; a new cut fixes a fresh switch point under
-    // the next revision.
-    let ReversalOutcome::Reversed { seals, .. } = f
-        .store
-        .switch_all_whatsapp_routes_to_legacy(Some(&cut.unchanged_handback()))
-        .await
-        .unwrap()
-    else {
-        panic!("reversal refused");
-    };
-    assert!(matches!(
-        seals.as_slice(),
-        [(
-            _,
-            crate::whatsapp::egress::SealStatus::Sealed { generation: 1, .. }
-        )]
-    ));
-    f.message(0, 15).await;
-    let (outcome, receipt) = f
-        .store
-        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 2))
-        .await
-        .unwrap();
-    assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
-    assert_eq!((receipt.created, receipt.restarted), (0, 2));
-    let recut = f.stored(0).await;
-    assert_eq!(recut.revision, 2);
-    assert_eq!(recut.settings.presentation.switched_sequence, 15);
-    assert!(recut.settings.presentation.switched_ms >= first.settings.presentation.switched_ms);
 }
 
 #[tokio::test]
@@ -418,58 +385,15 @@ async fn an_owner_edit_wins_over_the_manifest_and_is_not_drift() {
             .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 1))
             .await
             .unwrap();
-        assert!(matches!(outcome, SwitchOutcome::Unchanged { .. }));
-        assert_eq!(
-            (receipt.owner_edited, receipt.kept, receipt.restarted),
-            (1, 1, 0)
-        );
-        assert!(receipt.drifted.is_empty() && receipt.overridden.is_empty());
+        assert_eq!(outcome, SwitchOutcome::Unchanged);
+        assert_eq!((receipt.owner_edited, receipt.kept), (1, 1));
+        assert!(receipt.drifted.is_empty());
         assert_eq!(f.stored(0).await, edited);
     }
 
-    // A re-cut advances the switch point and the revision but keeps the
-    // owner's settings, and alerts that the manifest says something else.
-    assert!(matches!(
-        f.store
-            .switch_all_whatsapp_routes_to_legacy(Some(
-                &fixture_handover(&f.manifest, 1).unchanged_handback(),
-            ))
-            .await
-            .unwrap(),
-        ReversalOutcome::Reversed { .. }
-    ));
-    f.message(0, 20).await;
-    let (outcome, receipt) = f
-        .store
-        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 2))
-        .await
-        .unwrap();
-    assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
-    assert_eq!(
-        (receipt.owner_edited, receipt.restarted),
-        (1, 1),
-        "{receipt:?}"
-    );
-    assert_eq!(receipt.overridden, vec!["fixture-binding-0".to_string()]);
-    let recut = f.stored(0).await;
-    assert_eq!(recut.revision, 3);
-    assert_eq!(
-        recut.settings.presentation.reply_prefix.as_deref(),
-        Some("owner:")
-    );
-    assert_eq!(recut.settings.presentation.switched_sequence, 20);
-    assert!(recut.settings.presentation.switched_ms >= edited.settings.presentation.switched_ms);
-
-    // The kept edit still counts as the owner's: a restart is quiet, and a
-    // second owner edit is still accepted at the new revision.
-    let (_, receipt) = f
-        .store
-        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 2))
-        .await
-        .unwrap();
-    assert_eq!((receipt.owner_edited, receipt.drifted.len()), (1, 0));
+    // A second owner edit is still accepted.
     f.owner_edit(0, "again:").await;
-    assert_eq!(f.stored(0).await.revision, 4);
+    assert_eq!(f.stored(0).await.revision, 3);
 }
 
 #[tokio::test]
@@ -480,37 +404,34 @@ async fn a_policy_the_store_refuses_is_reported_as_its_own_reason() {
         .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 1))
         .await
         .unwrap();
-    f.store
-        .switch_all_whatsapp_routes_to_legacy(None)
-        .await
-        .unwrap();
-    // A stored policy of a newer binding generation than the live one.
-    sqlx::query("UPDATE whatsapp_egress_policies SET binding_generation=99 WHERE binding_id='fixture-binding-0'")
-        .execute(&f.store.pool)
-        .await
-        .unwrap();
-    let (outcome, receipt) = f
-        .store
-        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 1))
-        .await
-        .unwrap();
-    assert_eq!(
-        outcome,
-        SwitchOutcome::Refused {
-            reason: "policy_conflict"
-        }
-    );
-    assert_eq!(receipt, PolicyEnrollment::default());
-    // The whole move rolled back.
-    assert_eq!(
-        f.store
-            .whatsapp_route_report(ACCOUNT)
+    // A second move finds a policy with an old switch point, and then one of a
+    // newer binding generation than the live one.
+    for generation in [1, 99] {
+        sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy'")
+            .execute(&f.store.pool)
             .await
-            .unwrap()
-            .owner
-            .as_deref(),
-        Some("legacy")
-    );
+            .unwrap();
+        sqlx::query("UPDATE whatsapp_egress_policies SET binding_generation=? WHERE binding_id='fixture-binding-0'")
+            .bind(generation)
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        let (outcome, receipt) = f
+            .store
+            .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 1))
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome,
+            SwitchOutcome::Refused {
+                reason: "policy_conflict"
+            }
+        );
+        assert_eq!(receipt, PolicyEnrollment::default());
+        // The whole move rolled back.
+        let report = f.store.whatsapp_route_report(ACCOUNT).await.unwrap();
+        assert_eq!(report.owner.as_deref(), Some("legacy"));
+    }
 }
 
 /// The state a later release writes when the owner archives a chat.
@@ -554,25 +475,8 @@ async fn a_core_start_accepts_an_archived_chat_but_no_other_paused_link() {
         .switch_whatsapp_route_with_cut(&f.manifest, &handover)
         .await
         .unwrap();
-    assert!(matches!(outcome, SwitchOutcome::Unchanged { .. }));
+    assert_eq!(outcome, SwitchOutcome::Unchanged);
     assert_eq!((receipt.kept, receipt.drifted.len()), (2, 0));
-    // So do a reversal and a fresh cut.
-    assert!(matches!(
-        f.store
-            .switch_all_whatsapp_routes_to_legacy(Some(&handover.unchanged_handback()))
-            .await
-            .unwrap(),
-        ReversalOutcome::Reversed { seals, .. } if matches!(
-            seals.as_slice(),
-            [(_, crate::whatsapp::egress::SealStatus::Sealed { .. })]
-        )
-    ));
-    let (outcome, _) = f
-        .store
-        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 2))
-        .await
-        .unwrap();
-    assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
     let state: String = sqlx::query_scalar(
         "SELECT state FROM whatsapp_ingress_bindings WHERE binding_id='fixture-binding-0'",
     )
@@ -604,7 +508,7 @@ async fn a_core_start_accepts_an_archived_chat_but_no_other_paused_link() {
 }
 
 /// One archived chat without a binding must not hold up the account: the start
-/// skips it, on every start, and so do the reversal and the next cut.
+/// skips it, on every start.
 #[tokio::test]
 async fn a_core_start_skips_an_archived_chat_without_a_binding() {
     let f = Fixture::new().await;
@@ -652,20 +556,4 @@ async fn a_core_start_skips_an_archived_chat_without_a_binding() {
         .map(|(_, binding)| binding)
         .collect();
     assert_eq!(on, ["fixture-binding-1", "fixture-binding-2"]);
-    assert!(matches!(
-        f.store
-            .switch_all_whatsapp_routes_to_legacy(Some(&handover.unchanged_handback()))
-            .await
-            .unwrap(),
-        ReversalOutcome::Reversed { seals, .. } if matches!(
-            seals.as_slice(),
-            [(_, crate::whatsapp::egress::SealStatus::Sealed { .. })]
-        )
-    ));
-    let (outcome, _) = f
-        .store
-        .switch_whatsapp_route_with_cut(&f.manifest, &fixture_handover(&f.manifest, 2))
-        .await
-        .unwrap();
-    assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
 }

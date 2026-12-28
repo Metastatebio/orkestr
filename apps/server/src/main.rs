@@ -25,6 +25,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     }
+    if arguments.first().map(String::as_str) == Some("--check-whatsapp-route") {
+        let [_, database, route] = arguments.as_slice() else {
+            return Err("usage: orkestr-v2-server --check-whatsapp-route DATABASE ROUTE_FILE\n\
+                 Run it as Core's user with a read-only view of the data directory while Core runs. \
+                 Never run it as root on a closed database: SQLite leaves root-owned -wal and -shm \
+                 files, and Core cannot start."
+                .into());
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let bindings = runtime.block_on(orkestr_v2_server::whatsapp_route::check(
+            std::path::Path::new(database),
+            std::path::Path::new(route),
+        ))?;
+        println!("whatsapp_route_check ok bindings={bindings}");
+        return Ok(());
+    }
     if arguments == ["--recover-owner-password"] {
         #[cfg(target_os = "linux")]
         {
