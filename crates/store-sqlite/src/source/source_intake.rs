@@ -47,6 +47,7 @@ const STARTED_WITH: &str = "i.admitted_run_id=? AND NOT EXISTS(SELECT 1 FROM pro
 const STEERED: &str = "EXISTS(SELECT 1 FROM production_steering t
  WHERE t.message_id=i.message_id AND t.owner_id=m.owner_id AND t.run_id=?
   AND t.state IN ('delivery_unknown','acknowledged')
+  AND (t.written_bytes>0 OR t.browser_token_hash NOT GLOB 'core-queue:*')
   AND CASE WHEN t.browser_token_hash GLOB 'core-queue:*' THEN CAST(substr(t.browser_token_hash,12) AS INTEGER)
        ELSE unixepoch(e.occurred_at,'subsec')*1000 END<=?)";
 

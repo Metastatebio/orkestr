@@ -6,7 +6,10 @@
 //! refused one returns to the queue (`acknowledge_codex_steering`) and is not
 //! offered again. Anything this module leaves alone waits as before.
 use super::*;
-use crate::production_runtime::deep_groups::{DEEP_GROUP_TEXT_BUDGET, OWNER_INPUT};
+use crate::production_runtime::deep_groups::{
+    DEEP_GROUP_MAX_INPUTS, DEEP_GROUP_TEXT_BUDGET, OWNER_INPUT,
+};
+use crate::whatsapp_ingress::READMIT_REQUEST_PREFIX;
 
 /// Which conversations add a waiting owner message to the running request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -37,7 +40,6 @@ pub(crate) const UNWRITTEN: &str = "EXISTS(SELECT 1 FROM production_steering u
 const REQUEST_PREFIX: &str = "core-queue:";
 /// Before the owner's words, so that the turn knows what they are.
 pub(super) const NOTE: &str = "[The owner sent this while you were working on their request. Answer it now in one short message of its own, then go on. If it changes the task, follow it. Your final reply covers both.]";
-const MAX_BYTES: usize = DEEP_GROUP_TEXT_BUDGET;
 
 /// Words that ask for a stop. A turn must not read them as part of its task.
 const STOP_WORDS: [&str; 10] = [
@@ -74,10 +76,13 @@ struct Waiting {
 }
 
 /// The oldest message typed in the chat, if the owner sent it, it joined the
-/// window of the owner's running request `run` and it is plain text.
+/// window of the owner's running request `run` from the same chat and it is
+/// plain text. One turn takes in no more than a group may hold, its first
+/// message included: a continuation repeats all of it.
 async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waiting>> {
     let row = sqlx::query(&format!(
         "SELECT i.event_id,i.message_id,i.sequence,m.text FROM production_runs r
+          JOIN messages rm ON rm.id=r.message_id
           JOIN execution_window_inputs rw ON rw.event_id=r.event_id
           JOIN execution_windows w ON w.id=rw.window_id AND w.state='active'
           JOIN execution_window_inputs wi ON wi.window_id=w.id
@@ -94,7 +99,12 @@ async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waitin
           AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
           AND NOT EXISTS(SELECT 1 FROM whatsapp_ingress_media x WHERE (x.binding_id,x.event_id)=(e.binding_id,e.event_id))
           AND NOT EXISTS(SELECT 1 FROM message_reply_to p WHERE p.message_id=i.message_id)
-          AND length(CAST(m.text AS BLOB))<=?2
+          AND EXISTS(SELECT 1 FROM whatsapp_ingress_events o WHERE o.binding_id=e.binding_id AND o.kind='message' AND o.state='admitted'
+               AND o.message_id=CASE WHEN substr(rm.request_key,1,length(?4))=?4 THEN substr(rm.request_key,length(?4)+1,36) ELSE rm.id END)
+          AND length(CAST(m.text AS BLOB))+(SELECT coalesce(sum(length(CAST(tm.text AS BLOB))),0) FROM reasoning_inbox t
+               JOIN messages tm ON tm.id=t.message_id WHERE t.conversation_id=r.conversation_id AND t.admitted_run_id=r.id)<=?2
+          AND (SELECT count(*) FROM reasoning_inbox t WHERE t.conversation_id=r.conversation_id AND (t.admitted_run_id=r.id
+               OR EXISTS(SELECT 1 FROM production_steering p WHERE p.event_id=t.event_id AND p.run_id=r.id AND p.state IN ('delivery_unknown','acknowledged'))))<?3
           AND NOT EXISTS(SELECT 1 FROM reasoning_inbox j
                 JOIN message_authors ja ON ja.message_id=j.message_id AND ja.author IN ('owner','member')
                WHERE j.conversation_id=i.conversation_id AND j.sequence<i.sequence AND j.state IN ('queued','claimed')
@@ -103,7 +113,9 @@ async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waitin
          ORDER BY i.sequence LIMIT 1"
     ))
     .bind(run)
-    .bind(MAX_BYTES as i64)
+    .bind(DEEP_GROUP_TEXT_BUDGET as i64)
+    .bind(DEEP_GROUP_MAX_INPUTS as i64)
+    .bind(READMIT_REQUEST_PREFIX)
     .fetch_optional(conn)
     .await
     .map_err(db)?;
@@ -115,6 +127,22 @@ async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waitin
             text: row.get("text"),
         })
         .filter(|waiting| !command(&waiting.text)))
+}
+
+/// The turn did not take `event` in, and it waits again. The owner's Stop of
+/// that turn found it taken, so it is held only now, like what waited then.
+pub(super) async fn hold_behind_stop(tx: &mut SqliteConnection, event: &str) -> Result<()> {
+    sqlx::query("INSERT INTO production_held_inputs(event_id,conversation_id,scope_sequence,message_id,boundary_event_id,reason)
+         SELECT i.event_id,i.conversation_id,i.sequence,i.message_id,b.event_id,'stop_boundary'
+           FROM reasoning_inbox i JOIN production_steering s ON s.event_id=i.event_id
+           JOIN production_stop_boundaries b ON b.run_id=s.run_id AND b.conversation_id=i.conversation_id AND i.sequence<=b.through_scope_sequence
+          WHERE i.event_id=? AND i.state='queued' AND NOT EXISTS(SELECT 1 FROM production_held_inputs h WHERE h.event_id=i.event_id)
+          ORDER BY b.through_scope_sequence LIMIT 1")
+        .bind(event)
+        .execute(tx)
+        .await
+        .map_err(db)?;
+    Ok(())
 }
 
 /// The window ends and Core lost its process before it wrote a message it had
@@ -147,6 +175,7 @@ pub(in crate::production_runtime) async fn hand_back_unwritten(
             .execute(&mut *tx)
             .await
             .map_err(db)?;
+        hold_behind_stop(tx, event).await?;
     }
     Ok(events)
 }

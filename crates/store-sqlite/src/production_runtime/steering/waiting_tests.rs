@@ -29,6 +29,7 @@ async fn working() -> (Case, CodexSteeringAuthority) {
         .await
         .unwrap();
     joins_window(&f, &message).await;
+    came_in(&f, "head", &message).await;
     (f, a)
 }
 
@@ -55,11 +56,15 @@ async fn arrives(f: &Case, key: &str, text: &str, author: InputAuthor) -> Receip
         .await
         .unwrap()
         .receipt;
-    sql(f, "INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,metadata_sha256,content_sha256,receipt_json,message_id,accepted_event_id)
-            SELECT 'binding',?1,?1,printf('%019d',m.sequence),'message','sender','participant','owner','Owner',0,0,'0000000000000000001',1,printf('%019d',1),'admitted',?2,?2,'{}',m.id,?3 FROM messages m WHERE m.id=?4",
-        &[key, &"0".repeat(64), &receipt.event_id.to_string(), &receipt.message_id.to_string()]).await;
+    came_in(f, key, &receipt.message_id.to_string()).await;
     joins_window(f, &receipt.message_id.to_string()).await;
     receipt
+}
+
+async fn came_in(f: &Case, key: &str, message: &str) {
+    sql(f, "INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,metadata_sha256,content_sha256,receipt_json,message_id,accepted_event_id)
+            SELECT 'binding',?1,?1,printf('%019d',m.sequence),'message','sender','participant','owner','Owner',0,0,'0000000000000000001',1,printf('%019d',1),'admitted',?2,?2,'{}',m.id,i.event_id FROM messages m JOIN reasoning_inbox i ON i.message_id=m.id WHERE m.id=?3",
+        &[key, &"0".repeat(64), message]).await;
 }
 
 async fn says(f: &Case, key: &str, text: &str) -> Receipt {
@@ -160,6 +165,66 @@ async fn an_unconfirmed_message_is_neither_queued_nor_written_again() {
     assert_eq!(state, "delivery_unknown");
     says(&f, "following", "And the time.").await;
     assert!(next(&f, &a).await.is_none());
+}
+
+/// One turn takes in what a group may hold, its first message included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_takes_in_no_more_than_a_group_may_hold() {
+    async fn taken(f: &Case, a: &CodexSteeringAuthority) -> usize {
+        let mut count = 0;
+        while let Some(mut delivery) = next(f, a).await {
+            write(f, &mut delivery);
+            f.handle
+                .acknowledge_codex_steering(*delivery, 1, true)
+                .await
+                .unwrap();
+            count += 1;
+        }
+        count
+    }
+    let (f, a) = working().await;
+    for n in 0..DEEP_GROUP_MAX_INPUTS + 2 {
+        says(&f, &format!("short-{n}"), "One more thing.").await;
+    }
+    assert_eq!(taken(&f, &a).await, DEEP_GROUP_MAX_INPUTS - 1);
+
+    let (f, a) = working().await;
+    let long = "x".repeat(DEEP_GROUP_TEXT_BUDGET / 2);
+    says(&f, "long-1", &long).await;
+    let second = says(&f, "long-2", &long).await;
+    // The first message of the turn counts too, so the second does not fit.
+    assert_eq!(taken(&f, &a).await, 1);
+    assert_eq!(inbox(&f, &second).await, ("queued".into(), None));
+    // A shorter one does not pass it.
+    says(&f, "short", "One more thing.").await;
+    assert_eq!(taken(&f, &a).await, 0);
+}
+
+/// The owner's Stop holds what waits. A message on its way into the turn joins
+/// them once the turn has refused it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_refused_after_a_stop_is_held() {
+    let (f, a) = working().await;
+    let message = says(&f, "late", "One more thing.").await;
+    let mut delivery = next(&f, &a).await.unwrap();
+    write(&f, &mut delivery);
+    let run = a.provider.run.run_id.to_string();
+    sql(&f, "INSERT INTO production_cancellations(run_id,event_id,request_key,lease_generation,dispatch_fence,lease_deadline_ms,receipt_state,inflight_status)
+             SELECT id,event_id,'stop',lease_generation,dispatch_fence,lease_deadline_ms,'cancel_requested','unknown' FROM production_runs WHERE id=?", &[&run]).await;
+    sql(&f, "INSERT INTO production_stop_boundaries(event_id,owner_id,conversation_id,run_id,through_scope_sequence)
+             SELECT event_id,owner_id,conversation_id,id,1000 FROM production_runs WHERE id=?", &[&run]).await;
+    f.handle
+        .acknowledge_codex_steering(*delivery, 1, false)
+        .await
+        .unwrap();
+    assert_eq!(inbox(&f, &message).await, ("queued".into(), None));
+    let held: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ordinary_input_holds WHERE event_id=?")
+            .bind(message.event_id.to_string())
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+    assert_eq!(held, 1);
 }
 
 /// Core died between taking a message and writing it, or right after: only

@@ -236,6 +236,13 @@ impl Store {
             if requeued != 1 {
                 return Err(RuntimeStoreError::Conflict);
             }
+            let event: String =
+                sqlx::query_scalar("SELECT event_id FROM production_steering WHERE id=?")
+                    .bind(delivery.reservation.id.to_string())
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            waiting::hold_behind_stop(&mut tx, &event).await?;
         }
         let conversation = &delivery.reservation.authority.provider.run.conversation_id;
         self.commit_inbox(tx, conversation).await.map_err(db)

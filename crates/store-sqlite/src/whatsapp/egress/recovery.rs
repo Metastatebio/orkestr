@@ -48,6 +48,8 @@ pub struct RecoveryEvidence {
     /// It was written into another message's turn, that turn is answered, and
     /// nothing ever confirmed that the turn read it.
     pub unconfirmed: bool,
+    /// As above, but the confirmation may still come: nothing to say yet.
+    pub settling: bool,
     /// Ingress roots of the messages the latest attempt's turn took in.
     pub joining: Vec<String>,
     /// A preceding Deep turn is still running, or when it stopped blocking.
@@ -104,12 +106,15 @@ const SUCCESSORS: &str = "
       JOIN source_admission_fences f ON f.message_id=m.id AND f.source_run_id=r.id
       WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.message_id=?3";
 
-/// SQL: input `i` went from the queue into a turn that is answered and
-/// never confirmed it. A turn settles its steer before it is accepted.
-const UNCONFIRMED: &str = "EXISTS(SELECT 1 FROM production_steering s
-      JOIN production_acceptances a ON a.run_id=s.run_id
-     WHERE s.event_id=i.event_id AND s.run_id=i.admitted_run_id
-       AND s.state='delivery_unknown' AND s.written_bytes>0)";
+/// Seconds since the turn that took input `?1` from the queue was answered, if
+/// it never confirmed the input.
+const UNCONFIRMED_FOR: &str = "
+    SELECT unixepoch()-unixepoch(e.occurred_at) FROM reasoning_inbox i
+      JOIN production_steering s ON s.event_id=i.event_id AND s.run_id=i.admitted_run_id
+      JOIN production_acceptances a ON a.run_id=s.run_id JOIN events e ON e.id=a.event_id
+     WHERE i.event_id=?1 AND s.state='delivery_unknown' AND s.written_bytes>0";
+/// The turn waits this long at most for the confirmation, with a margin.
+const SETTLED_S: i64 = 30;
 /// Whether another message's Deep run took input `?1` in, and that message is
 /// one this binding answers. Anything else leaves the input without an answer
 /// here, so it keeps its own notice.
@@ -226,13 +231,11 @@ impl Store {
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
-        let unconfirmed = sqlx::query_scalar(&format!(
-            "SELECT EXISTS(SELECT 1 FROM reasoning_inbox i WHERE i.event_id=? AND {UNCONFIRMED})"
-        ))
-        .bind(&latest.event_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db)?;
+        let unconfirmed_for: Option<i64> = sqlx::query_scalar(UNCONFIRMED_FOR)
+            .bind(&latest.event_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
         let joined = sqlx::query_scalar(JOINED)
             .bind(&latest.event_id)
             .bind(binding)
@@ -261,7 +264,8 @@ impl Store {
             attempts,
             runs,
             joined,
-            unconfirmed,
+            unconfirmed: unconfirmed_for.is_some_and(|for_s| for_s >= SETTLED_S),
+            settling: unconfirmed_for.is_some_and(|for_s| for_s < SETTLED_S),
             joining,
             waiting_behind,
             waited_until_ms,

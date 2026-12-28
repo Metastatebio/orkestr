@@ -236,6 +236,10 @@ pub async fn step_with<V: CoreView, E: Effects>(
             prune(state);
             return Ok(Vec::new());
         }
+        if evidence.settling {
+            state.rows[index] = head;
+            return Ok(Vec::new());
+        }
         unconfirmed = evidence.unconfirmed;
         if let Some(admission) = restore::unfinished_retry(&head, latest) {
             let action = readmit_action(&admission);

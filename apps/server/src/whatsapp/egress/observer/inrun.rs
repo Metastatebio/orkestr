@@ -1259,6 +1259,7 @@ mod tests {
                 runs: Vec::new(),
                 joined: false,
                 unconfirmed: false,
+                settling: false,
                 joining,
                 waiting_behind: false,
                 waited_until_ms: None,
