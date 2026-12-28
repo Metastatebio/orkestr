@@ -4,7 +4,7 @@
 Uses only this conversation's agent grant (never owner credentials) against
 the ledger API. Subcommands: snapshot [--json], task-create, task-checkpoint,
 task-complete, request-open, request-adopt-question, request-cancel, bind, pause, resume, cancel,
-wait, dependency-record, dependency-satisfy, goal-update, goal-propose, goal-event,
+wait, dependency-record, dependency-satisfy, goals-on, goal-update, goal-propose, goal-event,
 goal-iteration-result, goal-iteration-decide, work-read, work-commit, work-fields, work-evidence,
 work-progress, work-unassigned, instructions [--version] (see `ledger.py
 SUBCOMMAND --help`). Every change prints its command id first, on stderr.

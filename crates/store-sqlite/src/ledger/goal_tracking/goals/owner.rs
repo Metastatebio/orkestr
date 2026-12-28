@@ -183,7 +183,7 @@ async fn record(
         .await
         .map_err(unavailable)?;
     if !off {
-        read::write_setting(c, ctx, conversation, true).await?;
+        read::write_setting(c, ctx, conversation, true, None).await?;
     }
     let notice_key = format!("owner_notice:{revision}");
     let notice = tell_thread.then_some((notice_key.as_str(), r#"{"tell_thread":true}"#));
