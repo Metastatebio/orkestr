@@ -4,6 +4,7 @@
 
 use super::super::super::adapter_exports::{ExportIdentity, NeedsYouFooter};
 use super::super::super::reply_files::{self, FilePolicy, Prepared};
+use super::super::super::table_files;
 use super::super::super::text::py_strip;
 use super::super::view::{identity_of, matching_run_ids};
 use super::super::{Binding, CoreView, ObserverError, Pass};
@@ -293,6 +294,7 @@ pub async fn prepare_files(binding: &Binding<'_>, text: &str) -> Result<Prepared
     let policy = FilePolicy {
         enabled: binding.policy.reply_files_enabled,
         attachments: binding.policy.attachments,
+        tables: table_files::enabled(),
     };
     Ok(binding
         .reply_files(binding.export_root, policy, text)

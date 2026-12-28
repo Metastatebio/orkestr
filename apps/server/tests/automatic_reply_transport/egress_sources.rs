@@ -44,7 +44,12 @@ pub(super) fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope
     }
 }
 
-async fn post(c: &Case, key: &str, author: ConversationPostAuthor, text: &str) -> uuid::Uuid {
+pub(super) async fn post(
+    c: &Case,
+    key: &str,
+    author: ConversationPostAuthor,
+    text: &str,
+) -> uuid::Uuid {
     c.store
         .create_conversation_post(
             &c.token,

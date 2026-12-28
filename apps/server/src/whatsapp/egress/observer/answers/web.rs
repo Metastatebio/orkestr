@@ -171,6 +171,10 @@ pub async fn discover<V: CoreView>(
                 // answer to it still reaches the group.
                 uuid::Uuid::parse_str(message_id).map_err(|_| refused("snapshot_shape"))?;
                 await_internal(state, row, "Message correction", pass.now_ms);
+                // After a restart its answer may be queued already.
+                state
+                    .watches
+                    .retain(|w| w.message_id != message_id || !answered(pass, w));
             }
             // `actor_kind` is the message's author.
             let author = row.get("actor_kind").and_then(Value::as_str);

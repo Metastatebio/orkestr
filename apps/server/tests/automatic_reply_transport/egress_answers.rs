@@ -2,7 +2,7 @@
 //! binding queues them once while an adapter-served binding queues nothing.
 use super::fixture::Case;
 use orkestr_v2_application::IntakeStore;
-use orkestr_v2_contracts::MessageInput;
+use orkestr_v2_contracts::{AttachmentReference, MessageInput};
 use orkestr_v2_server::whatsapp_egress::{
     adapter_exports::{scrub, ExportIdentity},
     identity,
@@ -13,6 +13,7 @@ use orkestr_v2_server::whatsapp_egress::{
         store_view::StoreView,
         Action, BindingPolicy, CoreAction, EgressLedger, ObserverError, ObserverState, Pass,
     },
+    producer::Output,
     reply_files,
     sources::{self, RelaySettings},
 };
@@ -519,8 +520,9 @@ pub(super) async fn sends(c: &Case) -> Vec<(String, String)> {
     rows
 }
 
-/// Core's reads for one person's WhatsApp input whose Deep run was accepted.
-fn accepted_input(view: &ReplayView, message: &str, answer: &str) {
+/// Core's reads for one person's WhatsApp input whose Deep run was accepted:
+/// its `answer`, and what the reply settings make of it.
+pub(super) fn accepted_input(view: &ReplayView, message: &str, answer: &str, rendered: &str) {
     let event = "e0e0e0e0-0000-4000-8000-000000000011";
     let run = "a4a4a4a4-0000-4000-8000-000000000001";
     let payload = "b4b4b4b4-0000-4000-8000-000000000001";
@@ -612,7 +614,7 @@ fn accepted_input(view: &ReplayView, message: &str, answer: &str) {
     view.push(
         "POST /settings/render *".into(),
         200,
-        json!({"outcome": "deliver", "text": answer, "settings_revision": 1}),
+        json!({"outcome": "deliver", "text": rendered, "settings_revision": 1}),
     );
     view.push(
         "POST /ledger/whatsapp-footer *".into(),
@@ -681,7 +683,7 @@ async fn multipart_final_resumes_after_every_part_boundary() {
             None,
         );
         let view = ReplayView::default();
-        accepted_input(&view, message, &answer);
+        accepted_input(&view, message, &answer, &answer);
         let now = 1_800_000_010_000;
         let mut db = SqliteConnection::connect_with(
             &SqliteConnectOptions::new().filename(c.root.join("core.sqlite3")),
@@ -781,7 +783,7 @@ async fn core_owned_binding_queues_an_accepted_answer_once() {
     let driver = binding(&c, scope, BindingPolicy::new(relay(), 0), None);
     let message = "6a0e0c1a-0000-4000-8000-000000000001";
     let view = ReplayView::default();
-    accepted_input(&view, message, "The answer is 42.");
+    accepted_input(&view, message, "The answer is 42.", "The answer is 42.");
     let mut state = ObserverState::default();
     let now = 1_800_000_010_000;
     let report = observer::drive_binding(&driver, &view, &mut state, now, now)
@@ -823,7 +825,12 @@ async fn adapter_served_binding_queues_nothing() {
     db.close().await.unwrap();
     let driver = binding(&c, scope, BindingPolicy::new(relay(), 0), None);
     let view = ReplayView::default();
-    accepted_input(&view, "6a0e0c1a-0000-4000-8000-000000000002", "Kept.");
+    accepted_input(
+        &view,
+        "6a0e0c1a-0000-4000-8000-000000000002",
+        "Kept.",
+        "Kept.",
+    );
     let mut state = ObserverState::default();
     let report = observer::drive_binding(&driver, &view, &mut state, 1, 1)
         .await
@@ -925,7 +932,12 @@ async fn reply_files_follow_the_text_in_the_same_output() {
     driver.export_root = Some(&c.root);
     let message = "6a0e0c1a-0000-4000-8000-000000000003";
     let view = ReplayView::default();
-    accepted_input(&view, message, &format!("Here is the file.\n{marker}"));
+    accepted_input(
+        &view,
+        message,
+        &format!("Here is the file.\n{marker}"),
+        &format!("Here is the file.\n{marker}"),
+    );
     let mut state = ObserverState::default();
     let now = 1_800_000_010_000;
     let report = observer::drive_binding(&driver, &view, &mut state, now, now)
@@ -979,6 +991,7 @@ async fn an_svg_reply_file_is_queued_as_a_zip_document() {
         &view,
         "6a0e0c1a-0000-4000-8000-000000000004",
         &format!("Two files.\n{svg}\n{ordinary}"),
+        &format!("Two files.\n{svg}\n{ordinary}"),
     );
     let now = 1_800_000_010_000;
     // The second pass replays the first with a fresh observer.
@@ -1018,11 +1031,61 @@ async fn an_svg_reply_file_is_queued_as_a_zip_document() {
     c.cleanup().await;
 }
 
+/// The outputs of the replayed adapter case `name` when its `answer` is `text`.
+pub(super) async fn answered(
+    driver: &observer::Binding<'_>,
+    name: &str,
+    answer: &str,
+    text: &str,
+) -> Vec<(Output, Vec<AttachmentReference>)> {
+    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    let case = cases.iter().find(|case| case["name"] == name).unwrap();
+    // A string's JSON without its quotes; the settings request holds it twice encoded.
+    let inner = |text: &str| {
+        let json = json!(text).to_string();
+        json[1..json.len() - 1].to_owned()
+    };
+    let (answer, text) = (inner(answer), inner(text));
+    let request = |text: &str| inner(&format!("\"text\":\"{text}"));
+    // What a restarted observer reads about earlier sends.
+    let mut ledger = EgressLedger::default();
+    ledger.refresh(driver).await.unwrap();
+    let mut state = answers::State::default();
+    let mut queued = Vec::new();
+    for step in case["steps"].as_array().unwrap() {
+        let script = step["script"].to_string();
+        let script = script
+            .replace(&request(&answer), &request(&text))
+            .replace(&answer, &text);
+        let view = ReplayView::from_script(&serde_json::from_str(&script).unwrap());
+        let now_ms = step["now_ms"].as_i64().unwrap();
+        let pass = Pass {
+            binding: driver,
+            view: &view,
+            ledger: &ledger,
+            now_ms,
+            monotonic_ms: now_ms,
+        };
+        for op in step["ops"].as_array().unwrap() {
+            for emit in run_op(op.as_str().unwrap(), &pass, &mut state)
+                .await
+                .unwrap()
+            {
+                if let Some(Action::Queue { output, files }) = answers::action(&pass, emit).unwrap()
+                {
+                    queued.push((output, files));
+                }
+            }
+        }
+    }
+    queued
+}
+
 /// An answer of one file and no text, for every kind of turn the replayed
 /// adapter cases know: the file is named in the text and queued after it.
 #[tokio::test]
 async fn every_kind_of_answer_queues_its_file() {
-    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let (manifest, reference) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
     let marker = format!("[orkestr-attachment manifest={manifest} reference={reference}]");
     let expected = [
@@ -1048,37 +1111,9 @@ async fn every_kind_of_answer_queues_its_file() {
         let c = Case::new(true).await;
         let scope = send_scope(&c.provision_whatsapp().await);
         c.export_attachment_with_ids(manifest, reference).await;
-        let cases = fixture["cases"].as_array().unwrap();
-        let case = cases.iter().find(|case| case["name"] == name).unwrap();
         let mut driver = binding(&c, scope, BindingPolicy::new(relay(), 10), None);
         driver.export_root = Some(&c.root);
-        let ledger = EgressLedger::default();
-        let mut state = answers::State::default();
-        let mut queued = Vec::new();
-        for step in case["steps"].as_array().unwrap() {
-            let script = step["script"].to_string().replace(answer, &marker);
-            let view = ReplayView::from_script(&serde_json::from_str(&script).unwrap());
-            let now_ms = step["now_ms"].as_i64().unwrap();
-            let pass = Pass {
-                binding: &driver,
-                view: &view,
-                ledger: &ledger,
-                now_ms,
-                monotonic_ms: now_ms,
-            };
-            for op in step["ops"].as_array().unwrap() {
-                for emit in run_op(op.as_str().unwrap(), &pass, &mut state)
-                    .await
-                    .unwrap()
-                {
-                    if let Some(Action::Queue { output, files }) =
-                        answers::action(&pass, emit).unwrap()
-                    {
-                        queued.push((output, files));
-                    }
-                }
-            }
-        }
+        let queued = answered(&driver, name, answer, &marker).await;
         let [(output, files)] = queued.as_slice() else {
             panic!("{name}: {queued:?}");
         };

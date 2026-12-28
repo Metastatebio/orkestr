@@ -53,6 +53,7 @@ async fn matches_the_pinned_adapter_reply_file_step() {
         let policy = FilePolicy {
             enabled: case["enabled"].as_bool().unwrap(),
             attachments: case["attachments"].as_bool().unwrap(),
+            tables: false,
         };
         let mut staging = Scripted {
             case,

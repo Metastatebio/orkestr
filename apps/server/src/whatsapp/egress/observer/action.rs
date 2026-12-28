@@ -7,8 +7,8 @@
 use super::super::documents::DocumentStore;
 use super::super::kinds::Kind;
 use super::super::producer::{Output, PARTS_PER_INPUT};
-use super::super::reply_files;
 use super::super::sources::Binding;
+use super::super::{relay, reply_files, table_files};
 use crate::whatsapp::automatic_reply_transport::prepared_file_part;
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::{AttachmentReference, MessageId};
@@ -117,7 +117,7 @@ pub fn identities(export_id: Uuid, parts: usize) -> Vec<String> {
 ///   again (its files or their copies may be gone by now);
 /// - files that do not fit next to the document are named in a "Not sent" line;
 /// - when the parts are refused for good, the texts go alone with such a line
-///   for the document and every file.
+///   for the document and every file, and with the tables as text.
 pub async fn enqueue_with_files(
     binding: &Binding<'_>,
     export_root: Option<&Path>,
@@ -201,6 +201,7 @@ async fn texts_only(binding: &Binding<'_>, output: &Output) -> Result<Vec<String
 }
 
 /// Queue the texts alone, naming the document and every file as not sent.
+/// Tables that were to go as files follow as they were written.
 async fn without_files(
     binding: &Binding<'_>,
     output: &Output,
@@ -214,14 +215,28 @@ async fn without_files(
     );
     let mut output = output.clone();
     let document = output.document.take();
+    let (tables, files): (Vec<_>, Vec<_>) = files
+        .iter()
+        .map(|file| (table_files::source(file), file))
+        .partition(|(source, _)| source.is_some());
     let names = document
         .iter()
         .map(|document| document.filename.as_str())
-        .chain(files.iter().map(|file| file.filename.as_str()));
+        .chain(files.iter().map(|(_, file)| file.filename.as_str()));
     let lines: Vec<String> = names
         .map(|name| reply_files::not_sent_line(name, reply_files::SEND_FAILED))
         .collect();
-    output.parts.push(lines.join("\n"));
+    if !lines.is_empty() {
+        output.parts.push(lines.join("\n"));
+    }
+    for source in tables.into_iter().filter_map(|(source, _)| source) {
+        if source.encode_utf16().count() > relay::PART_CHARS {
+            let parts = relay::parts(&source, relay::PART_CHARS, "");
+            output.parts.extend(parts.unwrap_or_default());
+        } else if !source.is_empty() {
+            output.parts.push(source);
+        }
+    }
     texts_only(binding, &output).await
 }
 
@@ -255,6 +270,7 @@ async fn groups(
                     owner: &binding.owner,
                     conversation: &binding.conversation,
                     export,
+                    files,
                 };
                 parts.extend(documents.file_part(output, &effect).await?);
             } else {

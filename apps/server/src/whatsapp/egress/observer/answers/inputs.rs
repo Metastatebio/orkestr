@@ -301,21 +301,31 @@ async fn compose<V: CoreView>(
     identity: ExportIdentity,
 ) -> Result<Emit, ObserverError> {
     let binding = pass.binding;
-    let (mut body, files) = accepted::answer_parts(binding, text).await?;
+    let kind = kind_of(watch.kind());
+    let export_id = match watch.parent() {
+        None => uuid5(
+            identity::CORE_FINAL,
+            watch.original_input.as_deref().unwrap_or(&watch.message_id),
+        ),
+        Some(_) => Uuid::parse_str(acceptance).map_err(|_| refused("acceptance_receipt"))?,
+    };
+    // A restarted observer reads old answers again. One that was sent goes
+    // nowhere, so it gets no files.
+    let (mut body, files) = if pass.ledger.contains(kind.id, &export_id.to_string()) {
+        (text.to_owned(), Vec::new())
+    } else {
+        accepted::answer_parts(binding, text).await?
+    };
     let footer = accepted::needs_you(pass.view, &body).await;
     append_needs_you(&mut body, footer.as_ref(), binding.routine);
     let mut body = scrub_twice(&body, binding.audience);
     if binding.routine {
         append_goals(&mut body, binding.goals_line().await.as_deref());
     }
-    let kind = kind_of(watch.kind());
     match watch.parent() {
         None => Ok(Emit::Route {
             kind,
-            export_id: uuid5(
-                identity::CORE_FINAL,
-                watch.original_input.as_deref().unwrap_or(&watch.message_id),
-            ),
+            export_id,
             text: body,
             identity,
             files,
@@ -324,7 +334,7 @@ async fn compose<V: CoreView>(
             files,
             kind,
             export: PseudoExport {
-                id: Uuid::parse_str(acceptance).map_err(|_| refused("acceptance_receipt"))?,
+                id: export_id,
                 parent,
                 text: body,
                 notice: false,
@@ -343,6 +353,15 @@ async fn local_final<V: CoreView>(
     identity: ExportIdentity,
 ) -> Result<Option<Emit>, ObserverError> {
     let binding = pass.binding;
+    let (_, copy) = local::copy_ids(&input.message_id, acceptance);
+    // Nothing goes to the chat, or it was sent before a restart: no files.
+    if !input.group_mirror
+        || pass
+            .ledger
+            .contains("local_reply_mirror", &copy.to_string())
+    {
+        return Ok(None);
+    }
     let prepared = accepted::prepare_files(binding, text.unwrap_or_default()).await?;
     let author = local::LocalAuthor {
         role: &input.role,

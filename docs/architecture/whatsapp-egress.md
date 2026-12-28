@@ -46,6 +46,41 @@ missing. If the send is still unconfirmed when its hold ends, the
 chat the file was sent to gets
 `May not have arrived on WhatsApp: <name>. It is in the Orkestr app.`
 
+## Tables
+
+WhatsApp cannot show a Markdown table. Core takes every table outside a code
+block out of an answer, timer result or post and sends it as files after the text:
+one PNG picture per table (more for a long or wide one) and one Excel workbook
+with a sheet per table. The text keeps a short line in its place, and lists the
+table's web links, because a link in a picture cannot be tapped. The web chat
+still shows the table.
+
+- **Where.** `Binding::reply_files` is the one step all these outputs pass
+  before their text is split. Progress lines, chat commands and the mirror of a
+  web message do not pass it.
+  The table text has gone through the reply settings, and local paths are hidden
+  in it exactly as in the text.
+- **How.** `whatsapp::tables` computes the files without a model, network or
+  browser. Letters and emoji come from a prebuilt set
+  (`apps/server/src/whatsapp/tables/glyphs`).
+- **Excel.** A clear number is a number. "1.234" is one only when other cells
+  of its column show how it writes numbers. Dates, long digit strings and leading zeros
+  stay text, and nothing becomes a formula.
+- **Limits.** At most six pictures per reply, inside the limit of eight files.
+  A table that needs more, or whose script has no glyphs, goes only into the
+  workbook, and the line says so. The reply's own files come first. When they leave no
+  place, the table stays text.
+- **Custody.** The files are stored like the document of a long reply. Their IDs
+  derive from the conversation and the files' names and bytes, so a retry names the
+  same files. Text and files are queued in one transaction.
+- **Failure.** When a file cannot be made or stored within three seconds of
+  computing, the reply goes with its text as written, and Core logs
+  `ALERT whatsapp_table_files_failed`. A chat that takes no files also keeps
+  the text. When the queue step refuses the files, the text goes with the tables
+  as written after it. A file WhatsApp refuses later is named in the chat, like
+  every reply file.
+- **Switch.** `ORKESTR_V2_WHATSAPP_TABLE_FILES=0` turns it off. The default is on.
+
 ## Activation gate
 
 The leaf can lose its correlated send result after the provider has accepted
