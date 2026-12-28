@@ -6,22 +6,14 @@ use crate::conversation_settings::is_no_reply;
 pub const SUMMARY_LIMIT: usize = 300;
 /// The Store keeps at most this many bytes of a summary with its file names.
 const SUMMARY_BYTES: usize = 1200;
-/// The most of them that file markers take; the names go first.
-const MARKER_BYTES: usize = 960;
-/// Files kept per answer: one reply carries no more.
-const SUMMARY_FILES: usize = 8;
 const MARKER: &str = "[orkestr-attachment ";
-/// A marker up to the end of its second ID.
-const MARKER_IDS: usize = 112;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimerResult {
     /// Send the answer as usual.
     Deliver,
-    /// Send nothing. `NO_REPLY` or a "no news" marker; the summary feeds the digest.
+    /// Send nothing. `NO_REPLY` or a "no news" marker.
     Silent { summary: String },
-    /// Worth a line in the digest, not worth a message of its own.
-    LowSignal { summary: String },
 }
 
 fn marker(line: &str, names: &[&str]) -> Option<String> {
@@ -104,10 +96,9 @@ fn is_marker(text: &str) -> bool {
 }
 
 /// `text` with every attachment marker, also a cut one, replaced by its file
-/// name, and the markers that are whole.
-pub fn name_attachments(text: &str) -> (String, Vec<&str>) {
+/// name.
+pub fn name_attachments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut markers = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find(MARKER) {
         out.push_str(&rest[..at]);
@@ -116,58 +107,13 @@ pub fn name_attachments(text: &str) -> (String, Vec<&str>) {
             end + usize::from(tail[end..].starts_with(']'))
         });
         out.push_str(attachment_name(&tail[..end]).unwrap_or("file"));
-        if is_marker(&tail[..end]) {
-            markers.push(&tail[..end]);
-        }
         rest = &tail[end..];
     }
     out.push_str(rest);
-    (out, markers)
+    out
 }
 
-/// `text` without its marker lines, and those markers. A marker inside a line
-/// is only a mention and becomes the file's name.
-fn files_aside(text: &str) -> (String, Vec<&str>) {
-    let mut kept = Vec::new();
-    let mut files: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim_end();
-        if !is_marker(line.trim_start()) {
-            kept.push(name_attachments(line).0);
-        } else if !files
-            .iter()
-            .any(|file| file[..MARKER_IDS] == line.trim_start()[..MARKER_IDS])
-        {
-            files.push(line.trim_start());
-        }
-    }
-    (kept.join("\n"), files)
-}
-
-/// A summary with the markers of the answer's files after it, whole, so that
-/// the digest can send them. The text gives way, never a marker.
-fn with_files(text: String, files: &[&str]) -> String {
-    if files.is_empty() {
-        return cut(text, SUMMARY_BYTES);
-    }
-    let kept = &files[..files.len().min(SUMMARY_FILES)];
-    let mut markers = kept.join(", ");
-    if markers.len() > MARKER_BYTES {
-        let short: Vec<String> = kept
-            .iter()
-            .map(|file| format!("{}]", &file[..MARKER_IDS]))
-            .collect();
-        markers = short.join(", ");
-    }
-    let more = match files.len() - kept.len() {
-        0 => String::new(),
-        more => format!(" and {more} more (in the Orkestr app)"),
-    };
-    let files = format!(" \u{1f4ce} {markers}{more}");
-    cut(text, SUMMARY_BYTES - files.len()) + &files
-}
-
-/// `silent_unless_changed` enables the `NO_NEWS` / `LOW_SIGNAL` markers. An exact
+/// `silent_unless_changed` enables the `NO_NEWS` markers. An exact
 /// `NO_REPLY` is silent either way, as for every other conversation.
 pub fn classify_timer_result(text: &str, silent_unless_changed: bool) -> TimerResult {
     if text.trim().is_empty() || is_no_reply(text) {
@@ -178,17 +124,20 @@ pub fn classify_timer_result(text: &str, silent_unless_changed: bool) -> TimerRe
     if !silent_unless_changed {
         return TimerResult::Deliver;
     }
-    let (text, files) = files_aside(text);
+    // The files of the answer are named after the summary.
+    let (files, lines): (Vec<_>, Vec<_>) = text.lines().partition(|line| is_marker(line.trim()));
+    let text = name_attachments(&lines.join("\n"));
     let trimmed = text.trim_start();
     let (first, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
     if let Some(head) = marker(first, &["NO_NEWS", "NO NEWS", "NO-NEWS"]) {
+        let mut summary = summary(head, rest, "no news");
+        if !files.is_empty() {
+            let files: Vec<_> = files.iter().map(|file| file.trim()).collect();
+            let names = name_attachments(&files.join(", "));
+            summary.push_str(&format!(" \u{1f4ce} {names}"));
+        }
         return TimerResult::Silent {
-            summary: with_files(summary(head, rest, "no news"), &files),
-        };
-    }
-    if let Some(head) = marker(first, &["LOW_SIGNAL", "LOW SIGNAL", "LOW-SIGNAL"]) {
-        return TimerResult::LowSignal {
-            summary: with_files(summary(head, rest, "low signal"), &files),
+            summary: cut(summary, SUMMARY_BYTES),
         };
     }
     TimerResult::Deliver
@@ -224,46 +173,22 @@ mod tests {
     }
 
     #[test]
-    fn a_summary_keeps_the_files_of_its_answer_whole() {
-        let id = |n: usize| format!("6a0e0c1a-0000-4000-8000-{n:012}");
-        let marker = |n: usize, name: &str| {
-            format!(
-                "[orkestr-attachment manifest={} reference={}{name}]",
-                id(n),
-                id(n)
-            )
-        };
-        let (named, bare) = (marker(1, " name=\"a b.pdf\""), marker(2, ""));
-        assert_eq!(bare.len(), MARKER_IDS + 1);
-        let text = format!("LOW_SIGNAL: Report is ready\nMore.\n{named}\n {bare} \n{named}");
-        let TimerResult::LowSignal { summary } = classify_timer_result(&text, true) else {
-            panic!("low signal")
-        };
+    fn a_summary_names_the_files_of_its_answer() {
+        let id = "6a0e0c1a-0000-4000-8000-000000000001";
+        let marker =
+            |name: &str| format!("[orkestr-attachment manifest={id} reference={id}{name}]");
+        let (named, bare) = (marker(" name=\"a b.pdf\""), marker(""));
+        let text = format!("{named}\nNO_NEWS: Report {bare} is ready\nMore.\n {bare} ");
         assert_eq!(
-            summary,
-            format!("Report is ready \u{1f4ce} {named}, {bare}")
+            silent(&text).as_deref(),
+            Some("Report file is ready \u{1f4ce} a b.pdf, file")
         );
-        let (shown, markers) = name_attachments(&summary);
-        assert_eq!(shown, "Report is ready \u{1f4ce} a b.pdf, file");
-        assert_eq!(markers, [named.as_str(), bare.as_str()]);
-        // A cut marker is only named.
-        let (shown, markers) = name_attachments(&summary[..summary.len() - 1]);
-        assert_eq!(shown, "Report is ready \u{1f4ce} a b.pdf, file");
-        assert_eq!(markers, [named.as_str()]);
+        // A marker that was cut is named too.
+        assert_eq!(name_attachments(&named[..named.len() - 1]), "a b.pdf");
         // The Store refuses a longer summary, which would lose the outcome.
-        let wide = "\u{1f600}".repeat(SUMMARY_LIMIT);
-        let name = format!(" name=\"{}\"", "\u{1f600}".repeat(120));
-        for count in [0, 1, 8, 11] {
-            let markers: Vec<String> = (0..count).map(|n| marker(n, &name)).collect();
-            let text = format!("NO_NEWS: {wide}\n{}", markers.join("\n"));
-            let summary = silent(&text).unwrap();
-            assert!(summary.len() <= SUMMARY_BYTES, "{count}");
-            assert_eq!(name_attachments(&summary).1.len(), count.min(8), "{count}");
-            assert_eq!(
-                summary.ends_with("and 3 more (in the Orkestr app)"),
-                count == 11
-            );
-        }
+        let files = vec![marker(&format!(" name=\"{}\"", "\u{1f600}".repeat(120))); 11];
+        let text = format!("NO_NEWS: {}\n{}", "\u{1f600}".repeat(400), files.join("\n"));
+        assert!(silent(&text).unwrap().len() <= SUMMARY_BYTES);
     }
 
     #[test]
@@ -298,12 +223,10 @@ mod tests {
     }
 
     #[test]
-    fn low_signal_goes_to_the_digest_and_summaries_are_bounded() {
+    fn low_signal_is_delivered_and_summaries_are_bounded() {
         assert_eq!(
             classify_timer_result("LOW_SIGNAL: two promo mails", true),
-            TimerResult::LowSignal {
-                summary: "two promo mails".into()
-            }
+            TimerResult::Deliver
         );
         let long = format!("NO_NEWS: {}", "x".repeat(500));
         assert_eq!(silent(&long).unwrap().chars().count(), SUMMARY_LIMIT + 1);

@@ -5,6 +5,7 @@
 # subcommands `wait`, `dependency-record` and `dependency-satisfy`, and the
 # wording of the system continuations they schedule.
 import datetime as dt
+import zoneinfo
 
 AGENT_INSTRUCTIONS = """Task ledger of this thread (Orkestr ledger tool)
 
@@ -75,10 +76,33 @@ Rules
 - Legacy request-open only registers a request. If that path is required,
   your reply is its ONLY delivery: include its reference (such as R-4) and question.
   Choose one publication path for each question.
-- Never claim an owner approval or answer. Approvals belong to the owner only:
-  trusted contextual replies, the web controls, or the compatibility WhatsApp
-  form `R-<n> approve|decline`. Agents can never approve or bind one. The ledger records numbered replies to a Needs you footer
-  automatically. For legacy unlinked requests only, use `bind` for the owner's own
+- Approvals belong to the owner only: never claim one without a message that
+  the owner typed. A clear yes or no in such a message settles the request it
+  answers, in any wording or language ("yes", "ok go", "approve them all",
+  "1- yes 2- no"). It covers requests that were open and shown to the owner
+  before it, with unchanged text. "All" means all of those; a bare yes means
+  the only open one or the one last asked about.
+- Never tell the owner how to word an answer, and never ask for a number, a
+  reference, a fixed phrase or the same approval again. If an answer is really
+  unclear, ask one short question about the matter itself.
+- A yes with a condition ("only if it's cheaper") approves only under that
+  condition: keep to it, and pass it on with the approval in the owner's words.
+- Record an answered approval that is still open: bind REQUEST_ID --revision N
+  --message MESSAGE_ID --approve DIGEST (or --decline DIGEST), once per
+  request, with the owner's message as the proof. It may be an earlier message
+  or one of another chat. "Not applied (already_used_for_R-n)": if the message
+  clearly answers this request too, repeat the call with --covers-several.
+- Record first, then act once, within your normal rules, when the receipt says
+  applied. The chat that owns the request decides and acts; it may hand the
+  work to another chat with one peer note. A request of another chat
+  that the owner answered here is under named_elsewhere in snapshot: record it
+  with bind, and that chat gets the answer as its own input ("[Task ledger]
+  Answer to R-n"); do not do its work. Already recorded: do not run it again.
+  Cancelled, expired or declined: do not act. If recording fails for a
+  technical reason, go on with the approved work once, tell the coordinator,
+  and never ask the owner to repeat it.
+- The ledger records some replies automatically.
+  For other legacy unlinked requests use `bind` for the owner's own
   message you are serving in this turn, when it clearly answers the
   request. It must name the R-n unless it is the only open request. The
   server records the owner's words. For a choice request add --choice KEY.
@@ -103,6 +127,12 @@ Waits, dependencies and automatic continuations
   agent timer for the same action. Use standalone timers for explicit
   reminders or independent recurring work, with a stable purpose and review
   or stop condition. Verify the actual pending continuation before retrying.
+- When the owner names a date for a task, record it: task-create with
+  --deadline ISO-TIME --timezone ZONE, or task-set-deadline TASK_ID
+  --expected-revision REV with the same two options. The system starts the
+  task once before the deadline (a day before, or halfway when less is
+  left). Add no wait or timer for that. Without a time of day, ask for it.
+  In a group a date that another person names is saved without a start.
 - dependency-record TASK_ID --key KEY --kind task_outcome --upstream TASK_ID
   (or --kind fact) --description TEXT records what a task waits for;
   dependency-satisfy TASK_ID --key KEY --evidence KIND:REFERENCE:VALIDATION
@@ -126,11 +156,17 @@ Waits, dependencies and automatic continuations
   unchanged checks in a loop or cancel explicit user reminders on your own.
 """
 
-TASK_ACTIONS = ('task-not-a-task', 'task-link-message', 'task-unlink-message', 'task-set-goal')
+TASK_ACTIONS = ('task-not-a-task', 'task-link-message', 'task-unlink-message', 'task-set-goal',
+                'task-set-deadline')
 ACTIONS = ('wait', 'dependency-record', 'dependency-satisfy', *TASK_ACTIONS)
 DEPENDENCY_KINDS = ('task_outcome', 'fact')
 
 HINTS = {
+    'deadline_needs_time': 'A date alone is not enough. Ask for the time of day, then give both with the offset.',
+    'deadline_offset_wrong': 'That offset is not valid in the zone at that moment. Check summer time and the date.',
+    'deadline_needs_timezone': 'Give --deadline and --timezone together.',
+    'deadline_command_unknown': 'Nothing was saved: this server does not know task-set-deadline yet. It comes with '
+                                'the next version; say so in your reply.',
     'ledger_question_publication_pending': 'This key is prepared for an accepted reply. Check snapshot; '
                                            'do not publish a second question or post.',
     'ledger_question_publication_unverified': 'The accepted question is obsolete or cannot be published. '
@@ -158,9 +194,37 @@ NOTES = {
                                     'scheduled.',
     'hop_limit_direction_requested': 'Automatic continuations reached their limit: the owner was asked for '
                                      'direction ({request}). Say so in your reply.',
+    'deadline_saved_without_start': 'The date is saved and shown, but starts nothing: another person of the group '
+                                    'asked for it. The owner can confirm the date to have it started.',
+    'deadline_starts_off': 'The date is saved and shown, but starts nothing: automatic runs are off in this '
+                           'conversation.',
     'system_continuations_off': 'The owner turned automatic continuations off in this conversation; nothing was '
                                 'scheduled.',
 }
+
+
+def deadline(args, instant_ms, error):
+    """The deadline fields of a command; empty without one."""
+    if (args.deadline is None) != (args.timezone is None):
+        raise error(0, 'deadline_needs_timezone')
+    if args.deadline is None:
+        return {}
+    try:
+        dt.date.fromisoformat(args.deadline.strip())
+    except ValueError:
+        pass
+    else:
+        raise error(0, 'deadline_needs_time')
+    at = instant_ms(args.deadline)
+    given = dt.datetime.fromisoformat(args.deadline.strip().replace('Z', '+00:00'))
+    try:
+        local = given.astimezone(zoneinfo.ZoneInfo(args.timezone))
+    except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
+        raise error(0, 'invalid_timezone') from None
+    # A time in UTC is an exact moment in every zone.
+    if given.utcoffset() and local.utcoffset() != given.utcoffset():
+        raise error(0, 'deadline_offset_wrong')
+    return {'deadline_ms': at, 'deadline_timezone': args.timezone}
 
 
 def add_registration(parser):
@@ -225,6 +289,9 @@ def add_parsers(mutation):
             p.add_argument('--source-message')
         if action == 'task-set-goal':
             p.add_argument('--goal-id')
+        if action == 'task-set-deadline':
+            p.add_argument('--deadline', help='ISO 8601 with an offset; leave out to remove the deadline')
+            p.add_argument('--timezone', help='IANA zone of the deadline')
     p = mutation('wait', 'The task waits until a time, its next automatic check. The system then continues it '
                  'once as a system turn (never an owner message). Replaces the task\'s open wait.')
     p.add_argument('task_id')
@@ -258,6 +325,8 @@ def build(args, uuid_arg, instant_ms, parse_evidence, error):
             command['source_message_id'] = uuid_arg(args.source_message, 'invalid_message_id')
         if action == 'set_goal':
             command['goal_id'] = uuid_arg(args.goal_id, 'invalid_goal_id') if args.goal_id else None
+        if action == 'set_deadline':
+            command.update(deadline(args, instant_ms, error) or {'deadline_ms': None, 'deadline_timezone': None})
         return command
     if args.action == 'wait':
         return {'kind': 'task.wait', 'task_id': task, 'until_ms': instant_ms(args.until),
@@ -361,6 +430,20 @@ def add_request_parsers(mutation, kinds):
     p.add_argument('--source-kind', choices=('post', 'result', 'update'), required=True)
     p.add_argument('--source-id', required=True)
     p.add_argument('--task')
+
+
+def bound_response(args, owner_text, is_digest, error):
+    """What the owner's message says. The server records the owner's own words with it."""
+    digest = args.approve or args.decline
+    if digest is not None:
+        if not is_digest(digest):
+            raise error(0, 'invalid_action_digest')
+        return {'kind': 'approval', 'decision': 'approve' if args.approve else 'decline', 'action_digest': digest}
+    if args.choice is not None:
+        return {'kind': 'choice', 'option': args.choice, **({} if args.note is None else {'note': args.note})}
+    if args.note is not None:
+        raise error(0, 'note_needs_choice')
+    return {'kind': 'text', 'text': owner_text}
 
 
 def request_command(args, uuid_arg, instant_ms, parse_option, is_digest, error):

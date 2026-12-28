@@ -1,6 +1,6 @@
 use super::tests_cut_pass::passed_over_answer;
 use super::tests_fixture::*;
-use super::tests_rebind::{held, runs_of, withdraw};
+use super::tests_rebind::{runs_of, withdraw};
 use super::tests_rebind_hold::held_by;
 use super::tests_stranded_answer::{
     age_cut, assert_runs_once, held_notice, notice_key, notices, observe_aged, resume, strand,
@@ -121,7 +121,12 @@ async fn a_newer_whatsapp_answer_closes_the_notice_without_it_returning() {
         .await
         .unwrap();
     assert!(receipt.applied);
-    held(&lab, task, original).await;
+    // The turn of that message carries it; a later Resume delivers nothing.
+    let carried = lab.detail(task).await.continuations.remove(0);
+    assert_eq!(
+        (carried.state, carried.hold, carried.message_id),
+        (ContinuationState::Carried, None, Some(message))
+    );
     for _ in 0..3 {
         assert_eq!(lab.store().ledger_observe(50).await, Ok(0));
         let found = notices(&lab).await;
@@ -188,6 +193,23 @@ async fn an_unenrolled_conversation_gets_no_stranded_notice() {
     let original = strand(&lab, &r).await;
     unenroll(&lab).await;
     observe_aged(&lab, original).await;
+    assert!(notices(&lab).await.is_empty());
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_chat_that_joins_later_gets_no_notice_about_an_earlier_answer() {
+    let lab = Lab::new().await;
+    let r = lab.open("ask-1", ask("address", None)).await;
+    let original = strand(&lab, &r).await;
+    not_in_list(lab.store(), &lab.c).await;
+    observe_aged(&lab, original).await;
+    lab.store().ledger_take_in_chats().await.unwrap();
+    let joined = lab
+        .store()
+        .ledger_enrollment(lab.case.browser(), lab.case.owner(), &lab.c);
+    assert!(joined.await.unwrap());
+    lab.store().ledger_observe(50).await.unwrap();
     assert!(notices(&lab).await.is_empty());
     lab.finish().await;
 }

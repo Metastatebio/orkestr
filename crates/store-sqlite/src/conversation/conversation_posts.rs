@@ -23,6 +23,8 @@ pub enum PostListing {
     After(i64),
     /// The newest ones, returned oldest first (the chat view).
     Latest,
+    /// Whose request key starts with this, newest first. No GLOB characters.
+    Keyed(&'static str),
 }
 
 /// Whether a write created the post or found the identical earlier one.
@@ -86,7 +88,11 @@ pub fn normalized(request: &ConversationPostRequest) -> Result<ConversationPostR
             request.provider.as_deref(),
             request.model.as_deref(),
             request.reasoning_effort.as_deref(),
-        );
+        )
+        && request
+            .approval
+            .as_ref()
+            .is_none_or(|approval| approval.is_valid(&request.text));
     if !valid {
         return Err(ResourceError::Invalid);
     }
@@ -110,7 +116,8 @@ impl Store {
     /// Record a post, or return the identical earlier one for the same
     /// `request_key`. A different body under the same key is
     /// `conversation_post_conflict`; a conversation whose WhatsApp chat was
-    /// archived is `conversation_archived`.
+    /// archived is `conversation_archived`. A post with an approval opens the
+    /// request with it, or writes nothing.
     pub async fn create_conversation_post(
         &self,
         credential: &str,
@@ -118,7 +125,8 @@ impl Store {
         conversation: &ConversationId,
         request: &ConversationPostRequest,
     ) -> Result<PostReceipt> {
-        if request.request_key.starts_with(CAPABILITY_NOTIFY_PREFIX) {
+        let core = [CAPABILITY_NOTIFY_PREFIX, crate::ledger::WEEKLY_OVERVIEW_KEY];
+        if core.iter().any(|key| request.request_key.starts_with(key)) {
             return Err(ResourceError::Invalid);
         }
         let request = normalized(request)?;
@@ -128,6 +136,8 @@ impl Store {
         let receipt =
             insert_operator_or_coordinator_post(&mut tx, owner, conversation, &request, now_ms())
                 .await?;
+        crate::ledger::post_approval::apply(&mut tx, owner, &receipt, request.approval.as_ref())
+            .await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(receipt)
     }
@@ -156,6 +166,9 @@ impl Store {
             PostListing::After(_) => {
                 format!("{base} AND created_ms>? ORDER BY created_ms,rowid LIMIT ?")
             }
+            PostListing::Keyed(_) => {
+                format!("{base} AND request_key GLOB ?||'*' ORDER BY created_ms DESC LIMIT ?")
+            }
             PostListing::Latest => format!(
                 "SELECT * FROM ({base} ORDER BY created_ms DESC,rowid DESC LIMIT ?) ORDER BY created_ms,row_order"
             ),
@@ -165,6 +178,9 @@ impl Store {
             .bind(conversation.to_string());
         if let PostListing::After(after) = listing {
             query = query.bind(after);
+        }
+        if let PostListing::Keyed(prefix) = listing {
+            query = query.bind(prefix);
         }
         let rows = query
             .bind(i64::from(limit))

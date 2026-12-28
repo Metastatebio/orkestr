@@ -13,6 +13,8 @@ pub(crate) mod agent_snapshot;
 mod answer_notice;
 #[path = "bindings/bind.rs"]
 mod bind;
+#[path = "bindings/bind_approval.rs"]
+mod bind_approval;
 #[path = "bindings/binding.rs"]
 mod binding;
 #[path = "bindings/binding_pass.rs"]
@@ -67,6 +69,8 @@ mod needs_you_chat;
 pub use iteration_setup::{IterationPlan, IterationSetup, IterationSetupView};
 mod observe;
 pub(crate) mod orientation;
+#[path = "requests/post_approval.rs"]
+pub(crate) mod post_approval;
 mod query;
 #[path = "bindings/rebind.rs"]
 pub(crate) mod rebind;
@@ -88,11 +92,14 @@ mod retire;
 mod rollback;
 mod rows;
 mod satisfy;
+mod service_levels;
 mod source;
 #[path = "requests/staged_question.rs"]
 pub(crate) mod staged_question;
 #[path = "system/system_admit.rs"]
 pub(crate) mod system_admit;
+#[path = "system/system_deadline.rs"]
+pub(crate) mod system_deadline;
 #[path = "system/system_gate.rs"]
 mod system_gate;
 #[path = "system/system_inputs.rs"]
@@ -124,6 +131,9 @@ mod tests_auth;
 #[cfg(test)]
 #[path = "binding_tests/tests_bind.rs"]
 mod tests_bind;
+#[cfg(test)]
+#[path = "binding_tests/tests_bind_approval.rs"]
+mod tests_bind_approval;
 #[cfg(test)]
 #[path = "binding_tests/tests_binding.rs"]
 mod tests_binding;
@@ -203,6 +213,9 @@ mod tests_request_sources;
 #[path = "request_tests/tests_respond.rs"]
 mod tests_respond;
 #[cfg(test)]
+#[path = "work_tests/tests_service_levels.rs"]
+mod tests_service_levels;
+#[cfg(test)]
 #[path = "request_tests/tests_stranded_answer.rs"]
 mod tests_stranded_answer;
 #[cfg(test)]
@@ -214,6 +227,9 @@ mod tests_system_cut;
 #[cfg(test)]
 #[path = "system_tests/tests_system_cut_order.rs"]
 mod tests_system_cut_order;
+#[cfg(test)]
+#[path = "system_tests/tests_system_deadline.rs"]
+mod tests_system_deadline;
 #[cfg(test)]
 #[path = "system_tests/tests_system_rules.rs"]
 mod tests_system_rules;
@@ -265,7 +281,11 @@ pub use whatsapp::WhatsappLedgerFooter;
 pub(crate) use binding::on_admission as bind_natural_reply_on_admission;
 pub(crate) use caller::Caller;
 pub(crate) use command::ledger_apply;
-pub(crate) use goals::{enabled as goals_enabled, take_notice as take_goal_notice};
+pub(crate) use goals::{
+    draft_weekly_overview, enabled as goals_enabled, take_notice as take_goal_notice,
+    write_weekly_overview,
+};
+pub use goals::{WeeklyOverview, WEEKLY_OVERVIEW_KEY};
 pub use request_source_rollback::*;
 pub use rollback::*;
 use source::{binding_input, owner_message, relayed_message, OwnerInput};
@@ -495,7 +515,9 @@ impl Store {
 
     /// Enroll (or unenroll) a conversation in the ledger pilot (owner
     /// browser session). Returns whether this call changed the enrollment.
-    /// Existing ledger rows stay; only agent commands need the enrollment.
+    /// Leaving is the same opt-out as in the settings, so Core does not take
+    /// the chat in again. Existing ledger rows stay; only agent commands need
+    /// the enrollment.
     pub async fn ledger_enroll(
         &self,
         credential: &str,
@@ -508,6 +530,8 @@ impl Store {
         }
         let mut tx = self.ledger_owner_scope(credential, owner, true).await?;
         crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
+        let (me, id) = (owner.to_string(), conversation.to_string());
+        enrollment::change(&mut tx, &me, &id, Some(enrolled), None).await?;
         let changed = if enrolled {
             sqlx::query("INSERT OR IGNORE INTO ledger_enrollments(owner_id,conversation_id,enrolled_ms) VALUES(?,?,?)")
                 .bind(owner.to_string()).bind(conversation.to_string()).bind(now_ms())
@@ -568,7 +592,7 @@ impl Store {
             command::Applied::Fresh(mut fresh) => {
                 let woken = continue_web::continue_web(
                     &mut tx,
-                    credential,
+                    Some(credential),
                     owner,
                     &envelope.command,
                     &mut fresh,
@@ -595,13 +619,42 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, caller) = self.ledger_agent_scope(grant, conversation, true).await?;
-        let receipt = ledger_apply(&mut tx, &caller, envelope).await?;
+        let (receipt, woken) = match command::apply_unstored(&mut tx, &caller, envelope).await? {
+            command::Applied::Replay(receipt) => (receipt, Vec::new()),
+            command::Applied::Fresh(mut fresh) => {
+                // This turn carries an answer of its own chat. One recorded
+                // for another chat becomes an input there.
+                let elsewhere = match &envelope.command {
+                    LedgerCommand::RequestBindMessage(bind) => {
+                        let request = rows::load_request(
+                            &mut tx,
+                            &caller.owner().to_string(),
+                            bind.request_id.0,
+                        )
+                        .await?;
+                        request.conversation_id != conversation.0
+                    }
+                    _ => false,
+                };
+                let woken = if elsewhere {
+                    let owner = caller.owner();
+                    continue_web::continue_web(&mut tx, None, owner, &envelope.command, &mut fresh)
+                        .await?
+                } else {
+                    Vec::new()
+                };
+                (fresh.store(&mut tx).await?, woken)
+            }
+        };
         if self.goal_completion_pilot.as_deref() == Some(conversation) && !receipt.duplicate {
             for completion in std::iter::once(&receipt).chain(&receipt.changes) {
                 goal_completion::follow_up(&mut tx, &caller, conversation, completion).await?;
             }
         }
         tx.commit().await.map_err(unavailable)?;
+        for conversation in &woken {
+            self.changes.wake_inbox(conversation);
+        }
         Ok(receipt)
     }
 }

@@ -39,14 +39,23 @@ async fn natural_reply_rejects_spoofed_authorship_sources_and_agent_approval() {
             context(&lab, request.id).await.item.request.state,
             RequestState::Open
         );
-        assert!(matches!(
-            lab.agent(
-                &format!("agent-bind-{case}"),
-                bind(request.id, 1, text("yes"), message)
-            )
-            .await,
-            Err(ResourceError::Conflict("ledger_approval_needs_owner_form"))
-        ));
+        // The words of the web composer are the owner's own; nothing else is.
+        let approve = ResponseValue::Approval {
+            decision: ApprovalDecision::Approve,
+            action_digest: "a".repeat(64),
+            note: None,
+        };
+        if case != "copied-text" {
+            assert_eq!(
+                lab.agent(
+                    &format!("agent-bind-{case}"),
+                    bind(request.id, 1, approve, message)
+                )
+                .await,
+                Err(ResourceError::Conflict("ledger_source_not_owner")),
+                "{case}"
+            );
+        }
     }
     let other = lab.case.conversation("other-synthetic-thread").await;
     let foreign = lab
@@ -64,6 +73,7 @@ async fn natural_reply_rejects_spoofed_authorship_sources_and_agent_approval() {
                 model: None,
                 reasoning_effort: None,
                 include_needs_you_footer: false,
+                approval: None,
             },
         )
         .await
@@ -182,7 +192,7 @@ async fn a_natural_approval_requires_the_action_scope_in_the_original_question_s
         context(&lab, request.id).await.item.request.state,
         RequestState::Open
     );
-    assert_eq!(clarifications(&lab).await, 1);
+    assert_eq!(clarifications(&lab).await, 0);
     assert_eq!(
         lab.count("SELECT count(*) FROM ledger_continuations").await,
         0

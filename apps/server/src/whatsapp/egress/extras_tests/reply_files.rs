@@ -255,22 +255,3 @@ fn a_document_counts_into_the_size_and_the_places() {
     assert_eq!(kept, files[..3]);
     assert_eq!(fitted.parts, ["text", &not_sent_line("d", TOO_LARGE)]);
 }
-
-#[test]
-fn a_marker_inside_a_line_becomes_its_file_name() {
-    let id = "6a0e0c1a-0000-4000-8000-000000000001";
-    let marker = format!("[orkestr-attachment manifest={id} reference={id}");
-    for (text, expected) in [
-        ("plain [text]\n".to_owned(), "plain [text]\n"),
-        (
-            format!("- 07:00 See {marker} name=\"a b.pdf\"] now\n- 08:00 x"),
-            "- 07:00 See a b.pdf now\n- 08:00 x",
-        ),
-        (
-            format!("{marker}] and {}…\nend", &marker[..40]),
-            "file and file\nend",
-        ),
-    ] {
-        assert_eq!(name_inline_markers(&text), expected);
-    }
-}

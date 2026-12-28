@@ -150,10 +150,6 @@ async fn sales_fixture_keeps_unknown_and_unchanged_turns_quiet() {
             {"text":"Draft review","since_ms":1,"owner":"owner"},
         ]}),
     );
-    assert!(matches!(
-        lab.agent("disabled", create.clone()).await,
-        Err(ResourceError::Conflict("ledger_goals_disabled"))
-    ));
     assert!(enabled(&lab, true).await.unwrap());
     let first = lab.agent("create", create.clone()).await.unwrap();
     let replay = lab.agent("create", create).await.unwrap();
@@ -517,11 +513,8 @@ async fn radar_fixture_keeps_a_paused_lane_and_uses_one_owner_card_per_direction
     enabled(&lab, false).await.unwrap();
     assert!(!page(&lab).await.goals_enabled);
     assert!(matches!(
-        lab.agent(
-            "opted-out",
-            update(goal_id, json!({"progress":"Still waiting"}))
-        )
-        .await,
+        lab.agent("opted-out", proposal(goal_id, "Another objective"))
+            .await,
         Err(ResourceError::Conflict("ledger_goals_disabled"))
     ));
     lab.finish().await;

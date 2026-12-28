@@ -1,4 +1,4 @@
-// Thread-based catch-up and exact answers in the real WASM bundle.
+// The one list and exact answers in the real WASM bundle.
 import assert from 'node:assert/strict';
 import { A, B, C } from './headless-workspace-mock.mjs';
 import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
@@ -22,10 +22,6 @@ export async function taskCenter({ page, state, origin, phone }) {
   const ask = request(10, A, 'Assistant', 'information', 'What is the synthetic title?');
   const review = request(11, B, 'Research notes', 'review', 'Review the synthetic result?', { task_id: id(2001) });
   const unlinked = request(12, B, 'Research notes', 'information', 'Which sample should we keep?');
-  const quiet = id(3001);
-  const checkpoint = id(3002);
-  const old = id(3003);
-  const reported = id(3004);
   const source = id(3100);
   const verifiedAt = Date.now() - 60000;
   const progress = (progress_kind, summary, occurred_ms) => ({
@@ -50,14 +46,7 @@ export async function taskCenter({ page, state, origin, phone }) {
         outcome_before_checkpoint: progress('deliverable', outcome, verifiedAt),
         unassigned_work: { run_id: id(3200), source_message_id: source, source_sequence: 37,
           declared_ms: verifiedAt, next_action: 'Prepare the sample export' } },
-      thread(quiet, 'Quiet thread', brief({ goal: 'Keep a catalog' })),
       thread(B, 'Research notes', brief({ reason: 'The sample needs review.', next: 'Apply the review findings' })),
-      { ...thread(checkpoint, 'Routine check', brief({ result: 'Routine check passed', verified_ms: verifiedAt,
-        next: 'Compare the next sample' })),
-        last_verified_progress: progress('checkpoint', 'Routine check passed', verifiedAt) },
-      { ...thread(old, 'Older export', null),
-        last_verified_progress: progress('deliverable', 'The older export passed', verifiedAt - 3 * 60 * 60 * 1000) },
-      thread(reported, 'Unverified export', brief({ result: 'The second sample is ready.' })),
     ],
   };
   state.liveChannel = createLive();
@@ -68,55 +57,25 @@ export async function taskCenter({ page, state, origin, phone }) {
     (target, expected) => document.querySelector(target)?.textContent.includes(expected),
     { timeout: 10000 }, selector, value);
   const card = '.request-thread-context [data-request="R-11"]';
-  const top = '.thread-snapshots[aria-label="Priority updates"]';
-  const other = '.thread-overview > details';
-  const row = id => `[data-thread="${id}"]`;
-  const questionLink = item => `${top} a[href="#conversation/${item.request.conversation_id}/request/${item.request.id}"]`;
+  const today = '.ledger-today';
+  const questionLink = item => `${today} a.today-answer[href="#conversation/${item.request.conversation_id}/request/${item.request.id}"]`;
   const noOverflow = async () => {
     assert.ok(await page.evaluate(() => {
       const area = document.querySelector('.workspace-page');
       return document.documentElement.scrollWidth <= innerWidth && area.scrollWidth <= area.clientWidth + 1;
-    }), 'catch-up fits the viewport');
+    }), 'Today fits the viewport');
   };
   const before = state.ledgerPosts.length;
   await page.goto(`${origin}/#ledger/all`, { waitUntil: 'domcontentloaded' });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await text('.heading-title h2', 'Today');
-  await text(top, outcome);
+  // The former second overview opens Today: one line per chat, the oldest question first.
+  await text(today, outcome);
   await page.waitForSelector(questionLink(review), { visible: true });
-  assert.equal(await page.$eval(questionLink(ask), node => node.textContent), ask.request.question);
-  assert.deepEqual(await page.$$eval(`${top} > li`, nodes => nodes.map(node => node.dataset.thread).sort()),
-    [A, B, C].sort(), 'only exact questions and the recent verified outcome are prioritized');
-  assert.equal(await page.$eval(`${top} ${row(C)} h4 a`, node => node.getAttribute('href')), `#conversation/${C}`);
-  assert.match(await page.$eval(`${top} ${row(C)} time`, node => node.textContent), /^Verified /);
-  assert.equal(await page.$eval(`${top} ${row(C)} a.thread-source`, node => node.getAttribute('href')),
-    `#conversation/${C}/history?input=${source}&at=37`);
-  assert.equal(await page.$eval(`${top} ${row(C)} a.thread-source`, node => node.textContent), 'Open original input');
-  assert.equal(await page.$eval(`${other} > summary`, node => node.textContent), 'Everything else');
-  assert.equal(await page.$eval(other, node => node.open), false);
-  assert.equal(await page.$(`${top} ${row(quiet)}`), null);
-  assert.deepEqual(await page.$eval(`${other} ${row(quiet)}`, node =>
-    [node.textContent, node.checkVisibility()]), ['Quiet thread', false]);
-  assert.equal(await page.$('.task-center-views, .task-center-counters, .task-center-row, .task-center-goals'), null);
-  assert.equal(await page.$('.task-center textarea, .task-center input, .task-center select, .task-center .ledger-actions'), null);
-  assert.equal(await page.$$eval(row(B), nodes => nodes.length), 1,
-    'a current question outside the thread page still has one thread row');
-  await page.waitForSelector('.thread-overview header button', { visible: true });
-  await page.waitForSelector('.thread-overview a[href="#ledger/alerts"]', { visible: true });
-  await page.waitForSelector('.thread-overview > button.task-center-more[aria-disabled=false]');
-  await page.click('.thread-overview > button.task-center-more[aria-disabled=false]');
-  await page.waitForSelector(`${other} ${row(checkpoint)}`);
-  await page.click('.thread-overview > button.task-center-more[aria-disabled=false]');
-  await page.waitForSelector(`${other} ${row(reported)}`);
-  assert.equal(await page.$$eval(row(B), nodes => nodes.length), 1, 'pagination does not duplicate the thread');
-  assert.equal(await page.$eval(other, node => node.open), false, 'loading more leaves the disclosure closed');
-  assert.ok(await page.$(`${other} ${row(old)}`), 'the expired outcome stays in Everything else');
-  await page.click(`${other} > summary`);
-  assert.equal(await page.$eval(`${other} ${row(quiet)}`, node => node.checkVisibility()), true);
-  assert.equal(await page.$eval(`${other} ${row(checkpoint)}`, node => node.querySelectorAll('p').length), 1);
-  assert.doesNotMatch(await page.$eval('.thread-overview', node => node.textContent),
-    /Planned review|has not recorded how|Waiting for your answer|Current work summary unavailable|No next step is recorded|verification time unavailable/i);
-  assert.equal(state.ledgerPosts.length, before, 'opening catch-up is read-only');
+  assert.deepEqual(await page.$$eval('[aria-labelledby="today-needs-you"] li', nodes => nodes.map(node => node.dataset.thread)), [A, B]);
+  assert.match(await page.$eval(`${today} [data-thread="${B}"]`, node => node.textContent), /Review the synthetic result\? · 1 more/);
+  assert.equal(await page.$('.thread-overview, .task-center-views, .task-center-counters, .task-center-row, .task-center-goals'), null);
+  assert.equal(state.ledgerPosts.length, before, 'opening Today is read-only');
   await noOverflow();
   const viewport = page.viewport();
   await page.setViewport({ ...viewport, width: phone ? 320 : 640, height: phone ? 720 : 430 });
@@ -124,10 +83,6 @@ export async function taskCenter({ page, state, origin, phone }) {
   await page.setViewport(viewport);
   await page.waitForFunction((requests, counters) => globalThis.orkestrLive?.current(requests) &&
     globalThis.orkestrLive?.current(counters), { timeout: 10000 }, WATCH, COUNTERS);
-  state.taskCenter.threads[1].brief.next = 'Check the synthetic result';
-  state.taskCenterSequence += 1;
-  assert.ok(pushChanged(state, COUNTERS) > 0);
-  await text(`${top} ${row(C)} .thread-next`, 'Planned next step · Check the synthetic result');
   await page.click(questionLink(review));
   await page.waitForSelector(`${card} .request-answer-start`);
   assert.equal(await page.$('.request-thread-context textarea'), null, 'request context has no second composer');
@@ -207,7 +162,7 @@ export async function taskCenter({ page, state, origin, phone }) {
   state.taskCenterCountersBarrier = new Promise(resolve => { releaseCounters = resolve; });
   try {
     await page.goto(`${origin}/#ledger/all`, { waitUntil: 'domcontentloaded' });
-    await text(top, outcome);
+    await text(today, outcome);
     await page.waitForFunction((requests, counters) => globalThis.orkestrLive?.current(requests) &&
       globalThis.orkestrLive?.current(counters), { timeout: 10000 }, WATCH, COUNTERS);
     const reads = () => state.requests.filter(call => call === 'GET /api/v2/task-center/threads').length;
@@ -218,14 +173,15 @@ export async function taskCenter({ page, state, origin, phone }) {
     state.taskCenterSequence += 1;
     releaseCounters();
     pushChanged(state, WATCH);
-    await text('.thread-overview', 'Nothing new to show.');
+    await text(today, 'Nothing needs you');
+    await page.waitForFunction(() => !document.querySelector('[aria-labelledby="today-changed"]'));
     assert.ok(reads() > beforeFirstRevision, 'the first revision refreshes older thread pages');
   } finally {
     releaseCounters();
     delete state.taskCenterCountersBarrier;
   }
   await page.goto(`${origin}/#ledger/all?status=waiting`, { waitUntil: 'domcontentloaded' });
-  await text('.thread-overview', 'Nothing new to show.');
+  await text(today, 'Nothing needs you');
   await taskCenterGoals({ page, state, origin, phone });
   await currentWork({ page, state, origin, phone });
   await backgroundWork({ page, state, origin });

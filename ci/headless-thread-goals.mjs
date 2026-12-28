@@ -6,6 +6,7 @@ import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
 export async function currentWork({ page, state, origin, phone }) {
   const goal = { id: '00000000-0000-4000-8000-000000000081', title: 'Publish reliable sample coverage',
     owner: 'owner', owner_authored: true, objective: 'Two audited reports are published', status: 'active',
+    target: 'Two reports', due: '2027-01-31', pace: 'on_time',
     as_of_ms: Date.now(), progress: 'One report published', next_recommendation: 'Verify the second report',
     priority: 1, revision: 1, evidence: [], blockers: [], linked_task_ids: [], last_actor: 'owner' };
   state.taskCenter = { rows: [], threads: [{ conversation: { id: A, title: 'Assistant' }, enrolled: true,
@@ -37,7 +38,8 @@ export async function currentWork({ page, state, origin, phone }) {
   const open = await page.waitForFunction(() => [...document.querySelectorAll('.more-item')]
     .find(button => button.textContent === 'Current work'));
   await open.asElement().click();
-  await text('.current-work', goal.objective);
+  await text('.current-work', goal.title);
+  await text('.current-work', 'Two reports · by 2027-01-31 · on time');
   await text('.current-work', 'Planned next step');
   await text('.current-work', goal.next_recommendation);
   await text('.current-work', 'Reported result; verification time unavailable.');
@@ -47,12 +49,12 @@ export async function currentWork({ page, state, origin, phone }) {
   assert.equal(state.taskCenter.threads[0].goals_enabled, false,
     'existing work remains readable without enabling goal tracking');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await text('.current-work', goal.objective);
+  await text('.current-work', goal.title);
   assert.equal(await page.evaluate(() => location.hash), `#conversation/${A}/current-work`);
   await page.click('.current-work-links a[href$="/timers"]');
   await text('.timers-screen', 'Schedules');
   await page.goto(`${origin}/#conversation/${A}/current-work`, { waitUntil: 'domcontentloaded' });
-  await text('.current-work', goal.objective);
+  await text('.current-work', goal.title);
   await page.click('.current-work-links a[href$="/work"]');
   await text('.work-view', 'Execution details');
   await page.click('#conversation-tab-chat');
@@ -66,6 +68,6 @@ export async function currentWork({ page, state, origin, phone }) {
 
   // A legacy filtered task URL opens the thread's current-work inspector.
   await page.goto(`${origin}/#ledger/all?conversation=${A}`, { waitUntil: 'domcontentloaded' });
-  await text('.current-work', goal.objective);
+  await text('.current-work', goal.title);
   assert.equal(await page.$('.task-center-row, .task-center-counters, .task-center-filters'), null);
 }

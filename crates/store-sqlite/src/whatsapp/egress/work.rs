@@ -8,7 +8,7 @@ pub struct EgressWork {
     pub binding_id: String,
     /// Changes whenever a source the producer reads may have changed: the
     /// conversation's event sequence (messages, run observations,
-    /// acceptances), pending posts and timer digests, ledger events, the
+    /// acceptances), pending posts, ledger events, the
     /// ingress sequences (captured commands), the egress policy revision and
     /// the route state (sender owner, binding generation and state).
     pub fingerprint: String,
@@ -47,9 +47,6 @@ impl Store {
                (SELECT count(*)||':'||coalesce(max(c.created_ms),0) FROM conversation_posts c
                 WHERE c.owner_id=b.owner_id AND c.conversation_id=b.conversation_id
                   AND c.delivered_ms IS NULL)||'|'||
-               (SELECT count(*) FROM timer_digests d
-                WHERE d.owner_id=b.owner_id AND d.conversation_id=b.conversation_id
-                  AND d.delivered_ms IS NULL)||'|'||
                coalesce((SELECT max(l.sequence) FROM ledger_events l
                          WHERE l.owner_id=b.owner_id AND l.conversation_id=b.conversation_id),0)
                AS fingerprint,

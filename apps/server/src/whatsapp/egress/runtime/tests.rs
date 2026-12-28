@@ -25,6 +25,7 @@ mod presentation;
 mod queued;
 mod reply_files;
 mod session_renewal;
+mod weekly_overview;
 
 const ACCOUNT: &str = "fixture-sender";
 const CHAT: &str = "fixture-group@g.us";
@@ -1168,6 +1169,7 @@ async fn a_cut_turns_a_post_and_a_run_reply_into_sends() {
                 model: None,
                 reasoning_effort: None,
                 include_needs_you_footer: false,
+                approval: None,
             },
         )
         .await
@@ -1198,6 +1200,7 @@ async fn a_cut_turns_a_post_and_a_run_reply_into_sends() {
                 model: Some("gpt-5.5".into()),
                 reasoning_effort: Some("high".into()),
                 include_needs_you_footer: false,
+                approval: None,
             },
         )
         .await
@@ -1634,6 +1637,7 @@ async fn a_routine_post_carries_the_ledger_goals_line() {
         model: None,
         reasoning_effort: None,
         include_needs_you_footer: false,
+        approval: None,
     };
     h.store
         .create_conversation_post(

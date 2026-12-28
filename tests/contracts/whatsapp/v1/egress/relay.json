@@ -4730,30 +4730,6 @@
    }
   },
   {
-   "name": "timer_digest",
-   "fn": "timer",
-   "parentText": "Digest",
-   "timerId": "digest",
-   "postAuthor": "",
-   "answerText": "Digest text",
-   "replyPrefix": "",
-   "maxReplyChars": null,
-   "env": null,
-   "formatter": true,
-   "footer": null,
-   "messageId": "answer-1",
-   "expect": {
-    "label": "Digest",
-    "header": "",
-    "deliveryType": "timer_reply",
-    "text": "Digest text",
-    "entries": [
-     "Digest text"
-    ],
-    "needsYouPart": null
-   }
-  },
-  {
    "name": "timer_ledger",
    "fn": "timer",
    "parentText": "Ledger",

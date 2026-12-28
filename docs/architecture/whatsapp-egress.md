@@ -133,12 +133,12 @@ Legacy owner nothing starts and nothing is enrolled.
   store's change feed, a binding that is due, or 30 seconds without a read.
   Only then does it run one autocommit statement
   (`Store::whatsapp_egress_work`). That statement fingerprints each binding's
-  sources: conversation events, pending posts and timer digests, ledger
+  sources: conversation events, pending posts, ledger
   events, ingress sequences, the policy revision and the route state.
   Only a binding whose fingerprint changed, or that is due, gets a pass. A
   pass runs the observer slices (command answers, run replies, in-run
   updates, notices, work notices, acknowledgements), then the binding's
-  conversation posts and timer digests. A binding is due on the next tick
+  conversation posts. A binding is due on the next tick
   after it queued an output or applied a Core decision, and every two
   seconds while it has clock-driven work: a running Deep run, a proposal
   awaiting acceptance, an unresolved window or a queued input. The route

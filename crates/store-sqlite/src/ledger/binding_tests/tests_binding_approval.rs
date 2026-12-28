@@ -18,6 +18,7 @@ fn approved(digest: char) -> ResponseValue {
 #[tokio::test]
 async fn the_explicit_form_approves_or_declines_the_current_action() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let task = lab.task("send").await;
     let send = lab
         .open("appr-1", approval("send-v3", Some(task), 'a'))
@@ -85,12 +86,15 @@ async fn the_explicit_form_approves_or_declines_the_current_action() {
 #[tokio::test]
 async fn an_approval_written_for_an_older_action_is_stale() {
     let lab = Lab::new().await;
+    received_by_core(lab.store()).await;
     let task = lab.task("send").await;
     let r = lab
         .open("appr-1", approval("send-v3", Some(task), 'a'))
         .await;
     let owner = Some(InputAuthor::Owner);
     let old = lab.message("ok-1", "R-1 approve", owner).await;
+    // WhatsApp knows whole seconds only.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     let revised = lab
         .open("appr-2", approval("send-v3", Some(task), 'b'))
         .await;

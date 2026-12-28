@@ -742,12 +742,10 @@ pub enum NoticeOverride<'a> {
 pub struct Refusal<'a> {
     /// The raw refusal reason (truncated as `refusal_code`).
     pub reason: &'a str,
-    /// `origin == "timer"` (timer, digest and post pseudo inputs).
+    /// `origin == "timer"` (timer and post pseudo inputs).
     pub timer: bool,
     /// `data.post` is set.
     pub post: bool,
-    /// `data.digest` is set.
-    pub digest: bool,
     /// `data.timer.label`; empty or None reads "Scheduled task".
     pub timer_label: Option<&'a str>,
     /// `data.retry_withheld` is truthy.
@@ -787,7 +785,7 @@ pub fn refusal_text(input: &Refusal<'_>, lang: Lang) -> String {
         None if reason == RELEASE_UNANSWERED && technical => {
             render(lang, Template::ReleaseUnanswered, &[])
         }
-        None if input.timer && !input.post && !input.digest => {
+        None if input.timer && !input.post => {
             let label = input
                 .timer_label
                 .filter(|label| !label.is_empty())
@@ -1092,7 +1090,6 @@ mod tests {
                 reason: input["reason"].as_str().unwrap(),
                 timer,
                 post: input["post"].as_bool().unwrap_or(false),
-                digest: input["digest"].as_bool().unwrap_or(false),
                 timer_label: input["timer_label"].as_str(),
                 retry_withheld: input["retry_withheld"]
                     .as_str()

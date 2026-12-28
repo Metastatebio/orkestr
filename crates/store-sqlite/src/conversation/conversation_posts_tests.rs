@@ -11,6 +11,7 @@ fn request(key: &str, text: &str) -> ConversationPostRequest {
         model: Some("synthetic-model".into()),
         include_needs_you_footer: false,
         reasoning_effort: None,
+        approval: None,
     }
 }
 

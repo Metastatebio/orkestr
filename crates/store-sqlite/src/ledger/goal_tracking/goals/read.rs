@@ -1,10 +1,11 @@
 use super::*;
 
 // Keep the facts used to rank the global list and populate both read models
-// in sync. A linked task pause overrides the recorded status.
+// in sync. Pausing a task the owner linked overrides the recorded status; a
+// task that Core or the agent linked does not pause the whole goal.
 pub(in crate::ledger) const LINKED_PAUSE: &str = "EXISTS(SELECT 1 FROM ledger_task_goal_links l
         JOIN ledger_tasks t ON t.id=l.task_id AND t.owner_id=l.owner_id
-        WHERE l.owner_id=g.owner_id AND l.goal_id=g.id
+        WHERE l.owner_id=g.owner_id AND l.goal_id=g.id AND l.set_by='owner'
         AND t.conversation_id=g.conversation_id AND t.control='paused'
         AND t.lifecycle IN ('active','planned'))";
 
@@ -35,6 +36,8 @@ impl GoalRead {
         let row = self.goal;
         let id = LedgerGoalId(Uuid::parse_str(&row.id).map_err(unavailable)?);
         let mut state = row.state()?;
+        // A paused task does not stop the goal's own date.
+        let pace = state.pace(&owner_date(now));
         // Legacy goal JSON can retain an earlier reported task list. Project
         // the current task assignments, including owner reassignment/unlink,
         // without changing the authored goal, its revision or link authority.
@@ -92,6 +95,7 @@ impl GoalRead {
             .map_or(IterationKind::Unknown, |pass| pass.kind);
         Ok(LedgerGoal {
             id,
+            pace,
             state,
             kind,
             revision: row.revision,
@@ -114,6 +118,14 @@ impl GoalRead {
             continuous,
         })
     }
+}
+
+/// Today for the owner, as YYYY-MM-DD.
+pub(super) fn owner_date(now: i64) -> String {
+    jiff::Timestamp::from_millisecond(now)
+        .and_then(|at| at.in_tz("Europe/Berlin"))
+        .map(|at| at.date().to_string())
+        .unwrap_or_default()
 }
 
 pub(crate) async fn enabled(c: &mut Conn, owner: &str, conversation: &str) -> Result<bool> {

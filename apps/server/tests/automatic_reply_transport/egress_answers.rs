@@ -2,7 +2,7 @@
 //! binding queues them once while an adapter-served binding queues nothing.
 use super::fixture::Case;
 use orkestr_v2_application::IntakeStore;
-use orkestr_v2_contracts::{AttachmentReference, ConversationSettings, MessageInput};
+use orkestr_v2_contracts::{AttachmentReference, MessageInput};
 use orkestr_v2_server::whatsapp_egress::{
     adapter_exports::{scrub, ExportIdentity},
     identity,
@@ -61,8 +61,6 @@ pub(super) fn binding<'a>(
             audience,
             routine: goals.is_some(),
             goals: sources::GoalsLine::Fixed(goals.map(|line| scrub(line, audience))),
-            settings: ConversationSettings::defaults(c.conversation.clone()),
-            agent: ExportIdentity::default(),
             relay: policy.relay.clone(),
             footer: DebugFooter::default(),
             attachment_export: None,

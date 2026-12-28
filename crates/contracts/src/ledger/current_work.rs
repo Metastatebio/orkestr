@@ -100,6 +100,12 @@ pub struct CurrentWorkGoal {
     pub revision: i64,
     pub status: GoalStatus,
     pub done_when: Option<String>,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub due: Option<String>,
+    #[serde(default)]
+    pub pace: Option<GoalPace>,
     pub next_step: Option<String>,
     pub work: WorkFields,
     pub verified_result: Option<CurrentWorkProgress>,

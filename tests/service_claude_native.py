@@ -86,7 +86,7 @@ if Path("policy-refusal").exists():
     # successful result and does not itself end the native process.
     assert not sys.stdin.read()
     raise SystemExit(0)
-if "hold" in frame["message"]["content"]:
+if "window input hold" in frame["message"]["content"]:
     # Long synthetic turn: progress, then wait for the exact interrupt.
     emit({"type": "assistant", "session_id": native, "uuid": str(uuid.uuid4()),
           "parent_tool_use_id": None, "user_message_uuid": message,

@@ -248,6 +248,16 @@ impl NeedsYouRequest {
     pub fn is_optional_goal_review(&self) -> bool {
         self.goal_review.is_some() && !self.request.blocking
     }
+
+    /// A current, required question.
+    pub fn requires_owner(&self, now_ms: i64) -> bool {
+        self.request.blocking
+            && self.request.state == RequestState::Open
+            && self
+                .request
+                .expires_ms
+                .is_none_or(|expires| expires > now_ms)
+    }
 }
 
 /// `GET /api/v2/ledger/needs-you`. Counts include requests outside the card limit.
@@ -319,6 +329,10 @@ pub struct LedgerAgentSnapshot {
     pub tasks: Vec<LedgerTask>,
     /// Unresolved requests plus requests answered since they were last seen.
     pub requests: Vec<LedgerRequest>,
+    /// Open approvals of the owner's other chats that the current input names
+    /// (`R-n`): the owner may have answered them here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_elsewhere: Vec<LedgerRequest>,
     pub snapshot_sequence: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_work: Option<CurrentWork>,

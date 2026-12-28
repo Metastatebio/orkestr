@@ -61,6 +61,71 @@ pub(super) async fn load(
     })
 }
 
+/// Events that may not start a run yet: their timer is paused, the day is
+/// skipped or the mail starts of the day are used up. Returned are the timers
+/// that rest now or did until less than `late_ms` ago, and as `timer:key` the
+/// events since `since_ms` that came during a rest or up to `late_ms` before one.
+pub(crate) async fn at_rest(
+    c: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    since_ms: i64,
+    now_ms: i64,
+    late_ms: i64,
+) -> Result<(Vec<String>, Vec<String>)> {
+    const DAY_MS: i64 = 86_400_000;
+    let (mut timers, mut events) = (Vec::new(), Vec::new());
+    let listed: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT t.namespace,t.conversation_id,t.schedule_json,json_extract(p.trigger_json,'$.mail') IS NOT NULL
+         FROM dormant_timers t LEFT JOIN timer_policies p ON p.owner_id=t.owner_id AND p.namespace=t.namespace
+         WHERE t.owner_id=?1 AND EXISTS(SELECT 1 FROM timer_trigger_events e
+          WHERE e.owner_id=?1 AND e.namespace=t.namespace AND e.received_ms>=?2)",
+    )
+    .bind(owner.to_string())
+    .bind(since_ms)
+    .fetch_all(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    for (timer, conversation, schedule, mail) in listed {
+        let namespace = Uuid::parse_str(&timer).map_err(unavailable)?;
+        let schedule = schedule::decode(&schedule)?;
+        let rest = load(c, owner, namespace, &schedule, Some(&conversation)).await?;
+        let starts: Vec<i64> = sqlx::query_scalar(
+            "SELECT due_ms FROM dormant_timer_claims WHERE ?4 AND owner_id=?1 AND namespace=?2
+             AND due_ms>?3 AND request_key LIKE 'event:%'",
+        )
+        .bind(owner.to_string())
+        .bind(&timer)
+        .bind(since_ms - DAY_MS)
+        .bind(mail)
+        .fetch_all(&mut *c)
+        .await
+        .map_err(unavailable)?;
+        let rests = |at: i64| {
+            let day = starts.iter().filter(|due| (at - DAY_MS..=at).contains(due));
+            rest.blocks(at) || day.count() as i64 >= super::mail_start::DAILY_MAX
+        };
+        let received: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT event_key,received_ms FROM timer_trigger_events
+             WHERE owner_id=? AND namespace=? AND received_ms>=?",
+        )
+        .bind(owner.to_string())
+        .bind(&timer)
+        .bind(since_ms)
+        .fetch_all(&mut *c)
+        .await
+        .map_err(unavailable)?;
+        for (key, at) in received {
+            if rests(at) || rests(at + late_ms) {
+                events.push(format!("{timer}:{key}"));
+            }
+        }
+        if rests(now_ms) || rests(now_ms - late_ms) {
+            timers.push(timer);
+        }
+    }
+    Ok((timers, events))
+}
+
 /// Move a candidate occurrence past pauses and skip dates. An indefinite pause is
 /// left to the scheduler's candidate filter; `resume` recomputes from "now".
 pub(super) fn first_allowed(

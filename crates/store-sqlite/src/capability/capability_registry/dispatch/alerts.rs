@@ -236,6 +236,7 @@ pub(super) async fn admit(
             reasoning_effort: None,
             include_needs_you_footer: false,
             text: alert.render()?,
+            approval: None,
         })?;
         let post = insert_operator_or_coordinator_post(
             tx,

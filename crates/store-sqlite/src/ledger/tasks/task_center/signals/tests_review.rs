@@ -178,7 +178,7 @@ async fn filtered_signals_return_not_found_for_ineligible_conversations() {
             .unwrap();
     }
     sqlx::query(
-        "INSERT INTO ledger_enrollment_policy VALUES(?,?,1,'manual','off',0,0,1,'synthetic')",
+        "INSERT OR REPLACE INTO ledger_enrollment_policy VALUES(?,?,1,'manual','off',0,0,1,'synthetic')",
     )
     .bind(owner.to_string())
     .bind(opted_out.to_string())

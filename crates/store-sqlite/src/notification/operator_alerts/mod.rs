@@ -1,9 +1,10 @@
 use crate::*;
 use orkestr_v2_contracts::operator_alerts::{
     AlertEvent, AlertSnapshot, AlertState, AlertTotals, OperatorAlert, Severity, BATCH_MAX,
-    LIST_MAX,
+    COPIED_PREFIX, LIST_MAX, ONE_MESSAGE_SOURCES,
 };
 
+mod ended;
 pub mod rollback;
 mod seen;
 mod validation;
@@ -67,6 +68,7 @@ impl Store {
         .await
         .map_err(db)?;
         let mut accepted = 0;
+        let mut copied = Vec::new();
         for event in events {
             let action_item = validation::validate(event, now)?;
             let inserted = sqlx::query(
@@ -88,7 +90,11 @@ impl Store {
                 return Err(WriteError::RateLimited);
             }
             upsert(&mut tx, &owner, event, action_item, now).await?;
+            if event.source.starts_with(COPIED_PREFIX) {
+                copied.push(event);
+            }
         }
+        crate::timers::mail_start::record(&mut tx, &owner, &copied, now).await;
         if accepted != 0 {
             prune(&mut tx, &owner, now).await?;
         }
@@ -265,7 +271,8 @@ async fn situation(
 
 /// Many monitors never report a recovery. Core closes a warning or notice that
 /// was not received again for `QUIET_MS`. Never a crit, never one that asks the
-/// owner for an action, and none of Core's own, which Core resolves itself.
+/// owner for an action, none of Core's own, which Core resolves itself, and none
+/// about one message (`ended`): its age says nothing about how it ended.
 async fn close_quiet(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     owner: &str,
@@ -274,11 +281,13 @@ async fn close_quiet(
     sqlx::query(
         "UPDATE operator_alerts SET state='resolved',severity='ok',resolved_at=?1
          WHERE owner_id=?2 AND state='firing' AND severity<>'crit' AND action_item=0
-           AND updated_ms<?3 AND source NOT LIKE 'capability:%'",
+           AND updated_ms<?3 AND source NOT LIKE 'capability:%' AND source NOT LIKE 'core:%'
+           AND source NOT IN (SELECT value FROM json_each(?4))",
     )
     .bind(now)
     .bind(owner)
     .bind(now - QUIET_MS)
+    .bind(serde_json::to_string(&ONE_MESSAGE_SOURCES).map_err(db)?)
     .execute(&mut **tx)
     .await
     .map_err(db)?;
@@ -343,5 +352,7 @@ fn read_alert(row: sqlx::sqlite::SqliteRow) -> OperatorAlert {
     }
 }
 
+#[cfg(test)]
+mod ended_tests;
 #[cfg(test)]
 mod tests;

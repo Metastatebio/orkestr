@@ -9,7 +9,7 @@ records. The types are in `crates/contracts/src/ledger/`, the storage in
 
 | Record | Meaning | States |
 | --- | --- | --- |
-| Goal | What a chat is meant to achieve. Up to 32 per chat; goal 1 is the main goal. | active, paused, done, failed, unknown |
+| Goal | What a chat is meant to achieve. Up to 32 per chat, three of them open; goal 1 is the main goal. Can have a target and a last day; Core derives "on time" or "late" on each read. | active, paused, done, failed, unknown |
 | Task | One concrete outcome. It can take several runs. | planned, active, completed, cancelled; separately enabled or paused |
 | Request | A question or decision someone must answer, shown as `R-n`. | open, response received, satisfied, declined, cancelled, superseded, expired |
 | Dependency | A condition a task waits for: a time, another task's outcome, or a fact. | |
@@ -37,19 +37,22 @@ A wait for another system is a dependency, not a request to a person.
   WhatsApp; see [goals and tasks in WhatsApp](../whatsapp-goals-tasks.md). Some
   commands are only for agents, such as the report at the end of a turn.
 - **Agent.** Records of its own chat, with the grant of the current run. It can
-  update progress, blockers, the next step and evidence of a goal. It cannot change
-  a goal's agreed objective; it can only propose a change, which the owner decides.
+  create goals and set the target, last day, progress, blockers, next step and evidence
+  of any goal, without an approval. It cannot change a goal's agreed objective; it can
+  only propose a change, which the owner decides.
 - **Coordinator service.** Cards in the one chat its credential names, at most 20 new
   ones per hour. Its credential cannot open a browser session.
 - **WhatsApp service.** Commands that the verified owner sent in that chat.
 
-A chat takes part only after it is enrolled. Agent updates of goals are off until the
-owner switches them on. Switching off keeps all records.
+A chat takes part only after it is enrolled. Goal proposals and continuous work are off
+until the owner switches goal tracking on. Switching off keeps all records.
+
+The agent gives each task its goal. It cannot move a task that the owner linked.
 
 ## Automatic continuation
 
-Core can start a follow-up run without a new message in two cases: a scheduled wait
-is over, or a dependency is satisfied.
+Core can start a follow-up run without a new message in three cases: a scheduled wait
+is over, a dependency is satisfied, or the deadline of an open task is near.
 
 - Such a run has the same standing rights as the chat's timers. It is never an owner
   message and never counts as an approval.
@@ -57,6 +60,14 @@ is over, or a dependency is satisfied.
   change them up to 12, 48 and 5; 0 switches automatic runs off.
 - At the hourly or daily limit the run waits for a free place. At the limit for runs
   in a row Core asks the owner for direction; a continuous goal is held instead.
+- A deadline gives one start: a day before it, or halfway when less than a day was left
+  when it was set. The setting plans the start as a `task.deadline_start:<ms>` event;
+  dates saved before that existed, or in a turn that another person of a group started,
+  are shown only. A moved deadline gives a new start, a closed, paused or overdue task
+  none, and a Stop after the setting holds. A task that waits for the owner's answer is
+  not started. At a limit the task shows "Deadline near, not started yet" and Core asks
+  nothing. A chat whose limits were set to 0 when it joined the list still gets two
+  deadline starts a day; zeros that the owner set later give none.
 - A wait can be at most 90 days ahead. Dependencies cannot form a loop.
 - Before the run starts, Core checks the task, the last Stop, the limits, pauses,
   enrollment and open direction requests again, in one transaction.
@@ -83,7 +94,7 @@ It also shows signals, for example:
 - a wait or an outside answer that is overdue
 - a long run without verified progress
 - a failed run
-- an open goal without a task
+- an open goal without a task, or without a date after one day
 
 A signal is only a hint. It starts nothing and disappears once its cause is gone. The
 thresholds are constants in `ledger/tasks/task_center/signals.rs`.

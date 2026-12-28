@@ -23,10 +23,8 @@ const fn ns(value: u128) -> Uuid {
     Uuid::from_u128(value)
 }
 
-/// `ledger.TIMER_NAMESPACE`: timer occurrence, ledger and digest parents.
+/// `ledger.TIMER_NAMESPACE`: timer occurrence and ledger parents.
 pub const TIMER: Uuid = ns(0x0c6f7a52_5d8e_4b1f_9a3c_2e7d4b8f1a60);
-/// `ledger.DIGEST_NAMESPACE`: digest replies (`worker.DIGEST_REPLY_NAMESPACE`).
-pub const DIGEST: Uuid = ns(0x9b1e6a44_3c2d_4f8a_8d57_0a6c1e4b7f32);
 /// `ledger.POST_NAMESPACE`: conversation post parents and replies.
 pub const POST: Uuid = ns(0x3e8a1d5c_7b24_4f69_8c0e_5a9d2b6f4c17);
 /// `ledger.WEB_NAMESPACE`: web mirror, web answer and web progress.

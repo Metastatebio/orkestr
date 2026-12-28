@@ -1,5 +1,4 @@
-//! Drive the outputs whose source already lives in Core: conversation posts
-//! and timer digests.
+//! Drive the outputs whose source already lives in Core: conversation posts.
 //!
 //! Each pass reads the pending rows the adapter would poll, renders them
 //! through the adapter export stage and the relay stage, queues them and
@@ -7,7 +6,7 @@
 //! own fails the enqueue with `Fenced`; the pass stops, leaves every row
 //! pending for the adapter and alerts the refused check.
 
-use super::adapter_exports::{self, Audience, ExportIdentity, NeedsYouFooter, PseudoExport};
+use super::adapter_exports::{self, Audience, NeedsYouFooter, PseudoExport};
 use super::fence_alerts::{self, Stage};
 use super::kinds::{self, Kind};
 use super::producer::{Document, Output};
@@ -17,23 +16,20 @@ use super::table_files;
 use crate::message_attachments::ExportDir;
 use crate::whatsapp::rendering::{DebugFooter, FooterDelivery, ObservedAgent};
 use orkestr_v2_application::runtime::RuntimeStoreError;
-use orkestr_v2_contracts::{
-    AttachmentReference, ConversationId, ConversationPost, ConversationSettings, OwnerId,
-    RenderedReply,
-};
+use orkestr_v2_contracts::{AttachmentReference, ConversationId, ConversationPost, OwnerId};
 use orkestr_v2_store_sqlite::{
-    whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing, Store,
+    ledger::WEEKLY_OVERVIEW_KEY, whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing,
+    Store,
 };
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::OnceCell;
 
-/// `worker.POST_PAGE` and the digest page the adapter reads.
+/// `worker.POST_PAGE`.
 pub const POST_PAGE: u16 = 20;
-pub const DIGEST_PAGE: u16 = 20;
 
-/// What one post or digest pass did.
+/// What one post pass did.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SourceReport {
     /// Sources queued (or silently acknowledged) and marked delivered.
@@ -90,9 +86,6 @@ pub struct Binding<'a> {
     /// Where the goal footer line comes from; read through
     /// [`Binding::goals_line`].
     pub goals: GoalsLine,
-    pub settings: ConversationSettings,
-    /// The conversation's provider and model for digest footers.
-    pub agent: ExportIdentity,
     pub relay: RelaySettings,
     pub footer: DebugFooter,
     /// Where a reply document's delivery copy goes; without it a reply that
@@ -348,7 +341,7 @@ impl Binding<'_> {
         self.attachment_export.map(|export| export.dir.as_path())
     }
 
-    /// [`Self::reply_files`] for a post or digest.
+    /// [`Self::reply_files`] for a post.
     async fn source_files(
         &self,
         text: &str,
@@ -397,6 +390,9 @@ impl Binding<'_> {
                 "post_work_status"
             }
             "coordinator" => "post_coordinator",
+            "operator" if post.request_key.starts_with(WEEKLY_OVERVIEW_KEY) => {
+                "post_weekly_overview"
+            }
             "operator" => "post_operator",
             _ => "post_agent",
         };
@@ -554,84 +550,6 @@ impl Binding<'_> {
             }
             self.store
                 .deliver_conversation_post(self.credential, &self.owner, &self.conversation, id)
-                .await
-                .map_err(|_| SourceError::Source)?;
-            report.taken += 1;
-        }
-        Ok(report)
-    }
-
-    /// Queue pending timer digests after Core's reply settings and
-    /// acknowledge each once queued (a silent digest is acknowledged too).
-    pub async fn drive_digests(&self) -> Result<usize, SourceError> {
-        Ok(self.drive_digests_report().await?.taken)
-    }
-
-    /// [`Self::drive_digests`], also reporting a refused route or enqueue.
-    pub async fn drive_digests_report(&self) -> Result<SourceReport, SourceError> {
-        let mut report = SourceReport::default();
-        if !self.core_sends().await? {
-            report.fenced = true;
-            return Ok(report);
-        }
-        let digests = self
-            .store
-            .pending_timer_digests(
-                self.credential,
-                &self.owner,
-                &self.conversation,
-                DIGEST_PAGE,
-            )
-            .await
-            .map_err(|_| SourceError::Source)?;
-        let kind = kinds::kind("digest").expect("registered digest kind");
-        for digest in digests {
-            let (text, files) = reply_files::split(&digest.text);
-            let rendered = match self.settings.render_reply(&text) {
-                RenderedReply::Deliver { text } => Some(text),
-                RenderedReply::Suppressed { .. } => None,
-            };
-            // A digest collects several answers: what does not fit one message
-            // follows in further ones. A long text takes one place itself.
-            let files: Vec<String> = files
-                .chunks(reply_files::MAX_FILES - 1)
-                .map(reply_files::marker_lines)
-                .collect();
-            for index in 0..files.len().max(1) {
-                let Some(text) = &rendered else { break };
-                let markers = files.get(index).map_or("", String::as_str);
-                let (id, text, goals) = if index == 0 {
-                    let text = [text.as_str(), markers].join("\n");
-                    let text = text.trim_end_matches('\n').to_owned();
-                    (digest.id.to_string(), text, self.goals_line().await)
-                } else {
-                    (format!("{}:{index}", digest.id), markers.to_owned(), None)
-                };
-                let (text, files) = self.source_files(&text).await?;
-                let export = adapter_exports::digest(
-                    &id,
-                    Some(&reply_files::name_inline_markers(&text)),
-                    self.audience,
-                    self.routine,
-                    goals.as_deref(),
-                    self.agent.clone(),
-                );
-                let output = match &export {
-                    Some(export) => self.pseudo_timer_output(kind, export)?,
-                    None => None,
-                };
-                if !self.queue(output, &files).await? {
-                    report.fenced = true;
-                    return Ok(report);
-                }
-            }
-            self.store
-                .acknowledge_timer_digest(
-                    self.credential,
-                    &self.owner,
-                    &self.conversation,
-                    digest.id,
-                )
                 .await
                 .map_err(|_| SourceError::Source)?;
             report.taken += 1;

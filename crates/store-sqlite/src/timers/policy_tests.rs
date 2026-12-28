@@ -134,25 +134,27 @@ fn update_validation_normalizes_and_refuses_bad_input() {
             "2026-12-25".into(),
         ],
         skip_timezone: None,
-        digest: Some(DigestConfig {
-            timezone: "Europe/Istanbul".into(),
-            minutes: vec![540, 540, 60],
-        }),
         trigger: Some(TriggerConfig {
             sources: vec![
+                TriggerSource::Other,
                 TriggerSource::Email,
-                TriggerSource::Message,
-                TriggerSource::Email,
+                TriggerSource::Other,
             ],
             min_interval_s: 30,
+            mail: Some(MailFilter {
+                account: "Synthetic".into(),
+                from: Some("bank.example".into()),
+                subject: vec![],
+                since_ms: 0,
+            }),
+            other: Default::default(),
         }),
     };
-    validate(&mut ok).unwrap();
+    validate(&mut ok, None, 0).unwrap();
     assert_eq!(ok.skip_dates, ["2026-12-25", "2026-12-26"]);
-    assert_eq!(ok.digest.as_ref().unwrap().minutes, [60, 540]);
     assert_eq!(
         ok.trigger.as_ref().unwrap().sources,
-        [TriggerSource::Email, TriggerSource::Message]
+        [TriggerSource::Email, TriggerSource::Other]
     );
     for mutate in [
         (|u: &mut PolicyUpdate| u.skip_dates = vec!["2026-02-30".into()]) as fn(&mut PolicyUpdate),
@@ -162,42 +164,30 @@ fn update_validation_normalizes_and_refuses_bad_input() {
                 .map(|i| format!("2026-01-{:02}", i % 28 + 1))
                 .collect()
         },
+        |u| u.trigger.as_mut().unwrap().mail = None,
+        |u| u.trigger.as_mut().unwrap().sources = vec![TriggerSource::Other],
         |u| u.pause_until_ms = Some(-1),
         |u| u.pause_until_ms = Some(FOREVER_MS + 1),
         |u| u.skip_timezone = Some("Mars/Olympus".into()),
         |u| {
-            u.digest = Some(DigestConfig {
-                timezone: "UTC".into(),
-                minutes: vec![],
-            })
-        },
-        |u| {
-            u.digest = Some(DigestConfig {
-                timezone: "UTC".into(),
-                minutes: vec![1440],
-            })
-        },
-        |u| {
-            u.digest = Some(DigestConfig {
-                timezone: "Nowhere/Zone".into(),
-                minutes: vec![0],
-            })
-        },
-        |u| {
             u.trigger = Some(TriggerConfig {
                 sources: vec![],
                 min_interval_s: 0,
+                mail: None,
+                other: Default::default(),
             })
         },
         |u| {
             u.trigger = Some(TriggerConfig {
                 sources: vec![TriggerSource::Other],
                 min_interval_s: 90_000,
+                mail: None,
+                other: Default::default(),
             })
         },
     ] {
         let mut bad = ok.clone();
         mutate(&mut bad);
-        assert_eq!(validate(&mut bad), Err(HistoryError::Invalid));
+        assert_eq!(validate(&mut bad, None, 0), Err(HistoryError::Invalid));
     }
 }

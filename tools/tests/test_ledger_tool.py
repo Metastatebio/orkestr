@@ -224,6 +224,8 @@ class LedgerCli(unittest.TestCase):
         for argv, kind, expected in (
             (['goal-update', TASK, '--blockers', '[]', '--next-step', 'Verify the sample'],
              'goal.update', {'blockers': [], 'next_step': 'Verify the sample'}),
+            (['goal-update', TASK, '--target', '50 per week', '--due', '', '--expected-revision', '3'],
+             'goal.update', {'target': '50 per week', 'due': '', 'expected_revision': 3}),
             (['goal-propose', TASK, '--objective', 'Sample scope', '--next-recommendation', 'Review'],
              'goal.propose', {'objective': 'Sample scope', 'next_recommendation': 'Review'}),
             (['goal-event', TASK, '--event-kind', 'failed', '--run-id', MESSAGE,
@@ -258,6 +260,17 @@ class LedgerCli(unittest.TestCase):
              {'kind': 'task.create', 'task_key': 'k', 'title': 'T', 'outcome': 'O', 'acceptance': 'A',
               'priority': 3, 'deadline_ms': 1798110000000, 'deadline_timezone': 'Europe/Berlin',
               'lifecycle': 'planned'}),
+            (['task-set-deadline', TASK, '--expected-revision', '3',
+              '--deadline', '2026-12-24T12:00:00+01:00', '--timezone', 'Europe/Berlin'],
+             {'kind': 'task.set_deadline', 'task_id': TASK, 'expected_revision': 3,
+              'deadline_ms': 1798110000000, 'deadline_timezone': 'Europe/Berlin'}),
+            (['task-set-deadline', TASK, '--expected-revision', '3',
+              '--deadline', '2026-12-24T11:00:00Z', '--timezone', 'Europe/Berlin'],
+             {'kind': 'task.set_deadline', 'task_id': TASK, 'expected_revision': 3,
+              'deadline_ms': 1798110000000, 'deadline_timezone': 'Europe/Berlin'}),
+            (['task-set-deadline', TASK, '--expected-revision', '3'],
+             {'kind': 'task.set_deadline', 'task_id': TASK, 'expected_revision': 3,
+              'deadline_ms': None, 'deadline_timezone': None}),
             (['task-checkpoint', TASK, '--checkpoint', 'C'],
              {'kind': 'task.checkpoint', 'task_id': TASK, 'checkpoint': 'C'}),
             (['task-checkpoint', TASK, '--checkpoint', 'C', '--next-step', 'N', '--expected-revision', '3'],
@@ -298,6 +311,14 @@ class LedgerCli(unittest.TestCase):
             (['bind', REQUEST, '--revision', '2', '--message', MESSAGE],
              {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
               'source_message_id': MESSAGE, 'response': {'kind': 'text', 'text': LEDGER.OWNER_TEXT_PLACEHOLDER}}),
+            (['bind', REQUEST, '--revision', '2', '--message', MESSAGE, '--approve', DIGEST],
+             {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
+              'source_message_id': MESSAGE,
+              'response': {'kind': 'approval', 'decision': 'approve', 'action_digest': DIGEST}}),
+            (['bind', REQUEST, '--revision', '2', '--message', MESSAGE, '--approve', DIGEST, '--covers-several'],
+             {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
+              'source_message_id': MESSAGE, 'covers_several': True,
+              'response': {'kind': 'approval', 'decision': 'approve', 'action_digest': DIGEST}}),
             (['bind', REQUEST, '--revision', '2', '--message', MESSAGE, '--choice', 'b', '--note', 'n'],
              {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
               'source_message_id': MESSAGE, 'response': {'kind': 'choice', 'option': 'b', 'note': 'n'}}),
@@ -343,6 +364,15 @@ class LedgerCli(unittest.TestCase):
         self.assertEqual(FakeV2.calls[0][:2], ('GET', PREFIX + '/snapshot'))
         self.assertEqual(json.loads(out)['snapshot_sequence'], 7)
         self.assertNotIn(GRANT, out + err)
+
+    def test_snapshot_shows_a_request_of_another_chat_that_the_input_names(self):
+        named = {'id': MESSAGE, 'short_ref': 'R-9', 'request_key': 'send', 'kind': 'approval', 'state': 'open',
+                 'question': 'Send it?', 'blocking': True, 'revision': 1, 'options': [],
+                 'action': {'digest': DIGEST, 'summary': 'Send offer 3'}}
+        text = '\n'.join(LEDGER.snapshot_text(dict(snapshot(), named_elsewhere=[named])))
+        self.assertRegex(text, r'R-9 .*of ANOTHER chat: record its answer, do not do its work')
+        self.assertIn(DIGEST, text)
+        self.assertNotIn('ANOTHER', '\n'.join(LEDGER.snapshot_text(snapshot())))
 
     def test_snapshot_summary(self):
         code, out, _ = self.run_cli('snapshot')
@@ -459,9 +489,16 @@ class LedgerCli(unittest.TestCase):
                 (['task-checkpoint', 'T-1', '--checkpoint', 'C'], 'invalid_task_id'),
                 (['request-cancel', 'R-4'], 'invalid_request_id'),
                 (['bind', REQUEST, '--revision', '1', '--message', 'm'], 'invalid_message_id'),
+                (['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--decline', 'x'], 'invalid_action_digest'),
                 (['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--note', 'n'], 'note_needs_choice'),
                 (['task-create', '--key', 'k', '--title', 'T', '--outcome', 'O', '--acceptance', 'A',
                   '--deadline', '2026-12-24T12:00:00Z'], 'deadline_needs_timezone'),
+                (['task-set-deadline', TASK, '--expected-revision', '1', '--deadline', '2026-03-29',
+                  '--timezone', 'Europe/Berlin'], 'deadline_needs_time'),
+                (['task-set-deadline', TASK, '--expected-revision', '1', '--deadline', '2026-03-29T02:30:00+01:00',
+                  '--timezone', 'Europe/Berlin'], 'deadline_offset_wrong'),
+                (['task-set-deadline', TASK, '--expected-revision', '1', '--deadline', '2026-03-29T04:30:00+02:00',
+                  '--timezone', 'Nowhere/None'], 'invalid_timezone'),
                 (['pause', TASK, '--until', '2026-12-24T12:00:00'], 'time_needs_offset'),
                 (['request-open', '--key', 'k', '--kind', 'choice', '--question', 'Q', '--after-answer', 'A',
                   '--option', 'nolabel'], 'invalid_option'),
@@ -474,7 +511,7 @@ class LedgerCli(unittest.TestCase):
 
     def test_usage_errors_exit_1(self):
         for argv in (['task-complete', TASK, '--summary', 'S'],
-                     ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--approve', DIGEST],
+                     ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--approve', DIGEST, '--choice', 'a'],
                      ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--text', 't'], ['bogus']):
             with self.subTest(argv=argv[0]), contextlib.redirect_stderr(io.StringIO()) as err, \
                     self.assertRaises(SystemExit) as caught:
@@ -529,6 +566,7 @@ class LedgerCli(unittest.TestCase):
 
     def test_instructions_and_help_text(self):
         self.assertIn('never ask it again', LEDGER.AGENT_INSTRUCTIONS)
+        self.assertNotRegex(LEDGER.AGENT_INSTRUCTIONS + ' '.join(LEDGER.HINTS.values()), r'R-<n>|approve\|decline')
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(LEDGER.main(['--v2-url', 'http://x', '--conversation', CONVERSATION,
@@ -536,9 +574,13 @@ class LedgerCli(unittest.TestCase):
         self.assertRegex(out.getvalue(), r'^Ledger instructions v[0-9a-f]{12}\n')
         flat = ' '.join(out.getvalue().split())
         for text in ('task-create --register', 'task-not-a-task',
-                     'task-link-message', 'R-4', 'Never claim an owner approval',
+                     'task-link-message', 'R-4', 'never claim one without a message that the owner typed',
                      'only with evidence', 'A successful run is not a completed task',
-                     'Approvals belong to the owner only', 'R-<n> approve|decline', 'serving in this turn',
+                     'Approvals belong to the owner only', 'in any wording or language', 'serving in this turn',
+                     'Never tell the owner how to word an answer',
+                     'approves only under that condition',
+                     'Record first, then act once', 'The chat that owns the request decides and acts',
+                     'Already recorded: do not run it again', 'never ask the owner to repeat it',
                      'replays the earlier result; add --expected-revision or --command-id for a new attempt',
                      f'python3 -I -S -B {ROOT / "ledger.py"} --v2-url http://x --conversation {CONVERSATION} '
                      'snapshot', 'ORKESTR_V2_AGENT_TIMER_GRANT_DIR='):

@@ -6,7 +6,7 @@ A conversation post is an assistant-side message written into a V2
 conversation from outside any run: an external coordinator session, or
 operator alert tooling. It shows in the V2 chat view and is delivered to a
 bound WhatsApp group through the V1 runtime adapter
-(`compat/v1_runtime`), the same way timer digests are.
+(`compat/v1_runtime`).
 
 A post records one row and nothing else. It never creates an input, never
 wakes or steers a provider and never starts execution.
@@ -46,6 +46,14 @@ session cookie (writes also need the `x-orkestr-csrf` header), or
 ```
 
 `label`, `provider` and `model` are optional. Unknown fields are refused.
+
+`approval` is optional: `{"question", "action_digest", "after_answer"}`. Core
+then opens an approval request in the same transaction, with the post as its
+source. The post's text must contain the question. The owner's answer binds to
+that request like to any other approval. No other request can have this post as
+its source. A recorded yes can be withdrawn by a later recorded no or by
+`request.cancel`; the reader of the answer checks both. A conversation without the ledger is
+refused with `409 ledger_not_enrolled`, and nothing is written.
 
 - `201` with the post: created.
 - `200` with the same post: the same `request_key` with the identical body
@@ -105,7 +113,7 @@ It then acknowledges with `POST …/posts/{post}/delivered`. Ids are
 deterministic, so a lost acknowledgement or a restart adopts nothing new. A post
 never waits behind a running input. While a binding is paused
 (`enabled: false`) the adapter does not poll; posts stay pending and are
-delivered after it is enabled again, like digests.
+delivered after it is enabled again.
 
 ## Chat view
 

@@ -88,6 +88,7 @@ async fn request_source_agent_author_is_reserved_for_canonical_publication() {
         model: None,
         reasoning_effort: None,
         include_needs_you_footer: false,
+        approval: None,
     };
     assert!(matches!(
         lab.store()

@@ -6,7 +6,10 @@ use axum::extract::{
 };
 use orkestr_v2_contracts::{
     ledger::{GoalSetTarget, LedgerCommandEnvelope, LedgerGoalId, LedgerTaskId, WorkSubject},
-    task_center::{GoalListQuery, GoalWrite, SignalListQuery, TaskListQuery, ThreadListQuery},
+    task_center::{
+        GoalListQuery, GoalWrite, SignalListQuery, TaskListQuery, ThreadListQuery,
+        SERVICE_LEVELS_PATH, TODAY_PATH,
+    },
 };
 use orkestr_v2_store_sqlite::ResourceError;
 
@@ -16,6 +19,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/v2/task-center/tasks", get(tasks))
         .route("/api/v2/task-center/signals", get(signals))
         .route("/api/v2/task-center/threads", get(threads))
+        .route(SERVICE_LEVELS_PATH, get(service_levels))
+        .route(TODAY_PATH, get(today))
         .route(
             "/api/v2/task-center/goals",
             get(goals).put(set_goals).post(create_goal),
@@ -60,6 +65,11 @@ fn failure(error: ResourceError) -> Error {
             StatusCode::CONFLICT,
             "ledger_goal_limit",
             "This thread has reached the 32-goal limit.",
+        ),
+        ResourceError::Conflict("ledger_goal_open_limit") => Error(
+            StatusCode::CONFLICT,
+            "ledger_goal_open_limit",
+            "This thread already has three active goals. Pause or finish one first.",
         ),
         ResourceError::Conflict("ledger_revision_conflict") => Error(
             StatusCode::CONFLICT,
@@ -133,6 +143,25 @@ async fn signals(
             &query,
             &state.cut_releases.accepted_cuts(),
         )
+        .await
+        .map(output)
+        .map_err(failure)
+}
+
+/// The last reading, taken once a minute; `null` while it is unknown.
+async fn service_levels(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, Error> {
+    session(&state, &headers).await?;
+    Ok(output(crate::status::service_levels::last()))
+}
+
+async fn today(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, Error> {
+    let (owner, credential) = session(&state, &headers).await?;
+    state
+        .store
+        .today(&credential, &owner, &state.cut_releases.accepted_cuts())
         .await
         .map(output)
         .map_err(failure)

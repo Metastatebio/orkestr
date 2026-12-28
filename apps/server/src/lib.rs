@@ -168,6 +168,8 @@ pub struct AppState {
     /// Where the host's list of the owner's tools and apps is read; none
     /// until startup names it.
     app_links: app_links_http::AppLinks,
+    /// The data home, for the weekly overview setting.
+    weekly_overview_home: Option<Arc<std::path::PathBuf>>,
     /// Reads a conversation's working folder for the Files panel; none: the
     /// panel says this host cannot show it.
     workspace_reader: Option<Arc<dyn workspace_files_http::reader::Reader>>,
@@ -405,6 +407,12 @@ impl AppState {
         self.claude_turns = true;
         self
     }
+    /// Trusted startup only: `<home>/weekly-overview.json` says which chat gets
+    /// the weekly goals overview and when. A missing file means none.
+    pub fn with_weekly_overview(mut self, home: &std::path::Path) -> Self {
+        self.weekly_overview_home = Some(Arc::new(home.into()));
+        self
+    }
     /// The ordinary server owns the bounded controller task and its shutdown.
     /// With a beta window runtime, every timer occurrence also queues its Deep
     /// turn and wakes the window dispatcher; otherwise only the input is admitted.
@@ -430,12 +438,17 @@ impl AppState {
         let tracker_mail = self.tracker_mail.clone();
         let cut_releases = self.cut_releases.clone();
         let window = self.window_controller.as_ref().map(Arc::downgrade);
+        let home = self.weekly_overview_home.clone();
+        let origin = self.origin.clone();
         move |supervisor| {
             let drain = drain.clone();
             // A deploy drain defers fires: due occurrences stay due in Core.
             let mut controller = timer_http::durable::DurableTimerController::new(supervisor)
                 .with_pause(Arc::new(move || drain.is_draining()))
                 .with_tracker_mail(tracker_mail.clone())
+                .with_weekly_overview(home.as_deref().map(|home| {
+                    timer_http::weekly_overview::WeeklyOverviewCheck::at(home, &origin)
+                }))
                 .with_cut_releases(cut_releases.clone());
             if let Some(window) = window.clone() {
                 controller = controller.with_window_dispatch(Arc::new(move || {
@@ -502,6 +515,7 @@ impl AppState {
             credentials: Default::default(),
             sites: Default::default(),
             app_links: Default::default(),
+            weekly_overview_home: None,
             workspace_reader: None,
             claude_turns: false,
             restricted: None,
@@ -858,6 +872,9 @@ pub fn router_with_google_catalog(
         .route("/api/v2/conversations/{id}/payloads/{payload}",get(provider_payload::read).delete(provider_payload::remove))
         .route("/api/v2/conversations/{id}/held-inputs",get(held_inputs::read))
         .route("/api/v2/conversations/{id}/inputs/{input}",get(retired_inputs::state))
+        .route("/api/v2/conversations/{id}/inputs/{input}/start",post(retired_inputs::start))
+        .route("/api/v2/conversations/{id}/runs/{run}/start-again",post(retired_inputs::start_turn_again))
+        .route("/api/v2/conversations/{id}/inputs/{input}/drop",post(retired_inputs::drop))
         .route("/api/v2/conversations/{id}/inputs/{input}/retire",post(retired_inputs::retire))
         .route("/api/v2/conversations/{id}/inputs/{input}/settle-stale",post(retired_inputs::settle_stale))
         .route("/api/v2/conversations/{id}/messages",post(routes::message))

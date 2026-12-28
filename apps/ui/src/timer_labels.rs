@@ -127,16 +127,20 @@ pub fn schedule_label(schedule: &crate::timers::Schedule) -> String {
 /// What starts the timer besides (or instead of) the clock.
 pub fn trigger_label(policy: Option<&crate::timers::Policy>) -> Option<String> {
     let trigger = policy?.trigger.as_ref()?;
-    let names: Vec<&str> = trigger
+    // Older timers name sources that start nothing any more.
+    let names: Vec<String> = trigger
         .sources
         .iter()
-        .map(|s| match s.as_str() {
-            "message" => "a new message",
-            "email" => "a new email",
-            _ => "another event",
+        .filter_map(|source| match source.as_str() {
+            "email" => trigger.mail.as_ref().map(|mail| mail.words()),
+            "other" => Some("on another event".into()),
+            _ => None,
         })
         .collect();
-    let mut text = format!("Also runs on {}", names.join(" or "));
+    if names.is_empty() {
+        return Some("Needs a new start condition".into());
+    }
+    let mut text = format!("Also runs {}", names.join(" or "));
     if trigger.min_interval_s > 0 {
         text.push_str(&format!(
             ", at most every {}",
@@ -163,7 +167,6 @@ pub fn last_result_label(
     let kind = match stats.last_kind.as_deref()? {
         "delivered" => "Sent",
         "silent" => "Silent",
-        "digest" => "Held for digest",
         _ => "Result",
     };
     let mut text = kind.to_owned();
@@ -189,6 +192,24 @@ pub fn silent_runs_label(stats: Option<&crate::timers::Stats>) -> Option<String>
             if n == 1 { "" } else { "s" }
         )
     })
+}
+
+/// An event that waits for the end of a pause, or over 15 minutes for its run.
+pub fn waiting_label(
+    stats: Option<&crate::timers::Stats>,
+    paused: bool,
+    now_ms: i64,
+) -> Option<String> {
+    let stats = stats?;
+    let since = utc_time(stats.waiting_since_ms?);
+    if paused {
+        return Some(format!("Since {since}: starts after the pause"));
+    }
+    if stats.mail_limit {
+        return Some(format!("Since {since}: 24 mail starts in 24 hours reached"));
+    }
+    (now_ms - stats.waiting_since_ms? > 900_000)
+        .then(|| format!("Since {since}: did not start yet"))
 }
 
 /// Whether the timer is running, and if not, why and until when.

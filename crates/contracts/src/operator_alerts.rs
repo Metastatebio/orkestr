@@ -11,6 +11,14 @@ pub const LIST_MAX: usize = 300;
 /// Sources with this prefix are copied items, not alerts. Their text comes from
 /// strangers.
 pub const COPIED_PREFIX: &str = "inbox:";
+/// Producers whose warning is about one message or request. Core closes it when
+/// it knows how that ended, and never for its age.
+pub const ONE_MESSAGE_SOURCES: [&str; 4] = [
+    "v2-window-queue-withdrawn",
+    "v2-window-queue-deferred",
+    "v2-window-open-failed",
+    "root-request-undelivered",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -113,6 +121,11 @@ impl OperatorAlert {
     /// The mailbox or service this item was copied from; none for an alert.
     pub fn copied_from(&self) -> Option<&str> {
         self.source.strip_prefix(COPIED_PREFIX)
+    }
+
+    /// An open warning about one message: nobody knows yet how it ended.
+    pub fn end_unknown(&self) -> bool {
+        self.state == AlertState::Firing && ONE_MESSAGE_SOURCES.contains(&self.source.as_str())
     }
 
     pub fn in_capability_digest(&self) -> bool {

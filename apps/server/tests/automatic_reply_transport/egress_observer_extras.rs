@@ -1,10 +1,9 @@
 //! The acknowledgement observer slice queues one plain acknowledgement for
 //! an owner input that nothing covers, through the binding's egress store.
 use super::fixture::Case;
-use orkestr_v2_contracts::ConversationSettings;
 use orkestr_v2_server::whatsapp_egress::{
     acknowledgement,
-    adapter_exports::{Audience, ExportIdentity},
+    adapter_exports::Audience,
     observer::{self, replay::ReplayView, BindingPolicy, ObserverState},
     sources::{Binding, GoalsLine, RelaySettings},
 };
@@ -49,8 +48,6 @@ async fn acknowledgement_is_queued_once_in_the_input_language() {
             audience: Audience { scrub_paths: false },
             routine: false,
             goals: GoalsLine::Fixed(None),
-            settings: ConversationSettings::defaults(c.conversation.clone()),
-            agent: ExportIdentity::default(),
             relay: relay(),
             footer: DebugFooter::default(),
             attachment_export: None,
@@ -135,8 +132,6 @@ async fn work_slice_queues_a_started_line_through_the_gate() {
         audience: Audience { scrub_paths: false },
         routine: false,
         goals: GoalsLine::Fixed(None),
-        settings: ConversationSettings::defaults(c.conversation.clone()),
-        agent: ExportIdentity::default(),
         relay: relay(),
         footer: DebugFooter::default(),
         attachment_export: None,

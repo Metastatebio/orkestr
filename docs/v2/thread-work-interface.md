@@ -11,9 +11,37 @@ work, Schedules, Execution details and the existing secondary destinations.
 The normal chat has no permanent goal panel, task editor or task count. Actual
 execution, unread messages, current questions and Stop remain available.
 
-Task Center is an optional catch-up page grouped by thread. It shows recorded
-developments, planned next steps and links to questions in their original
-conversation. It does not duplicate answer forms. Current work is an on-demand
+Today is the one list of all threads that are neither archived nor restricted.
+Core takes each of them into the ledger by itself within seconds, without a
+footer and without automatic continuations; only the owner's opt-out in the
+chat's settings keeps one out, and then it is listed under Not in the list with
+the reason:
+Needs you (open required questions, and Inbox entries that ask for an action),
+Stuck (messages that never started, and the raised signals Core computes from
+its records) and Running (live
+runs, and accepted work that waits for room). One read,
+`GET /api/v2/task-center/today`, gives all three groups. A thread is in one
+group only, the first that applies, with one line: what, since when, and the
+next step. A group that cannot be read says so and keeps its last good reading;
+it is never shown as empty. A message that no turn took within a day, that Core
+took out of the queue or that the owner's Stop holds is shown with how it
+begins: **Start again** puts it back in its old place in its chat
+(`POST …/inputs/{id}/start`), **Drop** retires it (`…/drop`, refused once it was
+started again after the list was read). Each button is there only while Core
+would accept it. The turn of a timer or an automatic follow-up that broke, and
+every turn that ran out of time, is shown for seven days with what happened,
+unless something went on with it or a newer turn ran. A turn cut at the work
+deadline is shown after nine hours, when the host job that continues it has
+given up. While its timer, chat or task is paused the line has no button. Core never repeats such a
+turn by itself, because it cannot prove what the turn did outside. **Start
+again** (`POST …/runs/{id}/start-again`) goes on once in the same session, with
+the order to check first what already went out. The page reads again every five seconds while it is
+visible, and at once when a question changes. Links to the former second
+overview open Today. The owner can answer approvals, choices and
+text questions on the line. This is the same `request.respond` as in the
+conversation: it stores the answer and starts the waiting thread in one step.
+The line goes when the answer is stored, here or anywhere else. A question whose
+original message or result is not on the line links to its conversation. Current work is an on-demand
 read of the existing scoped projection. Schedules retain the existing timer
 controls, and Execution details retain the existing run and worker controls.
 Automatic-follow-up settings and limits remain under Chat settings.
@@ -35,7 +63,7 @@ a confirmed timer.
 Legacy Task Center bookmarks remain readable. Conversation-filtered task links
 open Current work. Exact request and original-input links retain their source
 identity. System alerts are an optional inspector whose polling runs only while
-it is open. The catch-up revision watch also runs only while that page is open.
+it is open. Today reads its list only while that page is open.
 
 ## Agent and message behavior
 

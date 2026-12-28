@@ -6,6 +6,7 @@ use crate::{
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
     operator_alerts::{AlertSnapshot, AlertState, AlertsSeen, OperatorAlert, PATH, SEEN_PATH},
+    task_center::{ServiceLevel, ServiceLevels, SERVICE_LEVELS_PATH},
     SidebarEntry,
 };
 use orkestr_v2_ui::{
@@ -108,6 +109,48 @@ fn groups(
     groups
 }
 
+/// The last measurement; read once when the list is opened.
+#[component]
+fn ServiceLevelList(now_ms: i64) -> Element {
+    let read = use_resource(|| {
+        crate::task_center_client::get::<Option<ServiceLevels>>(SERVICE_LEVELS_PATH)
+    });
+    let read = read.read();
+    rsx! {
+        match read.as_ref() {
+            None => rsx! { p { class: "ledger-status", "Loading…" } },
+            Some(Ok(Some(read))) => rsx! {
+                ul { class: "service-levels",
+                    for level in &read.levels {
+                        li { key: "{level.name}", "{level.title} · ", strong { {level_text(level)} } }
+                    }
+                }
+                p { class: "ledger-status", "Last 28 days, measured {relative_time(now_ms, Some(read.read_ms))}." }
+            },
+            Some(_) => rsx! { p { class: "ledger-error", "Unknown. The service levels could not be read." } },
+        }
+    }
+}
+
+fn level_text(level: &ServiceLevel) -> String {
+    let Some(value) = level.value else {
+        return "nothing to measure yet".into();
+    };
+    let (share, limit) = if level.percent {
+        (" %", "at least")
+    } else {
+        ("", "at most")
+    };
+    let state = if level.met() == Some(true) {
+        "met"
+    } else {
+        "missed"
+    };
+    // Cut, not rounded: 98.97 is not 99.
+    let value = (value * 10.0).floor() / 10.0;
+    format!("{state}: {value}{share}, {limit} {}{share}", level.limit)
+}
+
 /// The passive inbox: what is new on top, then what is open, then what closed
 /// by itself. Nothing here notifies; the owner moves his own "seen" mark.
 #[component]
@@ -119,6 +162,7 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
     let mut marking = use_signal(|| false);
     let mut notice = use_signal(String::new);
     let mut copied = use_signal(|| false);
+    let mut levels = use_signal(|| false);
     let generation = ledger.scope.peek().generation();
     let mark = use_callback(move |seen: i64| {
         if marking() {
@@ -229,6 +273,11 @@ pub fn Alerts(now_ms: i64, csrf: String) -> Element {
                         {render_groups(&snapshot.alerts, AlertState::Resolved, false, snapshot.seen, now_ms)}
                     }
                 }
+                details { class: "operator-alerts-resolved",
+                    ontoggle: move |_| levels.set(true),
+                    summary { "Service levels" }
+                    if levels() { ServiceLevelList { now_ms } }
+                }
             } else if error.is_empty() {
                 p { class: "ledger-status", role: "status", "Loading inbox…" }
             }
@@ -335,6 +384,7 @@ fn Card(
             if let Some(what) = &alert.what {
                 p { "{what}" }
             }
+            if alert.end_unknown() { p { strong { "How it ended " } "not successful, or unknown" } }
             if let Some(impact) = &alert.impact {
                 p { strong { "Impact " } "{impact}" }
             }
