@@ -121,8 +121,6 @@ impl Store {
         sqlx::query("INSERT INTO production_supervisors(context_id,owner_id,provider_kind,namespace,supervisor_key,incarnation_id,generation,lease_deadline_ms) VALUES(?,?,'codex',?,?,?,?,?) ON CONFLICT(context_id) DO UPDATE SET incarnation_id=excluded.incarnation_id,generation=excluded.generation,lease_deadline_ms=excluded.lease_deadline_ms")
             .bind(&id).bind(&owner).bind(namespace).bind(key).bind(&incarnation).bind(generation).bind(clock+60_000).execute(&mut *tx).await.map_err(db)?;
         let bound = Store {
-            #[cfg(feature = "fixture-test-controls")]
-            production_checkpoint: None,
             deep_burst_quiet_ms: self.deep_burst_quiet_ms,
             agent_timer_daily: self.agent_timer_daily,
             goal_completion_pilot: self.goal_completion_pilot.clone(),

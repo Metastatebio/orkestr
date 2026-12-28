@@ -53,9 +53,7 @@ impl Store {
             state: AutomaticReplySendState::Reserved,
             written_bytes: 0,
         };
-        self.automatic_reply_checkpoint(true, false).await?;
         tx.commit().await.map_err(db)?;
-        self.automatic_reply_checkpoint(true, true).await?;
         Ok(AutomaticReplyReservationResult::Reserved(
             AutomaticReplyReservation {
                 producer: Box::new(copy_producer(producer)),
@@ -106,9 +104,7 @@ impl Store {
         let nonce = Uuid::new_v4().to_string();
         sqlx::query("UPDATE automatic_reply_sends SET state='delivery_unknown',delivery_hash=? WHERE id=? AND state='reserved'")
             .bind(sha(nonce.as_bytes())).bind(reservation.receipt.reservation_id.to_string()).execute(&mut *tx).await.map_err(db)?;
-        self.automatic_reply_checkpoint(false, false).await?;
         tx.commit().await.map_err(db)?;
-        self.automatic_reply_checkpoint(false, true).await?;
         reservation.receipt.state = AutomaticReplySendState::DeliveryUnknown;
         Ok(AutomaticReplyConsumption::Deliver(AutomaticReplyDelivery {
             reservation: Box::new(reservation),
@@ -116,18 +112,5 @@ impl Store {
             offset: 0,
             poisoned: false,
         }))
-    }
-    async fn automatic_reply_checkpoint(&self, reserve: bool, after: bool) -> Result<()> {
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint(match (reserve, after) {
-            (true, false) => "automatic-reply-reserve-before-commit",
-            (true, true) => "automatic-reply-reserve-after-commit",
-            (false, false) => "automatic-reply-consume-before-commit",
-            (false, true) => "automatic-reply-consume-after-commit",
-        })
-        .await?;
-        #[cfg(not(feature = "fixture-test-controls"))]
-        let _ = (reserve, after);
-        Ok(())
     }
 }

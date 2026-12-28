@@ -1,64 +1,11 @@
 //! Short async core transactions around nonblocking provider operations.
-use crate::ports::{Blocker, InterruptControl, Provider};
+use crate::ports::{Blocker, Provider};
 use orkestr_v2_application::runtime::*;
-use orkestr_v2_contracts::{OwnerId, SessionId};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Store(RuntimeStoreError),
     Provider(Blocker),
-}
-
-/// Admission is atomic in core; replay is NOT permission to dispatch again.
-/// Candidate disposition is not provider permission. Until durable consumption is
-/// implemented and accepted, no provider starts. Low-level fixtures are test-only.
-pub async fn start<S: RuntimeStore, P: Provider>(
-    store: &S,
-    _provider: &mut P,
-    claim: &InboxClaim,
-    binding: &SessionId,
-    expected_generation: u64,
-    request_key: &str,
-    expected_role: Role,
-) -> std::result::Result<RunAdmission, Error> {
-    // This port consumes only the canonical deep claim. Workers require a
-    // separately reviewed admission port, not another consumption of this inbox.
-    if expected_role != Role::Deep || binding != &claim.consumer_session_id {
-        return Err(Error::Store(RuntimeStoreError::InvalidInput));
-    }
-    let result = store
-        .admit_run(claim, binding, expected_generation, request_key)
-        .await
-        .map_err(Error::Store)?;
-    let admission = &result.provider.run;
-    let returned_binding = &result.provider.binding;
-    if admission.owner_id != claim.owner_id
-        || admission.conversation_id != claim.conversation_id
-        || &admission.session_id != binding
-        || admission.role != expected_role
-        || admission.purpose != AdmissionPurpose::Execution
-        || returned_binding.owner_id != admission.owner_id
-        || returned_binding.conversation_id != admission.conversation_id
-        || returned_binding.session_id != admission.session_id
-        || returned_binding.role != admission.role
-        || returned_binding.native_session_id != admission.native_session_id
-    {
-        return Err(Error::Store(RuntimeStoreError::InvalidInput));
-    }
-    match result.disposition {
-        AdmissionDisposition::Replay | AdmissionDisposition::ReconciliationRequired => {
-            return Err(Error::Provider(Blocker::DispatchUnconfirmed));
-        }
-        AdmissionDisposition::FreshCandidate => {
-            if result.run_state != RunState::Starting
-                || result.candidate_key.as_ref().is_none_or(String::is_empty)
-            {
-                return Err(Error::Store(RuntimeStoreError::InvalidInput));
-            }
-        }
-    }
-    // Never claim/consume a candidate until durable authority acceptance exists.
-    Err(Error::Provider(Blocker::DispatchUnconfirmed))
 }
 
 /// Retain one cursor per run/attempt, including transient errors. Recovered runs
@@ -217,46 +164,4 @@ pub(crate) async fn step_before_append<S: RuntimeStore, P: Provider>(
             Err(Error::Store(error))
         }
     }
-}
-
-/// Preserve core's exact receipt and uncertain in-flight status after failure.
-pub async fn cancel<S: RuntimeStore, P: Provider>(
-    store: &S,
-    provider: &mut P,
-    owner: &OwnerId,
-    original: &RunAdmission,
-    request_key: &str,
-) -> std::result::Result<(CancelReceipt, std::result::Result<(), Blocker>), RuntimeStoreError> {
-    if &original.owner_id != owner || original.purpose != AdmissionPurpose::Execution {
-        return Err(RuntimeStoreError::InvalidInput);
-    }
-    let receipt = store
-        .request_cancel(owner, &original.run_id, request_key)
-        .await?;
-    let token = &receipt.new_fenced_admission;
-    if token.owner_id != original.owner_id
-        || token.conversation_id != original.conversation_id
-        || token.run_id != original.run_id
-        || token.session_id != original.session_id
-        || token.role != original.role
-        || token.native_session_id != original.native_session_id
-        || token.attempt != original.attempt
-        || token.purpose != AdmissionPurpose::CancellationAcknowledgement
-        || token.lease_generation <= original.lease_generation
-        || token.dispatch_fence <= original.dispatch_fence
-    {
-        return Err(RuntimeStoreError::InvalidInput);
-    }
-    // Already cancelled before dispatch needs no provider interrupt.
-    let result = if receipt.inflight_status == InflightStatus::NotDispatched
-        && receipt.state == RunState::Cancelled
-    {
-        Ok(())
-    } else {
-        provider.interrupt(&InterruptControl {
-            original: original.clone(),
-            cancellation: token.clone(),
-        })
-    };
-    Ok((receipt, result))
 }

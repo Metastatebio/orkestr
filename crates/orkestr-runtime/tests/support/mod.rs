@@ -48,40 +48,9 @@ pub fn provider_admission(a: &RunAdmission) -> ProviderAdmission {
         },
     }
 }
-pub fn claim(a: &RunAdmission) -> InboxClaim {
-    InboxClaim {
-        owner_id: a.owner_id.clone(),
-        conversation_id: a.conversation_id.clone(),
-        message_id: id!(MessageId, 4),
-        event_id: id!(EventId, 5),
-        consumer_session_id: a.session_id.clone(),
-        scope_sequence: 1,
-        claim_generation: 1,
-        lease_deadline_ms: 1000,
-    }
-}
-pub fn control(a: &RunAdmission) -> orkestr_runtime::ports::InterruptControl {
-    let mut token = a.clone();
-    token.lease_generation += 1;
-    token.dispatch_fence += 1;
-    token.purpose = AdmissionPurpose::CancellationAcknowledgement;
-    orkestr_runtime::ports::InterruptControl {
-        original: a.clone(),
-        cancellation: token,
-    }
-}
 #[derive(Default)]
 pub struct State {
     pub calls: Vec<&'static str>,
-    pub admission_replay: bool,
-    pub disposition: Option<AdmissionDisposition>,
-    pub run_state: Option<RunState>,
-    pub faulty_binding: bool,
-    // Opt-in volatile dispatch oracle; never a durable store implementation.
-    pub dispatch_fixture_enabled: bool,
-    pub dispatch_reserved: bool,
-    pub dispatch_consumed: bool,
-    pub lose_consume_ack: bool,
     pub fail_once: bool,
     pub lose_ack_once: bool,
     pub refusal: Option<RuntimeStoreError>,
@@ -130,75 +99,17 @@ impl RuntimeStore for Spy {
         _: u64,
         _: &str,
     ) -> Result<RunAdmissionResult> {
-        let mut state = self.state.lock().unwrap();
-        state.calls.push("admitted");
-        let disposition = state.disposition.unwrap_or(if state.admission_replay {
-            AdmissionDisposition::Replay
-        } else {
-            AdmissionDisposition::FreshCandidate
-        });
-        state.admission_replay = true;
-        let mut provider = provider_admission(&self.a);
-        if state.faulty_binding {
-            provider.binding.role = Role::Worker;
-        }
-        Ok(RunAdmissionResult {
-            provider,
-            run_state: state.run_state.unwrap_or(RunState::Starting),
-            disposition,
-            candidate_key: (disposition == AdmissionDisposition::FreshCandidate)
-                .then(|| "FAKE-candidate-only".into()),
-        })
+        Err(RuntimeStoreError::Unavailable)
     }
     async fn claim_provider_dispatch(
         &self,
-        candidate: &RunAdmissionResult,
+        _: &RunAdmissionResult,
         _: &str,
     ) -> Result<DispatchClaimResult> {
-        let mut state = self.state.lock().unwrap();
-        if !state.dispatch_fixture_enabled {
-            return Err(RuntimeStoreError::Unavailable);
-        }
-        if candidate.provider != provider_admission(&self.a) {
-            return Err(RuntimeStoreError::StaleLease);
-        }
-        if state.dispatch_reserved || candidate.disposition != AdmissionDisposition::FreshCandidate
-        {
-            return Ok(DispatchClaimResult::ReconciliationRequired);
-        }
-        if candidate.candidate_key.as_deref() != Some("FAKE-candidate-only") {
-            return Err(RuntimeStoreError::Unauthorized);
-        }
-        state.dispatch_reserved = true;
-        state.calls.push("reserved");
-        Ok(DispatchClaimResult::Reserved(Box::new(DispatchClaim {
-            provider: candidate.provider.clone(),
-            reservation_key: "FAKE-reservation-only".into(),
-        })))
+        Err(RuntimeStoreError::Unavailable)
     }
-    async fn consume_provider_dispatch(
-        &self,
-        claim: &DispatchClaim,
-    ) -> Result<DispatchConsumption> {
-        let mut state = self.state.lock().unwrap();
-        if !state.dispatch_fixture_enabled {
-            return Err(RuntimeStoreError::Unavailable);
-        }
-        if claim.provider != provider_admission(&self.a) {
-            return Err(RuntimeStoreError::StaleLease);
-        }
-        if !state.dispatch_reserved || claim.reservation_key != "FAKE-reservation-only" {
-            return Err(RuntimeStoreError::Unauthorized);
-        }
-        if state.dispatch_consumed {
-            return Ok(DispatchConsumption::ReconciliationRequired);
-        }
-        state.dispatch_consumed = true;
-        state.calls.push("delivery_unknown");
-        if std::mem::take(&mut state.lose_consume_ack) {
-            return Err(RuntimeStoreError::Unavailable);
-        }
-        Ok(DispatchConsumption::DispatchNow)
+    async fn consume_provider_dispatch(&self, _: &DispatchClaim) -> Result<DispatchConsumption> {
+        Err(RuntimeStoreError::Unavailable)
     }
     async fn bind_native_session(
         &self,
@@ -265,12 +176,7 @@ impl RuntimeStore for Spy {
         })
     }
     async fn request_cancel(&self, _: &OwnerId, _: &RunId, _: &str) -> Result<CancelReceipt> {
-        self.state.lock().unwrap().calls.push("fenced");
-        Ok(CancelReceipt {
-            new_fenced_admission: control(&self.a).cancellation,
-            state: RunState::CancelRequested,
-            inflight_status: InflightStatus::Unknown,
-        })
+        Err(RuntimeStoreError::Unavailable)
     }
     async fn acknowledge_inbox(&self, _: &InboxClaim, _: &RunAdmission) -> Result<()> {
         Err(RuntimeStoreError::Unavailable)
