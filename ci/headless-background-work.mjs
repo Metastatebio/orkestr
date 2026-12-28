@@ -10,9 +10,7 @@ export async function backgroundWork({ page, state, origin }) {
   const taskId = id(5101);
   const goal = { id: id(5100), title: 'Maintain sample coverage', objective: 'Keep the sample current',
     owner: 'owner', owner_authored: true, status: 'active', as_of_ms: Date.now(), revision: 4,
-    evidence: [], blockers: [], linked_task_ids: [taskId], last_actor: 'owner',
-    continuous_task_options: [taskId], continuous: { task_id: taskId, policy_revision: 3,
-      max_wakes: 7, wakes_used: 2, hold: null, latest: null } };
+    evidence: [], blockers: [], linked_task_ids: [taskId], last_actor: 'owner' };
   const thread = { conversation: { id: A, title: 'Assistant' }, enrolled: true,
     goals_enabled: true, goals: [goal] };
   const settings = { thread: A, limits: { per_hour: 6, per_day: 24, max_hops: 3 }, writes: [] };
@@ -26,7 +24,6 @@ export async function backgroundWork({ page, state, origin }) {
     document.querySelector(selector)?.textContent.includes(value), {}, selector, value);
   const panel = '.background-work-settings';
   const goalSettings = '.background-goal-settings';
-  const policy = `${goalSettings} .background-policy[data-goal="${goal.id}"]`;
   const limitsReads = () => state.requests.filter(call => call === 'GET /api/v2/conversations/:id/ledger/system-limits').length;
   const posts = state.ledgerPosts.length;
   const intakes = state.intakePosts.length;
@@ -55,43 +52,9 @@ export async function backgroundWork({ page, state, origin }) {
   assert.deepEqual(settings.writes.at(-1), { limits: { per_hour: 3, per_day: 3, max_hops: 3 } });
 
   await visibleClick(page, '.chat-settings-advanced > summary');
-  await text(policy, '2 used of a lifetime limit of 7');
-  assert.equal(goal.continuous.max_wakes, 7, 'opening settings preserves the owner’s existing cap');
-  assert.equal(goal.continuous.wakes_used, 2, 'opening settings preserves lifetime usage');
-  assert.equal(state.ledgerPosts.length, posts, 'reading an existing policy never expands its allowance');
   await text(goalSettings, 'Goal tracking on');
-  await page.waitForSelector(`${policy} .disable-continuous-work:not(:disabled)`);
-  await visibleClick(page, `${policy} .disable-continuous-work`);
-  await text(policy, 'Automatic follow-ups off');
-  assert.deepEqual(state.ledgerPosts.at(-1).command, { kind: 'goal.continuous_policy',
-    goal_id: goal.id, task_id: taskId, expected_goal_revision: 4, expected_policy_revision: 3, max_wakes: 0 });
-  assert.equal(goal.continuous.wakes_used, 2, 'disabling preserves previous usage');
-
-  await visibleClick(page, `${policy} summary`);
-  await page.$eval(`${policy} input`, input => {
-    input.value = '4'; input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await page.waitForSelector(`${policy} details button:not(:disabled)`);
-  await visibleClick(page, `${policy} details button`);
-  await text(policy, '2 used of a lifetime limit of 4');
-  assert.deepEqual(state.ledgerPosts.at(-1).command, { kind: 'goal.continuous_policy',
-    goal_id: goal.id, task_id: taskId, expected_goal_revision: 4, expected_policy_revision: 4, max_wakes: 4 });
-
   await visibleClick(page, `${goalSettings} [data-goal-updates]`);
   await text(goalSettings, 'Goal tracking off');
-  await page.waitForSelector(`${policy} .disable-continuous-work:not(:disabled)`);
-  await visibleClick(page, `${policy} .disable-continuous-work`);
-  await text(policy, 'Automatic follow-ups off');
-  assert.deepEqual(state.ledgerPosts.at(-1).command, { kind: 'goal.continuous_policy',
-    goal_id: goal.id, task_id: taskId, expected_goal_revision: 4, expected_policy_revision: 5, max_wakes: 0 });
-  assert.equal(goal.continuous.wakes_used, 2, 'an existing policy stays controllable with goal tracking off');
-  await visibleClick(page, `${policy} summary`);
-  await page.$eval(`${policy} input`, input => {
-    input.value = '4'; input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await page.waitForSelector(`${policy} details button:disabled`);
-  assert.equal(await page.$eval(`${policy} details button`, button => button.disabled), true,
-    'goal tracking off prevents enabling continuous work');
-  assert.equal(state.ledgerPosts.length, posts + 3);
-  assert.equal(state.intakePosts.length, intakes, 'changing policy does not dispatch work');
+  assert.equal(state.ledgerPosts.length, posts);
+  assert.equal(state.intakePosts.length, intakes, 'changing settings does not dispatch work');
 }

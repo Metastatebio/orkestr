@@ -44,7 +44,7 @@ A wait for another system is a dependency, not a request to a person.
   ones per hour. Its credential cannot open a browser session.
 - **WhatsApp service.** Commands that the verified owner sent in that chat.
 
-A chat takes part only after it is enrolled. Goal proposals and continuous work are off
+A chat takes part only after it is enrolled. Goal proposals are off
 until the owner switches goal tracking on. Switching off keeps all records.
 
 The agent gives each task its goal. It cannot move a task that the owner linked.
@@ -59,7 +59,7 @@ is over, a dependency is satisfied, or the deadline of an open task is near.
 - Default limits per chat: 6 per hour, 24 per day, and 3 in a row. The owner can
   change them up to 12, 48 and 5; 0 switches automatic runs off.
 - At the hourly or daily limit the run waits for a free place. At the limit for runs
-  in a row Core asks the owner for direction; a continuous goal is held instead.
+  in a row Core asks the owner for direction.
 - A deadline gives one start: a day before it, or halfway when less than a day was left
   when it was set. The setting plans the start as a `task.deadline_start:<ms>` event;
   dates saved before that existed, or in a turn that another person of a group started,
@@ -83,7 +83,6 @@ runs by the clock only and never on mail.
 - **Who takes part.** Every chat in the ledger. Not one whose goals are switched off, that
   opted out, or that is restricted or archived: it gets no timer, and one it has starts
   nothing. Where nobody ever switched goals on or off, a goal of the chat is enough.
-  A goal that runs by the continuous policy below has no sessions.
 - **What a run does.** Core adds the goal that is due to the timer's text: the one longest
   without a session, then the owner's order. A goal whose check date has not come is passed
   over. The run records its result, next step and blockers in the goal. When more is
@@ -115,15 +114,6 @@ under "Needs you", the others under "Waiting for others". Every open wait of a t
 every recorded condition of a goal or task is listed too, on the one who must act. A question
 of the chat is listed beside them: nothing links it to a blocker. Each says when it was last
 checked. Only old ones that name nobody are in a closed list below.
-
-### Continuous goals
-
-The owner can let one standing task of a goal continue by itself. After each pass the
-agent records a result. Two passes in a row without verified progress end that path;
-Core then takes the next allowed action, or asks the owner once if it needs a
-decision. After 8 follow-ups in an hour or 24 in a day the next one is held until the
-owner writes **continue**. The number of runs the owner allowed for a goal is a
-lifetime limit, and restarts do not reset it.
 
 ## Task Center
 

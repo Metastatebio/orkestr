@@ -195,8 +195,7 @@ where it stands can record it for the asking chat: `snapshot` lists open
 approvals of other chats that the input names in `named_elsewhere`. The asking
 chat then gets the answer as its own input, like an answer on the web, and only
 that chat does the work. Agents record first and act once on the accepted
-answer; a repeated record gives no new permission. A decline never continues
-continuous work, whatever its words.
+answer; a repeated record gives no new permission.
 No text tells the owner how to word an answer, and an unclear answer to an
 approval gets no automatic post: the agent asks about the matter once.
 

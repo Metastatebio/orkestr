@@ -697,29 +697,6 @@ async fn the_agent_of_the_answering_chat_records_it_for_the_asking_chat() {
 }
 
 #[tokio::test]
-async fn a_no_in_any_words_never_continues_continuous_work() {
-    let mut lab = Lab::new().await;
-    let request = lab.open("a1", approval("send", None, 'a')).await;
-    let key = format!("{CONTINUOUS_NO_PROGRESS_REQUEST}test");
-    sqlx::query("UPDATE ledger_requests SET request_key=? WHERE id=?")
-        .bind(key)
-        .bind(request.id.to_string())
-        .execute(&lab.store().pool)
-        .await
-        .unwrap();
-    shown(&mut lab, "seen").await;
-    let no = said(&lab, "no", "Nein, lass das").await;
-    let decline = bind(request.id, 1, answer(ApprovalDecision::Decline, 'a'), no);
-    let receipt = lab.agent("b1", decline).await.unwrap();
-    assert!(receipt.applied && receipt.continuation.is_none());
-    assert_eq!(
-        lab.count("SELECT count(*) FROM ledger_continuations").await,
-        0
-    );
-    lab.finish().await;
-}
-
-#[tokio::test]
 async fn the_automatic_binder_takes_approvals_only_from_what_the_owner_typed_in_time() {
     let lab = Lab::new().await;
     lab.open("a1", approval("send", None, 'a')).await;
