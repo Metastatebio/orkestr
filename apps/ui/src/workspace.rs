@@ -1,7 +1,7 @@
 use crate::page_request::use_page_request;
 use dioxus::prelude::*;
 use orkestr_v2_contracts::HostMetricsRange;
-use orkestr_v2_contracts::{SidebarEntry, V1LinkTarget};
+use orkestr_v2_contracts::{SidebarEntry, SidebarGoalPreview, SidebarPage, V1LinkTarget};
 use orkestr_v2_ui::{
     route::{Route, Tab},
     session_scope::SessionScope,
@@ -77,6 +77,7 @@ pub fn Workspace(
     let mut reload = use_signal(|| 0_u64);
     let model_refresh = use_signal(|| 0_u32);
     let mut live = use_signal(|| None::<SidebarEntry>);
+    let mut goals = use_signal(std::collections::BTreeMap::<String, SidebarGoalPreview>::new);
     // An old V1 deep link opens the conversation its thread moved to.
     let mut v1_link = use_context::<Signal<Option<crate::V1Link>>>();
     use_effect(move || {
@@ -228,7 +229,9 @@ pub fn Workspace(
         div { class: "workspace", "data-sidebar-open": "{sidebar}", "data-sidebar-collapsed": "{collapsed}",
             crate::conversation_sidebar::ConversationSidebar {
                 selection: sidebar_selection, global_view: global, csrf: csrf.clone(), session_scope, onexpired,
-                onloaded: move |rows: Vec<SidebarEntry>| {
+                onloaded: move |page: SidebarPage| {
+                    goals.set(page.main_goals);
+                    let rows = page.entries;
                     rows_seen.set(rows.clone());
                     let key = format!("v2:{}", current.peek());
                     let row = rows.into_iter().find(|row| row.key == key);
@@ -300,6 +303,9 @@ pub fn Workspace(
                                         tab.set(Tab::Settings);
                                     }
                                 }
+                            }
+                            if let Some(goal) = goals.read().get(&current()).and_then(|row| row.title.clone()) {
+                                p { class: "heading-meta heading-goal", title: "{goal}", "Working on: {goal}" }
                             }
                             crate::ledger_strip::NeedsYouPill { thread: current(), onopen: move |_| {
                                 question_focus.set(None);

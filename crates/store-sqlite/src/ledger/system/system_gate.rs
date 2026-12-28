@@ -78,7 +78,12 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
             return Ok(Gate::Closed);
         }
     }
-    let limits = if deadline.is_some() {
+    let alert = super::alert_start::cause(c, &me, &due.dependency).await?;
+    if alert == Some(None) {
+        close(c, &me, due, SystemClosed::Replaced, now).await?;
+        return Ok(Gate::Closed);
+    }
+    let limits = if deadline.is_some() || alert.is_some() {
         limits_for_deadline(c, &me, &conversation).await?
     } else {
         limits_in(c, &me, &conversation).await?.0
@@ -324,7 +329,8 @@ async fn carried(c: &mut Conn, owner: &str, task: LedgerTaskId) -> Result<bool> 
 }
 
 /// The hourly or daily cap of the conversation, with when it frees up. A
-/// continuation passed over at a release cut never ran and is not counted.
+/// continuation passed over at a release cut and a dropped start for an alert
+/// never ran and are not counted.
 async fn limited(
     c: &mut Conn,
     owner: &str,
@@ -336,7 +342,7 @@ async fn limited(
         (HOUR_MS, limits.per_hour, SystemDeferral::HourlyLimit),
         (DAY_MS, limits.per_day, SystemDeferral::DailyLimit),
     ] {
-        let (count, oldest): (i64, Option<i64>) = sqlx::query_as(&format!("SELECT count(*),min(s.admitted_ms) FROM ledger_system_continuations s WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms>? AND {RAN_OR_MAY_RUN}"))
+        let (count, oldest): (i64, Option<i64>) = sqlx::query_as(&format!("SELECT count(*),min(s.admitted_ms) FROM ledger_system_continuations s WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms>? AND {RAN_OR_MAY_RUN} AND NOT {}", super::alert_start::dropped()))
             .bind(owner).bind(conversation).bind(now - window)
             .fetch_one(&mut *c).await.map_err(unavailable)?;
         if count >= i64::from(max) {

@@ -113,41 +113,60 @@ pub(crate) async fn schedule_near(c: &mut Conn, owner: &str, now: i64) -> Result
         .fetch_one(&mut *c)
         .await
         .map_err(unavailable)?;
-        let dependency: String = sqlx::query_scalar(
-            "INSERT INTO ledger_dependencies(id,owner_id,conversation_id,task_id,dependency_key,
-               kind,description,state,satisfied_by,satisfied_reason,satisfied_ms,created_ms,updated_ms)
-             VALUES(?1,?2,?3,?4,'deadline:'||?5,'fact','The deadline is near','satisfied',
-               'system','The deadline is near',?6,?6,?6)
-             ON CONFLICT(owner_id,task_id,dependency_key) DO UPDATE SET updated_ms=?6 RETURNING id",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(owner)
-        .bind(&conversation)
-        .bind(&id)
-        .bind(deadline)
-        .bind(now)
-        .fetch_one(&mut *c)
-        .await
-        .map_err(unavailable)?;
-        let hop = chain(c, owner, &conversation).await?;
-        let log = Log {
-            owner,
-            actor: LedgerActor::System,
-            channel: LedgerChannel::System,
-            command_id: &format!("deadline:{dependency}"),
-            now,
-        };
-        let start = Schedule {
-            task: &task,
-            cause: SystemCause::DependencySatisfied,
-            dependency: &dependency,
-            parent: None,
-            hop: hop.min(i64::from(LEDGER_SYSTEM_HOP_CEILING)),
-            due_ms: now,
-            run: None,
-        };
-        schedule_with_log(c, &log, start, Some(stop_cut)).await?;
+        let key = format!("deadline:{deadline}");
+        let why = "The deadline is near";
+        start_now(c, owner, &task, &key, why, Some(stop_cut), now).await?;
     }
+    Ok(())
+}
+
+/// Schedules a start of Core's own for the task, due now. The satisfied dependency `key` says what
+/// it is for.
+pub(super) async fn start_now(
+    c: &mut Conn,
+    owner: &str,
+    task: &LedgerTask,
+    key: &str,
+    why: &str,
+    stop_cut: Option<i64>,
+    now: i64,
+) -> Result<()> {
+    let conversation = task.conversation_id.to_string();
+    let dependency: String = sqlx::query_scalar(
+        "INSERT INTO ledger_dependencies(id,owner_id,conversation_id,task_id,dependency_key,
+           kind,description,state,satisfied_by,satisfied_reason,satisfied_ms,created_ms,updated_ms)
+         VALUES(?1,?2,?3,?4,?5,'fact',?6,'satisfied','system',?6,?7,?7,?7)
+         ON CONFLICT(owner_id,task_id,dependency_key) DO UPDATE SET updated_ms=?7 RETURNING id",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(owner)
+    .bind(&conversation)
+    .bind(task.id.to_string())
+    .bind(key)
+    .bind(why)
+    .bind(now)
+    .fetch_one(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let hop = chain(c, owner, &conversation).await?;
+    let kind = key.split(':').next().unwrap_or(key);
+    let log = Log {
+        owner,
+        actor: LedgerActor::System,
+        channel: LedgerChannel::System,
+        command_id: &format!("{kind}:{dependency}"),
+        now,
+    };
+    let start = Schedule {
+        task,
+        cause: SystemCause::DependencySatisfied,
+        dependency: &dependency,
+        parent: None,
+        hop: hop.min(i64::from(LEDGER_SYSTEM_HOP_CEILING)),
+        due_ms: now,
+        run: None,
+    };
+    schedule_with_log(c, &log, start, stop_cut).await?;
     Ok(())
 }
 

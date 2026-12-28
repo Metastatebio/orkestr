@@ -13,6 +13,7 @@ fn anchored_review_requires_an_open_request_and_its_exact_visible_question() {
     approval.question_anchor = Some(anchor.clone());
     let snapshot = |item| {
         NeedsYou::from_snapshot(NeedsYouSnapshot {
+            alerts: 0,
             items: vec![item],
             by_conversation: [(C1.to_owned(), 1)].into(),
             total: 1,
@@ -71,6 +72,7 @@ fn adopted_information_controls_only_the_exact_historical_question() {
     adopted.request.request_key = anchor.historical_request_key();
     let snapshot = |item| {
         NeedsYou::from_snapshot(NeedsYouSnapshot {
+            alerts: 0,
             items: vec![item],
             by_conversation: [(C1.to_owned(), 1)].into(),
             total: 1,

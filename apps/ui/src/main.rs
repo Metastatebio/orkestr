@@ -333,16 +333,18 @@ fn App() -> Element {
                         }
                         {
                             let count = ledger_requests.needs_you_count(request_clock());
+                            let alerts = ledger_requests.snapshot.read().as_ref().map_or(0, |list| list.alerts());
                             let unavailable = !ledger_requests.read_error.read().is_empty();
                             let label = orkestr_v2_ui::route::Tab::Ledger.label();
+                            let alert_label = if alerts > 0 { format!(", {alerts} alerts need you") } else { String::new() };
                             rsx! {
                                 button { r#type: "button", class: "global-link global-needs-you",
                                     "aria-current": if (global_views.shown)() == Some(orkestr_v2_ui::route::Tab::Ledger) { "page" } else { "false" },
-                                    "aria-label": if unavailable { "{label}, questions unavailable" } else { "{label}, {count} questions awaiting input in the current preview" },
+                                    "aria-label": if unavailable { "{label}, questions unavailable" } else { "{label}, {count} questions awaiting input in the current preview{alert_label}" },
                                     title: if unavailable { "{label} updates are unavailable" } else { "Open {label}" },
                                     onclick: move |_| { let mut ledger = global_views.ledger; ledger += 1; },
                                     span { class: "global-needs-you-label", "{label}" }
-                                    span { class: "ledger-count", "aria-hidden": "true", "{count}" }
+                                    span { class: "ledger-count", "aria-hidden": "true", {(count + u64::from(alerts)).to_string()} }
                                     if unavailable {
                                         span { class: "ledger-update-error", "aria-hidden": "true", "!" }
                                     }

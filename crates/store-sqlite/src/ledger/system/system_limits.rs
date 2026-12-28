@@ -40,9 +40,8 @@ pub(super) const RAN_OR_MAY_RUN: &str = "NOT EXISTS(SELECT 1 FROM owner_input_re
 /// Deadline starts per day in a chat whose limits nobody chose to be 0.
 const DEADLINE_ALLOWANCE: u32 = 2;
 
-/// The limits for a deadline start. A chat gets zeros when it joins the list: `updated_ms` 0, or
-/// a time within a minute of the joining. Those are nobody's wish and leave a small allowance.
-/// Zeros the owner set later stay.
+/// The limits for a deadline start. A chat gets zeros with `updated_ms` 0 when it joins the list.
+/// Those are nobody's wish and leave a small allowance. Zeros with a time are the owner's.
 pub(super) async fn limits_for_deadline(
     c: &mut Conn,
     owner: &str,
@@ -50,9 +49,8 @@ pub(super) async fn limits_for_deadline(
 ) -> Result<LedgerSystemLimits> {
     let (limits, _) = limits_in(c, owner, conversation).await?;
     let nobodys: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM ledger_system_limits l LEFT JOIN ledger_enrollments n
-             USING(owner_id,conversation_id) WHERE l.owner_id=? AND l.conversation_id=?
-             AND (l.updated_ms=0 OR abs(l.updated_ms-n.enrolled_ms)<=60000))",
+        "SELECT EXISTS(SELECT 1 FROM ledger_system_limits
+             WHERE owner_id=? AND conversation_id=? AND updated_ms=0)",
     )
     .bind(owner)
     .bind(conversation)
@@ -76,7 +74,7 @@ pub(super) async fn limits_for_deadline(
 /// and only messages from the oldest of them on are searched for the
 /// owner's last input (the conversation's sequence index).
 pub(crate) async fn chain(c: &mut Conn, owner: &str, conversation: &str) -> Result<i64> {
-    let latest: Vec<(i64, i64)> = sqlx::query_as(&format!("SELECT m.sequence,s.admitted_ms FROM ledger_system_continuations s JOIN messages m ON m.id=s.message_id AND m.owner_id=s.owner_id WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms IS NOT NULL AND {RAN_OR_MAY_RUN} ORDER BY s.admitted_ms DESC LIMIT ?"))
+    let latest: Vec<(i64, i64)> = sqlx::query_as(&format!("SELECT m.sequence,s.admitted_ms FROM ledger_system_continuations s JOIN messages m ON m.id=s.message_id AND m.owner_id=s.owner_id WHERE s.owner_id=? AND s.conversation_id=? AND s.admitted_ms IS NOT NULL AND {RAN_OR_MAY_RUN} AND NOT {} ORDER BY s.admitted_ms DESC LIMIT ?", super::alert_start::dropped()))
         .bind(owner).bind(conversation).bind(i64::from(LEDGER_SYSTEM_HOP_CEILING) + 1)
         .fetch_all(&mut *c).await.map_err(unavailable)?;
     let (Some(oldest), Some(earliest)) = (

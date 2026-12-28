@@ -3,19 +3,15 @@ use orkestr_v2_contracts::{
     ledger::LedgerTaskId,
     task_center::{
         GoalThreadCounts, GoalThreadFilter, TaskCenterConversation, TaskCenterProgress,
-        TaskCenterState, ThreadListPage, ThreadListQuery, ThreadSummary,
+        ThreadListPage, ThreadListQuery, ThreadSummary,
     },
     ConversationId,
 };
-use std::collections::BTreeSet;
 use uuid::Uuid;
-
-const BLOCKER_LIMIT: usize = 4;
 
 struct Thread {
     summary: ThreadSummary,
     objective: Option<(tasks::Key, String)>,
-    blockers: BTreeSet<&'static str>,
 }
 
 pub(super) async fn list(
@@ -191,7 +187,6 @@ async fn project(
             conversation,
             counters: snapshot::exact_counters(),
             objective: None,
-            blockers: Vec::new(),
             latest_progress: None,
             enrolled: row.enrolled,
             enrollment_source: row.enrollment_source.clone(),
@@ -211,19 +206,12 @@ async fn project(
             signals: Default::default(),
         },
         objective: None,
-        blockers: BTreeSet::new(),
     };
     if goals_only {
         return with_goals(c, owner, now, thread.summary).await;
     }
     snapshot::walk_tasks(c, owner, now, Some(&row.conversation_id), |task, status| {
         snapshot::count_task(&mut thread.summary.counters, status.state);
-        if matches!(
-            status.state,
-            TaskCenterState::Waiting | TaskCenterState::Stalled
-        ) {
-            thread.blockers.extend(status.reason);
-        }
         if matches!(task.facts.lifecycle.as_str(), "active" | "planned") {
             let key = tasks::Key::from(&task);
             if thread
@@ -269,24 +257,6 @@ async fn project(
             task_id: LedgerTaskId(Uuid::parse_str(&task).ok()?),
         })
     });
-    if summary.counters.total > 0 || summary.counters.needs_you > 0 {
-        summary.blockers = sqlx::query_scalar(&sql::blockers())
-            .bind(owner)
-            .bind(now)
-            .bind(summary.conversation.id.to_string())
-            .bind(BLOCKER_LIMIT as i64)
-            .fetch_all(&mut *c)
-            .await
-            .map_err(unavailable)?;
-        for blocker in thread.blockers {
-            if summary.blockers.len() == BLOCKER_LIMIT {
-                break;
-            }
-            if !summary.blockers.iter().any(|known| known == blocker) {
-                summary.blockers.push(blocker.into());
-            }
-        }
-    }
     with_goals(c, owner, now, summary).await
 }
 

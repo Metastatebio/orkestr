@@ -44,22 +44,7 @@ impl Store {
         let mut tx = self.timer_transaction(credential, owner, false).await?;
         let row = row(&mut tx, owner, namespace).await?;
         let mut detail = detail_in(&mut tx, owner, &row).await?;
-        let latest: Option<(String, i64)> = sqlx::query_as(
-            "SELECT instruction,generation FROM durable_timer_authorities WHERE owner_id=? AND namespace=? ORDER BY generation DESC LIMIT 1",
-        )
-        .bind(owner.to_string())
-        .bind(namespace.to_string())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        if let Some((granted, generation)) = latest {
-            detail.instruction = Some(
-                super::instruction_update::effective_in(
-                    &mut tx, owner, namespace, generation, granted,
-                )
-                .await?,
-            );
-        }
+        detail.instruction = instruction_update::latest_in(&mut tx, owner, namespace).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(detail)
     }

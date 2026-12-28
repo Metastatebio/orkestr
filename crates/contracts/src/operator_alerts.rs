@@ -1,25 +1,16 @@
 //! Owner-facing operator alerts and the scoped producer's write format.
+use crate::{task_center::TaskCenterConversation, ConversationId};
 use serde::{Deserialize, Serialize};
 
 pub const PATH: &str = "/api/v2/operator-alerts";
 /// `PUT` moves the owner's "seen up to here" mark forward.
 pub const SEEN_PATH: &str = "/api/v2/operator-alerts/seen";
 pub const BATCH_MAX: usize = 50;
-/// Entries listed at most: this many alerts and, apart from them, this many
-/// items copied from mailboxes and GitHub.
+/// Entries listed at most.
 pub const LIST_MAX: usize = 300;
-/// Sources with this prefix are copied items, not alerts. Their text comes from
-/// strangers.
+/// Sources with this prefix are items copied from mailboxes and GitHub. They can start a waiting
+/// chat and are never listed: the text comes from strangers.
 pub const COPIED_PREFIX: &str = "inbox:";
-/// Producers whose warning is about one message or request. Core closes it when
-/// it knows how that ended, and never for its age.
-pub const ONE_MESSAGE_SOURCES: [&str; 4] = [
-    "v2-window-queue-withdrawn",
-    "v2-window-queue-deferred",
-    "v2-window-open-failed",
-    "root-request-undelivered",
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +29,10 @@ impl Severity {
             Self::Crit => "crit",
             Self::Ok => "ok",
         }
+    }
+
+    pub fn is_problem(self) -> bool {
+        matches!(self, Self::Warn | Self::Crit)
     }
 }
 
@@ -76,6 +71,12 @@ pub struct AlertEvent {
     pub occurred_at: Option<i64>,
     /// Historical first sighting for an imported incident, in epoch milliseconds.
     pub first_seen: Option<i64>,
+    /// The chat that can probably solve it. Core starts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ConversationId>,
+    /// `chat` reads its alerts itself: the Inbox names it, Core does not start it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -110,22 +111,18 @@ pub struct OperatorAlert {
     /// a producer's clock. 0: opened before Core kept this order.
     #[serde(default)]
     pub opened: i64,
+    /// The chat that works on it now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixing: Option<TaskCenterConversation>,
+    /// The chat that takes care of it without a start by Core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<TaskCenterConversation>,
 }
 
 impl OperatorAlert {
     /// Firing, and opened after the last one the owner marked as seen.
     pub fn is_new(&self, seen: i64) -> bool {
         self.state == AlertState::Firing && self.opened > seen
-    }
-
-    /// The mailbox or service this item was copied from; none for an alert.
-    pub fn copied_from(&self) -> Option<&str> {
-        self.source.strip_prefix(COPIED_PREFIX)
-    }
-
-    /// An open warning about one message: nobody knows yet how it ended.
-    pub fn end_unknown(&self) -> bool {
-        self.state == AlertState::Firing && ONE_MESSAGE_SOURCES.contains(&self.source.as_str())
     }
 
     pub fn in_capability_digest(&self) -> bool {
@@ -135,7 +132,7 @@ impl OperatorAlert {
     }
 }
 
-/// Alerts only; copied items are not counted.
+/// Listed alerts only.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct AlertTotals {
     pub firing_action: u32,
@@ -147,7 +144,7 @@ pub struct AlertTotals {
 pub struct AlertSnapshot {
     pub alerts: Vec<OperatorAlert>,
     pub totals: AlertTotals,
-    /// Alerts were left out. Copied items beyond the limit are just older.
+    /// Alerts were left out.
     pub truncated: bool,
     /// The owner has seen every alert whose `opened` is at or below this.
     #[serde(default)]

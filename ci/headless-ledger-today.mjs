@@ -28,6 +28,7 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
   const today = '.ledger-today';
   const needsYou = '[aria-labelledby="today-needs-you"]';
   const stuck = '[aria-labelledby="today-stuck"]';
+  const waiting = '[aria-labelledby="today-waiting"]';
   const running = '[aria-labelledby="today-running"]';
   const changed = '[aria-labelledby="today-changed"]';
   const goto = route => page.goto(`${origin}/${route}`, { waitUntil: 'domcontentloaded' });
@@ -51,6 +52,10 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
       // A chat with a question is not listed a second time as running.
       running: [{ ...chat(4207, 'Assistant', 5, work), conversation: { id: A, title: 'Assistant' } },
         chat(4208, 'Sample list', 5, work), chat(4209, 'Late start', 2, { waiting_for_room: true })],
+      blocked: [
+        chat(4210, 'Invoices', 60, { title: 'Pay on time', text: 'The bank form is missing', on: 'owner', checked_ms: now - 9 * 86_400_000 }),
+        chat(4207, 'Assistant', 180, { title: 'Offer', text: 'No price yet', on: { person: 'Supplier' }, checked_ms: now }),
+        { ...chat(4211, 'Old notes', 0, { title: 'Archive', text: 'Something was missing' }), since_ms: undefined }],
       threads: [
       thread(A, 'Assistant'),
       thread(uuid(4204), 'Quiet thread'),
@@ -65,13 +70,24 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
     await page.waitForSelector(`${today} ${changed} li`);
     await page.waitForSelector(`${today} ${needsYou} li`);
     assert.equal(await page.$eval('.heading-title h2', node => node.textContent), 'Today');
-    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'SECTION', 'SECTION', 'A']);
-    assert.deepEqual(await headings(), ['Needs you', 'Stuck', 'Running', 'What changed']);
+    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'SECTION', 'SECTION', 'SECTION', 'A']);
+    assert.deepEqual(await headings(), ['Needs you', 'Stuck', 'Waiting for others', 'Running', 'What changed']);
     const lines = group => page.$$eval(`${today} ${group} li`, rows =>
       rows.map(row => [...row.children].filter(part => !part.matches('form')).map(part => part.textContent)));
     const question1 = ['Assistant', await page.$eval(`${needsYou} time`, node => node.textContent),
       question.request.question, `Next: ${question.request.after_answer}`, 'Open in the chat'];
-    assert.deepEqual(await lines(needsYou), [question1]);
+    const toChat = 'Open the chat';
+    const needs = await lines(needsYou);
+    // It names the owner, so it stays here however old the check is.
+    assert.match(needs[1].splice(3, 1)[0], /^Not checked since ./);
+    assert.deepEqual(needs, [question1, ['Invoices', '1 h', 'The bank form is missing · Pay on time',
+      'Next: tell the chat; it asks you in its next session', toChat]]);
+    const others = await lines(waiting);
+    assert.match(others[0].splice(3, 1)[0], /^Checked ./);
+    assert.deepEqual(others, [
+      ['Assistant', '3 h', 'No price yet · Offer', 'Next: Supplier must act', toChat],
+      ['Old notes', 'Something was missing · Archive', toChat]]);
+    assert.equal(await page.$eval(`${waiting} details`, node => node.open), false);
     assert.match(await page.$eval(`${needsYou} > p`, node => node.textContent), /^2 more chats have a question for you/);
     assert.deepEqual(await lines(stuck), [['Broken export', '2 h', 'The last job did not finish · 2 more',
       'Next: open the chat and start it again if you still need it']]);
@@ -79,14 +95,15 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
       ['Sample list', '5 min', 'Check the sample list', 'Next: Send the summary'],
       ['Late start', '2 min', 'Waiting for room', 'Next: starts by itself when another chat is done']]);
     assert.deepEqual(await page.$$eval(`${today} ${needsYou} li a`, links => links.map(link => link.getAttribute('href'))),
-      [`#conversation/${A}`, `#conversation/${A}/request/${question.request.id}`]);
+      [`#conversation/${A}`, `#conversation/${A}/request/${question.request.id}`,
+        `#conversation/${uuid(4210)}`, `#conversation/${uuid(4210)}`]);
     const time = await page.$eval(`${today} ${changed} time`, node => node.textContent);
     assert.ok(time.trim());
     assert.deepEqual(await page.$$eval(`${today} ${changed} li`, rows => rows.map(row => row.textContent)),
       [`Sample export · ${outcome} · ${time}`]);
     assert.deepEqual(await page.$$eval(`${today} ${changed} li a`, links => links.map(link => link.getAttribute('href'))),
       [`#conversation/${C}`, `#conversation/${C}/history?input=${input}&at=37`]);
-    assert.equal(await page.$(`${today} :is(input,select,details)`), null);
+    assert.equal(await page.$(`${today} :is(input,select)`), null);
     assert.equal(await page.$eval('.today-inbox', link => link.textContent + link.getAttribute('href')), 'Inbox#ledger/alerts');
     assert.equal(await page.$eval('.global-needs-you .ledger-count', badge => badge.checkVisibility()), false);
     await noOverflow();
@@ -119,12 +136,12 @@ export async function ledgerToday({ page, state, origin, phone, screenshot }) {
     assert.equal(state.ledgerPosts.length, writes, 'Today is read-only');
 
     state.ledgerItems = [];
-    Object.assign(state.taskCenter, { threads: [], stuck: [], running: [] });
+    Object.assign(state.taskCenter, { threads: [], stuck: [], running: [], blocked: [] });
     await goto('#ledger');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector(`${today} ${needsYou} p`);
-    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'SECTION', 'A']);
-    assert.deepEqual(await headings(), ['Needs you', 'Stuck', 'Running']);
+    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'SECTION', 'SECTION', 'A']);
+    assert.deepEqual(await headings(), ['Needs you', 'Stuck', 'Waiting for others', 'Running']);
     assert.equal(await page.$eval(`${today} ${needsYou} p`, node => node.textContent), 'Nothing needs you');
     await noOverflow();
     await screenshot('empty');

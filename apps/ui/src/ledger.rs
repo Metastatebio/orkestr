@@ -27,6 +27,7 @@ pub struct NeedsYou {
     total: u64,
     omitted: u64,
     optional_goal_reviews: u64,
+    alerts: u32,
     sequence: i64,
 }
 
@@ -54,8 +55,14 @@ impl NeedsYou {
             total: snapshot.total,
             omitted: snapshot.total.saturating_sub(shown),
             optional_goal_reviews: snapshot.optional_goal_reviews,
+            alerts: snapshot.alerts,
             sequence: snapshot.snapshot_sequence,
         }
+    }
+
+    /// Open Inbox alerts that ask the owner for an action.
+    pub fn alerts(&self) -> u32 {
+        self.alerts
     }
 
     pub fn sequence(&self) -> i64 {

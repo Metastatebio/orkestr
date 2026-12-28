@@ -86,7 +86,7 @@ pub(super) async fn read(tx: &mut Tx<'_>, owner: &str) -> Result<i64> {
 
 impl Store {
     /// Moves the mark forward to `seen`, the `opened` of an alert the owner was
-    /// shown, and never past the newest opening. Returns the stored mark.
+    /// shown, never past the newest opening or one that was left out. Returns the stored mark.
     pub async fn mark_operator_alerts_seen(
         &self,
         browser: &str,
@@ -104,7 +104,20 @@ impl Store {
         .await
         .map_err(db)?
         .ok_or(WriteError::Unauthorized)?;
-        let marker = seen.min(newest(&mut tx, &owner).await?);
+        // Not over an entry that was left out of the list.
+        let left_out: Option<i64> = sqlx::query_scalar(&format!(
+            "SELECT min(opened) FROM (SELECT * FROM ({}) LIMIT -1 OFFSET {})
+             WHERE state='firing' AND opened>?2",
+            super::ranked(),
+            super::shown()
+        ))
+        .bind(&owner)
+        .bind(read(&mut tx, &owner).await?)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        let newest = newest(&mut tx, &owner).await?;
+        let marker = seen.min(left_out.map_or(newest, |opened| newest.min(opened - 1)));
         let now = crate::conversation_resources::now_ms();
         write(&mut tx, &owner, SEEN, marker, now).await?;
         let stored = read(&mut tx, &owner).await?;

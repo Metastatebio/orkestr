@@ -41,6 +41,10 @@ pub(in crate::ledger) async fn set(
         GoalSetTarget::Edit {
             goal_id,
             expected_revision,
+        }
+        | GoalSetTarget::Status {
+            goal_id,
+            expected_revision,
         } => {
             let conversation: String = sqlx::query_scalar(
                 "SELECT conversation_id FROM ledger_goals WHERE id=? AND owner_id=?",
@@ -69,7 +73,15 @@ pub(in crate::ledger) async fn set(
             .await?
             .ok_or(ResourceError::NotFound)?;
         super::super::command::check_revision(Some(expected_revision), stored.revision)?;
-        let mut state = authored(&cmd.fields, stored.state()?);
+        let old = stored.state()?;
+        let mut state = if matches!(cmd.target, GoalSetTarget::Status { .. }) {
+            GoalState {
+                status: cmd.fields.status,
+                ..old
+            }
+        } else {
+            authored(&cmd.fields, old)
+        };
         state.priority =
             Some(order::arrange(c, ctx, &conversation, order, id, cmd.position).await?);
         edit(c, ctx, &conversation, &stored, state, cmd.tell_thread).await
@@ -132,8 +144,6 @@ pub(super) async fn edit(
 ) -> Result<LedgerReceipt> {
     let old = stored.state()?;
     let id = LedgerGoalId(Uuid::parse_str(&stored.id).map_err(unavailable)?);
-    state.owner = GoalOwner::Owner;
-    state.owner_authored = true;
     if state == old && !tell_thread {
         let mut receipt = ctx.receipt("goal.set");
         receipt.note = Some("unchanged".into());
@@ -165,6 +175,16 @@ async fn record(
     revision: i64,
     tell_thread: bool,
 ) -> Result<LedgerReceipt> {
+    // Goals are on for a chat the owner gives one, unless he switched them off.
+    let off: bool = sqlx::query_scalar(&format!("SELECT {}", session::switched_off("?", "?")))
+        .bind(&ctx.owner)
+        .bind(conversation)
+        .fetch_one(&mut *c)
+        .await
+        .map_err(unavailable)?;
+    if !off {
+        read::write_setting(c, ctx, conversation, true).await?;
+    }
     let notice_key = format!("owner_notice:{revision}");
     let notice = tell_thread.then_some((notice_key.as_str(), r#"{"tell_thread":true}"#));
     append(

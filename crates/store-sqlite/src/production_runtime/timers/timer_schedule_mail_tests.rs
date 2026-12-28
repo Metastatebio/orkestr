@@ -20,6 +20,8 @@ fn mail(account: &str, id: &str, from: &str, at: i64) -> AlertEvent {
         link: Some(format!("https://mail.example.test/{account}/{id}")),
         occurred_at: Some(at),
         first_seen: None,
+        chat: None,
+        name_only: false,
     }
 }
 

@@ -72,6 +72,11 @@ pub(in crate::ledger) async fn apply(
             Add | Reorder => return Err(ResourceError::Invalid),
         };
         state.priority = Some(n);
+        // Pausing or resuming a goal does not change who wrote it.
+        if !matches!(cmd.kind, Pause | Resume) {
+            state.owner = GoalOwner::Owner;
+            state.owner_authored = true;
+        }
         let title = state.title.clone();
         let receipt = owner::edit(c, ctx, conversation, &stored, state, false).await?;
         (receipt, n, title)

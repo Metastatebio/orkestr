@@ -61,6 +61,9 @@ pub fn start_waking(
             if let Err(error) = levels.close_ended_alerts().await {
                 eprintln!("orkestr-v2-server operator_alerts close_failed error={error:?}");
             }
+            if let Err(error) = levels.settle_alert_tasks().await {
+                eprintln!("orkestr-v2-server alert_tasks settle_failed error={error:?}");
+            }
             tokio::select! {
                 _ = measuring.changed() => return,
                 _ = tokio::time::sleep(SERVICE_LEVELS_PERIOD) => {}

@@ -174,6 +174,7 @@ export async function taskCenterApi(state, req, res, url, json, body) {
       const alerts = state.operatorAlerts.alerts.filter(alert => alert.state === 'firing' && alert.action_item)
         .map(({ id, title, action, first_seen }) => ({ id, title, action, since_ms: first_seen }));
       const groups = { needs_you: { requests, remaining: center.remaining ?? 0, alerts }, not_started: rest(center.notStarted), stuck: rest(center.stuck), running: rest(center.running),
+        blocked: center.blocked ?? [],
         not_in_list: center.notInList ?? [] };
       for (const name of unread) groups[name] = null;
       json(res, 200, { read_ms: Date.now(), ...groups });

@@ -24,6 +24,8 @@ fn mail(from: &str, subject: &str, at: i64) -> AlertEvent {
         link: None,
         occurred_at: Some(at),
         first_seen: None,
+        chat: None,
+        name_only: false,
     }
 }
 

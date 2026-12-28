@@ -1,6 +1,6 @@
 //! Task Center read models shared by navigation and rendering.
 use orkestr_v2_contracts::{
-    ledger::NeedsYouRequest,
+    ledger::{BlockedOn, NeedsYouRequest},
     task_center::{BrokenCause, BrokenRun, SignalKind, TaskCenterState},
     ConversationId,
 };
@@ -48,6 +48,17 @@ pub fn stuck_text(kind: SignalKind) -> (&'static str, &'static str) {
             "ask the chat what it needs",
         ),
         StateUnverifiable => ("The state is not known", "ask the chat for a status"),
+    }
+}
+
+/// Who must act on a blocker.
+pub fn blocked_text(on: Option<&BlockedOn>) -> String {
+    match on {
+        Some(BlockedOn::Owner) => "tell the chat; it asks you in its next session".into(),
+        Some(BlockedOn::Chat(name)) => format!("the chat {name} must act"),
+        Some(BlockedOn::Person(name)) => format!("{name} must act"),
+        Some(BlockedOn::Machine(name)) => format!("the system {name} must finish"),
+        None => "the chat goes on when this is there".into(),
     }
 }
 

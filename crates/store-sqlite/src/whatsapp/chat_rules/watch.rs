@@ -217,6 +217,8 @@ async fn record(
         link: None,
         occurred_at: Some(now),
         first_seen: None,
+        chat: None,
+        name_only: false,
     };
     crate::operator_alerts::record_core_alert(tx, owner, &event, now)
         .await

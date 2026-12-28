@@ -253,6 +253,8 @@ async fn failed_capability_links_its_core_alert_case_only_while_failing() {
         link: None,
         occurred_at: None,
         first_seen: None,
+        chat: None,
+        name_only: false,
     };
     lab.store
         .write_operator_alerts(ALERT_TOKEN, &[alert])
