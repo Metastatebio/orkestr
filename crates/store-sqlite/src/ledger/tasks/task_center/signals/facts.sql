@@ -5,7 +5,8 @@ WITH eligible AS MATERIALIZED (
 ),
 thread_facts AS MATERIALIZED (
  SELECT v.*,
-   EXISTS(SELECT 1 FROM production_runs r WHERE r.owner_id=?1 AND r.conversation_id=v.conversation_id
+   v.conversation_id IN (SELECT r.conversation_id FROM production_runs r INDEXED BY production_occupied_session WHERE r.owner_id=?1
+     AND r.state NOT IN ('cancelled','succeeded')
      AND r.state IN ('starting','running','awaiting_acceptance','cancel_requested'))
    OR EXISTS(SELECT 1 FROM execution_windows w WHERE w.owner_id=?1 AND w.conversation_id=v.conversation_id
      AND w.state IN ('opening','active','retiring') AND w.state<>'closed') AS live_run,
@@ -39,9 +40,9 @@ thread_facts AS MATERIALIZED (
        AND d.conversation_id=v.conversation_id AND d.state='enabled' AND d.next_due_ms IS NOT NULL
        AND NOT EXISTS(SELECT 1 FROM timer_policies p WHERE p.owner_id=d.owner_id
          AND p.namespace=d.namespace AND p.pause_until_ms>?2)) AS scheduled_timer,
-   EXISTS(SELECT 1 FROM dormant_timers d JOIN dormant_timer_claims c
+   v.conversation_id IN (SELECT c.conversation_id FROM dormant_timers d CROSS JOIN dormant_timer_claims c
        ON c.owner_id=d.owner_id AND c.namespace=d.namespace AND c.generation=d.generation AND c.cancelled=0
-       WHERE d.owner_id=?1 AND c.conversation_id=v.conversation_id AND d.state IN ('enabled','exhausted')
+       WHERE d.owner_id=?1 AND d.state IN ('enabled','exhausted')
        AND NOT EXISTS(SELECT 1 FROM timer_outcomes o WHERE o.claim_id=c.claim_id
          AND o.owner_id=d.owner_id AND o.namespace=d.namespace)
        AND (c.due_ms>?2-?6 OR EXISTS(SELECT 1 FROM dormant_timer_inputs x

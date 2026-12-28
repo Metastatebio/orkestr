@@ -19,9 +19,8 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     globalThis.orkestrLiveTuning = { backoffScale: 0.01, helloMs: 300, sseSyncMs: 30 };
   });
   const badge = count => page.waitForFunction(n => document.querySelector('.global-needs-you .ledger-count')?.textContent === String(n), {}, count);
-  const tab = '.task-center-diagnostics[href="#ledger/alerts"]';
+  const tab = '.today-inbox[href="#ledger/alerts"]';
   const openAlerts = async () => {
-    await page.click('.today-all');
     await page.waitForSelector(tab, { visible: true });
     await page.focus(tab);
     await page.keyboard.press('Enter');
@@ -48,7 +47,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     assert.equal(await page.evaluate(() => location.hash), '#ledger');
     assert.equal(await page.$('.task-center-views, .task-center-counters'), null);
     assert.equal(reads(), closedReads, 'catch-up itself does not read operator diagnostics');
-    assert.equal(await page.$(`.operator-alerts, ${tab}`), null);
+    assert.equal(await page.$('.operator-alerts'), null);
     await openAlerts();
     await page.waitForFunction(() =>
       document.querySelector('.operator-alerts .ledger-status')?.textContent === 'Nothing open.');
@@ -66,18 +65,18 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     const resolved = row('cleared', 'sample', 'ok', now, false, 'resolved');
     const info = { ...row('notice', 'other', 'info', now - 1000, false), link: 'http://example.invalid/alert' };
     const nonAction = row('older', 'synthetic:dev', 'warn', now - 2000, false);
-    await page.click('.ledger-page > a[href="#ledger/all"]');
-    await page.waitForSelector(tab, { visible: true });
     await page.click('.ledger-page > a[href="#ledger"]');
     await page.waitForSelector('.ledger-today .today-answer');
     publish({
       alerts: [first, info, nonAction, resolved], totals: { firing_action: 4, firing: 6, resolved: 1 }, truncated: true,
     });
     await badge(1);
+    await page.waitForFunction(() => document.querySelectorAll('.ledger-today .today-row').length === 2, { timeout: 10000 });
     assert.equal(await page.$$eval('.ledger-today .today-answer', links => links.length), 1);
-    assert.equal(await page.$('.operator-alerts'), null, 'alerts stay out of Needs you after a live update');
+    assert.equal(await page.$$eval('.ledger-today .today-row > a[href="#ledger/alerts"]', links => links.length), 1,
+      'only the alert that needs an action is in the list');
     await openAlerts();
-    assert.equal(await page.$('.thread-snapshot'), null, 'system details have no duplicate thread questions');
+    assert.equal(await page.$('.today-row'), null, 'the Inbox has no duplicate thread questions');
     await page.waitForSelector('.operator-alerts .operator-alert', { visible: true });
     const heading = '.operator-alerts h2';
     assert.equal(await page.$eval(heading, node => node.textContent), 'Inbox Posteingang');

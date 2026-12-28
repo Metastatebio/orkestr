@@ -1,4 +1,4 @@
-//! Shared layout helpers for the compact catch-up.
+//! Shared layout helpers of the Today pages.
 use dioxus::prelude::*;
 use orkestr_v2_contracts::task_center::TaskCenterConversation;
 
@@ -26,7 +26,7 @@ pub fn PageControls(
     }
 }
 
-pub fn conversation_title(conversation: &TaskCenterConversation) -> &str {
+pub fn chat_title(conversation: &TaskCenterConversation) -> &str {
     conversation
         .title
         .as_deref()

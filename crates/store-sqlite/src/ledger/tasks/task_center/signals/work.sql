@@ -30,7 +30,7 @@ dependencies AS (
 ),
 active_asks AS MATERIALIZED (
  SELECT a.* FROM eligible v CROSS JOIN thread_asks a INDEXED BY thread_asks_pair
- JOIN production_runs r ON r.id=a.source_run_id AND r.owner_id=?1 AND r.conversation_id=v.conversation_id
+ CROSS JOIN production_runs r ON r.id=a.source_run_id AND r.owner_id=?1 AND r.conversation_id=v.conversation_id
  WHERE a.owner_id=?1 AND a.source_conversation_id=v.conversation_id
    AND a.target_conversation_id IN (SELECT value FROM json_each(?3,'$.visible'))
    AND NOT EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.owner_id=?1
@@ -60,8 +60,8 @@ timer_checks AS (
        AND o.claim_id IS NULL AND (i.state IN ('queued','claimed') OR r.state IN ('starting','running'))
        AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)) AS pending,
     row_number() OVER (PARTITION BY d.id ORDER BY c.generation DESC,c.claim_id) AS position
- FROM dependencies d JOIN linked_runs r ON r.task_id=d.task_id AND r.conversation_id=d.conversation_id
- JOIN dormant_timer_inputs x ON x.event_id=r.event_id AND x.owner_id=?1 AND x.message_id=r.message_id
+ FROM dependencies d CROSS JOIN linked_runs r ON r.task_id=d.task_id AND r.conversation_id=d.conversation_id
+ CROSS JOIN dormant_timer_inputs x ON x.event_id=r.event_id AND x.owner_id=?1 AND x.message_id=r.message_id
  JOIN dormant_timer_claims c ON c.claim_id=x.claim_id AND c.owner_id=?1 AND c.conversation_id=d.conversation_id
    AND c.due_ms=d.until_ms
  JOIN dormant_timers timer ON timer.owner_id=?1 AND timer.namespace=c.namespace
@@ -139,8 +139,8 @@ objective_signals AS (
  UNION ALL
  SELECT 'finished','task',t.id,t.conversation_id,r.run_id,'run',r.run_id,r.linked_ms,
    NULL,NULL,NULL,NULL
- FROM tasks t JOIN linked_runs r ON r.task_id=t.id AND r.role='deep' AND r.state='succeeded'
- JOIN production_acceptances a ON a.run_id=r.run_id AND a.owner_id=?1 AND a.conversation_id=t.conversation_id
+ FROM tasks t CROSS JOIN linked_runs r ON r.task_id=t.id AND r.role='deep' AND r.state='succeeded'
+ CROSS JOIN production_acceptances a ON a.run_id=r.run_id AND a.owner_id=?1 AND a.conversation_id=t.conversation_id
  JOIN events e ON e.id=a.event_id AND e.owner_id=?1 AND e.conversation_id=t.conversation_id
  WHERE max(r.linked_ms,{accepted_ms})<=?2-?6
    AND t.lifecycle='active' AND nullif(trim(t.next_step),'') IS NULL

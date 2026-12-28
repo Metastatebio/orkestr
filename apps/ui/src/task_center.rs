@@ -1,7 +1,7 @@
 //! Task Center read models shared by navigation and rendering.
 use orkestr_v2_contracts::{
-    ledger::{NeedsYouRequest, RequestState},
-    task_center::{Counters, TaskCenterState, TaskRow},
+    ledger::NeedsYouRequest,
+    task_center::{SignalKind, TaskCenterState},
     ConversationId,
 };
 use std::collections::HashSet;
@@ -11,12 +11,43 @@ use TaskCenterState::*;
 /// A reminder is earned by a current, required question. Suggestions and
 /// answers already being checked stay available in the thread without badges.
 pub fn requires_owner(item: &NeedsYouRequest, now_ms: i64) -> bool {
-    item.request.blocking
-        && item.request.state == RequestState::Open
-        && item
-            .request
-            .expires_ms
-            .is_none_or(|expires| expires > now_ms)
+    item.requires_owner(now_ms)
+}
+
+/// What is stuck and the next step, in the owner's words.
+pub fn stuck_text(kind: SignalKind) -> (&'static str, &'static str) {
+    use SignalKind::*;
+    match kind {
+        ExecutionFailed => (
+            "The last job did not finish",
+            "open the chat and start it again if you still need it",
+        ),
+        ExternalResponseOverdue => (
+            "The time to check for an answer has passed",
+            "ask the chat to check now",
+        ),
+        RunningWithoutVerifiedProgress => (
+            "Working for a long time without a confirmed step",
+            "ask the chat for a status, or stop it",
+        ),
+        AgentFinishedObjectiveOpen => (
+            "The last job is done, but its task is still open",
+            "close the task or ask the chat to go on",
+        ),
+        NoActiveTaskObjectiveOpen => (
+            "The goal is open, but nobody works on it",
+            "ask the chat to go on or close the goal",
+        ),
+        WaitingOnAgent => (
+            "Waits for another chat that has not answered",
+            "ask the chat to check with it",
+        ),
+        OwnerRequestWithoutCard => (
+            "Waits for you, but asked no question",
+            "ask the chat what it needs",
+        ),
+        StateUnverifiable => ("The state is not known", "ask the chat for a status"),
+    }
 }
 
 pub const STATES: [TaskCenterState; 8] = [
@@ -58,38 +89,6 @@ pub fn state_slug(state: TaskCenterState) -> &'static str {
 
 pub fn state_from_slug(slug: &str) -> Option<TaskCenterState> {
     STATES.into_iter().find(|&state| state_slug(state) == slug)
-}
-
-pub fn counter_unit(state: TaskCenterState, count: u64) -> &'static str {
-    match (state, count) {
-        (NeedsYou, 1) => "card",
-        (NeedsYou, _) => "cards",
-        (_, 1) => "task",
-        _ => "tasks",
-    }
-}
-
-pub fn counts(counters: &Counters) -> impl Iterator<Item = (TaskCenterState, u64)> {
-    STATES
-        .into_iter()
-        .zip([
-            counters.needs_you,
-            counters.working,
-            counters.waiting,
-            counters.idle,
-            counters.ready_for_review,
-            counters.stalled,
-            counters.completed,
-            counters.unknown,
-        ])
-        .filter(|&(state, count)| !matches!(state, Unknown | Idle) || count > 0)
-}
-
-pub fn groups(rows: &[TaskRow]) -> impl Iterator<Item = (TaskCenterState, Vec<&TaskRow>)> {
-    STATES.into_iter().filter_map(|state| {
-        let group: Vec<_> = rows.iter().filter(|row| row.state == state).collect();
-        (!group.is_empty()).then_some((state, group))
-    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

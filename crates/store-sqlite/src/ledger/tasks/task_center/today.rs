@@ -1,0 +1,197 @@
+//! The owner's one list. All groups come from one read snapshot; a group that
+//! fails is `None`, so the page never shows it as empty.
+use super::{now_ms, signals, sql, unavailable, Conn, Result, Store};
+use crate::ledger::{needs_you_chat, query};
+use crate::production_runtime::cut_release::occurred_ms;
+use orkestr_v2_contracts::{
+    ledger::LEDGER_PAGE_MAX,
+    task_center::{
+        ActionAlert, NeedsOwner, OwnerQuestion, RunningChat, StuckChat, TaskCenterConversation,
+        Today,
+    },
+    ConversationId, OwnerId,
+};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+const ALERTS: i64 = 20;
+
+impl Store {
+    pub async fn today(&self, credential: &str, owner: &OwnerId, cuts: &[String]) -> Result<Today> {
+        let mut tx = self
+            .ledger_session_scope(credential, owner, false, true)
+            .await?;
+        let c: &mut Conn = &mut tx;
+        let (me, now, cuts) = (owner.to_string(), now_ms(), signals::cut_json(cuts)?);
+        let names = names(c, &me).await?;
+        let needs_you = needs_you(c, &me, now).await.ok();
+        let stuck = signals::stuck(c, &me, now, &cuts).await.ok();
+        let running = running(c, &me, &names).await.ok();
+        tx.commit().await.map_err(unavailable)?;
+
+        // One line per chat: a question goes before a fault, a fault before work.
+        let (needs_you, mut listed) = needs_you.unzip();
+        let listed = listed.get_or_insert_with(HashSet::new);
+        let stuck = stuck.map(|chats| {
+            let mut rows: Vec<_> = chats
+                .into_iter()
+                .filter(|(id, _)| !listed.contains(id))
+                .filter_map(|(id, (kind, since_ms, more))| {
+                    Some(StuckChat {
+                        conversation: conversation(id, names.get(&id)?),
+                        kind,
+                        since_ms,
+                        more,
+                    })
+                })
+                .collect();
+            rows.sort_by_key(|row| (row.since_ms, row.conversation.id.0));
+            rows
+        });
+        listed.extend(stuck.iter().flatten().map(|row| row.conversation.id.0));
+        Ok(Today {
+            read_ms: now,
+            needs_you,
+            stuck,
+            running: running.map(|mut rows| {
+                rows.retain(|row| !listed.contains(&row.conversation.id.0));
+                rows
+            }),
+        })
+    }
+}
+
+fn conversation(id: Uuid, name: &str) -> TaskCenterConversation {
+    TaskCenterConversation {
+        id: ConversationId(id),
+        title: Some(name.to_owned()),
+    }
+}
+
+/// Every chat that is neither archived nor restricted.
+async fn names(c: &mut Conn, owner: &str) -> Result<HashMap<Uuid, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(&sql::visible(
+        "SELECT v.conversation_id,v.name FROM visible v WHERE NOT EXISTS(
+           SELECT 1 FROM restricted_threads r
+           WHERE r.owner_id=?1 AND r.conversation_id=v.conversation_id AND r.enabled=1)",
+    ))
+    .bind(owner)
+    .fetch_all(c)
+    .await
+    .map_err(unavailable)?;
+    rows.into_iter()
+        .map(|(id, name)| Ok((Uuid::parse_str(&id).map_err(unavailable)?, name)))
+        .collect()
+}
+
+/// The questions, and every chat that has one, also the chats not shown.
+async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, HashSet<Uuid>)> {
+    let answered = needs_you_chat::answered(c, owner, None).await?;
+    let first = query::first_questions(c, owner, now, &answered).await?;
+    let ids: Vec<_> = (first.iter().take(LEDGER_PAGE_MAX as usize))
+        .map(|(id, _, _)| id)
+        .collect();
+    let ids = serde_json::to_string(&ids).map_err(unavailable)?;
+    let mut cards = query::needs_you(c, owner, query::OLDEST_FIRST, &answered, Some(&ids)).await?;
+    query::fit_card_bytes(&mut cards)?;
+    let more: HashMap<_, _> = (first.iter())
+        .map(|(id, more, _)| (id.as_str(), *more))
+        .collect();
+    let remaining = (first.len() - cards.len()) as u32;
+    let requests = (cards.into_iter())
+        .map(|item| OwnerQuestion {
+            more: more
+                .get(item.request.id.to_string().as_str())
+                .copied()
+                .unwrap_or_default(),
+            item,
+        })
+        .collect();
+    let chats = (first.iter())
+        .map(|(_, _, chat)| Uuid::parse_str(chat).map_err(unavailable))
+        .collect::<Result<_>>()?;
+    let alerts: Vec<(String, String, Option<String>, i64)> = sqlx::query_as(
+        "SELECT id,title,action,first_seen FROM operator_alerts
+         WHERE owner_id=?1 AND state='firing' AND action_item=1 AND severity IN ('warn','crit')
+           AND substr(source,1,6)<>'inbox:'
+         ORDER BY severity='crit' DESC,last_seen DESC,id LIMIT ?2",
+    )
+    .bind(owner)
+    .bind(ALERTS)
+    .fetch_all(c)
+    .await
+    .map_err(unavailable)?;
+    let needs = NeedsOwner {
+        requests,
+        remaining,
+        alerts: alerts
+            .into_iter()
+            .map(|(id, title, action, since_ms)| ActionAlert {
+                id,
+                title,
+                action,
+                since_ms,
+            })
+            .collect(),
+    };
+    Ok((needs, chats))
+}
+
+/// Chat, start, waiting for room, and the linked task with its next step.
+type Live = (String, i64, bool, Option<String>, Option<String>);
+
+/// Live runs, and accepted work that still waits for a window.
+async fn running(
+    c: &mut Conn,
+    owner: &str,
+    names: &HashMap<Uuid, String>,
+) -> Result<Vec<RunningChat>> {
+    let rows: Vec<Live> = sqlx::query_as(&format!(
+        "WITH live AS (
+               SELECT r.conversation_id,{started} AS since,0 AS waiting,r.id AS run_id
+               FROM production_runs r INDEXED BY production_occupied_session
+               JOIN events e ON e.id=r.event_id
+               WHERE r.owner_id=?1 AND r.state NOT IN ('cancelled','succeeded')
+                 AND r.state IN ('starting','running','awaiting_acceptance','cancel_requested')
+               UNION ALL
+               SELECT q.conversation_id,q.queued_at_ms,1,NULL
+               FROM execution_window_queue q INDEXED BY execution_window_queue_pending
+               JOIN reasoning_inbox i ON i.event_id=q.event_id AND i.state='queued'
+               WHERE q.owner_id=?1 AND q.state='queued'
+                 AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=q.event_id)
+             ), first AS (
+               SELECT *,row_number() OVER (
+                 PARTITION BY conversation_id ORDER BY waiting,since,run_id) AS position
+               FROM live
+             )
+             SELECT f.conversation_id,f.since,f.waiting,t.title,t.next_step
+             FROM first f LEFT JOIN ledger_tasks t ON t.owner_id=?1
+               AND t.id=(SELECT l.task_id FROM ledger_task_runs l
+                 WHERE l.run_id=f.run_id AND l.owner_id=?1 LIMIT 1)
+             WHERE f.position=1 ORDER BY f.waiting,f.since,f.conversation_id",
+        started = occurred_ms("e")
+    ))
+    .bind(owner)
+    .fetch_all(c)
+    .await
+    .map_err(unavailable)?;
+    rows.into_iter()
+        .filter_map(|(id, since_ms, waiting_for_room, task, next_step)| {
+            let id = match Uuid::parse_str(&id) {
+                Ok(id) => id,
+                Err(error) => return Some(Err(unavailable(error))),
+            };
+            Some(Ok(RunningChat {
+                conversation: conversation(id, names.get(&id)?),
+                since_ms,
+                waiting_for_room,
+                task,
+                next_step: next_step.filter(|next| !next.trim().is_empty()),
+            }))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "tests_today.rs"]
+mod tests;

@@ -25,6 +25,8 @@ mod state;
 mod tasks;
 #[path = "task_center/threads.rs"]
 mod threads;
+#[path = "task_center/today.rs"]
+mod today;
 
 pub(super) use page::{Page, STALE};
 pub(super) use sql::{goal_enrollment, visible};
