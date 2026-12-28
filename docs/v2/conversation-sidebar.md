@@ -206,6 +206,8 @@ show `16:42`; older ones `21 Oct, 16:42` or `21 Oct 2025, 16:42`. Hovering
   returns the durable event time (`events.occurred_at`) of each owner input
   (`message_accepted`) and each accepted reply (`execution_accepted`), keyed
   by conversation sequence. A reply also carries `whatsapp`: `sent` when
-  WhatsApp took every part, `not_sent` when every part was refused. The state is
-  Core's own; there is no mark for a mix, an open send or an unknown outcome.
+  WhatsApp took every part, `not_sent` when every part was refused, and
+  `partly` when it took some parts only or the text names a file the chat did
+  not get. The state is Core's own; there is no mark for an open send or an
+  unknown outcome.
 - **Archived (imported) messages** show their V1 `createdAt` the same way.
