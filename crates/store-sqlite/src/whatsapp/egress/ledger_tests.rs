@@ -184,11 +184,18 @@ async fn withdrawal_and_first_attempt_exclude_each_other() {
 }
 
 #[tokio::test]
-async fn an_output_is_marked_only_when_whatsapp_took_all_of_it_or_refused_a_part() {
+async fn an_output_is_marked_only_when_whatsapp_took_or_refused_all_of_it() {
     let f = Case::new().await;
     for (identity, bodies, states) in [
         ("whole", vec!["a", "b"], vec!["accepted", "read"]),
+        ("refused", vec!["a", "b"], vec!["refused", "refused"]),
         ("cut", vec!["a", "b"], vec!["delivered", "refused"]),
+        (
+            "unclear",
+            vec!["a", "b"],
+            vec!["terminal_unknown", "refused"],
+        ),
+        ("sending", vec!["a", "b"], vec!["in_flight", "refused"]),
         ("open", vec!["a", "b"], vec!["delivered", "queued"]),
         ("unknown", vec!["a"], vec!["terminal_unknown"]),
         ("long", vec!["a"], vec!["accepted"]),
@@ -216,7 +223,10 @@ async fn an_output_is_marked_only_when_whatsapp_took_all_of_it_or_refused_a_part
         .await
         .unwrap();
     let effect = |identity: &str| format!("whatsapp-egress:web_answer:{identity}");
-    let asked = ["whole", "cut", "open", "unknown", "long", "missing"].map(effect);
+    let asked = [
+        "whole", "refused", "cut", "unclear", "sending", "open", "unknown", "long", "missing",
+    ]
+    .map(effect);
     let marks = f
         .store
         .whatsapp_outcomes("synthetic-marks", &owner, &chat, &asked)
@@ -224,6 +234,6 @@ async fn an_output_is_marked_only_when_whatsapp_took_all_of_it_or_refused_a_part
         .unwrap();
     assert_eq!(
         marks.into_iter().collect::<Vec<_>>(),
-        vec![(effect("cut"), false), (effect("whole"), true)]
+        vec![(effect("refused"), false), (effect("whole"), true)]
     );
 }

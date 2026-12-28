@@ -449,8 +449,8 @@ impl Store {
         ))
     }
 
-    /// Which of these outputs WhatsApp took whole (`true`) or refused in part
-    /// (`false`). An output that is open, unknown or not queued is absent.
+    /// Which of these outputs WhatsApp took whole (`true`) or refused whole
+    /// (`false`). An output that is mixed, open, unknown or not queued is absent.
     /// `<effect>#<n>` holds the parts after the first nine.
     pub async fn whatsapp_outcomes(
         &self,
@@ -466,7 +466,7 @@ impl Store {
             .owner_scope(credential, owner, conversation, false)
             .await?;
         let rows: Vec<(String, bool, bool)> = sqlx::query_as(
-            "SELECT w.value,min(s.state IN ('accepted','delivered','read')),max(s.state='refused')
+            "SELECT w.value,min(s.state IN ('accepted','delivered','read')),min(s.state='refused')
              FROM json_each(?3) w CROSS JOIN whatsapp_sends s
                ON s.owner_id=?1 AND s.conversation_id=?2
               AND s.source_effect_id>=w.value AND s.source_effect_id<w.value||'$'
