@@ -1,15 +1,6 @@
 //! Core evidence for trusted, sealed operator policy. No HTTP-deserializable grant.
 use super::*;
 
-const FIRST_POLICY_INPUT: &str = "SELECT m.id,CASE WHEN length(CAST(m.text AS BLOB))<=262144 THEN m.text ELSE '' END,length(CAST(m.text AS BLOB)) FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id WHERE m.owner_id=? AND i.conversation_id=? AND i.state='queued' AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id) AND (? IS NULL OR EXISTS(SELECT 1 FROM execution_window_inputs wi WHERE wi.window_id=? AND wi.event_id=i.event_id)) ORDER BY i.sequence LIMIT 1";
-
-#[cfg(test)]
-#[tokio::test]
-async fn provider_policy_input_checks_holds_by_event() {
-    use crate::query_plan_tests::{assert_indexed, HOLD_LOOKUPS};
-    assert_indexed(FIRST_POLICY_INPUT, 4, HOLD_LOOKUPS).await;
-}
-
 #[derive(Clone)]
 pub struct OperatorProviderPolicy {
     pub source_message_id: MessageId,
@@ -154,14 +145,28 @@ impl Store {
         } else {
             None
         };
-        let value: Option<(String, String, i64)> = sqlx::query_as(FIRST_POLICY_INPUT)
-            .bind(owner.to_string())
-            .bind(conversation.to_string())
-            .bind(&window)
-            .bind(&window)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db)?;
+        // The input the canonical claim takes next, so the policy decides on
+        // the text that runs. No session owns this read: every live claim of a
+        // parallel slot is another's.
+        let conversation = conversation.to_string();
+        let slots = super::parallel_deep::present(&mut tx).await?;
+        let next = crate::runtime::inbox_order::Queue {
+            conversation: &conversation,
+            window: window.as_deref(),
+            slot_claimant: slots.then_some(""),
+        }
+        .next(&mut tx)
+        .await?;
+        let value: Option<(String, String, i64)> = match next {
+            Some(sequence) => sqlx::query_as("SELECT m.id,CASE WHEN length(CAST(m.text AS BLOB))<=262144 THEN m.text ELSE '' END,length(CAST(m.text AS BLOB)) FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id WHERE m.owner_id=? AND i.conversation_id=? AND i.sequence=?")
+                .bind(owner.to_string())
+                .bind(&conversation)
+                .bind(sequence)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db)?,
+            None => None,
+        };
         tx.commit().await.map_err(db)?;
         value
             .map(|(id, text, size)| {

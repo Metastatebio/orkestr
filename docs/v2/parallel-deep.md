@@ -7,7 +7,8 @@ Status: phases 1 to 3 are implemented behind the owner switch `parallel_deep`
 
 A conversation's window runs one Deep lineage: one canonical Deep binding,
 one native thread and one pump. `claims::next` hands it the earliest queued
-input, one at a time. When the owner sends three independent requests in a
+input, one at a time; a waiting message of the owner passes queued timers and
+agents' notes (`runtime/inbox_order.rs`). When the owner sends three independent requests in a
 burst, Fast acknowledges all three at once (concurrent Fast slots, #348).
 The Deep answers then arrive one after another, about 4 to 5 minutes apart.
 Deep grouping (worktree `deep-burst-grouping`) answers the queued requests
@@ -250,8 +251,8 @@ exists, which is always the case with the switch off.
 | `0022` `production_deep_claim` | one Deep run per inbox sequence | kept: an input is answered by at most one Deep run. The scheduler PR splits it by slot for defer |
 | `0022` `production_occupied_session` | one unfinished run per session | kept: each slot has its own session |
 | `runtime/bindings.rs` `ensure` | one Deep binding | canonical only (`deep_slot = 0`) |
-| `runtime/claims.rs` `next` | FIFO head, `Busy` on a live claim | canonical skips a head claimed by a parallel slot |
-| `runtime/ledger.rs` earliest check | claim is the earliest pending | ignores rows claimed by another parallel slot |
+| `runtime/claims.rs` `next` | next input of `runtime/inbox_order.rs`, `Busy` on a live claim | canonical skips a head claimed by a parallel slot |
+| `runtime/ledger.rs` order check | claim is the earliest pending, or passed only automatic inputs | ignores rows claimed by another parallel slot |
 | `production_runtime/records/status.rs` latest Deep | single latest Deep run | canonical runs only (else `drive_session` would see "scope changed") |
 | `thread_asks/mod.rs` running Deep | "the" running Deep run | canonical runs only; parallel runs ask nothing |
 | `worker/admission.rs` parent | Deep parent | parallel parent refused |

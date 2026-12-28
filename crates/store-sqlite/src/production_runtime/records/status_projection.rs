@@ -30,6 +30,23 @@ fn queued_input() -> String {
     )
 }
 
+/// The canonical Deep run that holds its session. The state list of the
+/// partial index `production_occupied_session` is repeated so it applies.
+const WORKING_RUN: &str = "SELECT r.id,r.state FROM session_bindings b CROSS JOIN production_runs r ON r.session_id=b.id AND r.state NOT IN ('cancelled','succeeded')
+    WHERE b.owner_id=? AND b.conversation_id=? AND b.role='deep' AND b.deep_slot=0
+      AND r.state IN ('starting','running','cancel_requested','awaiting_acceptance') LIMIT 1";
+
+#[cfg(test)]
+#[tokio::test]
+async fn the_working_run_is_found_through_its_occupied_session() {
+    crate::query_plan_tests::assert_indexed(
+        WORKING_RUN,
+        2,
+        &["production_occupied_session (session_id=?)"],
+    )
+    .await;
+}
+
 // Start at the proposal for the exact run so a status refresh can seek its event.
 const PENDING_COMPLETIONS: &str = "SELECT o.event_id FROM production_observations o
     CROSS JOIN events e ON e.id=o.event_id
@@ -111,8 +128,19 @@ impl Store {
             } else {
                 String::new()
             };
-            sqlx::query(&format!("SELECT id,state FROM production_runs WHERE owner_id=? AND conversation_id=? AND role='deep'{canonical} ORDER BY scope_sequence DESC LIMIT 1"))
-                .bind(owner.to_string()).bind(conversation.to_string()).fetch_optional(&mut *tx).await.map_err(db)?
+            // An input can run after one that arrived later, so the run at
+            // work is not always the one with the highest sequence.
+            let working = sqlx::query(WORKING_RUN)
+                .bind(owner.to_string())
+                .bind(conversation.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db)?;
+            match working {
+                Some(row) => Some(row),
+                None => sqlx::query(&format!("SELECT id,state FROM production_runs WHERE owner_id=? AND conversation_id=? AND role='deep'{canonical} ORDER BY scope_sequence DESC LIMIT 1"))
+                    .bind(owner.to_string()).bind(conversation.to_string()).fetch_optional(&mut *tx).await.map_err(db)?,
+            }
         };
         let has_queue = if exact_run.is_some() || fast_only {
             false
