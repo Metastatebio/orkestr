@@ -23,7 +23,7 @@ impl Store {
         if own != 1 {
             return Err(RuntimeStoreError::NotFound);
         }
-        let later: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM (SELECT p.id FROM production_runs p JOIN production_runs c ON c.id=? AND p.conversation_id=c.conversation_id AND p.owner_id=c.owner_id WHERE p.role='deep' AND p.deep_slot=0 AND p.id<>c.id ORDER BY p.scope_sequence DESC LIMIT ?) recent JOIN production_observations o ON o.run_id=recent.id JOIN events e ON e.id=o.event_id WHERE (julianday(e.occurred_at)-2440587.5)*86400000.0>=?)")
+        let later: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM (SELECT * FROM (SELECT p.id FROM production_runs p JOIN production_runs c ON c.id=?1 AND p.conversation_id=c.conversation_id AND p.owner_id=c.owner_id WHERE p.role='deep' AND p.deep_slot=0 AND p.id<>c.id ORDER BY p.scope_sequence DESC LIMIT ?2) UNION SELECT * FROM (SELECT p.id FROM production_runs c JOIN production_runs p ON p.session_id=c.session_id WHERE c.id=?1 AND p.id<>c.id ORDER BY p.binding_generation DESC LIMIT ?2)) recent JOIN production_observations o ON o.run_id=recent.id JOIN events e ON e.id=o.event_id WHERE (julianday(e.occurred_at)-2440587.5)*86400000.0>=?3)")
             .bind(run.to_string()).bind(RECENT_RUNS).bind(since_ms)
             .fetch_one(&mut *tx).await.map_err(db)?;
         tx.commit().await.map_err(db)?;
