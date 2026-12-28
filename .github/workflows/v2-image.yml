@@ -25,10 +25,56 @@ concurrency:
   group: v2-image-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/integration' && format('push-{0}', github.ref)) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
 jobs:
+  queue:
+    # A push of a commit that the merge queue has already built skips the builds:
+    # the release imports the queue run's files. "Re-run all jobs" builds anyway,
+    # and so does a manual run or a push that did not come through the queue.
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      queue-tested: ${{ steps.queue.outputs.queue-tested }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Decide whether the merge queue has built this commit
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Repository variable: "on" makes a push run these jobs anyway.
+          RUN_EVERYTHING: ${{ vars.ORKESTR_PUSH_RUNS_EVERYTHING }}
+          INPUTS: ${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'ci/browser-dependencies/package-lock.json') }}
+        run: |
+          # Only a push saves the image dependency caches, so it still builds when
+          # one for the current inputs is missing.
+          # A failed question means "build".
+          ask() {
+            curl -sSf --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1"
+          }
+          tested=$(ask "runs?head_sha=$GITHUB_SHA&event=merge_group&per_page=100" | jq --arg sha "$GITHUB_SHA" \
+            '[.workflow_runs[] | select(.path == ".github/workflows/v2-image.yml" and .event == "merge_group"
+              and .head_sha == $sha and .conclusion == "success")] | length')
+          caches=0
+          for arch in amd64 arm64; do
+            found=$(ask "caches?ref=refs/heads/integration&key=index-v2-image-v1-$arch-$INPUTS-&per_page=1" | jq .total_count)
+            if [ "$found" -ge 1 ]; then caches=$((caches + 1)); fi
+          done
+          wanted=2
+          answer=false
+          if [ "${RUN_EVERYTHING:-}" != on ] && [ "${GITHUB_RUN_ATTEMPT:-1}" = 1 ] && [ "$tested" -ge 1 ] && [ "$caches" -eq "$wanted" ]; then answer=true; fi
+          echo "queue runs: $tested; current caches: $caches of $wanted"
+          echo "queue-tested=$answer" | tee -a "$GITHUB_OUTPUT"
+
   linux-image-amd64:
+    needs: queue
     # Native builds only (no QEMU). The runner selection is one of the exact
     # expressions the workflow policy allows (scripts/security/workflow-policy.mjs).
-    if: ${{ github.event.pull_request.draft != true }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.queue.outputs.queue-tested != 'true' }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
       ${{ fromJSON(
@@ -289,11 +335,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   linux-image-arm64:
+    needs: queue
     # Native builds only (no QEMU). The runner selection is one of the exact
     # expressions the workflow policy allows (scripts/security/workflow-policy.mjs).
     # Pull requests build amd64 only; integration pushes, cache-warming pushes
     # and manual runs build both architectures (ORK-791).
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.queue.outputs.queue-tested != 'true' }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
       ${{ fromJSON(
@@ -557,7 +604,7 @@ jobs:
   image:
     # Preserve the existing required status across the image workflow move.
     if: ${{ always() && !cancelled() && github.event.pull_request.draft != true }}
-    needs: [linux-image-amd64, linux-image-arm64]
+    needs: [queue, linux-image-amd64, linux-image-arm64]
     runs-on: >-
       ${{ fromJSON(
       vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
@@ -570,7 +617,13 @@ jobs:
           AMD64: ${{ needs.linux-image-amd64.result }}
           ARM64: ${{ needs.linux-image-arm64.result }}
           EVENT: ${{ github.event_name }}
+          QUEUE_TESTED: ${{ needs.queue.outputs.queue-tested }}
         run: |
+          if [ "$EVENT" = push ] && [ "$QUEUE_TESTED" = true ]; then
+            test "$AMD64 $ARM64" = "skipped skipped"
+            echo "The merge queue has built this commit."
+            exit 0
+          fi
           test "$AMD64" = success
           if [ "$EVENT" = pull_request ]; then
             test "$ARM64" = skipped
