@@ -105,6 +105,11 @@ requires the original provider event.
 - `Store::whatsapp_ingress_refusals` lists refused messages. The egress
   refusal answerer maps each Core refusal point to the adapter's intake code
   and queues the relay's refusal text.
+- A message refused before it has a sequence leaves no row. The peer reports
+  it, and `egress::refusals::answer_early` tells a revoked sender, and a known
+  sender whose file a text-only chat refuses, one plain sentence in the chat's
+  language: at most once per chat, sender and UTC day, without a name or a
+  reason. An unknown sender gets nothing, with or without a file.
 
 ## Rollout review
 

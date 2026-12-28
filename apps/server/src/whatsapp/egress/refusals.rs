@@ -10,14 +10,18 @@
 //! maps it to the error code and status the adapter's intake answers for the
 //! same input, so the chat sees the text the relay shows today.
 //! [`RefusalAnswers`] queues that answer for every refused ingress message of
-//! a Core-owned binding; [`observed_output`] answers a refusal decided before
-//! a sequence exists (an unknown or revoked sender, media on a text-only
-//! binding).
+//! a Core-owned binding.
+//!
+//! A message refused before it has a sequence leaves no row. The transport
+//! peer reports it, and [`answer_early`] tells a person the chat knows in one
+//! plain sentence, at most once a day. An unknown sender is told nothing.
 
 use super::identity;
 use super::kinds;
+use super::notices;
 use super::producer::{self, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
+use super::runtime::{unreviewed_policy, EgressHandle, EgressShared};
 use super::sources::{RelaySettings, SourceError};
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::whatsapp_transport::ingress::RefusalReason;
@@ -25,6 +29,9 @@ use orkestr_v2_contracts::{ConversationId, OwnerId};
 use orkestr_v2_store_sqlite::{
     whatsapp_egress::SendScope, whatsapp_ingress::IngressRefusal, AutomaticReplyProducer, Store,
 };
+use std::time::Duration;
+use tokio::sync::{mpsc::UnboundedReceiver, watch};
+use uuid::Uuid;
 
 /// `scopedRelayInputMaxAgeMs` without a valid override.
 pub const DEFAULT_MAX_AGE_MS: f64 = 1_800_000.0;
@@ -34,6 +41,12 @@ pub const MIN_MAX_AGE_MS: f64 = 60_000.0;
 pub const REQUEST_FAILED: &str = "remote_runtime_request_failed";
 /// Refusals read per page.
 pub const PAGE: u32 = 64;
+/// Stored chat messages the chat's language is read from.
+const LANGUAGE_MESSAGES: u16 = 16;
+const DAY_MS: i64 = 24 * 3600 * 1000;
+/// How long an early refusal waits for the egress authority after a start.
+const AUTHORITY_WAIT: Duration = Duration::from_secs(90);
+const AUTHORITY_TICK: Duration = Duration::from_secs(1);
 
 /// `definiteRefusal`: a 4xx other than 401, 403, 408, 425 and 429.
 pub fn definite(status: u16) -> bool {
@@ -162,9 +175,22 @@ pub fn output(
     reason: &str,
     relay_settings: &RelaySettings,
 ) -> Result<Output, SourceError> {
-    let text = text(reason);
+    let export = format!("remote-refusal:{binding_id}:{provider_message_id}");
+    line(
+        identity::uuid5(identity::NOTICE, &export),
+        &text(reason),
+        relay_settings,
+    )
+}
+
+/// `text` as a prefixed final without footer or quote.
+fn line(
+    export_id: Uuid,
+    text: &str,
+    relay_settings: &RelaySettings,
+) -> Result<Output, SourceError> {
     let entries = relay::chunks(&ChunkInput {
-        text: &text,
+        text,
         delivery: Delivery::Final,
         reply_prefix: &relay_settings.reply_prefix,
         limit: relay_settings.limit,
@@ -182,29 +208,11 @@ pub fn output(
         .collect::<Result<_, _>>()?;
     Ok(Output {
         kind: kinds::kind("relay_input_refusal").expect("registered refusal kind"),
-        export_id: identity::uuid5(
-            identity::NOTICE,
-            &format!("remote-refusal:{binding_id}:{provider_message_id}"),
-        ),
+        export_id,
         parts,
         quote: None,
         document: None,
     })
-}
-
-/// The answer to a refusal decided before the input got a sequence.
-pub fn observed_output(
-    binding_id: &str,
-    provider_message_id: &str,
-    refusal: CoreRefusal,
-    relay_settings: &RelaySettings,
-) -> Result<Output, SourceError> {
-    output(
-        binding_id,
-        provider_message_id,
-        &refusal.reason(),
-        relay_settings,
-    )
 }
 
 /// One input the transport peer refused before it had a sequence.
@@ -212,7 +220,107 @@ pub fn observed_output(
 pub struct ObservedRefusal {
     pub binding_id: String,
     pub provider_message_id: String,
+    pub sender_id: String,
     pub refusal: CoreRefusal,
+}
+
+/// Answer the refusals the transport peer reports until the listener stops.
+pub(crate) async fn answer_early(
+    mut reports: UnboundedReceiver<ObservedRefusal>,
+    store: Store,
+    egress: Option<EgressHandle>,
+    mut stopped: watch::Receiver<bool>,
+) {
+    let Some(egress) = egress else {
+        return;
+    };
+    let answers = async {
+        while let Some(refused) = reports.recv().await {
+            let now_ms = crate::deploy_drain::now_ms();
+            if let Err(error) = answer_one(&egress, &store, &refused, now_ms).await {
+                eprintln!("ALERT whatsapp_early_refusal_unanswered reason={error:?}");
+            }
+        }
+    };
+    tokio::select! {
+        _ = stopped.changed() => {}
+        _ = answers => {}
+    }
+}
+
+/// Queue the line for one refusal; whether one is queued. Its identity is the
+/// chat, the sender and the day, so the store keeps one per day across
+/// restarts, whatever was refused.
+async fn answer_one(
+    egress: &EgressShared,
+    store: &Store,
+    refused: &ObservedRefusal,
+    now_ms: i64,
+) -> Result<bool, SourceError> {
+    let (binding, person) = (&refused.binding_id, &refused.sender_id);
+    let known = store
+        .whatsapp_ingress_sender(binding, person)
+        .await
+        .map_err(|_| SourceError::Source)?;
+    // A file is refused before its sender is looked at.
+    let words = match (refused.refusal, known) {
+        (CoreRefusal::RevokedSender | CoreRefusal::AttachmentsOff, Some(false)) => {
+            notices::no_access
+        }
+        (CoreRefusal::AttachmentsOff, Some(true)) => notices::no_files,
+        _ => return Ok(false),
+    };
+    let ready = async {
+        while egress.authority().is_none() {
+            tokio::time::sleep(AUTHORITY_TICK).await;
+        }
+    };
+    tokio::time::timeout(AUTHORITY_WAIT, ready)
+        .await
+        .map_err(|_| SourceError::Unsupported("egress_not_ready"))?;
+    let Some(sender) = egress.sender(binding) else {
+        return Ok(false);
+    };
+    let Some((scope, owner, conversation)) = store.whatsapp_egress_route_scope(binding).await?
+    else {
+        return Ok(false);
+    };
+    let stored = store.whatsapp_egress_policy(&scope).await?;
+    if stored.revision <= 0 {
+        return Ok(false);
+    }
+    let mut policy = unreviewed_policy();
+    let _ = policy.apply_reviewed(stored.settings);
+    let mut recent = Vec::new();
+    for text in store
+        .whatsapp_recent_chat_texts(&owner, &conversation, LANGUAGE_MESSAGES)
+        .await?
+    {
+        notices::remember(&mut recent, notices::own_words(&text));
+    }
+    let day = now_ms.div_euclid(DAY_MS);
+    let output = line(
+        identity::uuid5(
+            identity::NOTICE,
+            &format!("early-refusal:{binding}:{person}:{day}"),
+        ),
+        words(notices::chat_language(&recent)),
+        &policy.relay,
+    )?;
+    let queued = producer::enqueue(
+        sender.store(),
+        sender.credential(),
+        sender.producer(),
+        &scope,
+        &output,
+    )
+    .await;
+    match queued {
+        Ok(_) => Ok(true),
+        // `Conflict`: this person was told something else today.
+        Err(RuntimeStoreError::Fenced | RuntimeStoreError::Conflict) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// One Core-owned binding whose refused messages this pass answers.
@@ -225,43 +333,9 @@ pub struct RefusalAnswers<'a> {
     pub owner: OwnerId,
     pub conversation: ConversationId,
     pub relay: RelaySettings,
-    /// Answer senders who are no alias of the binding. The relay's own
-    /// participant check drops a sender its policy does not know without a
-    /// word and answers only one it admitted that the runtime then refused.
-    pub answer_unknown_senders: bool,
 }
 
 impl RefusalAnswers<'_> {
-    /// Queue the answer to one refusal the transport peer reported. Returns
-    /// whether an answer was queued; a report may repeat (the answer is
-    /// idempotent) and a binding Core does not send for queues nothing.
-    pub async fn answer_observed(&self, observed: &ObservedRefusal) -> Result<bool, SourceError> {
-        if observed.binding_id != self.scope.binding_id
-            || (observed.refusal == CoreRefusal::UnknownSender && !self.answer_unknown_senders)
-        {
-            return Ok(false);
-        }
-        let output = observed_output(
-            &observed.binding_id,
-            &observed.provider_message_id,
-            observed.refusal,
-            &self.relay,
-        )?;
-        match producer::enqueue(
-            self.producer_store,
-            self.credential,
-            self.producer,
-            &self.scope,
-            &output,
-        )
-        .await
-        {
-            Ok(_) => Ok(true),
-            Err(RuntimeStoreError::Fenced) => Ok(false),
-            Err(error) => Err(error.into()),
-        }
-    }
-
     /// Queue the answer to every refused message after `answered_through` (a
     /// rebuildable in-memory cursor: re-queuing an answer is idempotent).
     /// Returns how many refusals were answered.

@@ -682,6 +682,7 @@ async fn a_granted_session_carries_group_commands_and_ends_them_on_close() {
     let report = reports.try_recv().unwrap();
     assert_eq!(report.binding_id, "direct-binding");
     assert_eq!(report.provider_message_id, "source-group");
+    assert_eq!(report.sender_id, "9000@c.us");
     assert_eq!(report.refusal, CoreRefusal::UnknownSender);
     write_frame(
         &mut client,

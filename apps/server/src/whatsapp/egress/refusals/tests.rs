@@ -146,10 +146,10 @@ fn core_refusal_points_answer_the_adapter_codes() {
 
 #[test]
 fn refusal_is_a_prefixed_final_without_footer_or_quote() {
-    let output = observed_output(
+    let output = output(
         "binding-a",
         "provider-a",
-        CoreRefusal::MemberAccessChange,
+        &CoreRefusal::MemberAccessChange.reason(),
         &settings(),
     )
     .unwrap();

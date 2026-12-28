@@ -26,6 +26,7 @@ pub(crate) mod since;
 mod tests;
 
 pub use authority::{EgressAuthority, EgressCredential, CONFIG_ENV};
+pub(crate) use produce::unreviewed_policy;
 
 use crate::whatsapp::egress::observer::work::SharedNotices;
 use crate::whatsapp::leaf_link::LeafLinks;

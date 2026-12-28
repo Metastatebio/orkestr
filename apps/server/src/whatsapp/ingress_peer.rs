@@ -340,6 +340,7 @@ impl Peer {
                 self.report(
                     &binding_id,
                     &event.provider_message_id,
+                    sender,
                     CoreRefusal::AttachmentsOff,
                 );
             }
@@ -396,6 +397,7 @@ impl Peer {
                         self.report(
                             wire_scope.binding_id.as_str(),
                             &event.provider_message_id,
+                            sender,
                             refusal,
                         );
                     }
@@ -443,12 +445,19 @@ impl Peer {
         }
     }
 
-    fn report(&self, binding_id: &str, provider_message_id: &WireId, refusal: CoreRefusal) {
+    fn report(
+        &self,
+        binding_id: &str,
+        provider_message_id: &WireId,
+        sender: &WireId,
+        refusal: CoreRefusal,
+    ) {
         if let Some(reports) = &self.refusals {
             // A closed receiver only means nobody answers refusals now.
             let _ = reports.send(ObservedRefusal {
                 binding_id: binding_id.to_owned(),
                 provider_message_id: provider_message_id.as_str().to_owned(),
+                sender_id: sender.as_str().to_owned(),
                 refusal,
             });
         }

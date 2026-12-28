@@ -12,7 +12,7 @@ use orkestr_v2_server::whatsapp_egress::{
     command_answers::{AnswerState, CommandAnswers},
     commands::{self, capture},
     identity,
-    refusals::{CoreRefusal, ObservedRefusal, RefusalAnswers},
+    refusals::{CoreRefusal, RefusalAnswers},
     sources::RelaySettings,
 };
 use orkestr_v2_server::whatsapp_rendering::DebugFooter;
@@ -506,26 +506,10 @@ async fn refused_member_access_change_answers_the_relay_text() {
         owner: c.owner.clone(),
         conversation: c.conversation.clone(),
         relay: relay(),
-        answer_unknown_senders: false,
     };
     let mut cursor = 0;
     assert_eq!(driver.drive(&mut cursor).await.unwrap(), 1);
     assert_eq!(driver.drive(&mut 0).await.unwrap(), 1);
-    // A sender refused before a sequence: unknown senders stay silent
-    // unless the binding asks, a revoked alias is answered.
-    let observed = |provider: &str, refusal| ObservedRefusal {
-        binding_id: ingress.scope.binding_id.clone(),
-        provider_message_id: provider.into(),
-        refusal,
-    };
-    assert!(!driver
-        .answer_observed(&observed("stranger", CoreRefusal::UnknownSender))
-        .await
-        .unwrap());
-    assert!(driver
-        .answer_observed(&observed("revoked", CoreRefusal::RevokedSender))
-        .await
-        .unwrap());
     let export = |provider: &str| {
         identity::uuid5(
             identity::NOTICE,
@@ -537,16 +521,10 @@ async fn refused_member_access_change_answers_the_relay_text() {
     };
     assert_eq!(
         sends(&c).await,
-        vec![
-            (
-                format!("whatsapp-egress:relay_input_refusal:{}", export("event-1")),
-                text("member_not_permitted")
-            ),
-            (
-                format!("whatsapp-egress:relay_input_refusal:{}", export("revoked")),
-                text("participant_not_allowed")
-            ),
-        ]
+        vec![(
+            format!("whatsapp-egress:relay_input_refusal:{}", export("event-1")),
+            text("member_not_permitted")
+        )]
     );
     c.cleanup().await;
 }

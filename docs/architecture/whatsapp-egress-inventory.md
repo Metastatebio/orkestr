@@ -190,7 +190,7 @@ captured only in a chat granted `orkestr.coordinator-lanes`.
 | Kind | Trigger | Rendering | Delivery |
 | --- | --- | --- | --- |
 | `relay_working_ack` | 20 s after an owner input with no answer yet, within 300 s, from the adapter's `/activity` hints | `Received ✓, working on it` or the queued variant (en/tr/de or private config) | Plain text, no prefix, no footer |
-| `relay_input_refusal` | A definite adapter intake refusal (409/422/400) or 30 min of transient failures | `The Rust runtime did not accept this message (<reason>). It was not run.` | Route `final`, prefix, no footer |
+| `relay_input_refusal` | A definite adapter intake refusal (409/422/400) or 30 min of transient failures | `The Rust runtime did not accept this message (<reason>). It was not run.`; for a message refused before it has a sequence one plain sentence (en/tr/de), once per chat, sender and day, and nothing for an unknown sender | Route `final`, prefix, no footer |
 | `mark_read` | A message Core has admitted | Read receipt, sent by the leaf | Not a send; see [read receipts](../whatsapp-read-receipts.md) |
 
 Operator notices (`opnotice:` host alerts), V1-native timer notices and group

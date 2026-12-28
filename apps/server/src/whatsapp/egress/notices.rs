@@ -619,6 +619,25 @@ pub fn queued_behind(lang: Lang) -> &'static str {
     }
 }
 
+/// Said for a message of a person whose access was revoked. The chat may be a
+/// group: it names nobody and gives no reason. Core only, like the next one.
+pub fn no_access(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "I did not read a message here: its sender can't use this assistant in this chat.",
+        Lang::Tr => "Buradaki bir mesajı okumadım: gönderen kişi bu sohbette asistanı kullanamıyor.",
+        Lang::De => "Eine Nachricht hier habe ich nicht gelesen: Der Absender kann den Assistenten in diesem Chat nicht nutzen.",
+    }
+}
+
+/// Said for a file in a chat that takes none.
+pub fn no_files(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "This chat takes no files, so I did not read the message with the file. Please send it as text.",
+        Lang::Tr => "Bu sohbet dosya kabul etmiyor, bu yüzden dosyalı mesajı okumadım. Lütfen metin olarak yaz.",
+        Lang::De => "Dieser Chat nimmt keine Dateien an, deshalb habe ich die Nachricht mit der Datei nicht gelesen. Bitte schick sie als Text.",
+    }
+}
+
 /// A stored chat message without the bracketed context lines in front of it,
 /// which are English in every chat.
 pub fn own_words(text: &str) -> &str {

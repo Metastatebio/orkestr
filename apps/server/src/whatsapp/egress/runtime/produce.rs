@@ -630,23 +630,28 @@ impl Producer {
             .parse()
             .map(ConversationId)
             .map_err(|_| Skip::new("binding_unreadable", " reason=conversation_id".into()))?;
-        let relay = RelaySettings {
-            reply_prefix: String::new(),
-            limit: relay::reply_limit(None, None),
-            append_debug_footer: false,
-            footer_suppressed: false,
-        };
         Ok(Tracked {
             scope,
             owner,
             conversation,
             revision: 0,
-            policy: BindingPolicy::new(relay, 0),
+            policy: unreviewed_policy(),
             state,
             fingerprint: None,
             due: None,
         })
     }
+}
+
+/// A binding's policy before its reviewed settings are applied.
+pub(crate) fn unreviewed_policy() -> BindingPolicy {
+    let relay = RelaySettings {
+        reply_prefix: String::new(),
+        limit: relay::reply_limit(None, None),
+        append_debug_footer: false,
+        footer_suppressed: false,
+    };
+    BindingPolicy::new(relay, 0)
 }
 
 /// Why a binding was skipped this pass.
