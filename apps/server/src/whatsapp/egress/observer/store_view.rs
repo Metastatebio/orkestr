@@ -123,6 +123,14 @@ impl CoreView for StoreView<'_> {
             .map_err(runtime)
     }
 
+    async fn queued_inputs(&self) -> ViewResult<Option<Vec<String>>> {
+        self.store
+            .whatsapp_status_state(&self.owner.to_string(), &self.conversation.to_string())
+            .await
+            .map(|state| Some(state.waiting))
+            .map_err(runtime)
+    }
+
     async fn answer_state(
         &self,
         message: &str,
