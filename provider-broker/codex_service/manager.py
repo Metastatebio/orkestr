@@ -63,6 +63,7 @@ class Manager:
         self.released_launch_windows = set()  # See manager_launch_release.
         self.desk = None
         self.provider_login = None
+        self.voice_ask = None
         self.workspace_projects = None
         self.workspace_commands = None
         self.managed = None
@@ -235,6 +236,9 @@ class Manager:
             from .model_catalog import models
             return {"ok": True, "receipt": self.ledger.status(request["conversation_id"]),
                     "model_catalog": {"models": models(self.package)}}
+        if operation == 'voice_ask':
+            from .voice_ask import dispatch
+            return dispatch(self,request,descriptors)
         if operation.startswith('provider_'):
             from .provider_login import dispatch
             return dispatch(self,request)
@@ -382,6 +386,7 @@ class Manager:
         if getattr(self,'desk',None):known.update((h['identity']['pid'],h['identity']['start']) for h in self.desk.active.values() if h['identity'])
         if getattr(self,'workspace_commands',None):known.update((h['identity']['pid'],h['identity']['start']) for h in self.workspace_commands.active.values() if h['identity'])
         if getattr(self,'provider_login',None):known.update(self.provider_login.children())
+        if getattr(self,'voice_ask',None):known.update(self.voice_ask.children())
         return known
 
     def _desk_window_active(self,window_id,generation):
@@ -434,6 +439,7 @@ class Manager:
         if getattr(self,'workspace_commands',None):self.workspace_commands.tick(self._desk_window_active)
         if getattr(self,'desk',None):self.desk.tick(self._desk_window_active)
         if getattr(self,'provider_login',None):self.provider_login.tick()
+        if getattr(self,'voice_ask',None):self.voice_ask.tick()
         if getattr(self,'managed',None):
             from .managed_control import tick
             tick(self.managed);self.managed.tick()

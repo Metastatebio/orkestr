@@ -363,6 +363,7 @@ async fn every_route_is_off_without_configuration() {
         ("GET", super::CONNECTIONS),
         ("POST", "/api/v2/mcp-oauth/connections/fixture/revoke"),
         ("POST", super::REVOKE_FORM),
+        ("POST", super::VOICE_KEY_FORM),
     ] {
         let request = Request::builder()
             .method(method)
@@ -651,6 +652,185 @@ async fn owner_page_lists_and_disconnects_assistants_with_a_session_bound_form()
     )
     .await;
     assert_eq!(status, 404, "a revoked connection is gone");
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn owner_page_makes_a_voice_key_for_one_device_and_shows_it_once() {
+    let lab = Lab::new(true, Value::Null).await;
+    let session = format!("orkestr_v2_session={COOKIE}");
+    let html = [("accept", "text/html"), ("cookie", session.as_str())];
+    let (status, _, page) = browser(&lab, "GET", super::CONNECTIONS, &html, None).await;
+    assert_eq!(status, 200);
+    let after = page.split("name=\"csrf_token\" value=\"").nth(1).unwrap();
+    let token = after.split('"').next().unwrap();
+    let form = |device: &str, token: &str| format!("device={}&csrf_token={token}", enc(device));
+    let post = [("origin", "http://localhost"), ("cookie", session.as_str())];
+    let foreign = [post[1], ("origin", "https://other.example.test")];
+    for (headers, body, expected) in [
+        (&post[..], form("iPhone", ""), 403),
+        (&foreign[..], form("iPhone", token), 403),
+        (&post[..1], form("iPhone", token), 401),
+        (&post[..], form("", token), 400),
+        (&post[..], form("a]\nb", token), 400),
+        (
+            &post[..],
+            form("a device with a much too long name", token),
+            400,
+        ),
+    ] {
+        let (status, _, text) =
+            browser(&lab, "POST", super::VOICE_KEY_FORM, headers, Some(body)).await;
+        assert_eq!(status, expected, "{text}");
+        assert!(!text.contains("ovk_"));
+    }
+    let body = Some(form("iPhone", token));
+    let (status, headers, shown) = browser(&lab, "POST", super::VOICE_KEY_FORM, &post, body).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(headers["cache-control"], "no-store");
+    let key = shown.split("ovk_").nth(1).unwrap().split('<').next();
+    let bearer = format!("Bearer ovk_{}", key.unwrap());
+    let latest = "/mcp/voice/latest";
+    let (status, _, _) = lab.call("GET", latest, None, None, Some(&bearer)).await;
+    assert_eq!(status, 200);
+    let (_, _, page) = browser(&lab, "GET", super::CONNECTIONS, &html, None).await;
+    assert!(page.contains("Disconnect iPhone voice key"), "{page}");
+    assert!(!page.contains("ovk_"));
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn the_voice_app_signs_in_and_gets_only_a_voice_key() {
+    let lab = Lab::new(true, Value::Null).await;
+    let query = |back: &str, resource: &str| {
+        let challenge = oauth::pkce_s256(VERIFIER);
+        format!("{}?response_type=code&client_id=orkestr-voice-iphone&redirect_uri={}&state=s1&code_challenge={challenge}&code_challenge_method=S256&resource={}", super::CONSENT, enc(back), enc(resource))
+    };
+    let (back, voice) = (super::VOICE_RETURN, "http://localhost/mcp/voice");
+    for bad in [
+        query("com.example.other:/signed-in", voice),
+        query(REDIRECT, voice),
+        query(back, "http://localhost/mcp"),
+    ] {
+        assert_eq!(lab.call("GET", &bad, Some(COOKIE), None, None).await.0, 400);
+    }
+    let query = query(back, voice);
+    assert_eq!(lab.call("GET", &query, None, None, None).await.0, 401);
+    let open = || lab.call("GET", &query, Some(COOKIE), None, None);
+    let (status, headers, page) = open().await;
+    assert_eq!(status, 200);
+    let policy = headers["content-security-policy"].to_str().unwrap();
+    assert!(
+        policy.contains("form-action 'self' com.orkestr.hush:"),
+        "{policy}"
+    );
+    assert!(page.contains("your <strong>iPhone</strong>"), "{page}");
+    assert!(!page.contains("all your Orkestr conversations"));
+    let (_, refused, _) = lab.decide(&page, "deny", COOKIE).await;
+    assert!(refused.starts_with(&format!("{back}?error=")));
+    assert_eq!(param(&refused, "error").unwrap(), "access_denied");
+
+    let sign_in = || async {
+        let (_, _, page) = open().await;
+        let (status, location, _) = lab.decide(&page, "approve", COOKIE).await;
+        assert_eq!(status, 303);
+        assert!(location.starts_with(&format!("{back}?code=")), "{location}");
+        param(&location, "code").unwrap()
+    };
+    let form = |code: &str, client: &str, verifier: &str| {
+        format!("grant_type=authorization_code&client_id={client}&code={}&redirect_uri={}&code_verifier={verifier}", enc(code), enc(back))
+    };
+    let iphone = "orkestr-voice-iphone";
+    // Another app that caught the code has no verifier, and the Watch's client
+    // cannot use it either. Both leave it to the app that asked.
+    let code = sign_in().await;
+    for bad in [
+        form(&code, iphone, &"x".repeat(43)),
+        form(&code, "orkestr-voice-watch", VERIFIER),
+        format!("{}&resource=other", form(&code, iphone, VERIFIER)),
+    ] {
+        assert_eq!(lab.token(&bad, None).await.0, 400);
+    }
+    let now = super::now_ms;
+    let connections = || lab.store.mcp_connections(&lab.owner, now());
+    assert!(connections().await.unwrap().is_empty());
+    let (status, answer) = lab.token(&form(&code, iphone, VERIFIER), None).await;
+    assert_eq!(status, 200);
+    let key = answer["access_token"].as_str().unwrap();
+    assert!(key.starts_with("ovk_") && answer["refresh_token"].is_null());
+    assert!(answer["expires_in"].is_null(), "it has no end date");
+    let mcp = lab.store.mcp_principal(key, "http://localhost/mcp", now());
+    assert!(mcp.await.unwrap().is_none());
+    let bearer = format!("Bearer {key}");
+    let latest = || lab.call("GET", "/mcp/voice/latest", None, None, Some(&bearer));
+    assert_eq!(latest().await.0, 200);
+    assert_eq!(
+        connections().await.unwrap()[0].client_name,
+        "iPhone voice key"
+    );
+    assert_eq!(lab.token(&form(&code, iphone, VERIFIER), None).await.0, 400);
+
+    // Signing in again keeps the device; the old key works until the exchange.
+    let voice = "http://localhost/mcp/voice";
+    let store = &lab.store;
+    let grant = |key: String| async move {
+        let found = store.mcp_principal(&key, voice, now()).await;
+        found.unwrap().map(|one| one.grant)
+    };
+    let first = grant(key.into()).await.unwrap();
+    let code = sign_in().await;
+    assert!(grant(key.into()).await.is_some());
+    let (_, answer) = lab.token(&form(&code, iphone, VERIFIER), None).await;
+    assert!(grant(key.into()).await.is_none());
+    let key = answer["access_token"].as_str().unwrap();
+    let second = grant(key.into()).await.unwrap();
+    assert_eq!(
+        (&second.grant_id, &second.observe),
+        (&first.grant_id, &first.observe)
+    );
+    assert_eq!(connections().await.unwrap().len(), 1);
+    let bearer = format!("Bearer {key}");
+    let latest = || lab.call("GET", "/mcp/voice/latest", None, None, Some(&bearer));
+    let out = format!("client_id={iphone}&token={key}");
+    let headers = [("content-type", "application/x-www-form-urlencoded")];
+    let (status, _, _) = browser(&lab, "POST", super::REVOKE, &headers, Some(out)).await;
+    assert_eq!(status, 200);
+    assert_eq!(latest().await.0, 401);
+    assert!(connections().await.unwrap().is_empty());
+
+    // Only live keys count, when a key is made: the signed-out one does not.
+    let code = sign_in().await;
+    let mut pasted = Vec::new();
+    for _ in 0..16 {
+        let made = lab
+            .store
+            .mcp_issue_voice_key(&lab.owner, "Pad", voice, now());
+        pasted.push(made.await.unwrap());
+    }
+    let (status, full) = lab.token(&form(&code, iphone, VERIFIER), None).await;
+    assert_eq!(
+        (status, &full["error_description"]),
+        (400, &json!(super::TOO_MANY_KEYS))
+    );
+    let pad = grant(pasted.remove(0)).await.unwrap();
+    let ended = lab
+        .store
+        .mcp_revoke_connection(&lab.owner, &pad.grant_id, now());
+    assert!(ended.await.unwrap());
+    assert_eq!(lab.token(&form(&code, iphone, VERIFIER), None).await.0, 200);
+
+    // A code of a device that was disconnected in between gives no key.
+    let code = sign_in().await;
+    let mut db = <sqlx::SqliteConnection as sqlx::Connection>::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(lab.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE delegated_agent_grants SET revoked_at_ms=1")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    assert_eq!(lab.token(&form(&code, iphone, VERIFIER), None).await.0, 400);
     lab.finish().await;
 }
 

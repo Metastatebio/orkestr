@@ -23,10 +23,10 @@ use uuid::Uuid;
 
 pub(super) type ToolResult<T> = Result<T, &'static str>;
 pub(super) const FAILED: &str = "bridge_error";
-const THREAD_MISSING: &str = "bridge_thread_not_found";
+pub(super) const THREAD_MISSING: &str = "bridge_thread_not_found";
 const MESSAGE_MISSING: &str = "bridge_message_not_found";
-const SEND_KEY: &str = "mcp:";
-const HOURLY_LIMIT: i64 = 30;
+pub(super) const SEND_KEY: &str = "mcp:";
+pub(super) const HOURLY_LIMIT: i64 = 30;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,6 +153,7 @@ pub(super) async fn send_room(
     grant: &Grant,
     conversation: &str,
     now: i64,
+    limit: i64,
 ) -> Result<(), SendError> {
     unrestricted(conn, conversation).await?;
     let prefix = format!("{SEND_KEY}{}:", grant.agent_id);
@@ -168,16 +169,73 @@ pub(super) async fn send_room(
     .fetch_one(conn)
     .await
     .map_err(|_| FAILED)?;
-    if count >= HOURLY_LIMIT {
+    if count >= limit {
         return Err(SendError::RateLimited {
             retry_after_seconds: (oldest.unwrap_or(now / 1000) + 3600 - now / 1000).max(1),
-            limit_per_hour: HOURLY_LIMIT,
+            limit_per_hour: limit,
         });
     }
     Ok(())
 }
 
-fn send_key(agent: &str, request_id: &str, whatsapp: bool) -> String {
+/// Admits one text of an assistant to a chat and queues its run.
+pub(super) async fn admit_on(
+    tx: &mut SqliteConnection,
+    grant: &Grant,
+    thread: &str,
+    conversation: &ConversationId,
+    key: &str,
+    text: String,
+) -> ToolResult<String> {
+    let owner = OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| FAILED)?);
+    let input = MessageInput {
+        client_message_id: key.into(),
+        text,
+    };
+    let receipt = admit_with_request_source_in(
+        tx,
+        &owner,
+        conversation,
+        &input,
+        None,
+        None,
+        None,
+        Some(InputAuthor::V1Agent),
+        None,
+        None,
+        false,
+        IntakeRoute::Mcp,
+        None,
+    )
+    .await
+    .map_err(|_| FAILED)?
+    .receipt;
+    let id = receipt.message_id.to_string();
+    journal::record(
+        tx,
+        &grant.owner_id,
+        thread,
+        &id,
+        ChangeKind::Created,
+        Some(&grant.agent_id),
+    )
+    .await
+    .map_err(|_| FAILED)?;
+    crate::production_runtime::enqueue_trusted_intent(
+        tx,
+        &owner,
+        conversation,
+        receipt.message_id,
+        receipt.event_id,
+        key,
+        format!("mcp-window:{id}"),
+    )
+    .await
+    .map_err(|_| FAILED)?;
+    Ok(id)
+}
+
+pub(super) fn send_key(agent: &str, request_id: &str, whatsapp: bool) -> String {
     let digest = Sha256::digest(request_id.as_bytes());
     format!(
         "{SEND_KEY}{agent}:{}{}",
@@ -195,6 +253,97 @@ fn send_agent(request_key: &str) -> Option<&str> {
         .strip_prefix(SEND_KEY)
         .and_then(|rest| rest.split_once(':'))
         .map(|(agent, _)| agent)
+}
+
+/// The state of the input `message` that `agent` sent, and its answer.
+pub(super) async fn sent_state_on(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    agent: &str,
+    conversation: &str,
+    message: &str,
+) -> ToolResult<Value> {
+    let query = format!(
+        "SELECT m.id,m.request_key,i.state AS queue,r.state AS run,r.id AS run_id
+            FROM messages m {RUN_FOR_INPUT} WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?"
+    );
+    let row = sqlx::query(&query)
+        .bind(owner)
+        .bind(conversation)
+        .bind(message)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|_| FAILED)?
+        .ok_or(MESSAGE_MISSING)?;
+    if send_agent(row.get("request_key")) != Some(agent) {
+        return Err(MESSAGE_MISSING);
+    }
+    let state = input_state(row.get("queue"), row.get("run"));
+    if let Some(run) = row.get::<Option<String>, _>("run_id") {
+        let query = format!(
+            "SELECT a.completion_event_id, e.occurred_at, p.text FROM production_acceptances a
+                 JOIN events e ON e.id=a.event_id {evidence}
+                 LEFT JOIN production_payloads p ON p.id=(
+                    SELECT payload.id FROM production_payloads payload
+                    JOIN production_observations progress ON progress.event_id=payload.event_id
+                    WHERE payload.run_id=r.id AND payload.owner_id=a.owner_id
+                      AND payload.conversation_id=a.conversation_id AND progress.run_id=r.id
+                      AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
+                    ORDER BY progress.run_sequence DESC LIMIT 1)
+                  WHERE a.owner_id=? AND a.conversation_id=? AND r.id=?",
+            evidence = crate::production_runtime::ACCEPTED_RESULT_EVIDENCE,
+        );
+        if let Some(final_reply) = sqlx::query(&query)
+            .bind(owner)
+            .bind(conversation)
+            .bind(&run)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|_| FAILED)?
+        {
+            let text = final_reply
+                .get::<Option<String>, _>("text")
+                .unwrap_or_default();
+            if js_trim(&text) == "NO_REPLY" {
+                return Ok(
+                    json!({"status":"completed_without_reply","inputState":state,"reason":"no_reply"}),
+                );
+            }
+            if !text.is_empty() {
+                let utf16: Vec<_> = text.encode_utf16().take(16_001).collect();
+                return Ok(json!({"status":"answered","inputState":state,"reply":{
+                    "messageId":final_reply.get::<String,_>("completion_event_id"),
+                    "createdAt":final_reply.get::<String,_>("occurred_at"),
+                    "text":String::from_utf16_lossy(&utf16[..utf16.len().min(16_000)]),
+                    "truncated":utf16.len()>16_000
+                }}));
+            }
+        }
+    }
+    if matches!(state, "failed" | "cancelled") {
+        // V1 reports the input's own error, or turn_failed when the turn
+        // failed. Core keeps a closed failure class, never provider text.
+        let class: Option<String> = match row.get::<Option<String>, _>("run_id") {
+                Some(run) => sqlx::query_scalar(
+                    "SELECT class FROM production_failure_classes WHERE run_id=? ORDER BY rowid DESC LIMIT 1",
+                )
+                .bind(run)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(|_| FAILED)?,
+                None => None,
+            };
+        let error = class.or_else(|| (state == "failed").then(|| "turn_failed".to_owned()));
+        return Ok(json!({"status":"failed","inputState":state,"error":error}));
+    }
+    if state == "completed" && row.get::<Option<&str>, _>("run") == Some("succeeded") {
+        return Ok(
+            json!({"status":"completed_without_reply","inputState":state,"reason":"no_final_answer"}),
+        );
+    }
+    Ok(
+        json!({"status":"still_working","inputState":state,"hint":"Call wait_for_reply again, or subscribe to thread.message.created."}),
+    )
 }
 
 fn input_state(queue: Option<&str>, run: Option<&str>) -> &'static str {
@@ -558,47 +707,23 @@ impl Store {
         if text.is_empty() || text.encode_utf16().count() > 16_000 {
             return Err("bridge_message_invalid".into());
         }
-        let owner = OwnerId(Uuid::parse_str(&grant.owner_id).map_err(|_| FAILED)?);
         let conversation =
             ConversationId(Uuid::parse_str(&thread.conversation_id).map_err(|_| FAILED)?);
-        send_room(&mut tx, &grant, &thread.conversation_id, now).await?;
-        let input = MessageInput {
-            client_message_id: key.clone(),
-            // An assistant's words never pass for Core's own lines.
-            text: without_core_marks(text),
-        };
-        let receipt = admit_with_request_source_in(
+        send_room(&mut tx, &grant, &thread.conversation_id, now, HOURLY_LIMIT).await?;
+        // An assistant's words never pass for Core's own lines.
+        let text = without_core_marks(text);
+        let id = admit_on(
             &mut tx,
-            &owner,
+            &grant,
+            request.thread_id,
             &conversation,
-            &input,
-            None,
-            None,
-            None,
-            Some(InputAuthor::V1Agent),
-            None,
-            None,
-            false,
-            IntakeRoute::Mcp,
-            None,
+            &key,
+            text,
         )
-        .await
-        .map_err(|_| FAILED)?
-        .receipt;
-        let id = receipt.message_id.to_string();
+        .await?;
         if let Some((file, _)) = file {
             import_in(&mut tx, file).await.map_err(|_| FAILED)?;
         }
-        journal::record(
-            &mut tx,
-            &grant.owner_id,
-            request.thread_id,
-            &id,
-            ChangeKind::Created,
-            Some(&grant.agent_id),
-        )
-        .await
-        .map_err(|_| FAILED)?;
         if request.deliver_to_whatsapp {
             crate::whatsapp_egress::delegated::register(
                 &mut tx,
@@ -610,17 +735,6 @@ impl Store {
             .await
             .map_err(|_| FAILED)?;
         }
-        crate::production_runtime::enqueue_trusted_intent(
-            &mut tx,
-            &owner,
-            &conversation,
-            receipt.message_id,
-            receipt.event_id,
-            &key,
-            format!("mcp-window:{id}"),
-        )
-        .await
-        .map_err(|_| FAILED)?;
         self.commit_inbox(tx, &conversation)
             .await
             .map_err(|_| FAILED)?;
@@ -642,87 +756,8 @@ impl Store {
     ) -> ToolResult<Value> {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let target = target(&mut tx, principal, Access::Observe, thread).await?;
-        let query = format!(
-            "SELECT m.id,m.request_key,i.state AS queue,r.state AS run,r.id AS run_id
-            FROM messages m {RUN_FOR_INPUT} WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?"
-        );
-        let row = sqlx::query(&query)
-            .bind(&principal.grant.owner_id)
-            .bind(&target.conversation_id)
-            .bind(message)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|_| FAILED)?
-            .ok_or(MESSAGE_MISSING)?;
-        if send_agent(row.get("request_key")) != Some(principal.grant.agent_id.as_str()) {
-            return Err(MESSAGE_MISSING);
-        }
-        let state = input_state(row.get("queue"), row.get("run"));
-        if let Some(run) = row.get::<Option<String>, _>("run_id") {
-            let query = format!(
-                "SELECT a.completion_event_id, e.occurred_at, p.text FROM production_acceptances a
-                 JOIN events e ON e.id=a.event_id {evidence}
-                 LEFT JOIN production_payloads p ON p.id=(
-                    SELECT payload.id FROM production_payloads payload
-                    JOIN production_observations progress ON progress.event_id=payload.event_id
-                    WHERE payload.run_id=r.id AND payload.owner_id=a.owner_id
-                      AND payload.conversation_id=a.conversation_id AND progress.run_id=r.id
-                      AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
-                    ORDER BY progress.run_sequence DESC LIMIT 1)
-                  WHERE a.owner_id=? AND a.conversation_id=? AND r.id=?",
-                evidence = crate::production_runtime::ACCEPTED_RESULT_EVIDENCE,
-            );
-            if let Some(final_reply) = sqlx::query(&query)
-                .bind(&principal.grant.owner_id)
-                .bind(&target.conversation_id)
-                .bind(&run)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| FAILED)?
-            {
-                let text = final_reply
-                    .get::<Option<String>, _>("text")
-                    .unwrap_or_default();
-                if js_trim(&text) == "NO_REPLY" {
-                    return Ok(
-                        json!({"status":"completed_without_reply","inputState":state,"reason":"no_reply"}),
-                    );
-                }
-                if !text.is_empty() {
-                    let utf16: Vec<_> = text.encode_utf16().take(16_001).collect();
-                    return Ok(json!({"status":"answered","inputState":state,"reply":{
-                        "messageId":final_reply.get::<String,_>("completion_event_id"),
-                        "createdAt":final_reply.get::<String,_>("occurred_at"),
-                        "text":String::from_utf16_lossy(&utf16[..utf16.len().min(16_000)]),
-                        "truncated":utf16.len()>16_000
-                    }}));
-                }
-            }
-        }
-        if matches!(state, "failed" | "cancelled") {
-            // V1 reports the input's own error, or turn_failed when the turn
-            // failed. Core keeps a closed failure class, never provider text.
-            let class: Option<String> = match row.get::<Option<String>, _>("run_id") {
-                Some(run) => sqlx::query_scalar(
-                    "SELECT class FROM production_failure_classes WHERE run_id=? ORDER BY rowid DESC LIMIT 1",
-                )
-                .bind(run)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| FAILED)?,
-                None => None,
-            };
-            let error = class.or_else(|| (state == "failed").then(|| "turn_failed".to_owned()));
-            return Ok(json!({"status":"failed","inputState":state,"error":error}));
-        }
-        if state == "completed" && row.get::<Option<&str>, _>("run") == Some("succeeded") {
-            return Ok(
-                json!({"status":"completed_without_reply","inputState":state,"reason":"no_final_answer"}),
-            );
-        }
-        Ok(
-            json!({"status":"still_working","inputState":state,"hint":"Call wait_for_reply again, or subscribe to thread.message.created."}),
-        )
+        let (owner, agent) = (&principal.grant.owner_id, &principal.grant.agent_id);
+        sent_state_on(&mut tx, owner, agent, &target.conversation_id, message).await
     }
 
     /// The conversation's newest active Fast run: (run id, state, provider,

@@ -102,6 +102,7 @@ def decode(raw):
         "provider_login_code": {"provider", "code"},
         "provider_login_cancel": {"provider"},
         "provider_signout": {"provider"},
+        "voice_ask": {"model"},
         "admit": {"window_id", "generation", "expected_generation", "input_message_id",
                   "input_event_id", "input_request_key", "predecessor_window_id",
                   "opened_at_ms", "work_deadline_ms", "expires_at_ms"},
@@ -168,6 +169,9 @@ def decode(raw):
                 and (value["mode"] == "resume") == ('native_session_id' in value['setup']), "launch_mode")
         require(type(value["bind_deadline_ms"]) is int and 0 < value["bind_deadline_ms"] < 2**53,
                 "bind_deadline")
+    if operation=='voice_ask':
+        preferences({'model':value['model'],'effort':None},'claude')
+        require((value['model'] or '').startswith('claude-'),'launch_model')
     if operation=='desk_login':
         from .desk_operations import capability
         capability(value['capability'])

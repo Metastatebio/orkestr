@@ -34,6 +34,8 @@ pub struct PostReceipt {
     pub created: bool,
 }
 
+/// Spoken questions and answers.
+pub(crate) const VOICE_PREFIX: &str = "voice-";
 pub(crate) const CAPABILITY_NOTIFY_PREFIX: &str = "cap-notify:";
 
 const COLUMNS: &str = "id,conversation_id,request_key,author,label,provider,model,reasoning_effort,text,after_sequence,created_ms,include_needs_you_footer,delivered_ms";
@@ -125,7 +127,11 @@ impl Store {
         conversation: &ConversationId,
         request: &ConversationPostRequest,
     ) -> Result<PostReceipt> {
-        let core = [CAPABILITY_NOTIFY_PREFIX, crate::ledger::WEEKLY_OVERVIEW_KEY];
+        let core = [
+            CAPABILITY_NOTIFY_PREFIX,
+            crate::ledger::WEEKLY_OVERVIEW_KEY,
+            VOICE_PREFIX,
+        ];
         if core.iter().any(|key| request.request_key.starts_with(key)) {
             return Err(ResourceError::Invalid);
         }

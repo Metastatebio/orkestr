@@ -125,6 +125,9 @@ pub struct AppState {
     window_handles: Option<window_runtime::handles::Handles>,
     initial_window: Option<Arc<window_runtime::initial::InitialAuthority>>,
     window_controller: Option<Arc<window_runtime::Controller>>,
+    voice_calls: mcp_oauth::bridge::VoiceCalls,
+    voice_push: Arc<mcp_oauth::bridge::VoicePush>,
+    voice_model: Option<Arc<dyn mcp_oauth::bridge::VoiceModel>>,
     bootstrap_token: Arc<String>,
     origin: Arc<String>,
     authority: Arc<String>,
@@ -309,6 +312,7 @@ impl AppState {
         self.provider_sign_in = Some(Arc::new(provider_sign_in_http::ManagerPort(
             manager.clone(),
         )));
+        self.voice_model = Some(Arc::new(manager.clone()));
         let controller = Arc::new(
             window_runtime::Controller::new(
                 config.clone(),
@@ -495,6 +499,9 @@ impl AppState {
             window_handles: None,
             initial_window: None,
             window_controller: None,
+            voice_calls: Default::default(),
+            voice_push: Default::default(),
+            voice_model: None,
             bootstrap_token: Arc::new(bootstrap_token),
             origin: Arc::new(origin),
             authority: Arc::new(authority),
@@ -679,6 +686,8 @@ async fn guard(
         Duration::from_secs(15 * 60)
     } else if request.uri().path().starts_with(mcp_oauth::bridge::UPLOADS) {
         mcp_oauth::bridge::UPLOAD_LIMIT
+    } else if request.uri().path().starts_with(mcp_oauth::bridge::VOICE) {
+        mcp_oauth::bridge::VOICE_LIMIT
     } else if request.uri().path() == mcp_oauth::bridge::PATH {
         Duration::from_secs(145)
     } else if desktop_slow_path(request.uri().path()) {
