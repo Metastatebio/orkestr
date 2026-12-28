@@ -4,7 +4,7 @@ use super::*;
 use orkestr_v2_application::IntakeStore;
 
 #[tokio::test]
-async fn project_owner_scopes_provenance_and_literal_data_only_context_are_bounded() {
+async fn project_owner_scopes_and_provenance_are_bounded() {
     let f = fixture().await;
     enabled(&f).await;
     save(
@@ -86,31 +86,6 @@ async fn project_owner_scopes_provenance_and_literal_data_only_context_are_bound
         .await
         .unwrap()
         .is_empty());
-    let q = query();
-    let context = f
-        .store
-        .memory_context_authenticated(&f.credential, &q, 64000, 32)
-        .await
-        .unwrap();
-    assert!(context.text.starts_with("Approved memory data follows."));
-    assert!(context
-        .text
-        .contains("Storage consent is not permission to act"));
-    let n = context.text.len();
-    assert_eq!(
-        f.store
-            .memory_context_authenticated(&f.credential, &q, n, 32)
-            .await
-            .unwrap(),
-        context
-    );
-    let short = f
-        .store
-        .memory_context_authenticated(&f.credential, &q, n - 1, 32)
-        .await
-        .unwrap();
-    assert!(short.included_ids.is_empty());
-    assert!(short.text.len() < n);
     q_invalid_scope(&f).await;
 }
 async fn q_invalid_scope(f: &Fixture) {

@@ -169,8 +169,6 @@ pub use fast::FastAdmissionInput;
 #[path = "production_runtime/fast_lane/fast_source.rs"]
 mod fast_source;
 pub use fast_source::FastSource;
-#[path = "production_runtime/fencing/inspection.rs"]
-pub(crate) mod inspection;
 #[path = "production_runtime/fencing/leases.rs"]
 mod leases;
 #[path = "production_runtime/fencing/running_renewal.rs"]

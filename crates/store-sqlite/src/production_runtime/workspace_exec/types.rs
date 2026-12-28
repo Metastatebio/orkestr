@@ -98,9 +98,3 @@ pub struct WorkspaceExecReceipt {
     pub revision: i64,
     pub state: WorkspaceExecState,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceExecOutcome {
-    Completed,
-    Failed,
-    Cancelled,
-}
