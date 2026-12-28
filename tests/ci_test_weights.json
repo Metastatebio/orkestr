@@ -5,13 +5,15 @@
   "beside its neighbours and adds less. Unlisted tests count default_seconds each.",
   "The values come from hosted-runner logs and match the AWS runner logs (ORK-774) within",
   "a few seconds; three were taken from the AWS logs of 2026-11-11 (ORK-791).",
-  "The two store property tests carry their duration in the former single job, so that",
-  "each keeps a shard to itself; alone on a runner they take about four minutes (AWS: under three)."
+  "The two store property tests carry their own test time on a runner each (224-265 s in",
+  "the six-unit-shard review of 2026-12-28). They are the two heaviest entries, so they start",
+  "in two different shards (together in one process they are much slower), and other tests",
+  "fill the rest of those shards."
  ],
  "default_seconds": 0.34,
  "tests": {
-  "production_runtime::execution_window::role_tests::stranded::failures::property::every_stranded_shape_becomes_terminal_after_the_grace": 738,
-  "production_runtime::execution_window::role_tests::stranded::failures::property::every_stranded_shape_becomes_terminal_within_the_grace_once_the_owner_accepts": 738,
+  "production_runtime::execution_window::role_tests::stranded::failures::property::every_stranded_shape_becomes_terminal_after_the_grace": 230,
+  "production_runtime::execution_window::role_tests::stranded::failures::property::every_stranded_shape_becomes_terminal_within_the_grace_once_the_owner_accepts": 230,
   "owner_worker_budgets_preserve_deadlines_stop_and_tool_lineage": 153,
   "ordinary_durable_timer_binary_logout_restart_crash_and_revocation": 72,
   "same_owned_process_survives_natural_lease_and_original_control_still_stops": 69,
