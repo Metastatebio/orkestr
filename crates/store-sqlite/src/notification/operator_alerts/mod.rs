@@ -1,7 +1,7 @@
 use crate::*;
 use orkestr_v2_contracts::operator_alerts::{
     AlertEvent, AlertSnapshot, AlertState, AlertTotals, OperatorAlert, Severity, BATCH_MAX,
-    LIST_MAX, ONE_MESSAGE_SOURCES,
+    COPIED_PREFIX, LIST_MAX, ONE_MESSAGE_SOURCES,
 };
 
 mod ended;
@@ -68,6 +68,7 @@ impl Store {
         .await
         .map_err(db)?;
         let mut accepted = 0;
+        let mut copied = Vec::new();
         for event in events {
             let action_item = validation::validate(event, now)?;
             let inserted = sqlx::query(
@@ -89,7 +90,11 @@ impl Store {
                 return Err(WriteError::RateLimited);
             }
             upsert(&mut tx, &owner, event, action_item, now).await?;
+            if event.source.starts_with(COPIED_PREFIX) {
+                copied.push(event);
+            }
         }
+        crate::timers::mail_start::record(&mut tx, &owner, &copied, now).await;
         if accepted != 0 {
             prune(&mut tx, &owner, now).await?;
         }

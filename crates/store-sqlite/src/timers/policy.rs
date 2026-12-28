@@ -53,11 +53,15 @@ impl TriggerSource {
 
 /// Run on inbound events instead of (or as well as) the clock. Events inside
 /// `min_interval_s` of the previous trigger run are coalesced into it.
+/// A field of a newer Core is ignored, so going back keeps the timer readable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggerConfig {
     pub sources: Vec<TriggerSource>,
     #[serde(default)]
     pub min_interval_s: u32,
+    /// Which copied mail starts the timer; without it no mail does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<MailFilter>,
     /// Fields of a later release. After going back, this one keeps them.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -104,7 +108,7 @@ pub struct PolicyUpdate {
     pub trigger: Option<TriggerConfig>,
 }
 
-fn validate(update: &mut PolicyUpdate) -> Result<()> {
+fn validate(update: &mut PolicyUpdate, old: Option<&TriggerConfig>, now_ms: i64) -> Result<()> {
     if update
         .pause_until_ms
         .is_some_and(|v| !(0..=FOREVER_MS).contains(&v))
@@ -124,6 +128,15 @@ fn validate(update: &mut PolicyUpdate) -> Result<()> {
         trigger.sources.dedup();
         if trigger.sources.is_empty() || trigger.min_interval_s > 86_400 {
             return Err(HistoryError::Invalid);
+        }
+        if let Some(mail) = &mut trigger.mail {
+            if !trigger.sources.contains(&TriggerSource::Email) {
+                return Err(HistoryError::Invalid);
+            }
+            mail.normalize(old.and_then(|old| old.mail.as_ref()), now_ms)?;
+            trigger.min_interval_s = trigger
+                .min_interval_s
+                .max(super::mail_start::MIN_INTERVAL_S);
         }
     }
     Ok(())
@@ -195,7 +208,12 @@ pub(super) async fn write_in(
             new.other.entry(field).or_insert_with(|| value.clone());
         }
     }
-    validate(&mut update)?;
+    validate(&mut update, old.trigger.as_ref(), now_ms)?;
+    // Mail that waits under the old filter must not start the timer under the new one.
+    let mail = |trigger: &Option<TriggerConfig>| trigger.as_ref().and_then(|t| t.mail.clone());
+    if mail(&old.trigger) != mail(&update.trigger) {
+        super::trigger::drop_mail(tx, owner, namespace).await?;
+    }
     let revision = old.revision.checked_add(1).ok_or(HistoryError::Conflict)?;
     let trigger_json = update
         .trigger

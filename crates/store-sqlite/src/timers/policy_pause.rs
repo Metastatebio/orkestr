@@ -61,9 +61,6 @@ pub(super) async fn load(
     })
 }
 
-/// Mail starts of one timer in 24 hours; later mail waits.
-const DAILY_MAIL_STARTS: usize = 24;
-
 /// Events that may not start a run yet: their timer is paused, the day is
 /// skipped or the mail starts of the day are used up. Returned are the timers
 /// that rest now or did until less than `late_ms` ago, and as `timer:key` the
@@ -105,7 +102,7 @@ pub(crate) async fn at_rest(
         .map_err(unavailable)?;
         let rests = |at: i64| {
             let day = starts.iter().filter(|due| (at - DAY_MS..=at).contains(due));
-            rest.blocks(at) || day.count() >= DAILY_MAIL_STARTS
+            rest.blocks(at) || day.count() as i64 >= super::mail_start::DAILY_MAX
         };
         let received: Vec<(String, i64)> = sqlx::query_as(
             "SELECT event_key,received_ms FROM timer_trigger_events

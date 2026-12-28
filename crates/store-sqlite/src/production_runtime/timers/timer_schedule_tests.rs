@@ -16,6 +16,8 @@ use orkestr_v2_contracts::CalendarRule;
 
 #[path = "timer_schedule_event_edit_tests.rs"]
 mod event_edits;
+#[path = "timer_schedule_mail_tests.rs"]
+mod mail_starts;
 
 fn every_hour_utc() -> CalendarRule {
     CalendarRule {
@@ -527,6 +529,7 @@ mod event_triggers {
             sources: vec![TriggerSource::Email],
             min_interval_s: 0,
             other: Default::default(),
+            mail: None,
         };
         let mut policy = quiet();
         policy.trigger = Some(plain());
@@ -565,6 +568,7 @@ mod event_triggers {
             sources: vec![TriggerSource::Email],
             min_interval_s: 0,
             other: Default::default(),
+            mail: None,
         });
         let namespace = create(&f, TimerSchedule::Event, policy, "resting").await;
         let now = clock(&f).await;
@@ -610,7 +614,7 @@ mod event_triggers {
             late,
             "only mail starts have this limit"
         );
-        let mail = set("trigger_json=json_set(trigger_json,'$.mail',json('{}'))");
+        let mail = set("trigger_json=json_set(trigger_json,'$.mail',json_object('account','one'))");
         assert_eq!(levels(mail).await, (Some(0.0), None));
         let fewer = "UPDATE dormant_timer_claims SET due_ms=1 WHERE request_key='event:1'";
         assert_eq!(levels(fewer.into()).await, late);
@@ -622,8 +626,9 @@ mod event_triggers {
         let f = setup().await;
         let mut policy = quiet();
         policy.trigger = Some(TriggerConfig {
-            sources: vec![TriggerSource::Message, TriggerSource::Email],
+            sources: vec![TriggerSource::Other],
             min_interval_s: 3600,
+            mail: None,
             other: Default::default(),
         });
         let namespace = create(&f, TimerSchedule::Event, policy, "events").await;
@@ -645,18 +650,13 @@ mod event_triggers {
                     .unwrap()
             }
         };
-        assert_eq!(record(TriggerSource::Message, "wa-1").await, 1);
+        assert_eq!(record(TriggerSource::Other, "wa-1").await, 1);
         assert_eq!(
-            record(TriggerSource::Message, "wa-1").await,
+            record(TriggerSource::Other, "wa-1").await,
             0,
             "replay is idempotent"
         );
-        assert_eq!(record(TriggerSource::Email, "mail-9").await, 1);
-        assert_eq!(
-            record(TriggerSource::Other, "x").await,
-            0,
-            "not a listened source"
-        );
+        assert_eq!(record(TriggerSource::Other, "hook-9").await, 1);
         assert_eq!(
             f.handle.pending_timer_trigger_namespaces(10).await.unwrap(),
             vec![namespace]
@@ -701,7 +701,7 @@ mod event_triggers {
             1
         );
         // Inside the minimum interval a new event waits instead of running.
-        assert_eq!(record(TriggerSource::Message, "wa-2").await, 1);
+        assert_eq!(record(TriggerSource::Other, "wa-2").await, 1);
         assert!(f
             .handle
             .admit_authorized_trigger_turn(&issuer, namespace, true)
@@ -745,6 +745,11 @@ mod event_triggers {
         assert!(read.levels.iter().all(|level| level.met() != Some(false)));
 
         sqlx::query("UPDATE timer_policies SET pause_until_ms=NULL")
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        // Only the copy records mail; one of these stands in for it.
+        sqlx::query("UPDATE timer_trigger_events SET source='email' WHERE event_key='hook-9'")
             .execute(&f.store.pool)
             .await
             .unwrap();
