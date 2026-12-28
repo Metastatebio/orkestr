@@ -2,14 +2,7 @@
 use super::*;
 use orkestr_v2_contracts::*;
 mod authority;
-mod delivery;
-#[cfg(test)]
-mod fence_tests;
 mod inputs;
-mod reserve;
-mod status;
-#[cfg(test)]
-mod status_tests;
 #[cfg(test)]
 mod tests;
 
@@ -40,52 +33,8 @@ impl AutomaticReplyProducer {
         &self.account_scope
     }
 }
-pub struct AutomaticReplyReservation {
-    producer: Box<AutomaticReplyProducer>,
-    receipt: AutomaticReplySendReceipt,
-    bytes: Vec<u8>,
-    nonce: String,
-}
-pub enum AutomaticReplyReservationResult {
-    Reserved(AutomaticReplyReservation),
-    Replay(AutomaticReplySendReceipt),
-}
-pub enum AutomaticReplyConsumption {
-    Deliver(AutomaticReplyDelivery),
-    ReconciliationRequired,
-}
-pub struct AutomaticReplyDelivery {
-    reservation: Box<AutomaticReplyReservation>,
-    nonce: String,
-    offset: usize,
-    poisoned: bool,
-}
-impl AutomaticReplyDelivery {
-    pub fn receipt(&self) -> &AutomaticReplySendReceipt {
-        &self.reservation.receipt
-    }
-    pub fn account_scope(&self) -> &str {
-        &self.reservation.producer.account_scope
-    }
-    pub fn written_bytes(&self) -> usize {
-        self.offset
-    }
-}
 fn text(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-fn sha(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(bytes))
-}
-fn copy_producer(p: &AutomaticReplyProducer) -> AutomaticReplyProducer {
-    AutomaticReplyProducer {
-        context: p.context.clone(),
-        conversation: p.conversation.clone(),
-        route: p.route,
-        generation: p.generation,
-        account_scope: p.account_scope.clone(),
-    }
 }
 async fn owner_in(
     store: &Store,
@@ -139,25 +88,6 @@ async fn input_in(
         .bind(p.route.to_string()).bind(p.generation).bind(input.to_string()).fetch_optional(tx).await.map_err(db)?;
     revision.ok_or(RuntimeStoreError::Fenced)
 }
-fn receipt(row: &sqlx::sqlite::SqliteRow) -> Result<AutomaticReplySendReceipt> {
-    Ok(AutomaticReplySendReceipt {
-        reservation_id: row.get::<String, _>("id").parse().map_err(db)?,
-        input_id: row.get::<String, _>("input_id").parse().map_err(db)?,
-        route_id: row.get::<String, _>("route_id").parse().map_err(db)?,
-        route_generation: row.get("route_generation"),
-        account_scope: row.get("account_scope"),
-        permission_revision: row.get("permission_revision"),
-        output_sha256: row.get("output_sha256"),
-        byte_length: u32::try_from(row.get::<i64, _>("byte_length")).map_err(db)?,
-        state: if row.get::<&str, _>("state") == "reserved" {
-            AutomaticReplySendState::Reserved
-        } else {
-            AutomaticReplySendState::DeliveryUnknown
-        },
-        written_bytes: u32::try_from(row.get::<i64, _>("written_bytes")).map_err(db)?,
-    })
-}
-
 impl AutomaticReplyProducer {
     /// The handle of a route this context just bound in its own transaction.
     pub(in crate::production_runtime) fn bound(
@@ -282,20 +212,4 @@ impl Store {
         };
         Ok(Some(reason))
     }
-}
-
-async fn legacy_sender_in(tx: &mut SqliteConnection, account: &str, input: Uuid) -> Result<()> {
-    let managed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM whatsapp_sends WHERE automatic_reply_input_id=?)
-             OR EXISTS(SELECT 1 FROM whatsapp_sender_accounts WHERE account_id=? AND owner_kind!='legacy')",
-    )
-    .bind(input.to_string())
-    .bind(account)
-    .fetch_one(tx)
-    .await
-    .map_err(db)?;
-    if managed {
-        return Err(RuntimeStoreError::Fenced);
-    }
-    Ok(())
 }
