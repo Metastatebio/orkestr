@@ -479,9 +479,9 @@ async fn a_failed_turn_that_a_newer_message_had_passed_is_shown() {
     lab.case.timer_input(&lab.c, "daily").await;
     let author = Some(InputAuthor::Owner);
     let asked = lab.message("asked", "First this", author).await;
-    lab.next_turn("turn-1").await;
+    lab.next_turn("owner-turn").await;
     assert_eq!(lab.input, asked);
-    lab.next_turn("turn-2").await;
+    lab.next_turn("timer-turn").await;
     sqlx::query("UPDATE ledger_enrollments SET enrolled_ms=1 WHERE conversation_id=?")
         .bind(lab.c.to_string())
         .execute(&lab.store().pool)
@@ -506,11 +506,11 @@ async fn a_finished_goal_turn_that_a_newer_message_had_passed_is_shown() {
     lab.case.timer_input(&lab.c, "daily").await;
     let author = Some(InputAuthor::Owner);
     let asked = lab.message("asked", "First this", author).await;
-    lab.next_turn("turn-1").await;
+    lab.next_turn("owner-turn").await;
     assert_eq!(lab.input, asked);
-    lab.next_turn("turn-2").await;
+    lab.next_turn("timer-turn").await;
     let goal = open_goal(&lab, lab.run).await;
-    lab.case.finish_turn(&lab.c, "turn-2").await;
+    lab.case.finish_turn(&lab.c, "timer-turn").await;
     let due = lab_now() + OCCURRENCE_GRACE_MS;
     assert!(at(&lab, due, &[])
         .await
