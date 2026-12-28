@@ -98,9 +98,18 @@ push builds no image, runs no browser test and runs no general check: the
 release imports the queue run's files. The image jobs still run when the
 dependency image cache for the current inputs is missing, and the browser test
 when its Rust cache is missing or old. A push that did not come through the
-queue, a manual run and the schedule run everything. "Re-run all jobs" on a
-skipped push run also runs everything, and the release can import that run like
-any push run. Hygiene runs on every push.
+queue, a manual run and the schedule run everything. Hygiene runs on every
+push.
+
+A release that imports the push run of a queue-checked commit needs "Re-run all
+jobs" on **both** `v2-image.yml` and `ci.yml`: the import requires the CI checks
+to have succeeded in the push run, not to be skipped. Merge nothing until both
+re-runs are done, because a re-run shares the concurrency group of pushes to
+`integration`: the next push cancels it, and it cancels a push run still in
+progress. `packaging/release/produce_product_debs.py` accepts a native source
+(with or without enrolled capability packages) only from a push run unless it
+is a rollback, so for those the re-run is the only way; the queue import is no
+substitute.
 
 ## Ephemeral AWS runners
 
