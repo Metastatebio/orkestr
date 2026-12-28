@@ -96,7 +96,8 @@ runs by the clock only and never on mail.
   either. After a Stop Core switches the timer off, and on again when the owner writes in
   that chat.
 - **What it may do.** Actions outside the chat keep their approvals. A run is never an
-  owner message and approves nothing.
+  owner message and approves nothing. Its text forbids sending or submitting anything in
+  the owner's name and spending money without his yes in the chat for exactly that.
 - **Going back** to a release before goal sessions: it would send only the timer's own
   text. To switch the timers off as well, with Core stopped:
 
