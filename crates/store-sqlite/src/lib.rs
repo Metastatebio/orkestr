@@ -52,6 +52,7 @@ pub use conversation::archive::conflicts as archive_conflicts;
 #[path = "conversation/conversation_resources/mod.rs"]
 pub mod conversation_resources;
 pub use change_feed::{ChangeFeed, TransactionCounts};
+pub use conversation_posts::{PostListing, PostReceipt};
 pub use conversation_resources::codex_default::{
     codex_default_model, codex_default_valid, configure_codex_default_model, with_codex_default,
     CODEX_DEFAULT_MODEL,
@@ -60,9 +61,6 @@ pub use conversation_resources::{
     DesktopCaller, DesktopFence, NewLease, PreparedAcquire, ResourceError,
 };
 pub use runtime::InboxPoll;
-#[path = "conversation/conversation_export.rs"]
-mod conversation_export;
-pub use conversation_posts::{PostListing, PostReceipt};
 #[path = "conversation/conversations.rs"]
 mod conversations;
 pub use restricted::{
@@ -75,10 +73,6 @@ pub use whatsapp::switch as whatsapp_switch;
 pub use whatsapp_chats::WhatsAppChatIdentity;
 #[path = "runtime_support/fixture_runtime/mod.rs"]
 pub mod fixture_runtime;
-pub use conversation_export::{
-    ConversationExport, ConversationExportError, ConversationExportLimits,
-    ConversationExportReceipt,
-};
 pub mod timers;
 pub use timers::access::HistoryError;
 pub mod ledger;
