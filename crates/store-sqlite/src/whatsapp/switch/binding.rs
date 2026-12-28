@@ -260,7 +260,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{RouteOwner, SwitchOutcome};
+    use super::super::SwitchOutcome;
     use super::*;
     use sha2::{Digest, Sha256};
     use uuid::Uuid;
@@ -350,10 +350,7 @@ mod tests {
             1
         );
         assert!(matches!(
-            store
-                .switch_whatsapp_route(ACCOUNT, RouteOwner::Legacy, RouteOwner::Core)
-                .await
-                .unwrap(),
+            store.take_whatsapp_route(ACCOUNT).await.unwrap(),
             SwitchOutcome::Switched { .. }
         ));
 
@@ -451,8 +448,7 @@ mod tests {
             .await
             .is_err());
 
-        // The account stays complete: every enabled binding routes, so a
-        // reversal and a repeated cut both pass the switch checks.
+        // The account stays complete: every enabled binding routes.
         let report = store.whatsapp_route_report(ACCOUNT).await.unwrap();
         assert_eq!((report.bindings_enabled, report.bindings_total), (2, 2));
         assert_eq!(
@@ -465,20 +461,10 @@ mod tests {
             .await,
             2
         );
-        assert!(matches!(
-            store
-                .switch_whatsapp_route(ACCOUNT, RouteOwner::Core, RouteOwner::Legacy)
-                .await
-                .unwrap(),
-            SwitchOutcome::Switched { .. }
-        ));
-        assert!(matches!(
-            store
-                .switch_whatsapp_route(ACCOUNT, RouteOwner::Legacy, RouteOwner::Core)
-                .await
-                .unwrap(),
-            SwitchOutcome::Switched { .. }
-        ));
+        assert_eq!(
+            store.take_whatsapp_route(ACCOUNT).await.unwrap(),
+            SwitchOutcome::Unchanged
+        );
         // The manifest replay at the next start leaves the new binding alone.
         let replay = store.enroll_whatsapp_route(&manifest).await.unwrap();
         assert_eq!((replay.created, replay.unchanged), (0, 1));
@@ -588,26 +574,17 @@ mod tests {
             .await,
             1
         );
-        // A repeat is idempotent, and the reversal still seals with the
-        // handback of the cut's own bindings.
+        // A repeat is idempotent, and a restart accepts the cut with the
+        // chat its handover does not name.
         store
             .enroll_whatsapp_binding(ACCOUNT, &owner, &new)
             .await
             .unwrap();
-        let reversed = store
-            .switch_all_whatsapp_routes_to_legacy(Some(&handover.unchanged_handback()))
+        let (outcome, _) = store
+            .switch_whatsapp_route_with_cut(&manifest, &handover)
             .await
             .unwrap();
-        let super::super::ReversalOutcome::Reversed { seals, .. } = reversed else {
-            panic!("reversal refused");
-        };
-        assert!(
-            matches!(
-                &seals[0].1,
-                crate::whatsapp::egress::SealStatus::Sealed { .. }
-            ),
-            "{seals:?}"
-        );
+        assert_eq!(outcome, SwitchOutcome::Unchanged);
     }
 
     #[tokio::test]
@@ -636,10 +613,7 @@ mod tests {
         };
         store.enroll_whatsapp_route(&manifest).await.unwrap();
         // Core already owns the account and no cut was ever opened.
-        store
-            .switch_whatsapp_route(ACCOUNT, RouteOwner::Legacy, RouteOwner::Core)
-            .await
-            .unwrap();
+        store.take_whatsapp_route(ACCOUNT).await.unwrap();
         assert!(store
             .whatsapp_open_export_cut(ACCOUNT)
             .await
@@ -650,10 +624,7 @@ mod tests {
             .switch_whatsapp_route_with_cut(&manifest, &handover)
             .await
             .unwrap();
-        assert!(
-            matches!(outcome, SwitchOutcome::Unchanged { .. }),
-            "{outcome:?}"
-        );
+        assert_eq!(outcome, SwitchOutcome::Unchanged);
         let cut = store
             .whatsapp_open_export_cut(ACCOUNT)
             .await

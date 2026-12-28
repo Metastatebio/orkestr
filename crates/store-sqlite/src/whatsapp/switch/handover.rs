@@ -1,13 +1,10 @@
-//! The host's cut handover and reversal handback, as carried by the route
-//! file.
+//! The host's handover, as carried by the route file.
 //!
-//! The cut handover names the cut generation (the host's cut start in
-//! milliseconds), the reviewed scope digest of the manifest, and for every
-//! manifest binding its adapter public thread and the stopped adapter outbox's
-//! last export sequence. Core opens the export cut from it in the transaction
-//! that gives Core the account. The handback repeats the generation and the
-//! outbox sequences read again from the stopped ledgers; Core seals the
-//! reversal inventory against it.
+//! It names the cut generation (the cut's start in milliseconds), the
+//! reviewed scope digest of the manifest, and for every manifest binding its
+//! previous public thread and that sender's last export sequence. Core opens
+//! the export cut from it in the transaction that takes the account, and
+//! every later start re-checks the stored cut against it.
 use super::{wire_id, RouteManifest};
 use orkestr_v2_application::{Result, StoreError};
 use serde::{Deserialize, Serialize};
@@ -17,35 +14,19 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HandoverBinding {
-    /// The Legacy public thread the binding's exports belong to.
+    /// The public thread of the previous sender.
     pub legacy_thread: String,
-    /// The stopped Legacy outbox's last export sequence at the cut.
+    /// That sender's last export sequence at the cut.
     pub legacy_outbox: i64,
 }
 
-/// The route file's `handover`, required when Core owns the account.
+/// The route file's `handover`.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Handover {
     pub cut_generation: i64,
     pub manifest_scope_sha256: String,
     pub bindings: BTreeMap<String, HandoverBinding>,
-}
-
-/// One cohort binding at the reversal.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct HandbackBinding {
-    /// The stopped Legacy outbox's last export sequence, read again.
-    pub legacy_outbox: i64,
-}
-
-/// The route file's `handback`, written with `mode=legacy` by a rollback.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Handback {
-    pub cut_generation: i64,
-    pub bindings: BTreeMap<String, HandbackBinding>,
 }
 
 fn digest(value: &str) -> bool {
@@ -73,37 +54,6 @@ impl Handover {
             return Err(StoreError::Invalid);
         }
         Ok(())
-    }
-}
-
-impl Handback {
-    pub fn valid(&self) -> bool {
-        self.cut_generation > 0
-            && self
-                .bindings
-                .iter()
-                .all(|(binding, row)| wire_id(binding) && row.legacy_outbox >= 0)
-    }
-}
-
-impl Handover {
-    /// The handback a rollback writes while the Legacy units stayed stopped.
-    pub fn unchanged_handback(&self) -> Handback {
-        Handback {
-            cut_generation: self.cut_generation,
-            bindings: self
-                .bindings
-                .iter()
-                .map(|(binding, row)| {
-                    (
-                        binding.clone(),
-                        HandbackBinding {
-                            legacy_outbox: row.legacy_outbox,
-                        },
-                    )
-                })
-                .collect(),
-        }
     }
 }
 

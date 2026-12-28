@@ -1,6 +1,6 @@
-//! Route selector rehearsal over the real mutual-TLS Unix socket: cut to Core,
-//! inbound text and media through the leaf protocol, reversal to Legacy and
-//! a repeated cut that replays the same provider events without duplicates.
+//! Core's start from the route file over the real mutual-TLS Unix socket:
+//! taking the account, inbound text and media through the leaf protocol, and a
+//! restart that replays the same provider events without duplicates.
 use super::*;
 use crate::whatsapp::listener::tests::{call, Pki};
 use serde_json::{json, Value};
@@ -56,19 +56,11 @@ impl Fixture {
     }
 
     fn select(&self, mode: &str) {
-        self.select_cut(mode, 7);
-    }
-
-    fn select_cut(&self, mode: &str, cut: i64) {
         let config = json!({
             "format": ROUTE_FORMAT,
             "mode": mode,
-            "handback": (mode == "legacy").then(|| json!({
-                "cut_generation": cut,
-                "bindings": {"fixture-binding": {"legacy_outbox": 0}},
-            })),
             "handover": {
-                "cut_generation": cut,
+                "cut_generation": 7,
                 "manifest_scope_sha256": "5".repeat(64),
                 "bindings": {"fixture-binding": {"legacy_thread": "fixture-thread", "legacy_outbox": 0}},
             },
@@ -189,7 +181,7 @@ where
 }
 
 #[tokio::test]
-async fn route_cut_reversal_and_repeat_keep_inbound_exactly_once() {
+async fn a_cut_and_a_restart_keep_inbound_exactly_once() {
     let f = Fixture::new().await;
     let socket = f.pki.path("leaf.sock");
 
@@ -218,20 +210,7 @@ async fn route_cut_reversal_and_repeat_keep_inbound_exactly_once() {
     route.shutdown().await;
     assert!(!socket.exists());
 
-    // Reversal: Legacy owns the account, no listener, and the old epoch is fenced.
-    f.select("legacy");
-    let reversed = f.start().await;
-    assert!(!reversed.listening());
-    assert!(!socket.exists());
-    let report = f.store.whatsapp_route_report(ACCOUNT).await.unwrap();
-    assert_eq!(report.owner.as_deref(), Some("legacy"));
-    assert!(!report.transport_enabled);
-    assert_eq!(report.ingress.get("admitted"), Some(&2));
-    reversed.shutdown().await;
-
-    // Repeat the cut: the leaf replays both events and Core returns the same receipts.
-    // A re-cut needs a new cut: the reversal sealed the old one.
-    f.select_cut("core", 8);
+    // A restart: the leaf replays both events and Core returns the same receipts.
     let repeated = f.start().await;
     let mut leaf = f.pki.connect(&socket, Some("leaf")).await.unwrap();
     let grant = call(
@@ -302,7 +281,7 @@ async fn route_refusals_leave_the_account_and_socket_untouched() {
 }
 
 #[tokio::test]
-async fn missing_rules_block_neither_the_cut_nor_the_reversal() {
+async fn missing_rules_do_not_block_the_cut() {
     let f = Fixture::new().await;
     let path = f.pki.path("manifest.json");
     let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -311,43 +290,6 @@ async fn missing_rules_block_neither_the_cut_nor_the_reversal() {
     let route = f.start().await;
     assert!(route.listening());
     route.shutdown().await;
-    f.select("legacy");
-    let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
-    assert!(listener.is_none());
-    assert_eq!(applied.owner, RouteOwner::Legacy);
-    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
-}
-
-#[tokio::test]
-async fn route_reverses_with_a_corrupt_manifest() {
-    let f = Fixture::new().await;
-    let route = f.start().await;
-    assert!(route.listening());
-    route.shutdown().await;
-    f.select("legacy");
-    std::fs::write(f.pki.path("manifest.json"), b"{").unwrap();
-
-    let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
-    assert_eq!(applied.owner, RouteOwner::Legacy);
-    assert!(applied.enrollment.is_none());
-    assert!(listener.is_none());
-    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
-}
-
-#[tokio::test]
-async fn route_reverses_with_an_unreadable_listener_key() {
-    let f = Fixture::new().await;
-    let route = f.start().await;
-    assert!(route.listening());
-    route.shutdown().await;
-    f.select("legacy");
-    std::fs::remove_file(f.pki.path("core.key")).unwrap();
-
-    let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
-    assert_eq!(applied.owner, RouteOwner::Legacy);
-    assert!(applied.enrollment.is_some());
-    assert!(listener.is_none());
-    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -376,19 +318,68 @@ async fn route_retries_transient_store_errors_with_backoff() {
     assert_eq!(attempts, 1);
 }
 
+/// A route file of an earlier release that names the way back starts nothing
+/// and moves nothing, and the read-only check says so before a start does.
 #[tokio::test]
-async fn route_reverses_with_only_legacy_mode() {
+async fn a_route_file_without_core_mode_is_refused_and_core_keeps_the_account() {
     let f = Fixture::new().await;
-    let route = f.start().await;
-    assert!(route.listening());
-    route.shutdown().await;
-    std::fs::write(&f.route, br#"{"mode":"legacy"}"#).unwrap();
+    let database = f.pki.path("core.sqlite3");
+    assert_eq!(check(&database, &f.route).await, Err("owner_not_core"));
+    f.start().await.shutdown().await;
+    assert_eq!(check(&database, &f.route).await, Ok(1));
+    let core = std::fs::read(&f.route).unwrap();
 
-    let (applied, listener) = apply(&f.store, &f.route).await.unwrap();
-    assert_eq!(applied.owner, RouteOwner::Legacy);
-    assert!(applied.enrollment.is_none());
-    assert!(listener.is_none());
-    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
+    f.select("legacy");
+    let full = std::fs::read(&f.route).unwrap();
+    let mut handback: Value = serde_json::from_slice(&core).unwrap();
+    handback["handback"] = json!({"cut_generation": 7, "bindings": {}});
+    for refused in [
+        full,
+        br#"{"mode":"legacy"}"#.to_vec(),
+        handback.to_string().into_bytes(),
+    ] {
+        std::fs::write(&f.route, refused).unwrap();
+        assert_eq!(check(&database, &f.route).await, Err("config_invalid"));
+        let route = f.start().await;
+        assert!(!route.listening() && route.egress().is_none());
+        assert_eq!(f.owner().await.as_deref(), Some("core"));
+        route.shutdown().await;
+    }
+
+    // An earlier release wrote the same field as null.
+    let mut with_null: Value = serde_json::from_slice(&core).unwrap();
+    with_null["handback"] = Value::Null;
+    for accepted in [with_null.to_string().into_bytes(), core] {
+        std::fs::write(&f.route, accepted).unwrap();
+        assert_eq!(check(&database, &f.route).await, Ok(1));
+        let route = f.start().await;
+        assert!(route.listening());
+        route.shutdown().await;
+    }
+}
+
+async fn refused(f: &Fixture, step: &str) {
+    let checked = check(&f.pki.path("core.sqlite3"), &f.route).await;
+    assert_eq!(checked, Err("listener_failed"), "{step}");
+    assert!(!f.start().await.listening(), "{step}");
+}
+
+#[tokio::test]
+async fn the_check_refuses_a_key_or_certificate_the_listener_cannot_use() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new().await;
+    f.start().await.shutdown().await;
+    for name in ["core.key", "core.pem", "leaf-ca.pem"] {
+        let (path, away) = (f.pki.path(name), f.pki.path("away"));
+        std::fs::rename(&path, &away).unwrap();
+        refused(&f, name).await;
+        std::fs::rename(&away, &path).unwrap();
+    }
+    let key = f.pki.path("core.key");
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+    refused(&f, "key others can read").await;
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(check(&f.pki.path("core.sqlite3"), &f.route).await, Ok(1));
 }
 
 async fn unknown_attempt(f: &Fixture, age_ms: i64) -> sqlx::SqlitePool {
@@ -513,7 +504,7 @@ async fn route_listener_posts_the_expired_unknown_without_a_later_send() {
 }
 
 #[tokio::test]
-async fn the_cut_enrolls_manifest_policies_and_a_legacy_start_does_not() {
+async fn the_cut_enrolls_manifest_policies() {
     let f = Fixture::new().await;
     let path = f.pki.path("manifest.json");
     let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -533,13 +524,6 @@ async fn the_cut_enrolls_manifest_policies_and_a_legacy_start_does_not() {
         chat_kind: "group".into(),
     };
 
-    f.select("legacy");
-    f.start().await.shutdown().await;
-    assert_eq!(f.owner().await.as_deref(), Some("legacy"));
-    let policy = f.store.whatsapp_egress_policy(&scope).await.unwrap();
-    assert_eq!(policy.revision, 0);
-
-    f.select("core");
     let route = f.start().await;
     assert!(route.listening());
     let policy = f.store.whatsapp_egress_policy(&scope).await.unwrap();
@@ -581,7 +565,6 @@ async fn a_policy_that_contradicts_its_binding_keeps_core_off() {
         .unwrap()
         .push(json!({"sender_id":"member@c.us","participant_id":"member","role":"member","label":"Member"}));
     std::fs::write(&path, manifest.to_string()).unwrap();
-    f.select("core");
     let route = f.start().await;
     assert!(!route.listening());
     // The manifest is refused before anything is enrolled.
@@ -596,21 +579,21 @@ async fn a_policy_the_store_refuses_keeps_the_move_rolled_back() {
     let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     manifest["bindings"][0]["egress_policy"] = policy_json();
     std::fs::write(&path, manifest.to_string()).unwrap();
-    f.select("core");
-    f.start().await.shutdown().await;
-    f.select("legacy");
     f.start().await.shutdown().await;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     let db = SqlitePoolOptions::new()
         .connect_with(SqliteConnectOptions::new().filename(f.pki.path("core.sqlite3")))
         .await
         .unwrap();
-    // A stored policy of a newer binding generation than the live one.
+    // A second move, with a policy of a newer binding generation.
+    sqlx::query("UPDATE whatsapp_sender_accounts SET owner_kind='legacy'")
+        .execute(&db)
+        .await
+        .unwrap();
     sqlx::query("UPDATE whatsapp_egress_policies SET binding_generation=99")
         .execute(&db)
         .await
         .unwrap();
-    f.select("core");
     let route = f.start().await;
     assert!(!route.listening());
     assert_eq!(f.owner().await.as_deref(), Some("legacy"));
