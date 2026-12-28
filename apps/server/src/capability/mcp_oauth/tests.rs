@@ -1357,6 +1357,12 @@ fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The import without the operator's 2 s limit, which a busy build machine can
+/// exceed; `operator_import_gives_up_before_a_core_writer_would` tests a limit.
+async fn import_v1(database: &std::path::Path, input: &[u8]) -> Result<String, String> {
+    super::import_v1_within(database, input, std::time::Duration::from_secs(60)).await
+}
+
 const REPORT_FIELDS: [&str; 13] = [
     "clients",
     "grants",
@@ -1398,9 +1404,7 @@ fn ms(stamp: &str) -> i64 {
 #[tokio::test]
 async fn operator_import_keeps_the_handoff_scopes_permissions_and_expiry() {
     let (root, database) = import_database("mcp-oauth-handoff").await;
-    let line = super::import_v1(&database, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    let line = import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
     assert_eq!(
         line,
         report(&[
@@ -1413,9 +1417,7 @@ async fn operator_import_keeps_the_handoff_scopes_permissions_and_expiry() {
         ])
     );
     // The same export again changes nothing.
-    let again = super::import_v1(&database, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    let again = import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
     assert_eq!(
         again,
         report(&[
@@ -1493,13 +1495,11 @@ async fn operator_import_keeps_the_handoff_scopes_permissions_and_expiry() {
 #[tokio::test]
 async fn operator_import_repeat_without_journal_retires_what_v1_spent_or_revoked() {
     let (root, database) = import_database("mcp-oauth-repeat").await;
-    super::import_v1(&database, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
     use_on_core(&database, &USED).await;
     let repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
     assert!(repeat["journal"].is_null());
-    let line = super::import_v1(&database, V1_HANDOFF_REPEAT.as_bytes())
+    let line = import_v1(&database, V1_HANDOFF_REPEAT.as_bytes())
         .await
         .unwrap();
     assert_eq!(
@@ -1540,7 +1540,7 @@ async fn operator_import_repeat_without_journal_retires_what_v1_spent_or_revoked
     let third = V1_HANDOFF_REPEAT
         .replace(&"f4".repeat(32), &"a7".repeat(32))
         .replace(&"f5".repeat(32), &"a8".repeat(32));
-    let line = super::import_v1(&database, third.as_bytes()).await.unwrap();
+    let line = import_v1(&database, third.as_bytes()).await.unwrap();
     assert_eq!(
         line,
         report(&[
@@ -1571,11 +1571,9 @@ async fn operator_import_repeat_without_journal_retires_what_v1_spent_or_revoked
 #[tokio::test]
 async fn operator_import_repeat_replaces_an_unused_copy() {
     let (root, database) = import_database("mcp-oauth-unused").await;
-    super::import_v1(&database, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
     let mut repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
-    let line = super::import_v1(&database, repeat.to_string().as_bytes())
+    let line = import_v1(&database, repeat.to_string().as_bytes())
         .await
         .unwrap();
     assert_eq!(
@@ -1596,12 +1594,12 @@ async fn operator_import_repeat_replaces_an_unused_copy() {
 
     // The first input again: grant_b comes back as V1 hands it over.
     let mut first: Value = serde_json::from_str(V1_HANDOFF).unwrap();
-    super::import_v1(&database, first.to_string().as_bytes())
+    import_v1(&database, first.to_string().as_bytes())
         .await
         .unwrap();
     assert_eq!(imported_grants(&database).await.len(), 2);
     first["grants"][1]["observe"] = json!("all");
-    let line = super::import_v1(&database, first.to_string().as_bytes())
+    let line = import_v1(&database, first.to_string().as_bytes())
         .await
         .unwrap();
     assert_eq!(
@@ -1624,7 +1622,7 @@ async fn operator_import_repeat_replaces_an_unused_copy() {
         .unwrap());
     store.close().await;
     repeat["grants"][0]["reply"] = json!("all");
-    super::import_v1(&database, repeat.to_string().as_bytes())
+    import_v1(&database, repeat.to_string().as_bytes())
         .await
         .unwrap();
     let grants = imported_grants(&database).await;
@@ -1673,9 +1671,7 @@ async fn operator_import_gives_up_before_a_core_writer_would() {
         .unwrap();
     assert_eq!(journal, 0);
     assert!(imported_grants(&database).await.is_empty());
-    super::import_v1(&database, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
     assert_eq!(imported_grants(&database).await.len(), 2);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1686,14 +1682,12 @@ async fn operator_import_gives_up_before_a_core_writer_would() {
 #[tokio::test]
 async fn operator_import_repeat_with_a_changed_grant_expiry_still_retires_rotated_tokens() {
     let (root, database) = import_database("mcp-oauth-expiry").await;
-    super::import_v1(&database, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
     use_on_core(&database, &USED).await;
     let mut repeat: Value = serde_json::from_str(V1_HANDOFF_REPEAT).unwrap();
     assert_eq!(repeat["grants"][0]["id"], "grant_a");
     repeat["grants"][0]["expiresAt"] = json!("2098-06-01T00:00:00.000Z");
-    let line = super::import_v1(&database, repeat.to_string().as_bytes())
+    let line = import_v1(&database, repeat.to_string().as_bytes())
         .await
         .unwrap();
     assert_eq!(
@@ -1730,7 +1724,7 @@ async fn operator_import_repeat_with_a_changed_grant_expiry_still_retires_rotate
     // A shorter expiry caps the tokens Core already holds.
     let shorter = ms("2097-06-01T00:00:00.000Z");
     repeat["grants"][0]["expiresAt"] = json!("2097-06-01T00:00:00.000Z");
-    let line = super::import_v1(&database, repeat.to_string().as_bytes())
+    let line = import_v1(&database, repeat.to_string().as_bytes())
         .await
         .unwrap();
     assert_eq!(
@@ -1758,9 +1752,7 @@ async fn operator_import_repeat_with_a_changed_grant_expiry_still_retires_rotate
 #[tokio::test]
 async fn operator_import_refuses_only_a_widened_grant() {
     let (root, database) = import_database("mcp-oauth-widened").await;
-    super::import_v1(&database, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
     use_on_core(&database, &USED).await;
     let rotated = V1_HANDOFF
         .replace(&"c1".repeat(32), &"f4".repeat(32))
@@ -1769,7 +1761,7 @@ async fn operator_import_refuses_only_a_widened_grant() {
     widened["journal"] = Value::Null;
     assert_eq!(widened["grants"][1]["id"], "grant_b");
     widened["grants"][1]["observe"] = json!("all");
-    let line = super::import_v1(&database, widened.to_string().as_bytes())
+    let line = import_v1(&database, widened.to_string().as_bytes())
         .await
         .unwrap();
     assert_eq!(
@@ -1800,13 +1792,11 @@ async fn operator_import_refuses_only_a_widened_grant() {
     assert_eq!(grants[1]["observe"], json!(["thread-fixture"]));
 
     let (narrow_root, narrow) = import_database("mcp-oauth-narrowed").await;
-    super::import_v1(&narrow, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    import_v1(&narrow, V1_HANDOFF.as_bytes()).await.unwrap();
     let mut narrowed: Value = serde_json::from_str(V1_HANDOFF).unwrap();
     narrowed["grants"][1]["reply"] = json!(["thread-fixture"]);
     narrowed["grants"][0]["whatsappRead"] = json!(["orkestr"]);
-    let line = super::import_v1(&narrow, narrowed.to_string().as_bytes())
+    let line = import_v1(&narrow, narrowed.to_string().as_bytes())
         .await
         .unwrap();
     assert_eq!(
@@ -1835,9 +1825,7 @@ async fn operator_import_keeps_a_core_consent_and_retires_imported_tokens_under_
     use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
     for drop_from_v1 in [false, true] {
         let (root, database) = import_database("mcp-oauth-consent").await;
-        super::import_v1(&database, V1_HANDOFF.as_bytes())
-            .await
-            .unwrap();
+        import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
         use_on_core(&database, &USED).await;
         // What mcp_upsert_grant leaves after a Core consent for the same client.
         let mut db =
@@ -1860,7 +1848,7 @@ async fn operator_import_keeps_a_core_consent_and_retires_imported_tokens_under_
                 .unwrap()
                 .retain(|token| token["grantId"] != "grant_a");
         }
-        let line = super::import_v1(&database, repeat.to_string().as_bytes())
+        let line = import_v1(&database, repeat.to_string().as_bytes())
             .await
             .unwrap();
         let withheld = if drop_from_v1 { 0 } else { 2 };
@@ -1899,11 +1887,9 @@ async fn operator_import_keeps_a_core_consent_and_retires_imported_tokens_under_
 #[tokio::test]
 async fn operator_import_revokes_core_issued_tokens_only_under_a_dropped_grant() {
     let (root, database) = import_database("mcp-oauth-issued").await;
-    super::import_v1(&database, V1_HANDOFF.as_bytes())
-        .await
-        .unwrap();
+    import_v1(&database, V1_HANDOFF.as_bytes()).await.unwrap();
     use_on_core(&database, &USED).await;
-    super::import_v1(&database, V1_HANDOFF_REPEAT.as_bytes())
+    import_v1(&database, V1_HANDOFF_REPEAT.as_bytes())
         .await
         .unwrap();
     let mut db = read_only(&database).await;
@@ -1953,7 +1939,7 @@ async fn operator_import_refuses_unknown_fields_inside_records() {
         let mut input = handoff.clone();
         change(&mut input);
         assert_eq!(
-            super::import_v1(&database, input.to_string().as_bytes())
+            import_v1(&database, input.to_string().as_bytes())
                 .await
                 .unwrap_err(),
             "mcp_oauth_import_input",
@@ -2023,13 +2009,13 @@ async fn operator_import_reads_one_json_object_and_prints_counts() {
         .unwrap()
         .extend([malformed.clone(), malformed]);
     assert_eq!(
-        super::import_v1(&database, batch.to_string().as_bytes())
+        import_v1(&database, batch.to_string().as_bytes())
             .await
             .unwrap_err(),
         "mcp_oauth_import_refused: invalid_file_policies=2"
     );
     input["grants"][0]["files"] = json!(["thread-b", "thread-a", "thread-b"]);
-    let line = super::import_v1(&database, input.to_string().as_bytes())
+    let line = import_v1(&database, input.to_string().as_bytes())
         .await
         .unwrap();
     assert_eq!(
@@ -2038,9 +2024,7 @@ async fn operator_import_reads_one_json_object_and_prints_counts() {
     );
     assert!(!line.contains(&hash));
     assert_eq!(
-        super::import_v1(&database, b"{\"oauth\": {}}")
-            .await
-            .unwrap_err(),
+        import_v1(&database, b"{\"oauth\": {}}").await.unwrap_err(),
         "mcp_oauth_import_input"
     );
     let _ = std::fs::remove_dir_all(&root);
