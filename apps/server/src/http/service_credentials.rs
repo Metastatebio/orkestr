@@ -10,7 +10,6 @@ pub struct Create {
     label: String,
     purpose: Option<CredentialPurpose>,
     conversation_scope: Option<Uuid>,
-    iteration_plan: Option<orkestr_v2_store_sqlite::ledger::IterationPlan>,
 }
 
 #[derive(serde::Deserialize)]
@@ -41,14 +40,6 @@ pub async fn create(
             .into())
         }
     };
-    if input.iteration_plan.is_some() && scope.is_none() {
-        return Err(Error(
-            StatusCode::BAD_REQUEST,
-            "invalid_service_scope",
-            "A setup plan requires a scoped coordinator",
-        )
-        .into());
-    }
     let owner = browser::owner(&state, &headers).await?;
     let (verified, hash) = auth::verify_credentials(
         &state,
@@ -64,12 +55,7 @@ pub async fn create(
     }
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let browser = browser::credential(&headers)?;
-    let issued = if let (Some(id), Some(plan)) = (scope.as_ref(), input.iteration_plan.as_ref()) {
-        state
-            .store
-            .create_iteration_service_credential(&browser, &hash, &input.label, &token, id, plan)
-            .await?
-    } else if alerts {
+    let issued = if alerts {
         state
             .store
             .create_alerts_service_credential(&browser, &hash, &input.label, &token)

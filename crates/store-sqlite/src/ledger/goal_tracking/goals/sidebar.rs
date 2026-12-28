@@ -24,6 +24,7 @@ impl Store {
                   WHERE g.owner_id=d.owner_id AND g.conversation_id=d.conversation_id),
                  (SELECT json_extract(g.state,'$.title') FROM ledger_goals g
                   WHERE g.owner_id=d.owner_id AND g.conversation_id=d.conversation_id
+                    AND json_extract(g.state,'$.status')='active'
                   ORDER BY {order} LIMIT 1)
              FROM conversation_directory d WHERE d.owner_id=?1
              AND d.conversation_id IN (SELECT conversation_id FROM visible)

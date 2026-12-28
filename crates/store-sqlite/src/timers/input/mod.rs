@@ -72,6 +72,11 @@ pub(crate) fn owner_stopped_after(owner: &str, conversation: &str, sequence: &st
     format!("EXISTS(SELECT 1 FROM production_stop_boundaries sb JOIN events se ON se.id=sb.event_id WHERE sb.owner_id={owner} AND sb.conversation_id={conversation} AND se.sequence>{sequence} AND NOT EXISTS(SELECT 1 FROM production_cancellations sc WHERE sc.event_id=sb.event_id AND ({} OR {})))", crate::production_runtime::stop_origin::PLATFORM_CUT_SQL, crate::source_context::NOT_OWNER_STOP_SQL)
 }
 
+/// SQL: the owner wrote in the conversation after `sequence`.
+pub(crate) fn owner_wrote_after(conversation: &str, sequence: &str) -> String {
+    format!("EXISTS(SELECT 1 FROM messages m LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources b ON b.message_id=m.id WHERE m.conversation_id={conversation} AND m.sequence>{sequence} AND coalesce(a.author,b.session_kind,'') IN ('owner','v1_owner','browser'))")
+}
+
 /// SQL predicate for the Stop cut captured by timers and system continuations.
 /// The cut must also be within the conversation's recorded Stop history.
 pub(crate) fn stop_revoked(owner: &str, conversation: &str, cut: &str) -> String {

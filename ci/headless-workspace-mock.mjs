@@ -162,6 +162,15 @@ async function api(state, req, res, url) {
       return json(res, 201, { command_id: sent.command_id, kind: 'request.cancel',
         applied: true, duplicate: false, event_sequence: 1 });
     }
+    if (sent.command.kind === 'goal.set') {
+      const { target, fields } = sent.command;
+      const goal = state.taskCenter?.threads?.flatMap(thread => thread.goals ?? []).find(goal => goal.id === target.goal_id);
+      if (!goal || goal.revision !== target.expected_revision) {
+        return json(res, 409, { code: 'ledger_revision_conflict', message: 'The goal changed' });
+      }
+      Object.assign(goal, { status: fields.status, revision: goal.revision + 1, pace: fields.status === 'paused' ? undefined : 'on_time' });
+      return json(res, 201, { command_id: sent.command_id, kind: 'goal.set', applied: true, duplicate: false, event_sequence: 1 });
+    }
     if (sent.command.kind === 'goal.continuous_policy') {
       const command = sent.command;
       const thread = state.taskCenter?.threads?.find(thread => thread.goals?.some(goal => goal.id === command.goal_id));
@@ -217,15 +226,11 @@ async function api(state, req, res, url) {
     if (state.sidebarDelayMs) await new Promise(resolve => setTimeout(resolve, state.sidebarDelayMs));
     const page = sidebar(state);
     if (q.get('include_goals') === 'true') {
-      state.sidebarGoalReads = (state.sidebarGoalReads ?? 0) + 1;
-      if (state.rejectSidebarGoalPreviews) {
-        return json(res, 400, { code: 'invalid_sidebar_request', message: 'Unexpected query field' });
-      }
       const visible = new Set(page.entries.filter(entry => !entry.hidden && !entry.read_only).map(entry => entry.conversation_id));
       const previews = (state.taskCenter?.threads ?? [])
         .filter(thread => visible.has(thread.conversation.id) && (thread.enrolled || thread.goals?.length))
         .map(thread => [thread.conversation.id, { enrolled: thread.enrolled, total: thread.goals?.length ?? 0,
-          title: thread.goals?.[0]?.title ?? null }]);
+          title: thread.goals?.find(goal => goal.status === 'active')?.title ?? null }]);
       if (previews.length) page.main_goals = Object.fromEntries(previews);
     }
     return json(res, 200, page);

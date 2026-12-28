@@ -255,6 +255,11 @@ pub enum GoalSetTarget {
         goal_id: LedgerGoalId,
         expected_revision: i64,
     },
+    /// Only the status is taken from the fields.
+    Status {
+        goal_id: LedgerGoalId,
+        expected_revision: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +278,10 @@ impl GoalSet {
         let target = match &self.target {
             GoalSetTarget::Create { conversation_id } => !conversation_id.0.is_nil(),
             GoalSetTarget::Edit {
+                goal_id,
+                expected_revision,
+            }
+            | GoalSetTarget::Status {
                 goal_id,
                 expected_revision,
             } => !goal_id.0.is_nil() && *expected_revision > 0,

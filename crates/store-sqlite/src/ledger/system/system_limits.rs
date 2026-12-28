@@ -40,9 +40,8 @@ pub(super) const RAN_OR_MAY_RUN: &str = "NOT EXISTS(SELECT 1 FROM owner_input_re
 /// Deadline starts per day in a chat whose limits nobody chose to be 0.
 const DEADLINE_ALLOWANCE: u32 = 2;
 
-/// The limits for a deadline start. A chat gets zeros when it joins the list: `updated_ms` 0, or
-/// a time within a minute of the joining. Those are nobody's wish and leave a small allowance.
-/// Zeros the owner set later stay.
+/// The limits for a deadline start. A chat gets zeros with `updated_ms` 0 when it joins the list.
+/// Those are nobody's wish and leave a small allowance. Zeros with a time are the owner's.
 pub(super) async fn limits_for_deadline(
     c: &mut Conn,
     owner: &str,
@@ -50,9 +49,8 @@ pub(super) async fn limits_for_deadline(
 ) -> Result<LedgerSystemLimits> {
     let (limits, _) = limits_in(c, owner, conversation).await?;
     let nobodys: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM ledger_system_limits l LEFT JOIN ledger_enrollments n
-             USING(owner_id,conversation_id) WHERE l.owner_id=? AND l.conversation_id=?
-             AND (l.updated_ms=0 OR abs(l.updated_ms-n.enrolled_ms)<=60000))",
+        "SELECT EXISTS(SELECT 1 FROM ledger_system_limits
+             WHERE owner_id=? AND conversation_id=? AND updated_ms=0)",
     )
     .bind(owner)
     .bind(conversation)

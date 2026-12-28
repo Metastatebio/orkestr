@@ -178,6 +178,7 @@ async fn goal_notice_is_delivered_once_by_the_next_existing_deep_turn() {
     lab.owner("mark", LedgerCommand::GoalSet(create))
         .await
         .unwrap();
+    enabled(&lab, false).await.unwrap();
     assert_eq!(lab.count("SELECT count(*) FROM messages").await, inputs);
     assert_eq!(
         lab.count("SELECT count(*) FROM production_runs").await,
@@ -484,5 +485,43 @@ async fn whatsapp_goals_summary_is_the_footer_for_an_owner_session_and_none_unen
             .await,
         Err(ResourceError::Unauthorized)
     ));
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_pause_by_the_owner_holds_and_does_not_change_who_wrote_the_goal() {
+    let lab = Lab::new().await;
+    enabled(&lab, true).await.unwrap();
+    let id = LedgerGoalId(Uuid::new_v4());
+    let active = json!({"title": "Qualify a sample list", "status": "active"});
+    lab.agent("first", update(id, active.clone()))
+        .await
+        .unwrap();
+    for (key, status, revision) in [
+        ("pause", GoalStatus::Paused, 1),
+        ("resume", GoalStatus::Active, 2),
+        ("pause-again", GoalStatus::Paused, 3),
+    ] {
+        let target = GoalSetTarget::Status {
+            goal_id: id,
+            expected_revision: revision,
+        };
+        let LedgerCommand::GoalSet(mut set) = owner_set(target, "Qualify a sample list") else {
+            unreachable!()
+        };
+        // What the button shows is not written: here another next step.
+        set.fields.next_step = Some("A recommendation still open".into());
+        set.fields.status = status;
+        lab.owner(key, LedgerCommand::GoalSet(set)).await.unwrap();
+        let goal = page(&lab).await.goals.remove(0);
+        assert_eq!((goal.state.status, goal.revision), (status, revision + 1));
+        assert!(!goal.state.owner_authored && goal.state.objective.is_none());
+        assert_eq!(goal.state.title, "Qualify a sample list");
+        assert!(goal.state.next_recommendation.is_none());
+    }
+    assert_eq!(
+        lab.agent("restart", update(id, active)).await,
+        Err(ResourceError::Conflict("ledger_goal_paused"))
+    );
     lab.finish().await;
 }

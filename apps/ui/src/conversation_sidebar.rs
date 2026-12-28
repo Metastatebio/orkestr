@@ -27,7 +27,7 @@ fn start(input: Value) -> document::Eval {
 /// Sidebar refresh interval against a server without the live channel; with
 /// it, the list is read when it changes.
 const POLL_MS: u32 = 4000;
-const SIDEBAR: &str = "/api/v2/sidebar?include_hidden=true";
+const SIDEBAR: &str = "/api/v2/sidebar?include_hidden=true&include_goals=true";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SidebarSelection {
@@ -102,7 +102,7 @@ pub(crate) fn ConversationSidebar(
     csrf: String,
     session_scope: Signal<SessionScope>,
     onselect: EventHandler<SidebarEntry>,
-    onloaded: EventHandler<Vec<SidebarEntry>>,
+    onloaded: EventHandler<SidebarPage>,
     onexpired: EventHandler<()>,
 ) -> Element {
     let owner = session_scope.read().generation();
@@ -180,7 +180,7 @@ pub(crate) fn ConversationSidebar(
                         {
                             skew.set(browser as i64 - value.observed_at_ms);
                         }
-                        onloaded.call(value.entries.clone());
+                        onloaded.call(value.clone());
                         let mark = selection
                             .read()
                             .read_mark(&value.entries)

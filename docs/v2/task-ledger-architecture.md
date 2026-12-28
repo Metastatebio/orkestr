@@ -73,6 +73,38 @@ is over, a dependency is satisfied, or the deadline of an open task is near.
   enrollment and open direction requests again, in one transaction.
 - The history shows what triggered the run.
 
+### Goal sessions
+
+A chat works on its active goals by itself, whoever wrote them. Core gives every chat with
+an active goal one ordinary [timer](thread-timers.md), "Work on goals": once a day at the
+chat's own minute between 07:00 and 20:00 Berlin time. The usual timer rules apply, but it
+runs by the clock only and never on mail.
+
+- **Who takes part.** Every chat in the ledger. Not one whose goals are switched off, that
+  opted out, or that is restricted or archived: it gets no timer, and one it has starts
+  nothing. Where nobody ever switched goals on or off, a goal of the chat is enough.
+  A goal that runs by the continuous policy below has no sessions.
+- **What a run does.** Core adds the goal that is due to the timer's text: the one longest
+  without a session, then the owner's order. A goal whose check date has not come is passed
+  over. The run records its result, next step and blockers in the goal. When more is
+  possible today, it may plan one more run with a one-time timer.
+- **When a run is left out.** No goal is due, or it is more than two hours late. One that
+  waits in line is dropped at its start if the owner wrote or the goal changed meanwhile.
+  The next run comes at its usual time.
+- **Switching off.** Pause the goal, or switch the timer off. The owner and the chat can
+  change the rhythm: a repeating "Work on goals" is always this timer. Core never undoes
+  either. After a Stop Core switches the timer off, and on again when the owner writes in
+  that chat.
+- **What it may do.** Actions outside the chat keep their approvals. A run is never an
+  owner message and approves nothing.
+- **Going back** to a release before goal sessions: it would send only the timer's own
+  text. To switch the timers off as well, with Core stopped:
+
+```sql
+UPDATE dormant_timers SET state='disabled',generation=generation+1,revision=revision+1,next_due_ms=NULL
+ WHERE state='enabled' AND namespace IN (SELECT namespace FROM dormant_timer_targets WHERE source_thread_id='orkestr:goals');
+```
+
 ### Continuous goals
 
 The owner can let one standing task of a goal continue by itself. After each pass the

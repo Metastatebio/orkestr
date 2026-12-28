@@ -295,6 +295,11 @@ pub(crate) async fn agent_timer_create(
             Err(AgentTimerRefusal::Conflict)
         };
     }
+    if new.label.eq_ignore_ascii_case(goal_sessions::LABEL)
+        && !matches!(new.schedule, TimerSchedule::Once { .. })
+    {
+        return Err(AgentTimerRefusal::Conflict);
+    }
     owner_stop::check(
         tx,
         owner,
@@ -353,7 +358,7 @@ pub(crate) async fn agent_timer_create(
 }
 
 /// The timer an upsert with `label` moves: the newest agent-created timer
-/// of this conversation with exactly that label (trimmed, case-insensitive)
+/// of this conversation, or before all its goals timer unless `once`, with exactly that label (trimmed, case-insensitive)
 /// that is enabled or a fired one-shot (exhausted). Cancelled (disabled),
 /// stopped or rolled back timers are never revived; they stay the owner's.
 /// Returns the namespace, state and the timer's own (stored) label.
@@ -362,12 +367,15 @@ pub(crate) async fn agent_timer_by_label(
     owner: &OwnerId,
     conversation: &ConversationId,
     label: &str,
+    once: bool,
 ) -> Step<Option<(Uuid, TimerState, String)>> {
     let row: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT a.namespace,t.state,g.label FROM agent_timers a JOIN dormant_timers t ON t.owner_id=a.owner_id AND t.namespace=a.namespace JOIN dormant_timer_targets g ON g.owner_id=a.owner_id AND g.namespace=a.namespace WHERE a.owner_id=? AND a.conversation_id=? AND t.conversation_id=a.conversation_id AND lower(trim(g.label))=lower(?) AND t.state IN ('enabled','exhausted') ORDER BY t.state='enabled' DESC,a.created_ms DESC,a.rowid DESC LIMIT 1",
+        "SELECT g.namespace,t.state,g.label FROM dormant_timer_targets g JOIN dormant_timers t ON t.owner_id=g.owner_id AND t.namespace=g.namespace LEFT JOIN agent_timers a ON a.owner_id=g.owner_id AND a.namespace=g.namespace AND a.conversation_id=g.conversation_id WHERE g.owner_id=? AND g.conversation_id=? AND (a.namespace IS NOT NULL OR g.source_thread_id=? AND NOT ?) AND t.conversation_id=g.conversation_id AND lower(trim(g.label))=lower(?) AND (t.state IN ('enabled','exhausted') OR a.namespace IS NULL) ORDER BY a.namespace IS NULL DESC,t.state='enabled' DESC,a.created_ms DESC,a.rowid DESC LIMIT 1",
     )
     .bind(owner.to_string())
     .bind(conversation.to_string())
+    .bind(goal_sessions::SOURCE_THREAD)
+    .bind(once)
     .bind(label.trim())
     .fetch_optional(&mut **tx)
     .await

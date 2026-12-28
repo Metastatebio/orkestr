@@ -62,11 +62,9 @@ pub(crate) mod goal_recovery;
 mod goal_recovery_evidence;
 #[path = "goal_tracking/goals.rs"]
 mod goals;
-#[path = "work_flow/iteration_setup.rs"]
-mod iteration_setup;
+pub(crate) use goals::session as goal_session;
 #[path = "requests/needs_you_chat.rs"]
 mod needs_you_chat;
-pub use iteration_setup::{IterationPlan, IterationSetup, IterationSetupView};
 mod observe;
 pub(crate) mod orientation;
 #[path = "requests/post_approval.rs"]

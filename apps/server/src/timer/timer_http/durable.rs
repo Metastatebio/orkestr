@@ -78,6 +78,7 @@ pub struct DurableTimerController {
     thread_ask_refusal: Option<String>,
     /// Last logged ledger pass refusal, likewise.
     ledger_refusal: Option<String>,
+    goal_refusal: Option<String>,
     /// The release cuts this process accepted (ORK-902): the ledger pass
     /// admits nothing in a conversation they still hold inputs of.
     cut_releases: Option<Arc<crate::cut_release::CutReleases>>,
@@ -118,6 +119,7 @@ impl DurableTimerController {
             timeout_retry: None,
             thread_ask_refusal: None,
             ledger_refusal: None,
+            goal_refusal: None,
             cut_releases: None,
             thread_ask_cursor: Default::default(),
             #[cfg(test)]
@@ -231,6 +233,19 @@ impl DurableTimerController {
         #[cfg(test)]
         if let Some(pass) = &mut self.test_pass {
             return pass();
+        }
+        // A refused goals timer keeps its state and is looked at again.
+        if let Err(error) = self.supervisor.advance_goal_sessions().await {
+            let reason = format!("{error:?}");
+            if self.goal_refusal.as_deref() != Some(reason.as_str()) {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"goal_sessions_refused","reason":reason})
+                );
+                self.goal_refusal = Some(reason);
+            }
+        } else {
+            self.goal_refusal = None;
         }
         // Only occurrences that are due by the Store clock are scanned.
         let candidates = self

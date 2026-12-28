@@ -6,7 +6,8 @@ use super::tests::{setup, Case};
 use super::thread_asks::tests::{conversation, finish, finish_parts, grant, next_turn};
 use crate::Store;
 use orkestr_v2_application::runtime::{
-    NativeSessionConfirmation, ProviderAdmission, ProviderEvent, RuntimeStore,
+    InboxClaim, NativeSessionConfirmation, ProviderAdmission, ProviderEvent, RuntimeStore,
+    RuntimeStoreError,
 };
 use orkestr_v2_contracts::{ConversationId, InputAuthor, MessageInput, MessageRequest, OwnerId};
 use std::{collections::HashMap, path::PathBuf, sync::Mutex};
@@ -99,47 +100,40 @@ impl LedgerCase {
         let turn = next_turn(&self.case, c, key).await;
         self.turns.lock().unwrap().insert(c.clone(), turn);
     }
-    /// Attempt real provider admission of the next queued input, then let
-    /// the runtime settle the refused claim through the normal path.
+    /// The next queued input as the runtime takes it, before its admission.
+    pub(crate) async fn claim(&self, c: &ConversationId) -> Option<InboxClaim> {
+        let (handle, owner) = (&self.case.handle, &self.case.owner);
+        let deep = handle.ensure_role_bindings(owner, c).await.unwrap().deep;
+        let minute = std::time::Duration::from_secs(60);
+        let claim = handle.claim_next(owner, c, &deep.session_id, minute);
+        claim.await.unwrap()
+    }
+    pub(crate) async fn admit(
+        &self,
+        claim: &InboxClaim,
+        key: &str,
+    ) -> Result<(), RuntimeStoreError> {
+        let (handle, c) = (&self.case.handle, &claim.conversation_id);
+        let roles = handle.ensure_role_bindings(&self.case.owner, c).await;
+        let deep = roles.unwrap().deep;
+        let run = handle.admit_run(claim, &deep.session_id, deep.generation, key);
+        run.await.map(|_| ())
+    }
+    pub(crate) async fn retire(&self, claim: &InboxClaim) -> bool {
+        let retired = self.case.handle.retire_superseded_source_claim(claim).await;
+        retired.unwrap()
+    }
+    /// Real provider admission refuses this claimed input, then the runtime settles it.
+    pub(crate) async fn assert_fenced(&self, claim: &InboxClaim) {
+        let refused = self.admit(claim, "fenced").await;
+        assert_eq!(refused.unwrap_err(), RuntimeStoreError::Fenced);
+        assert!(self.retire(claim).await);
+    }
+    /// The next queued input is refused.
     pub(crate) async fn assert_queued_turn_fenced(&self, c: &ConversationId, message: Uuid) {
-        let deep = self
-            .case
-            .handle
-            .ensure_role_bindings(&self.case.owner, c)
-            .await
-            .unwrap()
-            .deep;
-        let claim = self
-            .case
-            .handle
-            .claim_next(
-                &self.case.owner,
-                c,
-                &deep.session_id,
-                std::time::Duration::from_secs(60),
-            )
-            .await
-            .unwrap()
-            .unwrap();
+        let claim = self.claim(c).await.unwrap();
         assert_eq!(claim.message_id.0, message);
-        assert!(matches!(
-            self.case
-                .handle
-                .admit_run(
-                    &claim,
-                    &deep.session_id,
-                    deep.generation,
-                    "fenced-continuous"
-                )
-                .await,
-            Err(orkestr_v2_application::runtime::RuntimeStoreError::Fenced)
-        ));
-        assert!(self
-            .case
-            .handle
-            .retire_superseded_source_claim(&claim)
-            .await
-            .unwrap());
+        self.assert_fenced(&claim).await;
     }
 
     pub(crate) async fn observe_turn_started(&self, c: &ConversationId) {

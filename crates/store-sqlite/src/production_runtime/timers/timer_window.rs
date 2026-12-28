@@ -4,7 +4,7 @@ use super::timer_issuer::timer_context_error;
 use super::*;
 use crate::timers::{
     access::{unavailable, HistoryError},
-    authority,
+    authority, goal_sessions,
     input::TimerInputReceipt,
 };
 
@@ -69,6 +69,34 @@ impl Store {
             .collect();
         tx.commit().await.map_err(unavailable)?;
         result
+    }
+
+    /// Trusted local supervisor only. Keeps the goals timer of every chat (`goal_sessions`) in
+    /// order before the due timers are read.
+    pub async fn advance_goal_sessions(&self) -> crate::timers::access::Result<()> {
+        let context = self.context().map_err(|_| HistoryError::Unauthorized)?;
+        context
+            .require_timer_supervisor()
+            .map_err(timer_context_error)?;
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        context
+            .validate(&mut tx)
+            .await
+            .map_err(timer_context_error)?;
+        let due = goal_sessions::due(&mut tx, &context.owner).await?;
+        tx.commit().await.map_err(unavailable)?;
+        for conversation in due {
+            let mut tx = self.begin_writer().await.map_err(timer_context_error)?;
+            context
+                .validate(&mut tx)
+                .await
+                .map_err(timer_context_error)?;
+            goal_sessions::settle(&mut tx, &context.owner, &conversation).await?;
+            self.commit_inbox(tx, &conversation)
+                .await
+                .map_err(unavailable)?;
+        }
+        Ok(())
     }
 
     /// Trusted local supervisor only. Admits the due occurrence like
