@@ -192,15 +192,16 @@ async fn a_late_run_is_left_out_and_a_waiting_one_gives_way() {
         0
     );
 
-    // The chat is busy: the run waits in line. When its turn comes, the owner has written.
+    // The chat is busy: the run waits in line. The owner writes, and his message runs first. When
+    // the run's turn comes, he has written since.
     let held = "SELECT count(*) FROM ordinary_input_holds";
     assert_eq!(pass(&lab, next).await.len(), 1);
     owner_writes(&lab).await;
     lab.case.finish_turn(&lab.c, "turn-1").await;
+    lab.case.run_queued_turn(&lab.c, "owner").await;
     let claim = lab.case.claim(&lab.c).await.unwrap();
     lab.case.assert_fenced(&claim).await;
     assert_eq!(lab.count(held).await, 1);
-    lab.case.run_queued_turn(&lab.c, "owner").await;
     let last = "SELECT text='Go on.' FROM messages m JOIN production_runs r ON r.message_id=m.id
                 ORDER BY r.rowid DESC LIMIT 1";
     assert_eq!(lab.count(last).await, 1);

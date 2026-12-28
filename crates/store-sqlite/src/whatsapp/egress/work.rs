@@ -69,9 +69,16 @@ impl Store {
                         AND r.role='deep' AND r.state IN ('starting','running')
                         AND r.lease_deadline_ms>unixepoch('now','subsec')*1000) AS alive,
                (SELECT max(recent.deadline) FROM (
-                  SELECT r.lease_deadline_ms AS deadline FROM production_runs r
+                  SELECT * FROM (SELECT r.lease_deadline_ms AS deadline FROM production_runs r
                   WHERE r.owner_id=b.owner_id AND r.conversation_id=b.conversation_id
-                    AND r.role='deep' ORDER BY r.scope_sequence DESC LIMIT 4) recent) AS last_deadline_ms
+                    AND r.role='deep' ORDER BY r.scope_sequence DESC LIMIT 4)
+                  UNION ALL
+                  -- The last turn can be of an older input: a timer the owner passed.
+                  SELECT r.lease_deadline_ms FROM session_bindings s CROSS JOIN production_runs r
+                    ON r.rowid=(SELECT n.rowid FROM production_runs n WHERE n.session_id=s.id
+                                ORDER BY n.binding_generation DESC,n.rowid DESC LIMIT 1)
+                  WHERE s.owner_id=b.owner_id AND s.conversation_id=b.conversation_id
+                    AND s.role='deep' AND s.deep_slot=0 AND s.state!='retired') recent) AS last_deadline_ms
              FROM whatsapp_egress_bindings b
              JOIN whatsapp_ingress_bindings i ON i.binding_id=b.binding_id
              LEFT JOIN whatsapp_sender_accounts a ON a.account_id=b.account_id

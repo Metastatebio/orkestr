@@ -247,6 +247,7 @@ mod status_projection;
 pub use execution_window::{
     ConversationStatusSnapshot, LiveMapConversationSnapshot, WindowQueueSnapshot,
 };
+pub(crate) use status_projection::LAST_RUN;
 pub(crate) use status_projection::QUEUE_INTENT;
 #[path = "production_runtime/stopping/stop.rs"]
 mod stop;

@@ -185,7 +185,7 @@ async fn a_cut_this_process_did_not_accept_defers_no_system_continuation() {
 }
 
 #[tokio::test]
-async fn a_held_system_input_keeps_its_place_between_held_owner_messages() {
+async fn a_held_system_input_and_a_held_owner_message_each_run_once_the_owner_first() {
     for owner_first in [true, false] {
         let lab = Lab::new().await;
         let (owner, task, system) = if owner_first {
@@ -213,12 +213,13 @@ async fn a_held_system_input_keeps_its_place_between_held_owner_messages() {
         let expected: Vec<(String, bool)> = order.iter().map(|m| (m.to_string(), false)).collect();
         assert_eq!(released(&passes), expected);
         // A system input is never grouped with owner messages: each runs in
-        // its own turn, in that order, once.
+        // its own turn, once. The owner's message lets the other one wait.
         lab.case.start_turn(&lab.c, "turn-2").await;
-        assert_eq!(lab.case.running_run(&lab.c).await.1, order[0]);
+        assert_eq!(lab.case.running_run(&lab.c).await.1, owner);
         lab.case.finish_turn(&lab.c, "turn-2").await;
         lab.case.start_turn(&lab.c, "turn-3").await;
-        assert_eq!(lab.case.running_run(&lab.c).await.1, order[1]);
+        assert_eq!(lab.case.running_run(&lab.c).await.1, system);
+        assert_eq!(lab.case.claim(&lab.c).await, None);
         assert!(lab.store().ledger_observe(50).await.unwrap() >= 1);
         let k = super::tests_continue_control::continuation(&lab, task).await;
         assert!(
