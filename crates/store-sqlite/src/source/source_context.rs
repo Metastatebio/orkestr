@@ -46,7 +46,8 @@ impl Store {
     }
 }
 
-/// The latest Deep run started after `source` that continues the source's own
+/// The latest Deep run started after `source` (each accepted turn advances
+/// the binding generation; arrival order can differ from it) that continues the source's own
 /// session: the same binding (`session_id`), native session and provider, on
 /// the canonical writer (`deep_slot=0`, never a read-only parallel slot). It is
 /// named only when it is itself eligible for continuation under the rule below
@@ -63,7 +64,7 @@ async fn current_successor(
     conversation: &ConversationId,
     source: &RunId,
 ) -> Result<Option<orkestr_v2_contracts::SourceSuccessor>> {
-    let latest: Option<(String, String)> = sqlx::query_as("SELECT l.id,l.message_id FROM production_runs l JOIN production_runs r ON r.owner_id=l.owner_id AND r.conversation_id=l.conversation_id AND r.session_id=l.session_id AND r.native_session_id=l.native_session_id AND r.provider_kind=l.provider_kind WHERE r.id=? AND r.owner_id=? AND r.conversation_id=? AND r.role='deep' AND r.deep_slot=0 AND l.role='deep' AND l.deep_slot=0 AND l.id!=r.id AND l.scope_sequence>r.scope_sequence ORDER BY l.scope_sequence DESC LIMIT 1")
+    let latest: Option<(String, String)> = sqlx::query_as("SELECT l.id,l.message_id FROM production_runs l JOIN production_runs r ON r.owner_id=l.owner_id AND r.conversation_id=l.conversation_id AND r.session_id=l.session_id AND r.native_session_id=l.native_session_id AND r.provider_kind=l.provider_kind WHERE r.id=? AND r.owner_id=? AND r.conversation_id=? AND r.role='deep' AND r.deep_slot=0 AND l.role='deep' AND l.deep_slot=0 AND l.id!=r.id AND l.binding_generation>r.binding_generation ORDER BY l.binding_generation DESC LIMIT 1")
         .bind(source.to_string()).bind(owner.to_string()).bind(conversation.to_string())
         .fetch_optional(&mut *tx).await.map_err(db)?;
     let Some((run, message)) = latest else {

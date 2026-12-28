@@ -9,7 +9,7 @@ use orkestr_v2_contracts::{
 };
 use std::time::Duration;
 
-async fn say(f: &Case, key: &str, text: &str, author: Option<InputAuthor>) -> Receipt {
+pub(super) async fn say(f: &Case, key: &str, text: &str, author: Option<InputAuthor>) -> Receipt {
     f.store
         .admit_attributed(
             &f.owner,
@@ -28,7 +28,7 @@ async fn say(f: &Case, key: &str, text: &str, author: Option<InputAuthor>) -> Re
         .receipt
 }
 
-async fn owner(f: &Case, key: &str) -> Receipt {
+pub(super) async fn owner(f: &Case, key: &str) -> Receipt {
     say(
         f,
         key,
@@ -47,7 +47,7 @@ async fn deep(f: &Case) -> Binding {
 }
 
 /// Claim and admit the next Deep turn; None when nothing is claimable.
-async fn admit(f: &Case, key: &str) -> Option<RunAdmissionResult> {
+pub(super) async fn admit(f: &Case, key: &str) -> Option<RunAdmissionResult> {
     let b = deep(f).await;
     let claim = f
         .handle
@@ -68,7 +68,7 @@ async fn admit(f: &Case, key: &str) -> Option<RunAdmissionResult> {
 }
 
 /// Reserve and consume: the exact text the provider receives.
-async fn dispatch(f: &Case, run: &RunAdmissionResult, key: &str) -> String {
+pub(super) async fn dispatch(f: &Case, run: &RunAdmissionResult, key: &str) -> String {
     let DispatchClaimResult::Reserved(reservation) =
         f.handle.claim_provider_dispatch(run, key).await.unwrap()
     else {
@@ -82,7 +82,7 @@ async fn dispatch(f: &Case, run: &RunAdmissionResult, key: &str) -> String {
     capability.text().to_owned()
 }
 
-async fn start(f: &Case, p: &ProviderAdmission) {
+pub(super) async fn start(f: &Case, p: &ProviderAdmission) {
     f.handle
         .append_provider_event(&f.owner, p, &input(p, 1, ProviderEvent::Started))
         .await
@@ -90,7 +90,7 @@ async fn start(f: &Case, p: &ProviderAdmission) {
 }
 
 /// Completion proposal plus owner acceptance: the Deep binding is ready again.
-async fn finish(f: &Case, p: &ProviderAdmission, key: &str) {
+pub(super) async fn finish(f: &Case, p: &ProviderAdmission, key: &str) {
     let done = f
         .handle
         .append_provider_event(
@@ -123,7 +123,7 @@ async fn finish(f: &Case, p: &ProviderAdmission, key: &str) {
 }
 
 /// A first Deep turn that is running (busy) until `finish`.
-async fn busy(f: &Case) -> ProviderAdmission {
+pub(super) async fn busy(f: &Case) -> ProviderAdmission {
     ready(f).await;
     owner(f, "first").await;
     let run = admit(f, "first-run").await.unwrap();
@@ -132,7 +132,7 @@ async fn busy(f: &Case) -> ProviderAdmission {
     run.provider
 }
 
-async fn group(f: &Case, run: &RunAdmissionResult) -> Vec<String> {
+pub(super) async fn group(f: &Case, run: &RunAdmissionResult) -> Vec<String> {
     f.store
         .deep_run_group_authenticated(
             &f.token,
@@ -147,7 +147,7 @@ async fn group(f: &Case, run: &RunAdmissionResult) -> Vec<String> {
         .collect()
 }
 
-async fn queued(f: &Case) -> i64 {
+pub(super) async fn queued(f: &Case) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM reasoning_inbox WHERE conversation_id=? AND state='queued'",
     )

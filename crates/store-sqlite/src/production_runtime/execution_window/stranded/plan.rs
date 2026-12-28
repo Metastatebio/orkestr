@@ -163,13 +163,14 @@ pub(super) async fn plan_in(
     }
     // The successor lineage is anchored on this window's own last canonical
     // Deep turn, never on a read-only parallel slot run.
+    // Turns need not run in arrival order; the binding generation has it.
     let prior = runs
         .iter()
-        .rev()
-        .find(|r| {
+        .filter(|r| {
             r.get::<&str, _>("role") == "deep"
                 && r.get::<Option<i64>, _>("parallel_slot").unwrap_or(0) == 0
         })
+        .max_by_key(|r| r.get::<i64, _>("binding_generation"))
         .ok_or(RuntimeStoreError::Fenced)?;
     let prior_run: String = prior.get("id");
     let member: i64 = sqlx::query_scalar(

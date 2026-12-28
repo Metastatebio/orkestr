@@ -1,7 +1,7 @@
 //! Invocation-chat execution, Stop and accepted result evidence.
 use super::*;
 use crate::production_runtime::{
-    parallel_deep::canonical_run, ACCEPTED_RESULT_EVIDENCE, QUEUE_INTENT, UNHELD_INPUT,
+    parallel_deep::canonical_run, ACCEPTED_RESULT_EVIDENCE, LAST_RUN, QUEUE_INTENT, UNHELD_INPUT,
 };
 
 const DEEP_RUN_BUDGET: i64 = 2_000;
@@ -12,7 +12,19 @@ pub(super) async fn execution(
     chat: &str,
     run: Option<Uuid>,
 ) -> Result<Value> {
-    let (run_id, state, control_revision, search_incomplete) = if let Some(run) = run {
+    let last: Option<String> = if run.is_some() {
+        None
+    } else {
+        sqlx::query_as::<_, (String, String)>(LAST_RUN)
+            .bind(owner)
+            .bind(chat)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(unavailable)?
+            .map(|(id, _)| id)
+    };
+    let named = run.map(|run| run.to_string()).or(last);
+    let (run_id, state, control_revision, search_incomplete) = if let Some(run) = named {
         let (id, state, revision): (String, String, i64) = sqlx::query_as(
             "SELECT r.id,r.state,v.revision FROM production_runs r
              CROSS JOIN production_control_revisions v ON v.run_id=r.id
@@ -21,7 +33,7 @@ pub(super) async fn execution(
         )
         .bind(owner)
         .bind(chat)
-        .bind(run.to_string())
+        .bind(run)
         .fetch_optional(&mut *tx)
         .await
         .map_err(unavailable)?

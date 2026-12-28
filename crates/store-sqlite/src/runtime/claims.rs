@@ -1,32 +1,6 @@
 use super::*;
 use orkestr_v2_contracts::{EventId, MessageId};
 
-fn next_input_sql(slots: bool) -> String {
-    let skip = if slots {
-        format!(
-            " AND NOT {}",
-            crate::production_runtime::parallel_deep::claimed_by_other_slot("reasoning_inbox")
-        )
-    } else {
-        String::new()
-    };
-    format!("SELECT * FROM reasoning_inbox WHERE conversation_id=? AND state IN ('queued','claimed') AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=reasoning_inbox.event_id) AND (? IS NULL OR EXISTS(SELECT 1 FROM execution_window_inputs wi WHERE wi.window_id=? AND wi.event_id=reasoning_inbox.event_id)){skip} ORDER BY sequence LIMIT 1")
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn inbox_claim_seeks_active_rows_and_checks_holds_by_event() {
-    use crate::query_plan_tests::{assert_indexed, HOLD_LOOKUPS};
-    let searches = [
-        &["reasoning_inbox_active_sequence (conversation_id=?)"][..],
-        HOLD_LOOKUPS,
-    ]
-    .concat();
-    for slots in [false, true] {
-        assert_indexed(&next_input_sql(slots), 3 + usize::from(slots), &searches).await;
-    }
-}
-
 pub(super) async fn next(
     store: &Store,
     owner: &OwnerId,
@@ -75,16 +49,25 @@ pub(super) async fn next(
         return Ok(InboxPoll::Empty);
     }
 
-    // Do not skip an outstanding earlier admitted claim to take a later follow-up.
-    let sql = next_input_sql(slots);
-    let mut select = sqlx::query(&sql)
-        .bind(conversation.to_string())
-        .bind(&window)
-        .bind(&window);
-    if slots {
-        select = select.bind(consumer.to_string());
-    }
-    let row = select.fetch_optional(&mut *tx).await.map_err(db)?;
+    // Never skips an outstanding claim to take another input.
+    let conversation_id = conversation.to_string();
+    let consumer_id = consumer.to_string();
+    let queue = inbox_order::Queue {
+        conversation: &conversation_id,
+        window: window.as_deref(),
+        slot_claimant: slots.then_some(consumer_id.as_str()),
+    };
+    let row = match queue.next(&mut tx).await? {
+        Some(sequence) => {
+            sqlx::query("SELECT * FROM reasoning_inbox WHERE conversation_id=? AND sequence=?")
+                .bind(&conversation_id)
+                .bind(sequence)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db)?
+        }
+        None => None,
+    };
     let Some(row) = row else {
         tx.rollback().await.map_err(db)?;
         return Ok(InboxPoll::Empty);

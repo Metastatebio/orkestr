@@ -1,4 +1,5 @@
 use super::*;
+use orkestr_v2_application::IntakeStore;
 use sqlx::{migrate::Migrate, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 
 #[tokio::test]
@@ -118,6 +119,29 @@ async fn actual_store_upgrade_holds_unverifiable_old_claims_and_preserves_histor
     let linked: String = sqlx::query_scalar("SELECT d.admitted_run_id FROM worker_tasks t JOIN worker_provider_delegations d ON d.id=t.delegation_id WHERE t.state='delegated'")
         .fetch_one(&upgraded.pool).await.unwrap();
     assert_eq!(linked, child.provider.run.run_id.to_string());
+    // Only the opened Store orders the queue; its real tables exist by then.
+    let queued = upgraded
+        .admit(
+            &core.owner,
+            &core.conversation,
+            &orkestr_v2_contracts::MessageInput {
+                client_message_id: "after-upgrade".into(),
+                text: "Synthetic input after the upgrade".into(),
+            },
+        )
+        .await
+        .unwrap()
+        .receipt;
+    let conversation = core.conversation.to_string();
+    let next = crate::runtime::inbox_order::Queue {
+        conversation: &conversation,
+        window: None,
+        slot_claimant: None,
+    }
+    .next(&mut upgraded.pool.acquire().await.unwrap())
+    .await
+    .unwrap();
+    assert_eq!(next, Some(queued.sequence));
     upgraded.close().await;
     let reopened = Store::open(&core.root.join("core.sqlite3")).await.unwrap();
     reopened.close().await;

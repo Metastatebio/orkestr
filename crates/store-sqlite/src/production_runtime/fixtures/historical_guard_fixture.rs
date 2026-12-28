@@ -3,10 +3,10 @@
 //! SQLx inventory restoration checked. Never compiled into the application.
 use crate::Store;
 
-/// Admission re-checks source continuations, ledger continuations and cut
-/// retries, reading tables the historical schema lacks. CHECK(0) forbids
+/// Admission re-checks source continuations, ledger continuations, cut
+/// retries and the order of the queue, reading tables the historical schema lacks. CHECK(0) forbids
 /// every insert.
-const ADMISSION_GUARDS: [(&str, &str); 4] = [
+const ADMISSION_GUARDS: [(&str, &str); 6] = [
     (
         "source_admission_fences",
         "CREATE TABLE source_admission_fences (message_id TEXT CHECK(0), source_run_id TEXT, expected_provider_generation INTEGER, source_native_session_id TEXT, source_provider TEXT, source_binding_generation INTEGER)",
@@ -22,6 +22,14 @@ const ADMISSION_GUARDS: [(&str, &str); 4] = [
     (
         "ledger_system_continuations",
         "CREATE TABLE ledger_system_continuations (id TEXT CHECK(0), owner_id TEXT, conversation_id TEXT, message_id TEXT, state TEXT)",
+    ),
+    (
+        "message_authors",
+        "CREATE TABLE message_authors (message_id TEXT CHECK(0), author TEXT)",
+    ),
+    (
+        "thread_asks",
+        "CREATE TABLE thread_asks (input_event_id TEXT CHECK(0), reply_event_id TEXT)",
     ),
 ];
 
@@ -94,7 +102,7 @@ impl HistoricalGuardFixture {
                 && name != "execution_window_inputs"
                 && !guards().any(|(guard, _)| name == guard)));
         // CHECK(0) forbids every insert: no window/credential authority can exist.
-        sqlx::query("CREATE TABLE execution_windows (credential_hash TEXT CHECK(0))")
+        sqlx::query("CREATE TABLE execution_windows (credential_hash TEXT CHECK(0), id TEXT, input_event_id TEXT)")
             .execute(&store.pool)
             .await
             .unwrap();

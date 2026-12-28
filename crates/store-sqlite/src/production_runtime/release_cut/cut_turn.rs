@@ -449,13 +449,14 @@ fn under_note(note: &str, request: &str) -> String {
     format!("{note}{}{CUT_SHORT}", &request[..end])
 }
 
-/// Whether an input admitted after the cut already continues `run`, or a later turn that neither
+/// Whether an input admitted after the cut already continues `run`, or a turn that started later (a
+/// timer can run after a newer message, so its input may be the older one) and neither
 /// answers its question nor was held by its cut has the session.
 pub(super) async fn over(tx: &mut SqliteConnection, run: &str) -> Result<bool> {
     let answer = crate::ledger::fence::answer("f.message_id");
     sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM source_admission_fences f JOIN messages m ON m.id=f.message_id WHERE f.source_run_id=?1 AND NOT {answer}
    AND m.sequence>COALESCE((SELECT max(e.sequence) FROM production_terminal_evidence t JOIN events e ON e.id=t.event_id WHERE t.run_id=?1),9223372036854775807))
- OR EXISTS(SELECT 1 FROM production_runs r JOIN production_runs n ON n.owner_id=r.owner_id AND n.conversation_id=r.conversation_id AND n.role='deep' AND n.deep_slot=0 AND n.scope_sequence>r.scope_sequence
+ OR EXISTS(SELECT 1 FROM production_runs r JOIN production_runs n ON n.owner_id=r.owner_id AND n.conversation_id=r.conversation_id AND n.role='deep' AND n.deep_slot=0 AND n.rowid>r.rowid
    WHERE r.id=?1 AND n.scope_sequence>COALESCE((SELECT b.through_scope_sequence FROM production_stop_boundaries b WHERE b.run_id=r.id),-1)
     AND NOT EXISTS(SELECT 1 FROM source_admission_fences f WHERE f.message_id=n.message_id AND f.source_run_id=r.id))"))
         .bind(run)
