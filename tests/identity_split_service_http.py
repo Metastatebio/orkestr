@@ -395,7 +395,11 @@ while True:time.sleep(1)
         assert children and all(r['uid']==UID for r in children)
         assert core.stat().st_uid==self.package.authority_uid!=UID
         for child in children:
-            if exists(child):assert 'NoNewPrivs:\t1' in Path('/proc',str(child['pid']),'status').read_text()
+            if not exists(child):continue
+            # A child may still end between the check and the read.
+            try:status=Path('/proc',str(child['pid']),'status').read_text()
+            except (FileNotFoundError,ProcessLookupError):continue
+            assert 'NoNewPrivs:\t1' in status
         export_evidence={}
         if self.attachment_export:
             from workflow_measured_evidence import attachment
