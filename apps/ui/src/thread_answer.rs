@@ -2,8 +2,8 @@
 //! Ordinary discussion never enters this mode and cannot satisfy a request.
 use crate::session_scope::SessionScope;
 use orkestr_v2_contracts::ledger::{
-    LedgerRequest, QuestionAnchor, RequestDelivery, RequestKind, RequestSourceKind, RequestState,
-    RequestThreadContext,
+    LedgerRequest, NeedsYouRequest, QuestionAnchor, RequestDelivery, RequestKind,
+    RequestSourceKind, RequestState, RequestThreadContext,
 };
 
 /// Canonical posts and updates have their own retained text; only accepted
@@ -26,6 +26,30 @@ pub fn source_available(value: &RequestThreadContext) -> bool {
                 || value.item.question_anchor.is_some()
         }
     }
+}
+
+/// Whether the list shows all an answer needs. Otherwise the owner answers in
+/// the chat, next to the original message.
+pub fn answer_in_list(item: &NeedsYouRequest) -> bool {
+    let request = &item.request;
+    let anchored = item.question_anchor.is_some();
+    let sourced = match &item.source {
+        Some(source) => {
+            source.request_revision == request.revision
+                && (source.reference.kind != RequestSourceKind::Result || anchored)
+        }
+        None => request.delivery != RequestDelivery::InReply || anchored,
+    };
+    sourced
+        && !request.question.trim().is_empty()
+        && request.kind != RequestKind::Review
+        && item.goal_review.is_none()
+        && (anchored || !request.requires_historical_question_anchor())
+        && (request.kind != RequestKind::Approval
+            || request
+                .action
+                .as_ref()
+                .is_some_and(|action| !action.summary.trim().is_empty()))
 }
 
 #[derive(Clone, PartialEq)]

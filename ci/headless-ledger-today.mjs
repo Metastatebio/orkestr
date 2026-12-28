@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { A, C } from './headless-workspace-mock.mjs';
 import { uuid } from './headless-workspace-fixtures.mjs';
 import { request } from './headless-needs-you.mjs';
+import { answerInList } from './headless-answer-in-list.mjs';
 import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
 
 const COUNTERS = '/api/v2/task-center/counters';
 
-export async function ledgerToday({ page, state, origin, screenshot }) {
+export async function ledgerToday({ page, state, origin, phone, screenshot }) {
   const saved = { ledgerItems: state.ledgerItems, taskCenter: state.taskCenter, liveChannel: state.liveChannel };
   const question = request(41, A, 'Assistant', 'information', 'Which title should we use for the report?');
   const input = uuid(4201);
@@ -67,9 +68,9 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
     assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'SECTION', 'SECTION', 'A']);
     assert.deepEqual(await headings(), ['Needs you', 'Stuck', 'Running', 'What changed']);
     const lines = group => page.$$eval(`${today} ${group} li`, rows =>
-      rows.map(row => [...row.children].map(part => part.textContent)));
+      rows.map(row => [...row.children].filter(part => !part.matches('form')).map(part => part.textContent)));
     const question1 = ['Assistant', await page.$eval(`${needsYou} time`, node => node.textContent),
-      question.request.question, `Next: ${question.request.after_answer}`, 'Answer'];
+      question.request.question, `Next: ${question.request.after_answer}`, 'Open in the chat'];
     assert.deepEqual(await lines(needsYou), [question1]);
     assert.match(await page.$eval(`${needsYou} > p`, node => node.textContent), /^2 more chats have a question for you/);
     assert.deepEqual(await lines(stuck), [['Broken export', '2 h', 'The last job did not finish · 2 more',
@@ -85,7 +86,7 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
       [`Sample export · ${outcome} · ${time}`]);
     assert.deepEqual(await page.$$eval(`${today} ${changed} li a`, links => links.map(link => link.getAttribute('href'))),
       [`#conversation/${C}`, `#conversation/${C}/history?input=${input}&at=37`]);
-    assert.equal(await page.$(`${today} :is(button,input,select,details)`), null);
+    assert.equal(await page.$(`${today} :is(input,select,details)`), null);
     assert.equal(await page.$eval('.today-inbox', link => link.textContent + link.getAttribute('href')), 'Inbox#ledger/alerts');
     assert.equal(await page.$eval('.global-needs-you .ledger-count', badge => badge.checkVisibility()), false);
     await noOverflow();
@@ -131,6 +132,7 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
       await goto(`#ledger/${bookmark}`);
       await page.waitForSelector(`${today} ${needsYou} p`);
     }
+    await answerInList({ page, state, origin, phone, screenshot });
   } finally {
     delete state.todayUnreadable;
     Object.assign(state, saved);

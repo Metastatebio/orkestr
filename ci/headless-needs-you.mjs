@@ -160,7 +160,7 @@ export async function needsYou({ page, state, origin, phone }) {
   await page.reload({ waitUntil: 'domcontentloaded' });
   const link = '.ledger-today [data-request="R-4"] .today-answer';
   await page.waitForSelector(link);
-  assert.equal(await page.$eval(link, node => node.textContent), 'Answer');
+  assert.equal(await page.$eval(link, node => node.textContent), 'Open in the chat');
   const intakeBefore = state.intakePosts.length;
   const focused = () => page.waitForFunction((event, text) => document.activeElement?.id === `transcript-message-${event}` &&
     document.activeElement.textContent.includes(text), {}, source, state.anchoredQuestion.text);

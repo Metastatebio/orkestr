@@ -93,6 +93,7 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, H
         .collect();
     let ids = serde_json::to_string(&ids).map_err(unavailable)?;
     let mut cards = query::needs_you(c, owner, query::OLDEST_FIRST, &answered, Some(&ids)).await?;
+    query::attach_question_anchors(c, owner, &mut cards).await?;
     query::fit_card_bytes(&mut cards)?;
     let more: HashMap<_, _> = (first.iter())
         .map(|(id, more, _)| (id.as_str(), *more))
