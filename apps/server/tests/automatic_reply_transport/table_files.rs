@@ -354,6 +354,7 @@ async fn answers_sent_before_get_no_files_after_a_restart() {
             "Continued the task. See /srv/out.txt",
         ),
         ("thread ask answer", "The research desk says yes."),
+        ("own message and correction", "Noted the correction."),
     ] {
         let c = Case::new(true).await;
         let scope = c.provision_whatsapp().await;
