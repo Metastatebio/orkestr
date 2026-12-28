@@ -3,6 +3,7 @@
 New here? Start with [Set up with Docker](v2/local-docker-account-setup.md).
 Want to change code? Read [Contributing](../.github/CONTRIBUTING.md) and the
 [architecture decisions](architecture/README.md).
+What is planned: [task list, goals, automation](roadmap.md).
 
 ## Install and run
 
