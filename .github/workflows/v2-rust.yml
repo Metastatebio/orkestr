@@ -450,9 +450,9 @@ jobs:
       # A failing shard must not hide what the others would have reported.
       fail-fast: false
       matrix:
-        # Two shards go to the two store property tests, which need a runner
-        # each: together in one process they took twelve minutes, apart four.
-        # The rest is balanced over the others by tests/ci_test_weights.json.
+        # The two store property tests run in different shards: together in one
+        # process they took twelve minutes, apart four. All tests are balanced
+        # over the shards by tests/ci_test_weights.json.
         # Each shard first builds the whole workspace (about 5 minutes), so fewer
         # shards cost clearly fewer runner minutes for about the same waiting.
         shard: [1, 2, 3, 4, 5, 6]
