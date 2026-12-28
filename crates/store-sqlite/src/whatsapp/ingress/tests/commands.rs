@@ -305,3 +305,36 @@ async fn whatsapp_capture_distinguishes_identically_rendered_owner_commands() {
         [(message(&first), unlabelled), (message(&second), labelled)]
     );
 }
+
+#[tokio::test]
+async fn a_revoked_sender_loses_access_and_the_chat_keeps_its_own() {
+    let dir = crate::capability_registry::tests::Scratch::new();
+    let (store, owner, conversation, session) = setup(&dir.db()).await;
+    let sent = send(&store, &session, "first", "owner", "/status", None).await;
+    let command = message(&sent).to_string().parse().unwrap();
+    for (sender, still_owner) in [("member@c.us", true), ("owner", false)] {
+        store
+            .revoke_whatsapp_alias(&owner, group().binding_id, sender)
+            .await
+            .unwrap();
+        let mut tx = store.pool.begin().await.unwrap();
+        assert!(
+            crate::whatsapp_ingress::command::core_owned(&mut tx, group().binding_id)
+                .await
+                .unwrap(),
+            "{sender}"
+        );
+        assert_eq!(
+            crate::whatsapp_ingress::command::owner_command(
+                &mut tx,
+                &owner,
+                &conversation,
+                command
+            )
+            .await
+            .unwrap(),
+            still_owner,
+            "{sender}"
+        );
+    }
+}

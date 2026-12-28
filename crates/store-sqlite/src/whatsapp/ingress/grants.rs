@@ -241,6 +241,9 @@ impl Store {
         tx.commit().await.map_err(db)
     }
 
+    /// Ends one sender's access. The inactive alias refuses what the sender
+    /// already sent. The binding's generation stays: it belongs to the whole
+    /// chat, and the egress binding, its policy and its queued sends carry it.
     pub async fn revoke_whatsapp_alias(
         &self,
         owner: &OwnerId,
@@ -249,7 +252,7 @@ impl Store {
     ) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         check_binding_owner(&mut tx, owner, binding_id).await?;
-        let changed = sqlx::query(
+        sqlx::query(
             "UPDATE whatsapp_ingress_aliases SET active=0 WHERE binding_id=? AND sender_id=? AND active=1",
         )
         .bind(binding_id)
@@ -257,13 +260,6 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-        if changed.rows_affected() > 0 {
-            sqlx::query("UPDATE whatsapp_ingress_bindings SET grant_generation=grant_generation+1 WHERE binding_id=?")
-                .bind(binding_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-        }
         tx.commit().await.map_err(db)
     }
 

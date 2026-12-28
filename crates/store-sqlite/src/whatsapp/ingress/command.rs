@@ -307,7 +307,9 @@ pub(crate) async fn owner_command(
            AND b.grant_generation=x.generation
            AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
                =(x.owner_id,x.conversation_id,x.account_id,x.chat_id,x.chat_kind)
-           AND r.owner_id=b.owner_id AND r.conversation_id=b.conversation_id)",
+           AND r.owner_id=b.owner_id AND r.conversation_id=b.conversation_id
+           AND EXISTS(SELECT 1 FROM whatsapp_ingress_aliases s
+             WHERE s.binding_id=e.binding_id AND s.sender_id=e.sender_id AND s.active=1))",
     )
     .bind(WHATSAPP_COMMAND)
     .bind(message.to_string())
