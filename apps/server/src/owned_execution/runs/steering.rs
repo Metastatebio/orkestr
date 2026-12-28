@@ -13,11 +13,15 @@ use std::time::{Duration, Instant};
 /// for it, so it stays well under the lease margin.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
+/// How often a running turn looks for a message that waits behind it.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+
 pub(super) struct RunningSteering {
     handle: RunSteering,
     bound: bool,
     disabled: bool,
     pending_until: Option<Instant>,
+    looked: Option<Instant>,
 }
 impl RunningSteering {
     pub(super) fn register(
@@ -29,6 +33,7 @@ impl RunningSteering {
             bound: false,
             disabled: false,
             pending_until: None,
+            looked: None,
         })
     }
     pub(super) fn retire(&mut self) {
@@ -128,7 +133,22 @@ impl RunningSteering {
                 .map_err(|_| "native steering turn binding refused")?;
             self.bound = true;
         }
-        if let Some(delivery) = self.handle.take()? {
+        let mut delivery = self.handle.take()?;
+        if delivery.is_none()
+            && self.pending_until.is_none()
+            && self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY)
+            && pump.steering_readiness().ready
+        {
+            self.looked = Some(Instant::now());
+            if let Some(issuer) = self.handle.authority().await.as_ref() {
+                // Not now is no failure of the turn: the message keeps waiting.
+                delivery = store
+                    .steer_waiting_owner_input(issuer)
+                    .await
+                    .unwrap_or(None);
+            }
+        }
+        if let Some(delivery) = delivery {
             pump.begin_steering(delivery)
                 .map_err(|_| "native steering handoff uncertain")?;
             self.pending_until = Some(Instant::now() + ANSWER_WAIT);

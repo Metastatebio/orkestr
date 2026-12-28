@@ -20,7 +20,11 @@ async fn issued(
         .bind(reservation.id.to_string()).bind(reservation.authority.provider.run.run_id.to_string()).fetch_optional(&mut *conn).await.map_err(db)?.ok_or(RuntimeStoreError::NotFound)?;
     let authenticated:i64=sqlx::query_scalar("SELECT count(*) FROM auth_sessions WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch()")
         .bind(row.get::<String,_>("browser_token_hash")).bind(reservation.authority.provider.run.owner_id.to_string()).fetch_one(&mut *conn).await.map_err(db)?;
-    if authenticated != 1 {
+    if authenticated != 1
+        && !row
+            .get::<&str, _>("browser_token_hash")
+            .starts_with(FROM_QUEUE)
+    {
         return Err(RuntimeStoreError::Unauthorized);
     }
     if row.get::<String, _>("text") != reservation.text
@@ -118,6 +122,7 @@ impl Store {
             offset: 0,
             poisoned: false,
             work_context,
+            note: None,
         })))
     }
     /// Bounded actual provider-FD write only; no framing queue or ACK wait.
@@ -221,8 +226,9 @@ impl Store {
         .await
         .map_err(db)?;
         if !accepted {
-            let requeued = sqlx::query("UPDATE reasoning_inbox SET state='queued' WHERE event_id=(SELECT event_id FROM production_steering WHERE id=?) AND state='consumed' AND admitted_run_id IS NULL")
+            let requeued = sqlx::query("UPDATE reasoning_inbox SET state='queued',admitted_run_id=NULL WHERE event_id=(SELECT event_id FROM production_steering WHERE id=?) AND state='consumed' AND (admitted_run_id IS NULL OR admitted_run_id=?)")
                 .bind(delivery.reservation.id.to_string())
+                .bind(delivery.reservation.authority.provider.run.run_id.to_string())
                 .execute(&mut *tx)
                 .await
                 .map_err(db)?

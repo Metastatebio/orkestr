@@ -38,12 +38,17 @@ const HOST_RESULT: &str = "EXISTS(SELECT 1 FROM service_credentials k JOIN manag
   AND k.label GLOB 'orkestr-service/root-source/*' AND a.author='v1_agent'
   AND m.request_key GLOB 'automatic-host-result-*')";
 
-/// Text that reached the running turn (steering) before it filed the request. It
-/// never gets an `admitted_run_id`: its own record names the turn.
+/// The turn started with input `i`, alone or in a group.
+const STARTED_WITH: &str = "i.admitted_run_id=? AND NOT EXISTS(SELECT 1 FROM production_steering t
+ WHERE t.message_id=i.message_id AND t.run_id=i.admitted_run_id)";
+/// Text that reached the running turn (steering) before it filed the request:
+/// its own record names the turn. One that waited in the queue first was taken
+/// at the time in its record (`core-queue:<ms>`), not when it arrived.
 const STEERED: &str = "EXISTS(SELECT 1 FROM production_steering t
  WHERE t.message_id=i.message_id AND t.owner_id=m.owner_id AND t.run_id=?
   AND t.state IN ('delivery_unknown','acknowledged')
-  AND unixepoch(e.occurred_at,'subsec')*1000<=?)";
+  AND CASE WHEN t.browser_token_hash GLOB 'core-queue:*' THEN CAST(substr(t.browser_token_hash,12) AS INTEGER)
+       ELSE unixepoch(e.occurred_at,'subsec')*1000 END<=?)";
 
 /// The proof of one submission, in the caller's transaction. Core forms it when
 /// it accepts the submission too, so one it could not prove later is refused at
@@ -85,7 +90,7 @@ pub(crate) async fn root_intake_proof(
     // ones (`continuation_groups`, up to 32) are recognised by their origin.
     // The head and every other input stay in the proof, named.
     // Text sent into the running turn before the request is one of them.
-    let inputs = sqlx::query(&format!("SELECT i.message_id,i.event_id,i.sequence,m.request_key,m.text,m.payload_digest,a.author,s.session_kind,s.service_credential_id FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id AND m.owner_id=? AND m.conversation_id=i.conversation_id JOIN events e ON e.id=i.event_id AND e.message_id=m.id AND e.owner_id=m.owner_id AND e.conversation_id=m.conversation_id AND e.kind='message_accepted' LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE i.conversation_id=? AND (i.admitted_run_id=? OR {STEERED}) AND i.state='consumed' AND i.sequence>=? AND (i.message_id=? OR NOT {HOST_RESULT}) ORDER BY i.sequence LIMIT ?"))
+    let inputs = sqlx::query(&format!("SELECT i.message_id,i.event_id,i.sequence,m.request_key,m.text,m.payload_digest,a.author,s.session_kind,s.service_credential_id FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id AND m.owner_id=? AND m.conversation_id=i.conversation_id JOIN events e ON e.id=i.event_id AND e.message_id=m.id AND e.owner_id=m.owner_id AND e.conversation_id=m.conversation_id AND e.kind='message_accepted' LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id WHERE i.conversation_id=? AND (({STARTED_WITH}) OR {STEERED}) AND i.state='consumed' AND i.sequence>=? AND (i.message_id=? OR NOT {HOST_RESULT}) ORDER BY i.sequence LIMIT ?"))
             .bind(owner.to_string()).bind(conversation.to_string()).bind(source.run_id.clone())
             .bind(source.run_id.clone()).bind(row.get::<i64, _>("created_at_ms")).bind(row.get::<i64, _>("scope_sequence"))
             .bind(row.get::<String, _>("message_id")).bind(DEEP_GROUP_MAX_INPUTS as i64 + 1)

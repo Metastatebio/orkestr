@@ -21,7 +21,7 @@ use crate::whatsapp::egress::identity::{uuid5, CORE_FINAL, NOTICE};
 use crate::whatsapp::egress::kinds;
 use crate::whatsapp::egress::notices::{self, Lang};
 use crate::whatsapp::egress::producer::Output;
-use crate::whatsapp::egress::recovery::export::{NoticeExport, Refuse};
+use crate::whatsapp::egress::recovery::export::{Notice, NoticeExport, Refuse};
 use crate::whatsapp::egress::recovery::observe::{Observation, Outcome};
 use crate::whatsapp::egress::recovery::{self, InputState};
 use crate::whatsapp::egress::relay::{self, ChunkInput, Delivery, Entry};
@@ -225,6 +225,7 @@ pub async fn step_with<V: CoreView, E: Effects>(
     let mut head = state.rows[index].clone();
     let evidence = pass.view.whatsapp_recovery(&head.remote_id).await?;
     let mut expired = false;
+    let mut unconfirmed = false;
     if let Some(evidence) = &evidence {
         let Some(latest) = evidence.attempts.last() else {
             return Err(ObserverError::Refused("recovery_without_attempts".into()));
@@ -235,6 +236,7 @@ pub async fn step_with<V: CoreView, E: Effects>(
             prune(state);
             return Ok(Vec::new());
         }
+        unconfirmed = evidence.unconfirmed;
         if let Some(admission) = restore::unfinished_retry(&head, latest) {
             let action = readmit_action(&admission);
             state.admissions.push(admission);
@@ -250,7 +252,7 @@ pub async fn step_with<V: CoreView, E: Effects>(
             }
         }
     }
-    let seen = if expired {
+    let seen = if expired || unconfirmed {
         Observation {
             deep: None,
             ids: BTreeSet::new(),
@@ -299,6 +301,16 @@ pub async fn step_with<V: CoreView, E: Effects>(
                 .refuse(&mut head, "input_expired", Refuse::default())
                 .await;
             Outcome::Refused("input_expired".into())
+        } else if unconfirmed {
+            let how = Refuse {
+                alert: true,
+                notice: Some(Notice::template(notices::Template::SteerUnknown)),
+                ..Refuse::default()
+            };
+            recovery_pass
+                .refuse(&mut head, "steer_delivery_unknown", how)
+                .await;
+            Outcome::Refused("steer_delivery_unknown".into())
         } else {
             recovery_pass.drive(&mut head, &seen).await
         };

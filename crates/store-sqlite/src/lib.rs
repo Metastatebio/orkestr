@@ -181,6 +181,8 @@ pub struct Store {
     /// input waits this long for the rest of its split message before its
     /// Deep turn is claimed (see `deep_groups`). Copied into every handle.
     deep_burst_quiet_ms: i64,
+    /// Where a waiting owner message joins the running request.
+    steer_waiting: SteerWaiting,
     /// Server defaults of the agent timers' rolling 24-hour create cap.
     agent_timer_daily: orkestr_v2_contracts::AgentTimerDailyCaps,
     /// One explicitly configured conversation for the completion pilot.
@@ -345,6 +347,7 @@ impl Store {
             #[cfg(feature = "fixture-test-controls")]
             production_checkpoint: None,
             deep_burst_quiet_ms: 0,
+            steer_waiting: SteerWaiting::Off,
             agent_timer_daily: Default::default(),
             goal_completion_pilot: None,
             changes,

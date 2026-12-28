@@ -276,11 +276,12 @@ fn recorded(
     }
 }
 fn frame(delivery: &ConsumedSteering) -> serde_json::Value {
+    let text = delivery.turn_text();
     let input = super::work_context::render(
         delivery.work_context(),
         delivery.provider().run.role,
-        delivery.text(),
-        delivery.text().to_owned(),
+        &text,
+        text.clone(),
         super::house_rules::configured(),
     );
     json!({"id":delivery.request_id().to_string(),"method":"turn/steer","params":{

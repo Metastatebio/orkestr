@@ -1,0 +1,266 @@
+//! A waiting owner message joins the owner's running request, once.
+use super::super::tests::running;
+use super::*;
+use crate::production_runtime::{observation_tests::input as event, tests::Case};
+use orkestr_v2_contracts::{InputAuthor, Receipt};
+
+async fn sql(f: &Case, statement: &str, binds: &[&str]) {
+    let mut query = sqlx::query(statement);
+    for bind in binds {
+        query = query.bind(*bind);
+    }
+    query.execute(&f.store.pool).await.unwrap();
+}
+
+/// The owner's WhatsApp request runs in an active window.
+async fn working() -> (Case, CodexSteeringAuthority) {
+    let (mut f, a) = running().await;
+    f.handle = f.handle.clone().with_steer_waiting(SteerWaiting::All);
+    let run = a.provider.run.run_id.to_string();
+    sql(&f, "INSERT INTO message_authors(message_id,author) SELECT message_id,'owner' FROM production_runs WHERE id=?", &[&run]).await;
+    sql(&f, "INSERT INTO execution_windows(id,owner_id,conversation_id,generation,state,input_message_id,input_event_id,opened_at_ms,work_deadline_ms,expires_at_ms)
+             SELECT 'window',owner_id,conversation_id,1,'active',message_id,event_id,0,870000,900000 FROM production_runs WHERE id=?", &[&run]).await;
+    sql(&f, "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,session_epoch,enabled,session_active) VALUES('account','peer','0000000000000000001',1,1)", &[]).await;
+    sql(&f, "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,state,pending_limit) VALUES('binding','account','123@g.us','group',?,?,'enabled',8)", &[&f.owner.to_string(), &f.conversation.to_string()]).await;
+    sql(&f, "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label) VALUES('binding','sender','participant','owner','Owner')", &[]).await;
+    let message: String = sqlx::query_scalar("SELECT message_id FROM production_runs WHERE id=?")
+        .bind(&run)
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap();
+    joins_window(&f, &message).await;
+    (f, a)
+}
+
+async fn joins_window(f: &Case, message: &str) {
+    sql(f, "INSERT INTO execution_window_inputs(owner_id,conversation_id,request_key,semantic_digest,window_id,message_id,event_id,input_request_key,receipt_json)
+            SELECT m.owner_id,m.conversation_id,m.id,'digest','window',m.id,i.event_id,m.request_key,'{}' FROM messages m JOIN reasoning_inbox i ON i.message_id=m.id WHERE m.id=?", &[message]).await;
+}
+
+async fn arrives(f: &Case, key: &str, text: &str, author: InputAuthor) -> Receipt {
+    let receipt = f
+        .store
+        .admit_attributed(
+            &f.owner,
+            &f.conversation,
+            &MessageInput {
+                client_message_id: key.into(),
+                text: text.into(),
+            },
+            None,
+            None,
+            None,
+            Some(author),
+        )
+        .await
+        .unwrap()
+        .receipt;
+    sql(f, "INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,metadata_sha256,content_sha256,receipt_json,message_id,accepted_event_id)
+            SELECT 'binding',?1,?1,printf('%019d',m.sequence),'message','sender','participant','owner','Owner',0,0,'0000000000000000001',1,printf('%019d',1),'admitted',?2,?2,'{}',m.id,?3 FROM messages m WHERE m.id=?4",
+        &[key, &"0".repeat(64), &receipt.event_id.to_string(), &receipt.message_id.to_string()]).await;
+    joins_window(f, &receipt.message_id.to_string()).await;
+    receipt
+}
+
+async fn says(f: &Case, key: &str, text: &str) -> Receipt {
+    arrives(f, key, text, InputAuthor::Owner).await
+}
+
+async fn next(f: &Case, a: &CodexSteeringAuthority) -> Option<Box<ConsumedSteering>> {
+    f.handle.steer_waiting_owner_input(a).await.unwrap()
+}
+
+fn write(f: &Case, delivery: &mut ConsumedSteering) {
+    f.handle
+        .with_codex_steering_fence(delivery, 0, 1, || Ok::<_, ()>(1))
+        .unwrap()
+        .unwrap();
+}
+
+/// Inbox state and the run that took it.
+async fn inbox(f: &Case, receipt: &Receipt) -> (String, Option<String>) {
+    sqlx::query_as("SELECT state,admitted_run_id FROM reasoning_inbox WHERE event_id=?")
+        .bind(receipt.event_id.to_string())
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_quick_messages_join_one_after_the_other() {
+    let (f, a) = working().await;
+    let run = a.provider.run.run_id.to_string();
+    let first = says(&f, "first", "Use the other file.").await;
+    let second = says(&f, "second", "And tell me when.").await;
+    let mut delivery = next(&f, &a).await.unwrap();
+    assert_eq!(delivery.text(), "Use the other file.");
+    assert_eq!(
+        delivery.turn_text(),
+        format!("{NOTE}\n\nUse the other file.")
+    );
+    assert_eq!(
+        inbox(&f, &first).await,
+        ("consumed".into(), Some(run.clone()))
+    );
+    // The second waits for the answer to the first.
+    assert!(next(&f, &a).await.is_none());
+    write(&f, &mut delivery);
+    f.handle
+        .acknowledge_codex_steering(*delivery, 1, true)
+        .await
+        .unwrap();
+    let delivery = next(&f, &a).await.unwrap();
+    assert_eq!(delivery.text(), "And tell me when.");
+    assert_eq!(inbox(&f, &second).await, ("consumed".into(), Some(run)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_message_gets_a_turn_of_its_own_and_is_not_offered_again() {
+    for ended in [false, true] {
+        let (f, a) = working().await;
+        let message = says(&f, "late", "One more thing.").await;
+        let mut delivery = next(&f, &a).await.unwrap();
+        write(&f, &mut delivery);
+        if ended {
+            let end = event(
+                &a.provider,
+                2,
+                ProviderEvent::CompletedProposal { synthetic: false },
+            );
+            f.handle
+                .append_provider_event(&f.owner, &a.provider, &end)
+                .await
+                .unwrap();
+        }
+        f.handle
+            .acknowledge_codex_steering(*delivery, 1, false)
+            .await
+            .unwrap();
+        assert_eq!(inbox(&f, &message).await, ("queued".into(), None));
+        if !ended {
+            assert!(next(&f, &a).await.is_none());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unconfirmed_message_is_neither_queued_nor_written_again() {
+    let (f, a) = working().await;
+    let message = says(&f, "unknown", "Please check the date.").await;
+    let mut delivery = next(&f, &a).await.unwrap();
+    write(&f, &mut delivery);
+    // Core restarts: the one-use value is gone.
+    drop(delivery);
+    let reopened = Store::open(&f.root.join("core.sqlite3")).await.unwrap();
+    assert_eq!(inbox(&f, &message).await.0, "consumed");
+    let state: String = sqlx::query_scalar("SELECT state FROM production_steering")
+        .fetch_one(&reopened.pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "delivery_unknown");
+    says(&f, "following", "And the time.").await;
+    assert!(next(&f, &a).await.is_none());
+}
+
+/// Core died between taking a message and writing it, or right after: only
+/// the first goes back in line when the window ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_never_written_waits_again_when_its_window_ends() {
+    for written in [false, true] {
+        let (f, a) = working().await;
+        let run = a.provider.run.run_id.to_string();
+        let message = says(&f, "taken", "Please check the date.").await;
+        let mut delivery = next(&f, &a).await.unwrap();
+        if written {
+            write(&f, &mut delivery);
+        }
+        drop(delivery);
+        let window = Uuid::new_v4();
+        let mut tx = f.store.begin_writer().await.unwrap();
+        sqlx::query("PRAGMA defer_foreign_keys=ON")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE execution_windows SET id=?")
+            .bind(window.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE execution_window_inputs SET window_id=?")
+            .bind(window.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let back = hand_back_unwritten(&mut tx, &window).await.unwrap();
+        tx.commit().await.unwrap();
+        if written {
+            assert!(back.is_empty());
+            assert_eq!(inbox(&f, &message).await, ("consumed".into(), Some(run)));
+        } else {
+            assert_eq!(back, [message.event_id.to_string()]);
+            assert_eq!(inbox(&f, &message).await, ("queued".into(), None));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_no_plain_message_of_the_owner_waits_as_before() {
+    for (text, author) in [
+        ("stop", InputAuthor::Owner),
+        ("Stop!", InputAuthor::Owner),
+        ("Owner: STOP", InputAuthor::Owner),
+        ("/unknown now", InputAuthor::Owner),
+        ("Please look at this.", InputAuthor::Member),
+    ] {
+        let (f, a) = working().await;
+        let held = arrives(&f, "held", text, author).await;
+        assert!(next(&f, &a).await.is_none(), "{text}");
+        assert_eq!(inbox(&f, &held).await, ("queued".into(), None));
+        // Nothing typed later passes it.
+        says(&f, "later", "A later message.").await;
+        assert!(next(&f, &a).await.is_none(), "{text}");
+    }
+    let (f, a) = working().await;
+    says(&f, "photo", "See the photo.").await;
+    sql(
+        &f,
+        "UPDATE whatsapp_ingress_events SET expects_media=1 WHERE event_id='photo'",
+        &[],
+    )
+    .await;
+    assert!(next(&f, &a).await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_owners_own_request_in_a_chosen_chat_is_added_to() {
+    let (mut f, a) = working().await;
+    says(&f, "mine", "Use the other file.").await;
+    for (chats, joins) in [
+        (SteerWaiting::Off, false),
+        (SteerWaiting::Only(Default::default()), false),
+        (
+            SteerWaiting::Only(std::sync::Arc::new([f.conversation.clone()].into())),
+            true,
+        ),
+    ] {
+        f.handle = f.handle.clone().with_steer_waiting(chats);
+        assert_eq!(next(&f, &a).await.is_some(), joins);
+    }
+}
+
+#[test]
+fn only_a_bare_word_or_a_slash_is_a_command() {
+    for text in [
+        "stop",
+        " Stop. ",
+        "/goal x",
+        "Name: stop",
+        "Name: /help",
+        "iptal!",
+    ] {
+        assert!(command(text), "{text}");
+    }
+    for text in ["stop the server at 5", "please stop", "Name: hello", ""] {
+        assert!(!command(text), "{text}");
+    }
+}

@@ -62,6 +62,8 @@ struct Tracked {
     /// It was there when the slice started and Core has not called it open
     /// since.
     old: bool,
+    /// How many messages its turn had taken in at the last look.
+    joining: Option<usize>,
 }
 
 /// The slice's rebuildable state for one binding.
@@ -289,6 +291,7 @@ impl State {
                 final_effect: None,
                 settled: false,
                 old: !self.started,
+                joining: None,
             },
         );
     }
@@ -512,6 +515,14 @@ impl Tracked {
         let Some(attempt) = evidence.attempts.last() else {
             return Ok(());
         };
+        let joining = evidence.joining.len();
+        if self.joining.is_some_and(|known| known < joining)
+            && self.message_id == attempt.message_id
+            && !self.state.matched_runs.is_empty()
+        {
+            self.state.added = Some(inrun::state::Added::Noticed);
+        }
+        self.joining = Some(joining);
         if self.message_id != attempt.message_id {
             self.message_id.clone_from(&attempt.message_id);
             self.event_id.clone_from(&attempt.event_id);
@@ -1079,6 +1090,8 @@ mod tests {
         states: Mutex<BTreeMap<String, AnswerState>>,
         /// The messages in the queue, where Core can say.
         queued: Mutex<Option<Vec<String>>>,
+        /// The messages the running turn took in.
+        joining: Mutex<Vec<String>>,
     }
 
     impl TestView {
@@ -1096,6 +1109,7 @@ mod tests {
                 timers: Vec::new(),
                 states: Mutex::default(),
                 queued: Mutex::default(),
+                joining: Mutex::default(),
             }
         }
 
@@ -1213,14 +1227,16 @@ mod tests {
             if input != MESSAGE {
                 return Ok(None);
             }
-            if !self.retry.load(std::sync::atomic::Ordering::Relaxed) {
+            let retry = self.retry.load(std::sync::atomic::Ordering::Relaxed);
+            let joining = self.joining.lock().unwrap().clone();
+            if !retry && joining.is_empty() {
                 return Ok(None);
             }
             Ok(Some(RecoveryEvidence {
                 attempts: vec![RecoveryAttempt {
-                    message_id: RETRY.into(),
-                    event_id: RETRY_EVENT.into(),
-                    sequence: 8,
+                    message_id: if retry { RETRY } else { MESSAGE }.into(),
+                    event_id: if retry { RETRY_EVENT } else { EVENT }.into(),
+                    sequence: if retry { 8 } else { 5 },
                     request_key: "fixture-retry".into(),
                     text: "Retry the check".into(),
                     admitted_ms: T0_MS + 60_000,
@@ -1235,14 +1251,15 @@ mod tests {
                     window_reconciled: false,
                     window_deadline_ms: None,
                     window_ended_ms: None,
-                    retry_of: Some(MESSAGE.into()),
+                    retry_of: retry.then(|| MESSAGE.into()),
                     source_run_id: None,
                     source_provider: None,
                     provider_generation: None,
                 }],
                 runs: Vec::new(),
                 joined: false,
-                joining: Vec::new(),
+                unconfirmed: false,
+                joining,
                 waiting_behind: false,
                 waited_until_ms: None,
             }))
@@ -1551,6 +1568,32 @@ mod tests {
                 .all(|pair| (10..=11).contains(&(pair[1] - pair[0]))),
             "{notes:?}"
         );
+    }
+
+    /// The owner adds to a long task: the next text goes out at once, a text
+    /// the turn was still writing does not count, and the pace stays after it.
+    #[tokio::test]
+    async fn the_first_text_after_an_added_message_does_not_wait() {
+        let view = TestView::new();
+        view.lease(true, 7200);
+        let (mut state, mut records) = (State::default(), Vec::new());
+        write_on(&view, &mut state, &mut records, 0..900).await;
+        // The turn took nothing in so far; the first look only counts.
+        view.joining.lock().unwrap().push("earlier".into());
+        write_on(&view, &mut state, &mut records, 900..930).await;
+        view.joining.lock().unwrap().push("added".into());
+        let after = write_on(&view, &mut state, &mut records, 930..1500).await;
+        let minutes: Vec<i64> = after
+            .iter()
+            .filter_map(|(_, text)| text.strip_prefix("Minute "))
+            .map(|text| text.trim_end_matches('.').parse().unwrap())
+            .collect();
+        assert_eq!(minutes, [16], "{after:?}");
+        let (at, _) = after
+            .iter()
+            .find(|(_, text)| text.starts_with("Minute 16"))
+            .unwrap();
+        assert!((960..=970).contains(at), "{at}");
     }
 
     /// The minute-by-minute payloads of a long task, from `from` on.

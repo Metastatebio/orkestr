@@ -45,6 +45,9 @@ pub struct RecoveryEvidence {
     /// The turn of another message of this chat took the latest attempt in:
     /// that message's answer, continuation or notice speaks for both.
     pub joined: bool,
+    /// It was written into another message's turn, that turn is answered, and
+    /// nothing ever confirmed that the turn read it.
+    pub unconfirmed: bool,
     /// Ingress roots of the messages the latest attempt's turn took in.
     pub joining: Vec<String>,
     /// A preceding Deep turn is still running, or when it stopped blocking.
@@ -101,6 +104,12 @@ const SUCCESSORS: &str = "
       JOIN source_admission_fences f ON f.message_id=m.id AND f.source_run_id=r.id
       WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.message_id=?3";
 
+/// SQL: input `i` went from the queue into a turn that is answered and
+/// never confirmed it. A turn settles its steer before it is accepted.
+const UNCONFIRMED: &str = "EXISTS(SELECT 1 FROM production_steering s
+      JOIN production_acceptances a ON a.run_id=s.run_id
+     WHERE s.event_id=i.event_id AND s.run_id=i.admitted_run_id
+       AND s.state='delivery_unknown' AND s.written_bytes>0)";
 /// Whether another message's Deep run took input `?1` in, and that message is
 /// one this binding answers. Anything else leaves the input without an answer
 /// here, so it keeps its own notice.
@@ -109,6 +118,9 @@ const JOINED: &str = "
       JOIN production_runs r ON r.id=i.admitted_run_id
       JOIN messages m ON m.id=r.message_id
      WHERE i.event_id=?1 AND i.state='consumed' AND r.event_id!=i.event_id AND r.role='deep'
+       AND NOT EXISTS(SELECT 1 FROM production_steering s
+                       WHERE s.event_id=i.event_id AND s.state='delivery_unknown' AND (s.written_bytes=0
+                         OR EXISTS(SELECT 1 FROM production_acceptances a WHERE a.run_id=s.run_id)))
        AND (EXISTS(SELECT 1 FROM whatsapp_ingress_events e
                     WHERE e.binding_id=?2 AND e.kind='message' AND e.state='admitted'
                       AND e.message_id=CASE WHEN substr(m.request_key,1,length(?3))=?3
@@ -121,6 +133,8 @@ const JOINING: &str = "
       FROM production_runs r
       JOIN reasoning_inbox i ON i.conversation_id=r.conversation_id
        AND i.sequence>r.scope_sequence AND i.state='consumed' AND i.admitted_run_id=r.id
+       AND NOT EXISTS(SELECT 1 FROM production_steering s
+                       WHERE s.event_id=i.event_id AND s.state='delivery_unknown' AND s.written_bytes=0)
       JOIN messages m ON m.id=i.message_id
      WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.event_id=?3 AND r.role='deep'
      ORDER BY i.sequence";
@@ -212,6 +226,13 @@ impl Store {
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
+        let unconfirmed = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM reasoning_inbox i WHERE i.event_id=? AND {UNCONFIRMED})"
+        ))
+        .bind(&latest.event_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
         let joined = sqlx::query_scalar(JOINED)
             .bind(&latest.event_id)
             .bind(binding)
@@ -240,6 +261,7 @@ impl Store {
             attempts,
             runs,
             joined,
+            unconfirmed,
             joining,
             waiting_behind,
             waited_until_ms,

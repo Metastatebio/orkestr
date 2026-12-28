@@ -127,6 +127,30 @@ fn deep_burst_quiet_ms(value: Option<&str>) -> i64 {
     }
 }
 
+/// Where a message the owner sends while their request runs goes into that
+/// running turn: `off` (default), `all`, or conversation IDs, comma-separated.
+const STEER_WAITING_ENV: &str = "ORKESTR_V2_STEER_WAITING_OWNER";
+
+fn steer_waiting(value: Option<&str>) -> orkestr_v2_store_sqlite::SteerWaiting {
+    use orkestr_v2_store_sqlite::SteerWaiting;
+    let chats = |list: &str| {
+        list.split(',')
+            .map(|id| id.trim().parse().map(orkestr_v2_contracts::ConversationId))
+            .collect::<Result<_, uuid::Error>>()
+    };
+    match value.map(str::trim) {
+        None | Some("" | "off") => SteerWaiting::Off,
+        Some("all") => SteerWaiting::All,
+        Some(list) => match chats(list) {
+            Ok(chats) => SteerWaiting::Only(std::sync::Arc::new(chats)),
+            Err(_) => {
+                eprintln!("{STEER_WAITING_ENV} must be off, all or conversation IDs; using off");
+                SteerWaiting::Off
+            }
+        },
+    }
+}
+
 /// Agent timers' rolling 24-hour create cap: the server default (chats with
 /// other people and chats without an owner setting, default 24) and the
 /// default of chats the owner marked owner-only (default 200). Each is
@@ -218,6 +242,9 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     }
     .with_deep_burst_quiet_ms(deep_burst_quiet_ms(
         std::env::var(DEEP_BURST_QUIET_ENV).ok().as_deref(),
+    ))
+    .with_steer_waiting(steer_waiting(
+        std::env::var(STEER_WAITING_ENV).ok().as_deref(),
     ))
     .with_agent_timer_daily_caps(agent_timer_daily_caps(
         std::env::var(AGENT_TIMER_DAILY_ENV).ok().as_deref(),
@@ -589,7 +616,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::{
         agent_timer_daily_caps, coordinator_config_path, deep_burst_quiet_ms, read_v1_mcp_import,
-        PathBuf, Store, V1_MCP_IMPORT_MAX_BYTES,
+        steer_waiting, PathBuf, Store, V1_MCP_IMPORT_MAX_BYTES,
     };
     use std::{fmt::Write, io::Read};
 
@@ -676,6 +703,23 @@ mod tests {
         assert_eq!((caps.default, caps.owner_only), (Some(48), None));
         let caps = agent_timer_daily_caps(Some("0"), Some("lots"));
         assert_eq!((caps.default, caps.owner_only), (Some(24), Some(200)));
+    }
+
+    #[test]
+    fn a_message_joins_the_running_turn_only_where_it_is_switched_on() {
+        use orkestr_v2_store_sqlite::SteerWaiting;
+        for off in [None, Some(""), Some("off"), Some("yes"), Some("all,x")] {
+            assert_eq!(steer_waiting(off), SteerWaiting::Off, "{off:?}");
+        }
+        assert_eq!(steer_waiting(Some(" all ")), SteerWaiting::All);
+        let id = "6d1e0000-0000-4000-8000-000000000001";
+        let SteerWaiting::Only(chats) = steer_waiting(Some(&format!("{id}, {id}"))) else {
+            panic!("one conversation")
+        };
+        assert_eq!(
+            chats.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
+            [id]
+        );
     }
 
     #[test]
