@@ -75,7 +75,7 @@ whatsapp_route owner=core bindings=… created=… unchanged=… drained=… man
 account, before any drain. A refusal emits `ALERT whatsapp_route_refused
 reason=<code>`. Codes include `config_invalid`, `manifest_invalid`,
 `manifest_conflict`, `handover_invalid`, `handover_changed`,
-`handover_conflict`, `listener_failed`, `legacy_in_flight`,
+`handover_conflict`, `listener_failed`,
 `bindings_incomplete`, `peer_connected`, `concurrent_switch`, `disabled` and
 `store_unavailable`. A drain error emits
 `ALERT whatsapp_route_drain_failed binding=<id8>` and the listener stays up.

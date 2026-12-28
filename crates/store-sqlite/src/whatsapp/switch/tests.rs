@@ -667,7 +667,7 @@ async fn send_state(f: &Rehearsal, send: &str) -> String {
 }
 
 #[tokio::test]
-async fn rehearsal_legacy_reservation_holds_the_cut_until_its_outcome() {
+async fn rehearsal_an_input_keeps_the_path_that_reserved_it() {
     let f = Rehearsal::new().await;
     f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
     let egress = Egress::new(&f).await;
@@ -686,14 +686,6 @@ async fn rehearsal_legacy_reservation_holds_the_cut_until_its_outcome() {
     let AutomaticReplyReservationResult::Reserved(reservation) = reserved else {
         panic!("expected a fresh legacy reservation");
     };
-    // The cut refuses while the previous sender may still write.
-    assert_eq!(
-        f.take().await,
-        SwitchOutcome::Refused {
-            reason: "legacy_in_flight"
-        }
-    );
-    assert_eq!(f.report().await.owner.as_deref(), Some("legacy"));
     let consumed = egress
         .handle
         .consume_automatic_reply(&egress.credential, reservation)
