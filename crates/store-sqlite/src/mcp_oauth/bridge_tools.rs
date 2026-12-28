@@ -25,7 +25,7 @@ pub(super) type ToolResult<T> = Result<T, &'static str>;
 pub(super) const FAILED: &str = "bridge_error";
 pub(super) const THREAD_MISSING: &str = "bridge_thread_not_found";
 const MESSAGE_MISSING: &str = "bridge_message_not_found";
-const SEND_KEY: &str = "mcp:";
+pub(super) const SEND_KEY: &str = "mcp:";
 pub(super) const HOURLY_LIMIT: i64 = 30;
 
 #[derive(Debug, Serialize)]
@@ -253,6 +253,97 @@ fn send_agent(request_key: &str) -> Option<&str> {
         .strip_prefix(SEND_KEY)
         .and_then(|rest| rest.split_once(':'))
         .map(|(agent, _)| agent)
+}
+
+/// The state of the input `message` that `agent` sent, and its answer.
+pub(super) async fn sent_state_on(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    agent: &str,
+    conversation: &str,
+    message: &str,
+) -> ToolResult<Value> {
+    let query = format!(
+        "SELECT m.id,m.request_key,i.state AS queue,r.state AS run,r.id AS run_id
+            FROM messages m {RUN_FOR_INPUT} WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?"
+    );
+    let row = sqlx::query(&query)
+        .bind(owner)
+        .bind(conversation)
+        .bind(message)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|_| FAILED)?
+        .ok_or(MESSAGE_MISSING)?;
+    if send_agent(row.get("request_key")) != Some(agent) {
+        return Err(MESSAGE_MISSING);
+    }
+    let state = input_state(row.get("queue"), row.get("run"));
+    if let Some(run) = row.get::<Option<String>, _>("run_id") {
+        let query = format!(
+            "SELECT a.completion_event_id, e.occurred_at, p.text FROM production_acceptances a
+                 JOIN events e ON e.id=a.event_id {evidence}
+                 LEFT JOIN production_payloads p ON p.id=(
+                    SELECT payload.id FROM production_payloads payload
+                    JOIN production_observations progress ON progress.event_id=payload.event_id
+                    WHERE payload.run_id=r.id AND payload.owner_id=a.owner_id
+                      AND payload.conversation_id=a.conversation_id AND progress.run_id=r.id
+                      AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
+                    ORDER BY progress.run_sequence DESC LIMIT 1)
+                  WHERE a.owner_id=? AND a.conversation_id=? AND r.id=?",
+            evidence = crate::production_runtime::ACCEPTED_RESULT_EVIDENCE,
+        );
+        if let Some(final_reply) = sqlx::query(&query)
+            .bind(owner)
+            .bind(conversation)
+            .bind(&run)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|_| FAILED)?
+        {
+            let text = final_reply
+                .get::<Option<String>, _>("text")
+                .unwrap_or_default();
+            if js_trim(&text) == "NO_REPLY" {
+                return Ok(
+                    json!({"status":"completed_without_reply","inputState":state,"reason":"no_reply"}),
+                );
+            }
+            if !text.is_empty() {
+                let utf16: Vec<_> = text.encode_utf16().take(16_001).collect();
+                return Ok(json!({"status":"answered","inputState":state,"reply":{
+                    "messageId":final_reply.get::<String,_>("completion_event_id"),
+                    "createdAt":final_reply.get::<String,_>("occurred_at"),
+                    "text":String::from_utf16_lossy(&utf16[..utf16.len().min(16_000)]),
+                    "truncated":utf16.len()>16_000
+                }}));
+            }
+        }
+    }
+    if matches!(state, "failed" | "cancelled") {
+        // V1 reports the input's own error, or turn_failed when the turn
+        // failed. Core keeps a closed failure class, never provider text.
+        let class: Option<String> = match row.get::<Option<String>, _>("run_id") {
+                Some(run) => sqlx::query_scalar(
+                    "SELECT class FROM production_failure_classes WHERE run_id=? ORDER BY rowid DESC LIMIT 1",
+                )
+                .bind(run)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(|_| FAILED)?,
+                None => None,
+            };
+        let error = class.or_else(|| (state == "failed").then(|| "turn_failed".to_owned()));
+        return Ok(json!({"status":"failed","inputState":state,"error":error}));
+    }
+    if state == "completed" && row.get::<Option<&str>, _>("run") == Some("succeeded") {
+        return Ok(
+            json!({"status":"completed_without_reply","inputState":state,"reason":"no_final_answer"}),
+        );
+    }
+    Ok(
+        json!({"status":"still_working","inputState":state,"hint":"Call wait_for_reply again, or subscribe to thread.message.created."}),
+    )
 }
 
 fn input_state(queue: Option<&str>, run: Option<&str>) -> &'static str {
@@ -665,87 +756,8 @@ impl Store {
     ) -> ToolResult<Value> {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let target = target(&mut tx, principal, Access::Observe, thread).await?;
-        let query = format!(
-            "SELECT m.id,m.request_key,i.state AS queue,r.state AS run,r.id AS run_id
-            FROM messages m {RUN_FOR_INPUT} WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?"
-        );
-        let row = sqlx::query(&query)
-            .bind(&principal.grant.owner_id)
-            .bind(&target.conversation_id)
-            .bind(message)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|_| FAILED)?
-            .ok_or(MESSAGE_MISSING)?;
-        if send_agent(row.get("request_key")) != Some(principal.grant.agent_id.as_str()) {
-            return Err(MESSAGE_MISSING);
-        }
-        let state = input_state(row.get("queue"), row.get("run"));
-        if let Some(run) = row.get::<Option<String>, _>("run_id") {
-            let query = format!(
-                "SELECT a.completion_event_id, e.occurred_at, p.text FROM production_acceptances a
-                 JOIN events e ON e.id=a.event_id {evidence}
-                 LEFT JOIN production_payloads p ON p.id=(
-                    SELECT payload.id FROM production_payloads payload
-                    JOIN production_observations progress ON progress.event_id=payload.event_id
-                    WHERE payload.run_id=r.id AND payload.owner_id=a.owner_id
-                      AND payload.conversation_id=a.conversation_id AND progress.run_id=r.id
-                      AND progress.kind='progress' AND progress.run_sequence<o.run_sequence
-                    ORDER BY progress.run_sequence DESC LIMIT 1)
-                  WHERE a.owner_id=? AND a.conversation_id=? AND r.id=?",
-                evidence = crate::production_runtime::ACCEPTED_RESULT_EVIDENCE,
-            );
-            if let Some(final_reply) = sqlx::query(&query)
-                .bind(&principal.grant.owner_id)
-                .bind(&target.conversation_id)
-                .bind(&run)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| FAILED)?
-            {
-                let text = final_reply
-                    .get::<Option<String>, _>("text")
-                    .unwrap_or_default();
-                if js_trim(&text) == "NO_REPLY" {
-                    return Ok(
-                        json!({"status":"completed_without_reply","inputState":state,"reason":"no_reply"}),
-                    );
-                }
-                if !text.is_empty() {
-                    let utf16: Vec<_> = text.encode_utf16().take(16_001).collect();
-                    return Ok(json!({"status":"answered","inputState":state,"reply":{
-                        "messageId":final_reply.get::<String,_>("completion_event_id"),
-                        "createdAt":final_reply.get::<String,_>("occurred_at"),
-                        "text":String::from_utf16_lossy(&utf16[..utf16.len().min(16_000)]),
-                        "truncated":utf16.len()>16_000
-                    }}));
-                }
-            }
-        }
-        if matches!(state, "failed" | "cancelled") {
-            // V1 reports the input's own error, or turn_failed when the turn
-            // failed. Core keeps a closed failure class, never provider text.
-            let class: Option<String> = match row.get::<Option<String>, _>("run_id") {
-                Some(run) => sqlx::query_scalar(
-                    "SELECT class FROM production_failure_classes WHERE run_id=? ORDER BY rowid DESC LIMIT 1",
-                )
-                .bind(run)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|_| FAILED)?,
-                None => None,
-            };
-            let error = class.or_else(|| (state == "failed").then(|| "turn_failed".to_owned()));
-            return Ok(json!({"status":"failed","inputState":state,"error":error}));
-        }
-        if state == "completed" && row.get::<Option<&str>, _>("run") == Some("succeeded") {
-            return Ok(
-                json!({"status":"completed_without_reply","inputState":state,"reason":"no_final_answer"}),
-            );
-        }
-        Ok(
-            json!({"status":"still_working","inputState":state,"hint":"Call wait_for_reply again, or subscribe to thread.message.created."}),
-        )
+        let (owner, agent) = (&principal.grant.owner_id, &principal.grant.agent_id);
+        sent_state_on(&mut tx, owner, agent, &target.conversation_id, message).await
     }
 
     /// The conversation's newest active Fast run: (run id, state, provider,

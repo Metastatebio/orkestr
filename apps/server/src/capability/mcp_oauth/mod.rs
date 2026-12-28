@@ -91,6 +91,7 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
                         | bridge::VOICE_TURN
                         | bridge::VOICE_ANSWER
                         | bridge::VOICE_LATEST
+                        | bridge::VOICE_PUSH
                 )
             })
 }

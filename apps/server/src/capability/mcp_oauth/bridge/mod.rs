@@ -2,8 +2,8 @@
 mod operations;
 pub(crate) use operations::{
     page_origin, voice_resource, Download, GermanConfig, Links, Upload, VoiceCalls, VoiceModel,
-    DOWNLOAD, DOWNLOADS, UPLOAD, UPLOADS, UPLOAD_LIMIT, VOICE, VOICE_ANSWER, VOICE_LATEST,
-    VOICE_LIMIT, VOICE_TURN,
+    VoicePush, DOWNLOAD, DOWNLOADS, UPLOAD, UPLOADS, UPLOAD_LIMIT, VOICE, VOICE_ANSWER,
+    VOICE_LATEST, VOICE_LIMIT, VOICE_PUSH, VOICE_TURN,
 };
 mod tools;
 

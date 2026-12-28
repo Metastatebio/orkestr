@@ -4,13 +4,14 @@
 //! input, never the owner's own words, so it cannot answer an approval.
 use super::super::super::{base, now_ms, runtime};
 use super::super::bearer;
+use super::voice_push::Address;
 use crate::AppState;
 use axum::{
     body::{to_bytes, Body},
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use orkestr_v2_store_sqlite::mcp_oauth::voice_question_key;
@@ -35,6 +36,7 @@ pub(crate) const PREFIX: &str = "/mcp/voice/";
 pub(crate) const TURN: &str = "/mcp/voice/turn";
 pub(crate) const ANSWER: &str = "/mcp/voice/turn/{id}";
 pub(crate) const LATEST: &str = "/mcp/voice/latest";
+pub(crate) const PUSH: &str = "/mcp/voice/push";
 /// Siri gives a request about 30 seconds.
 const WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
 /// The guard's limit for these routes: the wait and the work around it.
@@ -79,6 +81,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route(TURN, post(turn))
         .route(ANSWER, get(answer))
         .route(LATEST, get(latest))
+        .route(PUSH, put(address))
 }
 
 #[derive(Deserialize)]
@@ -239,6 +242,7 @@ struct Voice {
     token: String,
     resource: String,
     chat: String,
+    grant: String,
 }
 
 async fn open(state: AppState, headers: &HeaderMap) -> Result<(Voice, Place), &'static str> {
@@ -253,8 +257,9 @@ async fn open(state: AppState, headers: &HeaderMap) -> Result<(Voice, Place), &'
         token,
         resource,
         chat: String::new(),
+        grant: String::new(),
     };
-    voice.chat = voice.live().await?;
+    (voice.chat, voice.grant) = voice.live().await?;
     Ok((voice, place))
 }
 
@@ -265,11 +270,13 @@ impl Voice {
         work.await
     }
 
-    /// The conversation of the key while it is live and its chat is open.
-    async fn live(&self) -> Result<String, &'static str> {
+    /// The chat and the grant of the key while it is live and its chat is open.
+    async fn live(&self) -> Result<(String, String), &'static str> {
         let store = &self.state.store;
         let voice = store.mcp_voice(&self.token, &self.resource, now_ms());
-        Ok(self.store(voice).await?.conversation)
+        let voice = self.store(voice).await?;
+        let grant = voice.grant_id().to_owned();
+        Ok((voice.conversation, grant))
     }
 
     fn working_key(&self, question: &str) -> String {
@@ -356,8 +363,9 @@ async fn latest(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let store = &voice.state.store;
     let newest = store.mcp_voice_latest(&voice.token, &voice.resource, now_ms());
     match voice.store(newest).await {
-        Ok(Some((text, at))) => {
+        Ok(Some((text, at, id))) => {
             let mut body = answered(&text);
+            body["id"] = id.into();
             body["at"] = jiff::Timestamp::from_millisecond(at)
                 .map(|at| format!("{at:.3}"))
                 .unwrap_or_default()
@@ -372,6 +380,33 @@ async fn latest(State(state): State<AppState>, headers: HeaderMap) -> Response {
 }
 
 const NO_CHAT: &str = "no_chat_has_this_id";
+
+/// The app's push address of this device. It replaces the one before.
+async fn address(State(state): State<AppState>, headers: HeaderMap, body: Body) -> Response {
+    let (voice, _place) = match open(state, &headers).await {
+        Ok(opened) => opened,
+        Err(code) => return refusal(code),
+    };
+    let body = to_bytes(body, 1024).await.unwrap_or_default();
+    let Ok(address) = serde_json::from_slice::<Address>(&body) else {
+        return say(
+            StatusCode::BAD_REQUEST,
+            "invalid",
+            "This is no push address.",
+        );
+    };
+    let kept = voice.state.voice_push.keep(&voice.grant, address).await;
+    match kept {
+        Ok(()) => Json(json!({"status":"kept"})).into_response(),
+        Err("invalid") => say(
+            StatusCode::BAD_REQUEST,
+            "invalid",
+            "This is no push address.",
+        ),
+        Err(_) => refusal("bridge_error"),
+    }
+}
+
 const TASK: &str = r#"The owner of Orkestr asks you something by voice. Orkestr has many chats, each \
 with its own assistant. Answer with exactly one JSON object and nothing else, one of:
 {"say":"..."} - your answer, read aloud: one to three short sentences in the language of the question, \
@@ -574,4 +609,4 @@ fn spoken(text: &str) -> (String, bool) {
 
 #[cfg(test)]
 #[path = "voice_tests.rs"]
-mod tests;
+pub(super) mod tests;

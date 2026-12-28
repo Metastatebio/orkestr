@@ -996,7 +996,7 @@ fn remote_status(name: &str) -> Value {
     cases.into_iter().find(|case| case["name"] == name).unwrap()["expected"].clone()
 }
 
-async fn accept_synthetic_reply(
+pub(super) async fn accept_synthetic_reply(
     state: &AppState,
     grant: &Grant,
     conversation: &ConversationId,

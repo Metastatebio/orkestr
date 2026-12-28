@@ -15,7 +15,8 @@ orkestr-v2-restricted = { path = "../../crates/restricted" }
 axum = { version = "=0.8.6", features = ["ws"] }
 # The desk view proxy passes a desk's WebSocket through unchanged after the upgrade
 # (both already in Cargo.lock through axum).
-hyper = { version = "=1.12.0", default-features = false }
+# `http2` and `client`: Apple takes pushes only over HTTP/2 (adds h2).
+hyper = { version = "=1.12.0", default-features = false, features = ["client", "http2"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
 # `ServiceExt::oneshot`: the live channel reads watched paths through the API router.
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
@@ -50,6 +51,8 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 webpki-roots = "=1.0.10"
 
 [dev-dependencies]
+# The fake Apple push service of the voice tests.
+hyper = { version = "=1.12.0", default-features = false, features = ["server"] }
 orkestr-v2-store-sqlite = { path = "../../crates/store-sqlite", features = ["coordinator-test-fixtures"] }
 sqlx.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

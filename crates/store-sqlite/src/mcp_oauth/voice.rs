@@ -9,7 +9,8 @@ use super::{
     bridge_tools::{
         admit_on, send_key, send_room, unrestricted, SendError, ToolResult, FAILED, THREAD_MISSING,
     },
-    listed_conversations_on, principal_on, random_secret, scopes_json, secret_hash, upsert_grant,
+    listed_conversations_on, listed_on, principal_on, random_secret, scopes_json, secret_hash,
+    upsert_grant,
     voice_context::{clean, safe},
     BridgeConversation, FilePermission, Grant, Permission, NO_END_MS,
 };
@@ -36,10 +37,17 @@ const NOTE_LENGTH: usize = 400;
 const LEFT_OUT: &str = "The answer may hold a password. Please look in the app.";
 
 /// A live key: its grant, its device and its own chat.
+#[derive(Clone)]
 pub struct VoiceKey {
     pub(super) grant: Grant,
     pub conversation: String,
     device: String,
+}
+
+impl VoiceKey {
+    pub fn grant_id(&self) -> &str {
+        &self.grant.grant_id
+    }
 }
 
 pub fn question_key(request_id: &str) -> String {
@@ -64,23 +72,34 @@ pub(super) async fn voice_on(
         .map_err(|_| FAILED)?
         .ok_or("bridge_grant_revoked")?
         .grant;
+    voice_of(conn, grant).await
+}
+
+/// The device of a live grant, if its own chat is open.
+pub(super) async fn voice_of(conn: &mut SqliteConnection, grant: Grant) -> ToolResult<VoiceKey> {
     let conversation = match &grant.observe {
         Permission::Threads(ids) if ids.len() == 1 => ids[0].clone(),
         _ => return Err(THREAD_MISSING),
     };
-    listed_conversations_on(&mut *conn, &grant.owner_id)
-        .await
-        .map_err(|_| FAILED)?
-        .into_iter()
-        .find(|chat| chat.conversation_id == conversation)
-        .ok_or(THREAD_MISSING)?;
-    unrestricted(conn, &conversation).await?;
+    open_chat(conn, &grant.owner_id, &conversation).await?;
     let device = grant.client_name.trim_end_matches(" voice key").to_owned();
     Ok(VoiceKey {
         grant,
         conversation,
         device,
     })
+}
+
+/// One listed, unrestricted chat.
+pub(super) async fn open_chat(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    chat: &str,
+) -> ToolResult<BridgeConversation> {
+    let listed = listed_on(&mut *conn, owner, Some(chat)).await;
+    let chat = listed.map_err(|_| FAILED)?.pop().ok_or(THREAD_MISSING)?;
+    unrestricted(conn, &chat.conversation_id).await?;
+    Ok(chat)
 }
 
 /// The listed, unrestricted chats of the owner, without any voice chat.
@@ -125,20 +144,29 @@ pub(super) async fn still(
     }
 }
 
+/// Whose words a line of the voice chat are.
+#[derive(Clone, Copy)]
+pub(super) enum Who<'a> {
+    Device,
+    Model(&'a str),
+    Chat,
+}
+
 /// Keeps one line of the voice chat. The app shows it as a post; nothing runs.
-async fn keep(
+pub(super) async fn keep(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     voice: &VoiceKey,
     key: String,
-    model: Option<&str>,
+    who: Who<'_>,
     text: &str,
     now_ms: i64,
 ) -> ToolResult<PostReceipt> {
     let owner = OwnerId(Uuid::parse_str(&voice.grant.owner_id).map_err(|_| FAILED)?);
     let chat = ConversationId(Uuid::parse_str(&voice.conversation).map_err(|_| FAILED)?);
-    let label = match model {
-        Some(_) => "Voice assistant".to_owned(),
-        None => format!("Spoken on {}", voice.device),
+    let (label, model) = match who {
+        Who::Device => (format!("Spoken on {}", voice.device), None),
+        Who::Model(model) => ("Voice assistant".into(), Some(model)),
+        Who::Chat => ("Answer to a note".into(), None),
     };
     let post = ConversationPostRequest {
         request_key: key,
@@ -159,7 +187,10 @@ async fn keep(
             ResourceError::Conflict("conversation_post_conflict") => "bridge_request_conflict",
             _ => FAILED,
         })?;
-    // The device hears it; no adapter ever has to deliver it.
+    if !matches!(who, Who::Device) {
+        // Until the device hears it (`voice_push`).
+        return Ok(kept);
+    }
     sqlx::query(
         "UPDATE conversation_posts SET delivered_ms=created_ms WHERE id=? AND delivered_ms IS NULL",
     )
@@ -239,7 +270,7 @@ impl Store {
         if let Some(id) = known(&mut tx, &voice, &asked, &text, now_ms).await? {
             return Ok((id, false));
         }
-        let kept = keep(&mut tx, &voice, asked, None, &text, now_ms).await?;
+        let kept = keep(&mut tx, &voice, asked, Who::Device, &text, now_ms).await?;
         tx.commit().await.map_err(|_| FAILED)?;
         Ok((kept.post.id.to_string(), true))
     }
@@ -259,7 +290,7 @@ impl Store {
         let voice = voice_on(&mut tx, key, resource, now_ms).await?;
         let answer = answer_key(question);
         let text = safe(text).unwrap_or_else(|| LEFT_OUT.into());
-        keep(&mut tx, &voice, answer, Some(model), &text, now_ms).await?;
+        keep(&mut tx, &voice, answer, Who::Model(model), &text, now_ms).await?;
         tx.commit().await.map_err(|_| FAILED)
     }
 
@@ -300,7 +331,7 @@ impl Store {
             &mut tx,
             &voice,
             answer_key(question),
-            Some(model),
+            Who::Model(model),
             &answer,
             now_ms,
         );
@@ -333,7 +364,8 @@ impl Store {
         Ok(())
     }
 
-    /// The key of a question of this device and its answer, if there is one.
+    /// The key of a question of this device and its answer, if there is one. The
+    /// id of an answer, as in a push, gives that answer.
     pub async fn mcp_voice_turn(
         &self,
         key: &str,
@@ -343,12 +375,13 @@ impl Store {
     ) -> ToolResult<(String, Option<String>)> {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let voice = voice_on(&mut tx, key, resource, now_ms).await?;
-        sqlx::query_as(
-            "SELECT q.request_key,a.text FROM conversation_posts q
+        let turn: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT q.request_key,a.text,CASE WHEN a.delivered_ms IS NULL THEN a.id END FROM conversation_posts q
                LEFT JOIN conversation_posts a ON a.owner_id=q.owner_id
-                AND a.conversation_id=q.conversation_id AND a.request_key=?4
+                AND a.conversation_id=q.conversation_id 
+                AND (a.request_key=?4 OR a.id=q.id AND a.request_key GLOB 'voice-a:*')
               WHERE q.owner_id=?1 AND q.conversation_id=?2 AND q.id=?3
-                AND q.request_key GLOB 'voice-q:*'",
+                AND q.request_key GLOB 'voice-*'",
         )
         .bind(&voice.grant.owner_id)
         .bind(&voice.conversation)
@@ -356,21 +389,26 @@ impl Store {
         .bind(answer_key(question))
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| FAILED)?
-        .ok_or("bridge_message_not_found")
+        .map_err(|_| FAILED)?;
+        let (question, text, unheard) = turn.ok_or("bridge_message_not_found")?;
+        drop(tx);
+        if let Some(answer) = unheard {
+            self.mcp_voice_heard(&answer, now_ms).await.ok();
+        }
+        Ok((question, text))
     }
 
-    /// Text and time of this device's newest answer.
+    /// Text, time and id of this device's newest answer.
     pub async fn mcp_voice_latest(
         &self,
         key: &str,
         resource: &str,
         now_ms: i64,
-    ) -> ToolResult<Option<(String, i64)>> {
+    ) -> ToolResult<Option<(String, i64, String)>> {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let voice = voice_on(&mut tx, key, resource, now_ms).await?;
-        sqlx::query_as(
-            "SELECT text,created_ms FROM conversation_posts
+        let newest: Option<(String, i64, String, Option<i64>)> = sqlx::query_as(
+            "SELECT text,created_ms,id,delivered_ms FROM conversation_posts
               WHERE owner_id=? AND conversation_id=? AND request_key GLOB 'voice-a:*'
               ORDER BY created_ms DESC,rowid DESC LIMIT 1",
         )
@@ -378,7 +416,12 @@ impl Store {
         .bind(&voice.conversation)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| FAILED)
+        .map_err(|_| FAILED)?;
+        drop(tx);
+        if let Some((_, _, answer, None)) = &newest {
+            self.mcp_voice_heard(answer, now_ms).await.ok();
+        }
+        Ok(newest.map(|(text, at, id, _)| (text, at, id)))
     }
 
     /// Create a key with its own voice chat and return it once. `Conflict` at
@@ -470,7 +513,8 @@ impl Store {
     }
 }
 
-/// The last lines of the voice chat, oldest first.
+/// The last lines of the voice chat, oldest first. What chats answered to a
+/// note stays out: words of a chat never lead to a note.
 pub(super) async fn earlier(
     conn: &mut SqliteConnection,
     voice: &VoiceKey,
@@ -479,6 +523,7 @@ pub(super) async fn earlier(
     let mut lines: Vec<(bool, String)> = sqlx::query_as(
         "SELECT request_key GLOB 'voice-a:*',text FROM conversation_posts
           WHERE owner_id=? AND conversation_id=? AND id<>? AND request_key GLOB 'voice-*'
+            AND request_key NOT GLOB 'voice-a:note:*'
           ORDER BY created_ms DESC,rowid DESC LIMIT 6",
     )
     .bind(&voice.grant.owner_id)

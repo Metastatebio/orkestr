@@ -12,7 +12,12 @@ use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 use tower::ServiceExt as _;
 
 /// One HTTP call with `key` as bearer.
-async fn call(app: &Router, key: &str, uri: &str, body: Option<Value>) -> (u16, Value) {
+pub(in super::super) async fn call(
+    app: &Router,
+    key: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
     let request = Request::builder()
         .method(if body.is_some() { "POST" } else { "GET" })
         .uri(uri)
@@ -68,19 +73,21 @@ impl Model for Scripted {
     }
 }
 
-struct Lab {
-    dir: TempDir,
-    state: AppState,
-    app: Router,
-    grant: Grant,
+pub(in super::super) struct Lab {
+    pub(in super::super) dir: TempDir,
+    pub(in super::super) state: AppState,
+    pub(in super::super) app: Router,
+    pub(in super::super) grant: Grant,
     assistant: String,
     /// The chat called "Fixture".
-    chat: ConversationId,
+    pub(in super::super) chat: ConversationId,
     told: Arc<Mutex<Vec<String>>>,
     running: Arc<Mutex<usize>>,
 }
 
-async fn lab(script: impl Fn(usize, &str) -> Option<String> + Send + Sync + 'static) -> Lab {
+pub(in super::super) async fn lab(
+    script: impl Fn(usize, &str) -> Option<String> + Send + Sync + 'static,
+) -> Lab {
     let (dir, state, grant, assistant, chat) = fixture().await;
     let mut state = state.with_mcp_oauth(dir.path());
     let (told, running) = (Arc::default(), Arc::default());
@@ -101,11 +108,11 @@ async fn lab(script: impl Fn(usize, &str) -> Option<String> + Send + Sync + 'sta
     }
 }
 
-fn say(text: &str) -> Option<String> {
+pub(in super::super) fn say(text: &str) -> Option<String> {
     Some(json!({"say":text}).to_string())
 }
 
-fn note(chat: &str, text: &str, lang: &str) -> Option<String> {
+pub(in super::super) fn note(chat: &str, text: &str, lang: &str) -> Option<String> {
     Some(json!({"note":chat,"text":text,"lang":lang}).to_string())
 }
 
@@ -123,14 +130,14 @@ fn read(content: &str, name: &str) -> Option<String> {
 }
 
 impl Lab {
-    async fn key(&self, device: &str) -> String {
+    pub(in super::super) async fn key(&self, device: &str) -> String {
         let resource = resource(&self.state);
         let owner = &self.grant.owner_id;
         let key = (self.state.store).mcp_issue_voice_key(owner, device, &resource, now_ms());
         key.await.unwrap()
     }
 
-    async fn ask(&self, key: &str, id: &str, text: &str) -> (u16, Value) {
+    pub(in super::super) async fn ask(&self, key: &str, id: &str, text: &str) -> (u16, Value) {
         let question = json!({"request_id":id,"text":text});
         call(&self.app, key, TURN, Some(question)).await
     }
@@ -145,7 +152,7 @@ impl Lab {
         made.await.unwrap().0.conversation_id
     }
 
-    async fn notes(&self) -> Vec<(String, String, String)> {
+    pub(in super::super) async fn notes(&self) -> Vec<(String, String, String)> {
         sqlx::query_as(
             "SELECT m.conversation_id,m.text,a.author FROM messages m
                JOIN message_authors a ON a.message_id=m.id
@@ -156,7 +163,7 @@ impl Lab {
         .unwrap()
     }
 
-    async fn disconnect(&self) {
+    pub(in super::super) async fn disconnect(&self) {
         let (store, owner) = (&self.state.store, &self.grant.owner_id);
         for connection in store.mcp_connections(owner, now_ms()).await.unwrap() {
             if connection.client_name.ends_with(" voice key") {
@@ -177,7 +184,7 @@ impl Lab {
     }
 }
 
-async fn database(dir: &std::path::Path) -> SqliteConnection {
+pub(in super::super) async fn database(dir: &std::path::Path) -> SqliteConnection {
     let options = SqliteConnectOptions::new().filename(dir.join("core.sqlite3"));
     SqliteConnection::connect_with(&options).await.unwrap()
 }
