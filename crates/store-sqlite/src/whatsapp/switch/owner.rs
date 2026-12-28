@@ -271,17 +271,6 @@ async fn take_route(tx: &mut SqliteConnection, account_id: &str) -> Result<Switc
 
 /// The reason Core must not take the account now, if any.
 async fn precondition(tx: &mut SqliteConnection, account: &str) -> Result<Option<&'static str>> {
-    // An earlier reply may still be written. Wait for its outcome.
-    if scalar(
-        tx,
-        "SELECT count(*) FROM automatic_reply_sends WHERE account_scope=? AND state='reserved'",
-        account,
-    )
-    .await?
-        > 0
-    {
-        return Ok(Some("legacy_in_flight"));
-    }
     let routable = scalar(
         tx,
         "SELECT count(*) FROM whatsapp_ingress_bindings i

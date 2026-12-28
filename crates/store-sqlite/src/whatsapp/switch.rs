@@ -158,7 +158,6 @@ pub struct RouteReport {
     pub unresolved_attempts: i64,
     pub unmatched_acks: i64,
     pub unknown_released: i64,
-    pub legacy_reserved: i64,
 }
 
 impl RouteReport {
@@ -457,12 +456,6 @@ impl Store {
             &mut tx,
             "SELECT count(*) FROM whatsapp_send_evidence
              WHERE account_id=? AND evidence_id GLOB 'unknown-released:*'",
-            account_id,
-        )
-        .await?;
-        report.legacy_reserved = scalar(
-            &mut tx,
-            "SELECT count(*) FROM automatic_reply_sends WHERE account_scope=? AND state='reserved'",
             account_id,
         )
         .await?;
