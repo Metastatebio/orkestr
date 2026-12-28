@@ -226,6 +226,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         _ => None,
     };
     let database = home.join("core.sqlite3");
+    let steering = steer_waiting(std::env::var(STEER_WAITING_ENV).ok().as_deref());
+    eprintln!("{STEER_WAITING_ENV}: {steering}");
     let store = match StoreOperation::Startup.scope(Store::open(&database)).await {
         Ok(store) => store,
         Err(error) => {
@@ -243,9 +245,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     .with_deep_burst_quiet_ms(deep_burst_quiet_ms(
         std::env::var(DEEP_BURST_QUIET_ENV).ok().as_deref(),
     ))
-    .with_steer_waiting(steer_waiting(
-        std::env::var(STEER_WAITING_ENV).ok().as_deref(),
-    ))
+    .with_steer_waiting(steering)
     .with_agent_timer_daily_caps(agent_timer_daily_caps(
         std::env::var(AGENT_TIMER_DAILY_ENV).ok().as_deref(),
         std::env::var(AGENT_TIMER_OWNER_ONLY_DAILY_ENV)
@@ -703,6 +703,7 @@ mod tests {
         for off in [None, Some(""), Some("off"), Some("yes"), Some("all,x")] {
             assert_eq!(steer_waiting(off), SteerWaiting::Off, "{off:?}");
         }
+        assert_eq!(steer_waiting(None).to_string(), "off");
         assert_eq!(steer_waiting(Some(" all ")), SteerWaiting::All);
         let id = "6d1e0000-0000-4000-8000-000000000001";
         let SteerWaiting::Only(chats) = steer_waiting(Some(&format!("{id}, {id}"))) else {
@@ -712,6 +713,8 @@ mod tests {
             chats.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
             [id]
         );
+        let started = steer_waiting(Some(id)).to_string();
+        assert_eq!(started, format!("on for {id}"));
     }
 
     #[test]

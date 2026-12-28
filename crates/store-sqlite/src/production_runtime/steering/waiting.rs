@@ -19,6 +19,19 @@ pub enum SteerWaiting {
     Only(std::sync::Arc<std::collections::HashSet<ConversationId>>),
     All,
 }
+/// The mode Core names in its log at start.
+impl std::fmt::Display for SteerWaiting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Off => f.write_str("off"),
+            Self::All => f.write_str("on for all conversations"),
+            Self::Only(chats) => {
+                f.write_str("on for")?;
+                chats.iter().try_for_each(|chat| write!(f, " {chat}"))
+            }
+        }
+    }
+}
 impl SteerWaiting {
     fn on(&self, conversation: &ConversationId) -> bool {
         match self {
