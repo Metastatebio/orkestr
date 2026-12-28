@@ -71,15 +71,6 @@ pub(crate) async fn validate(
         return Err(StoreError::ProviderGenerationMismatch);
     }
     let Some(row) = row else {
-        let eligible = crate::ledger::continuous::admitted_is_current(
-            tx,
-            &owner.to_string(),
-            &conversation.to_string(),
-            &message.to_string(),
-            crate::conversation_resources::now_ms(),
-        )
-        .await
-        .map_err(|_| StoreError::Unavailable)?;
         // A session of the goals timer or a start for an alert, by this exact message.
         let me = owner.to_string();
         let outdated = crate::timers::goal_sessions::outdated(tx, owner, conversation, message)
@@ -88,7 +79,7 @@ pub(crate) async fn validate(
             || crate::ledger::alert_start::outdated(tx, &me, &message.to_string())
                 .await
                 .map_err(|_| StoreError::Unavailable)?;
-        return if eligible == Some(false) || outdated {
+        return if outdated {
             Err(StoreError::ProviderGenerationMismatch)
         } else {
             Ok(())

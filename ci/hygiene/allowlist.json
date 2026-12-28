@@ -85,8 +85,6 @@
   ["web-placement", "apps/ui/src/attachments/message_files.mjs"],
   ["web-placement", "apps/ui/src/attachments/message_files.test.mjs"],
   ["web-placement", "apps/ui/src/attachments/pasted_text.mjs"],
-  ["web-placement", "apps/ui/src/attachments/presentation.mjs"],
-  ["web-placement", "apps/ui/src/attachments/presentation.test.mjs"],
   ["web-placement", "apps/ui/src/attachments/preview_policy.mjs"],
   ["web-placement", "apps/ui/src/attachments/preview_policy.test.mjs"],
   ["web-placement", "apps/ui/src/beta_request.js"],

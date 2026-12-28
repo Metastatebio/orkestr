@@ -17,9 +17,7 @@ pub(crate) fn worked_on() -> String {
          WHERE json_extract(g.state,'$.status')='active' AND g.source_failure IS NULL
            AND NOT {} AND {PARTICIPATING} AND NOT {archived} AND NOT ({LINKED_PAUSE})
            AND NOT EXISTS(SELECT 1 FROM restricted_threads
-             WHERE conversation_id=g.conversation_id AND enabled=1)
-           AND NOT EXISTS(SELECT 1 FROM ledger_continuous_goals
-             WHERE owner_id=g.owner_id AND goal_id=g.id AND max_wakes>0)",
+             WHERE conversation_id=g.conversation_id AND enabled=1)",
         switched_off("g.owner_id", "g.conversation_id")
     )
 }

@@ -28,19 +28,6 @@ pub(super) struct Answer<'a> {
 /// Largest stored response value (the column's CHECK).
 const VALUE_MAX: usize = 8_192;
 
-pub(super) fn refuses_action(words: &str) -> bool {
-    let words = words.trim().trim_end_matches(['.', '!']);
-    [
-        "no",
-        "decline",
-        "no thanks",
-        "do not proceed",
-        "don't proceed",
-    ]
-    .iter()
-    .any(|refusal| words.eq_ignore_ascii_case(refusal))
-}
-
 pub(super) async fn respond(
     c: &mut Conn,
     ctx: &Ctx<'_>,
@@ -143,12 +130,7 @@ pub(super) async fn respond(
         }
         _ => return Err(ResourceError::Invalid),
     };
-    let continuous_decision = request
-        .request_key
-        .starts_with(CONTINUOUS_NO_PROGRESS_REQUEST);
-    let direction_answer =
-        continuous_decision && matches!(answer.value, ResponseValue::Text { .. });
-    if !answer.value.fits(request.kind) && !direction_answer {
+    if !answer.value.fits(request.kind) {
         return Err(ResourceError::Invalid);
     }
     if let ResponseValue::Choice { option, .. } = answer.value {
@@ -161,14 +143,6 @@ pub(super) async fn respond(
         value: recorder.value.as_ref().unwrap_or(answer.value),
         ..answer
     };
-    if continuous_decision
-        && matches!(answer.value, ResponseValue::Text { text } if ["continue", "yes", "approve"]
-            .iter().any(|word| text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case(word)))
-    {
-        return Err(ResourceError::Conflict(
-            "continuous_exact_approval_required",
-        ));
-    }
     let value = serde_json::to_string(answer.value).map_err(unavailable)?;
     if value.len() > VALUE_MAX {
         return Err(ResourceError::Invalid);
@@ -210,16 +184,14 @@ pub(super) async fn respond(
     receipt.note = note;
     match validation {
         ResponseValidation::Accepted => {
-            let declined = direction_answer
-                || matches!(
-                    answer.value,
-                    ResponseValue::Approval {
-                        decision: ApprovalDecision::Decline,
-                        ..
-                    }
-                )
-                || (goal_decision
-                    && matches!(answer.value, ResponseValue::Choice { option, .. } if option == "decline"));
+            let declined = matches!(
+                answer.value,
+                ResponseValue::Approval {
+                    decision: ApprovalDecision::Decline,
+                    ..
+                }
+            ) || (goal_decision
+                && matches!(answer.value, ResponseValue::Choice { option, .. } if option == "decline"));
             let state = if declined {
                 RequestState::Declined
             } else {
@@ -249,19 +221,8 @@ pub(super) async fn respond(
                 &event,
             )
             .await?;
-            let refused = continuous_decision
-                && match answer.value {
-                    ResponseValue::Text { text } => refuses_action(text),
-                    ResponseValue::Approval {
-                        decision: ApprovalDecision::Decline,
-                        ..
-                    } => true,
-                    _ => false,
-                };
             let (continuation, remaining) = if goal_decision {
                 super::goals::apply_answer(c, ctx, &request, declined).await?;
-                (None, Vec::new())
-            } else if refused {
                 (None, Vec::new())
             } else {
                 continue_after(

@@ -109,13 +109,7 @@ pub(super) fn value(request: &LedgerRequest, answer: &str) -> Option<ResponseVal
         RequestKind::Approval => {
             let action = request.action.as_ref()?;
             let number = parse_request_ref(&request.short_ref)?;
-            let Some(decision) = binding_text::approval_decision(answer, number) else {
-                return request
-                    .request_key
-                    .starts_with(CONTINUOUS_NO_PROGRESS_REQUEST)
-                    .then(|| super::binding_web::explicit_text(answer))
-                    .flatten();
-            };
+            let decision = binding_text::approval_decision(answer, number)?;
             Some(ResponseValue::Approval {
                 decision,
                 action_digest: action.digest.clone(),
