@@ -9,6 +9,7 @@ use orkestr_v2_contracts::{
     ConversationId, ConversationLineage, OwnerId, SidebarAuthor, SidebarKey, SIDEBAR_MAX_ENTRIES,
 };
 use sqlx::{Row, Sqlite, Transaction};
+use std::collections::BTreeMap;
 
 type Result<T> = std::result::Result<T, ResourceError>;
 
@@ -395,6 +396,8 @@ pub struct EventTime {
     pub reply: bool,
     pub event_id: String,
     pub occurred_at: String,
+    /// The input a reply answers, when it is that input's only accepted reply.
+    pub answers: Option<String>,
 }
 
 impl Store {
@@ -414,7 +417,12 @@ impl Store {
             .owner_scope(credential, owner, conversation, false)
             .await?;
         let mut rows = sqlx::query(
-            "SELECT sequence,kind,id,occurred_at FROM events WHERE conversation_id=? AND owner_id=? AND sequence>? \
+            "SELECT sequence,kind,id,occurred_at,
+               (SELECT r.message_id FROM production_acceptances a JOIN production_runs r ON r.id=a.run_id
+                WHERE a.event_id=events.id AND NOT EXISTS(
+                  SELECT 1 FROM production_runs o JOIN production_acceptances b ON b.run_id=o.id
+                  WHERE o.message_id=r.message_id AND o.id!=r.id)) AS answers
+             FROM events WHERE conversation_id=? AND owner_id=? AND sequence>?
              AND kind IN ('message_accepted','execution_accepted') ORDER BY sequence LIMIT ?",
         )
         .bind(conversation.to_string())
@@ -434,10 +442,48 @@ impl Store {
                     reply: r.get::<String, _>("kind") == "execution_accepted",
                     event_id: r.get("id"),
                     occurred_at: r.get("occurred_at"),
+                    answers: r.get("answers"),
                 })
                 .collect(),
             more,
         ))
+    }
+
+    /// Which of these outputs WhatsApp took whole (`true`) or refused in part
+    /// (`false`). An output that is open, unknown or not queued is absent.
+    /// `<effect>#<n>` holds the parts after the first nine.
+    pub async fn whatsapp_outcomes(
+        &self,
+        credential: &str,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        effects: &[String],
+    ) -> Result<BTreeMap<String, bool>> {
+        if effects.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut tx = self
+            .owner_scope(credential, owner, conversation, false)
+            .await?;
+        let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+            "SELECT w.value,min(s.state IN ('accepted','delivered','read')),max(s.state='refused')
+             FROM json_each(?3) w CROSS JOIN whatsapp_sends s
+               ON s.owner_id=?1 AND s.conversation_id=?2
+              AND s.source_effect_id>=w.value AND s.source_effect_id<w.value||'$'
+             GROUP BY w.value",
+        )
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .bind(serde_json::to_string(effects).map_err(|_| ResourceError::Invalid)?)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(rows
+            .into_iter()
+            .filter(|(_, sent, refused)| *sent || *refused)
+            .map(|(effect, sent, _)| (effect, sent))
+            .collect())
     }
 }
 

@@ -182,3 +182,48 @@ async fn withdrawal_and_first_attempt_exclude_each_other() {
         Err(RuntimeStoreError::Fenced)
     ));
 }
+
+#[tokio::test]
+async fn an_output_is_marked_only_when_whatsapp_took_all_of_it_or_refused_a_part() {
+    let f = Case::new().await;
+    for (identity, bodies, states) in [
+        ("whole", vec!["a", "b"], vec!["accepted", "read"]),
+        ("cut", vec!["a", "b"], vec!["delivered", "refused"]),
+        ("open", vec!["a", "b"], vec!["delivered", "queued"]),
+        ("unknown", vec!["a"], vec!["terminal_unknown"]),
+        ("long", vec!["a"], vec!["accepted"]),
+        ("long#1", vec!["b"], vec!["queued"]),
+    ] {
+        let sends = queue(&f, "web_answer", identity, &bodies).await;
+        for (send, state) in sends.iter().zip(states) {
+            sqlx::query("UPDATE whatsapp_sends SET state=? WHERE send_id=?")
+                .bind(state)
+                .bind(send)
+                .execute(&f.store.pool)
+                .await
+                .unwrap();
+        }
+    }
+    let (owner, chat): (String, String) =
+        sqlx::query_as("SELECT owner_id,conversation_id FROM whatsapp_sends LIMIT 1")
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+    let owner = orkestr_v2_contracts::OwnerId(Uuid::parse_str(&owner).unwrap());
+    let chat = orkestr_v2_contracts::ConversationId(Uuid::parse_str(&chat).unwrap());
+    f.store
+        .save_session("synthetic-marks", &owner)
+        .await
+        .unwrap();
+    let effect = |identity: &str| format!("whatsapp-egress:web_answer:{identity}");
+    let asked = ["whole", "cut", "open", "unknown", "long", "missing"].map(effect);
+    let marks = f
+        .store
+        .whatsapp_outcomes("synthetic-marks", &owner, &chat, &asked)
+        .await
+        .unwrap();
+    assert_eq!(
+        marks.into_iter().collect::<Vec<_>>(),
+        vec![(effect("cut"), false), (effect("whole"), true)]
+    );
+}

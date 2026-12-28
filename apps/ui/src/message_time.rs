@@ -1,5 +1,6 @@
 //! Message times in Europe/Berlin (CET/CEST, EU summer time rules). Pure; the browser clock comes in as
 //! `now_ms`.
+use orkestr_v2_contracts::WhatsappMark;
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -162,6 +163,14 @@ pub fn parse(value: &str) -> Option<i64> {
     Some(
         (days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s - offset * 60) * 1000 + millis,
     )
+}
+
+/// Tick shown next to the time of a reply, and its line in the details.
+pub fn whatsapp_label(mark: WhatsappMark) -> (&'static str, &'static str) {
+    match mark {
+        WhatsappMark::Sent => ("✓", "Sent to WhatsApp"),
+        WhatsappMark::NotSent => ("!", "Not sent to WhatsApp"),
+    }
 }
 
 /// The sequence the chat reads message times after: just before the oldest
