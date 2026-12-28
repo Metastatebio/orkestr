@@ -9,8 +9,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod service_levels;
 mod signals;
 mod task_links;
+pub use service_levels::*;
 pub use signals::*;
 pub use task_links::*;
 
