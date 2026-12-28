@@ -126,6 +126,8 @@ pub(in crate::capability_registry) async fn raise(
         link: None,
         occurred_at: Some(now),
         first_seen: None,
+        chat: None,
+        name_only: false,
     };
     let previous: Option<(String, bool, String, Option<String>)> = sqlx::query_as(
         "SELECT severity,action_item,title,what FROM operator_alerts
@@ -304,6 +306,8 @@ pub(in crate::capability_registry) async fn dispatch(
                 link: None,
                 occurred_at: Some(now),
                 first_seen: None,
+                chat: None,
+                name_only: false,
             };
             fallback(tx, owner, event, now).await?;
         }
@@ -380,6 +384,8 @@ pub(in crate::capability_registry) async fn resolve(
                 link: None,
                 occurred_at: Some(now),
                 first_seen: None,
+                chat: None,
+                name_only: false,
             };
             record_core_alert(tx, owner, &event, now)
                 .await

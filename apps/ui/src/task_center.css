@@ -44,7 +44,7 @@
 .background-work-settings { padding: .8rem 0; }
 .background-work-settings :is(p, h4, h5), .background-goal-settings :is(p, h4, h5) { margin: 0; }
 .background-work-settings p { max-width: 65ch; }
-.background-work-settings button, .background-policy summary { min-height: 44px; }
+.background-work-settings button, .background-policy summary, .goal-status { min-height: 44px; }
 .background-policy { border-top: 1px solid var(--border); padding-block: .65rem; width: 100%; }
 .background-policy details { max-width: 100%; }
 .background-policy label { display: grid; gap: .25rem; margin-block: .65rem; }

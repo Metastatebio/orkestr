@@ -2,6 +2,7 @@
 //! Rows never grant execution: Core admission repeats every source predicate
 //! and marks a row dispatched in the same transaction that admits its input.
 use super::*;
+use crate::ledger::system_admit::SYSTEM_WINDOW_KEY;
 use crate::production_runtime::cut_turn::CONTINUATION_PREFIX;
 use orkestr_v2_contracts::{
     ExecutionWindowQueued, QueuedWindowState, QueuedWindowWithdrawal, MAX_QUEUED_WINDOW_REQUESTS,
@@ -272,8 +273,10 @@ impl Store {
             if let Some(row) = by_key(&mut tx, &owner, conversation, request_key).await? {
                 if released_and_available(&mut tx, &owner, conversation, &row).await?
                     || (row.get::<&str, _>("state") == "queued"
-                        && request_key.starts_with(crate::ledger::system_admit::SYSTEM_WINDOW_KEY)
-                        && super::super::superseded_source::keep_or_retire_continuous_queued_in(
+                        && [SYSTEM_WINDOW_KEY, "timer-window:"]
+                            .iter()
+                            .any(|key| request_key.starts_with(key))
+                        && super::super::superseded_source::keep_or_retire_fenced_queued_in(
                             &mut tx,
                             &owner,
                             conversation,

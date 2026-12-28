@@ -20,6 +20,8 @@ Goals
 - Every chat with real work has one to three goals. Each says what is reached (--target, for example "50 per week") by its last day (--due YYYY-MM-DD). Take both from what the owner already said and record them yourself, without a question or an approval. When he changes a goal in any words, change it at once. A target or date of a recorded goal needs --expected-revision from snapshot. On a conflict read the goal again; a newer change by the owner stays. Leave out a target or date he never said; Core lists a goal without a date for him.
 - A new goal needs a new UUID, --title and --status active. A fourth open goal is refused: finish or merge one. A chat for tests or notices needs no goal.
 - Give every new task its goal with task-set-goal, and link or close every open task without one.
+- Core works on the active goals of a chat with its timer "Work on goals", once a day. When the owner wants another rhythm, change that timer with agent_timer.py upsert and the same label. A goal whose --next-check date (work-fields) has not come is passed over; clear the date when the wait ends earlier.
+- Blockers of all goals are in the owner's list. In each session record the whole list again with goal-update --blockers '[{{"text": "Offer is missing", "owner": "person:Supplier"}}]'; that is the check, and a list nobody checks for a week leaves the owner's view. The owner is who must act: owner, chat:NAME, person:NAME or machine:NAME. Core keeps since when. Turn an old plain text into this form or drop it. If one is on the owner, ask him once with a question; his answer clears it.
 Continuous work
 - Reuse relevant recorded goals. Preserve the owner's accepted objective and done condition. Use goal-update for changed progress, specific blockers and next recommendation, and goal-propose for a proposed objective change. Reuse an existing pending decision.
 - goal-event records a verified run or tool outcome; it does not prove the goal is complete. Keep routine checks internal and distinguish useful output or learning from a measured goal outcome.
@@ -61,6 +63,17 @@ def blocker_list(raw):
     return items
 
 
+def goal_blockers(raw):
+    items = blocker_list(raw)
+    for item in items:
+        who = item.get('owner') if isinstance(item, dict) else None
+        kind, _, name = (who if isinstance(who, str) else '').partition(':')
+        if who != 'owner' and not (kind in ('chat', 'person', 'machine') and name.strip()):
+            raise argparse.ArgumentTypeError('each blocker says who must act: {"text": "...", "owner": "owner"}, '
+                                             'or "chat:NAME", "person:NAME", "machine:NAME" as its owner')
+    return items
+
+
 def add_parsers(mutation):
     update = mutation('goal-update', 'Create a goal or record changed goal facts.')
     update.add_argument('goal_id')
@@ -73,7 +86,8 @@ def add_parsers(mutation):
     update.add_argument('--as-of-ms', type=int)
     update.add_argument('--progress')
     update.add_argument('--next-step', help='current concrete milestone for the thread goal')
-    update.add_argument('--blockers', type=blocker_list, metavar='JSON_ARRAY')
+    update.add_argument('--blockers', type=goal_blockers, metavar='JSON_ARRAY',
+                        help='the whole list with text, owner (who must act) and since_ms (optional); [] when nothing blocks')
     for field in ('evidence', 'linked-task-ids'):
         update.add_argument(f'--{field}', type=json.loads, metavar='JSON_ARRAY',
                             help='replace this list, use [] to clear it')
@@ -156,7 +170,8 @@ def snapshot_lines(snapshot):
             if goal.get(field):
                 out.append(f'    {field}: {json.dumps(goal[field], ensure_ascii=False)}')
         for note in goal.get('blockers') or []:
-            out.append(f'    {note if isinstance(note, str) else note["text"]}')
+            note = {'text': note} if isinstance(note, str) else note
+            out.append(f'    blocker: {note["text"]} | who must act: {note.get("owner") or "not said yet"} | since_ms: {note.get("since_ms") or "unknown"}')
         for gate in (goal.get('work_fields') or {}).get('gates') or []:
             out.append(f'    action gate: {json.dumps(gate, ensure_ascii=False)}')
         if not goal.get('linked_task_ids'):

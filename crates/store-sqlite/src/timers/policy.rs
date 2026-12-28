@@ -217,6 +217,10 @@ pub(super) async fn write_in(
         }
     }
     validate(&mut update, old.trigger.as_ref(), now_ms)?;
+    // Goal sessions run by the clock only.
+    if update.trigger.is_some() && super::goal_sessions::managed(tx, owner, namespace).await? {
+        return Err(HistoryError::Invalid);
+    }
     let mail = |trigger: &Option<TriggerConfig>| trigger.as_ref().and_then(|t| t.mail.clone());
     let (old_mail, new_mail) = (mail(&old.trigger), mail(&update.trigger));
     if old_mail != new_mail {
@@ -295,5 +299,4 @@ impl Store {
     }
 }
 #[cfg(test)]
-#[path = "policy_tests.rs"]
 mod tests;

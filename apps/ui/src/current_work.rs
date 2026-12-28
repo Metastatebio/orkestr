@@ -4,8 +4,8 @@ use crate::{
 };
 use dioxus::prelude::*;
 use orkestr_v2_contracts::ledger::{
-    GoalPace, GoalPage, GoalReview, LedgerGoal, NeedsYouRequest, RequestState, ThreadBrief,
-    OPEN_GOALS_MAX,
+    AdvisoryCheck, GoalFields, GoalPace, GoalPage, GoalReview, GoalSet, GoalSetTarget, GoalStatus,
+    LedgerCommand, LedgerGoal, NeedsYouRequest, RequestState, ThreadBrief, OPEN_GOALS_MAX,
 };
 use orkestr_v2_ui::{
     ledger,
@@ -18,8 +18,13 @@ pub fn CurrentWork(conversation: String) -> Element {
     let access = use_context::<TaskCenterAccess>();
     let mut refresh = use_signal(|| 0_u64);
     let mut revision = access.revision;
+    // The chat also works on its goals by itself: read them again every minute.
+    let clock = use_context::<LedgerState>().clock;
+    let minute = use_memo(move || clock() / 60_000);
     let page = use_resource(use_reactive((&conversation,), move |(conversation,)| {
         let _ = refresh();
+        let _ = minute();
+        let _ = (access.ledger.write_revision)();
         let path = format!("/api/v2/task-center/goals?conversation={conversation}");
         let session = access.session();
         async move {
@@ -69,7 +74,7 @@ pub fn CurrentWork(conversation: String) -> Element {
                 None => rsx! { p { role: "status", "Loading current work…" } },
                 Some(Err(message)) => rsx! { p { class: "ledger-error", role: "alert", "{message}" } },
                 Some(Ok(page)) => rsx! {
-                    Goals { goals: page.goals.clone() }
+                    Goals { conversation: conversation.clone(), goals: page.goals.clone() }
                     if let Some(brief) = &page.brief {
                         BriefContent { brief: brief.clone() }
                     } else {
@@ -77,6 +82,7 @@ pub fn CurrentWork(conversation: String) -> Element {
                     }
                 },
             }
+            crate::ledger_controller::LedgerFeedback { thread: Some(conversation.clone()) }
             QuestionLinks { conversation: conversation.clone(), required_only: false, scoped }
             if let Some(id) = orkestr_v2_ui::task_center::conversation_id(&conversation) {
                 crate::scoped_request_links::ScopedRequestLinks { conversation: id, scoped_ids }
@@ -90,13 +96,17 @@ pub fn CurrentWork(conversation: String) -> Element {
     }
 }
 
-/// The open goals in priority order, at most three.
+/// The open goals in priority order, at most three, and the paused ones to resume.
 #[component]
-fn Goals(goals: Vec<LedgerGoal>) -> Element {
+fn Goals(conversation: String, goals: Vec<LedgerGoal>) -> Element {
     let open = goals
         .iter()
         .filter(|goal| goal.pace.is_some_and(|pace| pace != GoalPace::Done));
     let hidden = open.clone().count().saturating_sub(OPEN_GOALS_MAX);
+    let paused: Vec<_> = goals
+        .iter()
+        .filter(|goal| goal.state.status == GoalStatus::Paused)
+        .collect();
     rsx! {
         dl { class: "current-work-facts",
             dt { "Goals" }
@@ -108,10 +118,56 @@ fn Goals(goals: Vec<LedgerGoal>) -> Element {
                         if let Some(due) = &goal.state.due { "by {due} · " }
                         {goal.pace.map(|pace| pace.label())}
                     }
+                    if let AdvisoryCheck::Date { date, .. } = &goal.work_fields.next_check {
+                        p { class: "ledger-meta", "Next check: {date}" }
+                    }
+                    GoalStatusButton { conversation: conversation.clone(), goal: goal.clone() }
                 }
             }
             if open.clone().next().is_none() { dd { "No goal recorded yet." } }
             if hidden > 0 { dd { "+{hidden} more" } }
+        }
+        if !paused.is_empty() {
+            details { class: "paused-goals",
+                summary { "Paused goals ({paused.len()})" }
+                for goal in paused {
+                    p { key: "{goal.id}", "data-goal": "{goal.id}", "{goal.state.title} "
+                        GoalStatusButton { conversation: conversation.clone(), goal: goal.clone() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One tap pauses the goal, or takes it up again.
+#[component]
+fn GoalStatusButton(conversation: String, goal: LedgerGoal) -> Element {
+    let access = use_context::<TaskCenterAccess>();
+    let paused = goal.state.status == GoalStatus::Paused;
+    let key = format!("goal-status:{}", goal.id);
+    let busy = access.ledger.busy.read().contains(&key);
+    rsx! {
+        button { r#type: "button", class: "goal-status", disabled: busy,
+            onclick: move |_| {
+                let state = &goal.state;
+                access.ledger.send.call((
+                    Some(conversation.clone()),
+                    (key.clone(), "Goal".into(), LedgerCommand::GoalSet(GoalSet {
+                        target: GoalSetTarget::Status { goal_id: goal.id, expected_revision: goal.revision },
+                        fields: GoalFields {
+                            title: state.title.clone(),
+                            objective: state.objective.clone().unwrap_or_else(|| state.title.clone()),
+                            status: if paused { GoalStatus::Active } else { GoalStatus::Paused },
+                            progress: state.progress.clone(),
+                            next_step: state.next_recommendation.clone(),
+                        },
+                        position: None,
+                        tell_thread: false,
+                    })),
+                ));
+            },
+            if paused { "Resume goal" } else { "Pause goal" }
         }
     }
 }

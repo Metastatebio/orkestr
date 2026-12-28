@@ -269,7 +269,7 @@ async fn zeros_from_joining_the_list_leave_two_starts_a_day_and_zeros_of_the_own
     lab.next_turn("starts").await;
 
     let joined = lab
-        .count("SELECT enrolled_ms FROM ledger_enrollments")
+        .count("SELECT max(enrolled_ms) FROM ledger_enrollments")
         .await;
     let allowed = async |updated: i64| {
         write_limits(&lab, [0, 0, 0, updated]).await;
@@ -278,8 +278,9 @@ async fn zeros_from_joining_the_list_leave_two_starts_a_day_and_zeros_of_the_own
         let limits = super::system_limits::limits_for_deadline(&mut db, &owner, &chat);
         limits.await.unwrap().per_day
     };
-    assert_eq!(allowed(joined + 59_000).await, 2, "written as it joined");
-    assert_eq!(allowed(joined + 61_000).await, 0, "set by the owner later");
+    assert_eq!(allowed(0).await, 2, "written as it joined");
+    assert_eq!(allowed(joined + 10).await, 2, "written so before");
+    assert_eq!(allowed(joined + 61_000).await, 0, "set by the owner");
     let four = lab.task("four").await;
     let saved = deadline(&lab, "four", four, Some(at)).await;
     assert_eq!(saved.note.as_deref(), Some("deadline_starts_off"));

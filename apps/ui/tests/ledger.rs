@@ -278,6 +278,7 @@ fn needs_you_groups_only_unresolved_requests_and_orders_by_creation() {
         item
     };
     let list = NeedsYou::from_snapshot(NeedsYouSnapshot {
+        alerts: 0,
         items: vec![
             request_at(T1, C1, 200, "open"),
             request_at(T2, c2, 150, "open"),
@@ -318,6 +319,7 @@ fn needs_you_groups_only_unresolved_requests_and_orders_by_creation() {
 fn omitted_cards_still_contribute_to_global_and_thread_counts() {
     let c2 = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
     let list = NeedsYou::from_snapshot(NeedsYouSnapshot {
+        alerts: 0,
         items: vec![card(None)],
         by_conversation: [(C1.into(), 2), (c2.into(), 200)].into(),
         total: 202,

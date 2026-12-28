@@ -18,6 +18,8 @@ pub(super) fn event(id: &str, severity: Severity) -> AlertEvent {
         link: Some("https://example.invalid/alerts".into()),
         occurred_at: None,
         first_seen: None,
+        chat: None,
+        name_only: false,
     }
 }
 
@@ -203,9 +205,17 @@ async fn the_mark_never_goes_back_nor_past_what_core_has_opened() {
     case.finish().await;
 }
 
+/// A warning that asks the owner for nothing.
+fn quiet(name: &str, at: i64) -> AlertEvent {
+    AlertEvent {
+        action_item: false,
+        ..named(name, "1", Severity::Warn, at)
+    }
+}
+
 async fn fill(case: &LedgerCase, prefix: &str, count: usize, at: i64) {
     let rows: Vec<_> = (0..count)
-        .map(|i| named(&format!("{prefix}{i}"), "1", Severity::Warn, at))
+        .map(|i| quiet(&format!("{prefix}{i}"), at))
         .collect();
     for batch in rows.chunks(BATCH_MAX) {
         write(case, batch).await;
@@ -220,7 +230,7 @@ async fn a_full_list_never_hides_an_unseen_opening_or_lets_a_mark_cover_it() {
     fill(&case, "old", LIST_MAX, now).await;
     see(&case, i64::MAX).await;
     // Late, with an older time than everything in the full list.
-    let late = named("late", "1", Severity::Warn, now - HOUR_MS);
+    let late = quiet("late", now - HOUR_MS);
     write(&case, &[late]).await;
     assert_eq!(new_names(&case).await, ["late"]);
     // More new ones than fit: marking all that is shown leaves the rest new.
@@ -237,6 +247,27 @@ async fn a_full_list_never_hides_an_unseen_opening_or_lets_a_mark_cover_it() {
     see(&case, i64::MAX).await;
     write(&case, &[notice]).await;
     assert_eq!(new_names(&case).await, ["notice"]);
+    // What is critical is never cut off, even when it is old and everything else is new.
+    // Nor is one that asks the owner for something. His mark never covers what was left out.
+    fill(&case, "more", LIST_MAX + 1, now + 2).await;
+    write(&case, &[named("crit", "1", Severity::Crit, now - HOUR_MS)]).await;
+    write(&case, &[named("ask", "1", Severity::Warn, now - HOUR_MS)]).await;
+    let shown = read(&case).await.alerts;
+    for name in ["crit", "ask"] {
+        assert!(shown.iter().any(|alert| alert.name == name), "{name}");
+    }
+
+    let opened: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT a.name,marker FROM sidebar_read_marks JOIN operator_alerts a ON entry_key='inbox:open:'||a.id
+         WHERE a.name GLOB 'more*' ORDER BY marker",
+    )
+    .fetch_all(&case.store().pool)
+    .await
+    .unwrap();
+    let left_out = |name: &str| shown.iter().all(|alert| alert.name != name);
+    let first = opened.iter().find(|(name, _)| left_out(name)).unwrap().1;
+    see(&case, i64::MAX).await;
+    assert_eq!(read(&case).await.seen, first - 1);
     case.finish().await;
 }
 
@@ -249,7 +280,7 @@ fn mail(name: &str, at: i64) -> AlertEvent {
 }
 
 #[tokio::test]
-async fn copied_items_never_hide_or_displace_an_alert() {
+async fn copied_items_are_not_listed_and_never_displace_an_alert() {
     let case = LedgerCase::new().await;
     issue(&case).await;
     let now = crate::conversation_resources::now_ms();
@@ -266,19 +297,9 @@ async fn copied_items_never_hide_or_displace_an_alert() {
         write(&case, batch).await;
     }
     let snapshot = read(&case).await;
-    let (copied, alerts): (Vec<_>, Vec<_>) = snapshot
-        .alerts
-        .iter()
-        .partition(|a| a.copied_from().is_some());
     assert_eq!(
-        alerts.iter().map(|a| &a.name).collect::<Vec<_>>(),
+        snapshot.alerts.iter().map(|a| &a.name).collect::<Vec<_>>(),
         ["alert", "closed"]
-    );
-    assert_eq!(copied.len(), LIST_MAX);
-    assert_eq!(
-        copied[0].name,
-        format!("mail{LIST_MAX}"),
-        "the newest are kept"
     );
     assert!(!snapshot.truncated);
     assert_eq!((snapshot.totals.firing, snapshot.totals.resolved), (1, 1));

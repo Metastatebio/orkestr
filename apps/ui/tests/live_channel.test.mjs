@@ -10,7 +10,7 @@ const code = await readFile(new URL('../src/live_channel.js', import.meta.url), 
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 const install = new AsyncFunction('dioxus', 'globalThis', code);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const SIDEBAR = '/api/v2/sidebar?include_hidden=true';
+const SIDEBAR = '/api/v2/sidebar?include_hidden=true&include_goals=true';
 const STATUS = '/api/v2/conversations/00000000-0000-4000-8000-000000000001/execution';
 
 async function until(check, what, ms = 3000) {

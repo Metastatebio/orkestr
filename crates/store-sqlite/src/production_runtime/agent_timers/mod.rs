@@ -626,8 +626,9 @@ impl Store {
                 .map_err(|_| "agent_timer_unavailable")?;
             let schedule = agent_schedule(&request.schedule, now).map_err(|r| r.code())?;
             let label = request.label.trim();
+            let once = matches!(schedule, TimerSchedule::Once { .. });
             let Some((namespace, state, stored)) =
-                agent_timer_by_label(&mut savepoint, &owner, conversation, label)
+                agent_timer_by_label(&mut savepoint, &owner, conversation, label, once)
                     .await
                     .map_err(|r| r.code())?
             else {

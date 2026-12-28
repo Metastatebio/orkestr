@@ -15,6 +15,8 @@ mod order;
 mod owner;
 #[path = "goals/read.rs"]
 mod read;
+#[path = "goals/session.rs"]
+pub(crate) mod session;
 #[path = "goals/sidebar.rs"]
 mod sidebar;
 #[path = "goals/weekly.rs"]
@@ -28,7 +30,7 @@ pub(crate) use order::take_notice;
 pub(super) use order::ORDER as GOAL_ORDER;
 pub(super) use owner::{authorize_set, set};
 pub(crate) use read::enabled;
-pub(super) use read::{list, write_setting, LINKED_PAUSE};
+pub(super) use read::{list, LINKED_PAUSE};
 pub(crate) use weekly::{draft_weekly_overview, write_weekly_overview};
 pub use weekly::{WeeklyOverview, WEEKLY_OVERVIEW_KEY};
 pub(super) use whatsapp::apply as apply_whatsapp;
@@ -109,6 +111,27 @@ fn canonical<T: Ord + Clone>(items: &[T]) -> Vec<T> {
     items
 }
 
+/// The same list again within this time is no new check.
+const CHECK_AGAIN_MS: i64 = 10 * 60_000;
+
+/// A blocker keeps the time it was first recorded with; a new one starts now.
+fn dated(blockers: &[GoalBlocker], old: &[GoalBlocker], now: i64) -> Vec<GoalBlocker> {
+    let since = |text: &str| {
+        old.iter().find_map(|old| match old {
+            GoalBlocker::Named(old) if old.text == text => old.since_ms,
+            _ => None,
+        })
+    };
+    let dated = blockers.iter().cloned().map(|blocker| match blocker {
+        GoalBlocker::Named(note) => GoalBlocker::Named(NamedBlocker {
+            since_ms: Some(note.since_ms.or(since(&note.text)).unwrap_or(now).min(now)),
+            ..note
+        }),
+        text => text,
+    });
+    dated.collect()
+}
+
 async fn verify_evidence(
     c: &mut Conn,
     owner: &str,
@@ -181,7 +204,13 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
         state.next_recommendation = Some(step.clone());
     }
     if let Some(blockers) = &cmd.blockers {
-        state.blockers = canonical(blockers);
+        state.blockers = canonical(&dated(blockers, &old.blockers, ctx.now));
+        let recent = old
+            .blockers_checked_ms
+            .is_some_and(|at| ctx.now - at < CHECK_AGAIN_MS);
+        if state.blockers != old.blockers || !recent {
+            state.blockers_checked_ms = (!state.blockers.is_empty()).then_some(ctx.now);
+        }
     }
     if let Some(evidence) = &cmd.evidence {
         state.evidence = canonical(evidence);

@@ -23,6 +23,7 @@ fn item() -> NeedsYouRequest {
 
 fn list(item: NeedsYouRequest) -> NeedsYou {
     NeedsYou::from_snapshot(NeedsYouSnapshot {
+        alerts: 0,
         items: vec![item],
         by_conversation: [(THREAD.into(), 1)].into(),
         total: 1,

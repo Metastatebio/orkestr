@@ -231,5 +231,7 @@ fn entry(level: &ServiceLevel, now: i64) -> AlertEvent {
         link: None,
         occurred_at: Some(now),
         first_seen: None,
+        chat: None,
+        name_only: false,
     }
 }

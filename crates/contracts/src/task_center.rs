@@ -186,7 +186,6 @@ pub struct ThreadSummary {
     pub conversation: TaskCenterConversation,
     pub counters: Counters,
     pub objective: Option<String>,
-    pub blockers: Vec<String>,
     pub latest_progress: Option<TaskCenterProgress>,
     pub enrolled: bool,
     pub enrollment_source: Option<String>,

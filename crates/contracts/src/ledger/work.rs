@@ -161,8 +161,35 @@ pub struct NamedBlocker {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_ms: Option<i64>,
+    /// Who must act: `owner`, `chat:NAME`, `person:NAME` or `machine:NAME`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedOn {
+    Owner,
+    Chat(String),
+    Person(String),
+    Machine(String),
+}
+
+impl NamedBlocker {
+    pub fn on(&self) -> Option<BlockedOn> {
+        let owner = self.owner.as_deref()?.trim();
+        if owner == "owner" {
+            return Some(BlockedOn::Owner);
+        }
+        let (kind, name) = owner.split_once(':')?;
+        let name = Some(name.trim().to_owned()).filter(|name| !name.is_empty())?;
+        match kind {
+            "chat" => Some(BlockedOn::Chat(name)),
+            "person" => Some(BlockedOn::Person(name)),
+            "machine" => Some(BlockedOn::Machine(name)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

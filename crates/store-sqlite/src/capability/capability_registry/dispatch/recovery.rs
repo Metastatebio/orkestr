@@ -433,6 +433,8 @@ async fn dispatch_alert(
         link: None,
         occurred_at: Some(now),
         first_seen: None,
+        chat: None,
+        name_only: false,
     };
     record_core_alert(tx, owner, &event, now)
         .await
