@@ -92,6 +92,8 @@ pub(in crate::whatsapp::egress) fn apply(
     row.readmitted = retries.pop();
     row.readmissions = (!retries.is_empty()).then_some(retries);
     row.matched_runs = Some(evidence.runs.iter().map(|run| run.run_id.clone()).collect());
+    // A turn that is cut or tried again repeats every message it took in.
+    row.deep_group = (!evidence.joining.is_empty()).then(|| json!({"inputs": evidence.joining}));
     row.deep_stop_seen_ms = evidence.runs.first().and_then(|run| run.terminal_ms);
     row.stop_window_state = if latest.window_reconciled {
         Some(Some("reconciliation_required".into()))
@@ -115,6 +117,7 @@ pub(in crate::whatsapp::egress) fn apply(
     (row.phase, row.window) = match latest.retirement.as_deref() {
         Some(EXPIRED_RETIREMENT) => ("waiting_for_window".into(), None),
         Some(reason) if reason != "adapter_readmit" => ("completed".into(), None),
+        _ if evidence.joined => ("completed".into(), None),
         _ if waiting => ("waiting_for_window".into(), None),
         _ => (
             "running".into(),

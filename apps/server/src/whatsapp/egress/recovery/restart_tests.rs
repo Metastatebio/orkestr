@@ -42,6 +42,8 @@ fn evidence(attempts: Vec<RecoveryAttempt>) -> RecoveryEvidence {
     RecoveryEvidence {
         attempts,
         runs: vec![],
+        joined: false,
+        joining: vec![],
         waiting_behind: false,
         waited_until_ms: None,
     }
@@ -332,4 +334,82 @@ async fn an_expired_message_is_not_carried_into_the_continuation() {
             .unwrap_or_else(|_| panic!("carry refused"));
         assert_eq!(found.map(|rows| rows.len()), Some(carried));
     }
+}
+
+/// Two messages, one turn: the answer goes out under the first one. The second
+/// has no run of its own, and that is no failure.
+#[tokio::test]
+async fn only_a_message_without_an_answer_gets_the_failure_notice() {
+    let ledger = EgressLedger::default();
+    let late = 121.0 + RETIRE_WAIT_S;
+    let mut second = evidence(vec![attempt(2, 1_000)]);
+    second.attempts[0].inbox_state = "consumed".into();
+    second.joined = true;
+    let mut answered = rebuild(&second, &ledger);
+    assert_eq!(answered.phase, "completed");
+    let (outcome, calls, notices) = step(&mut answered, &second, late).await;
+    assert_eq!(outcome, Outcome::Completed);
+    assert!(calls.is_empty() && notices.is_empty());
+
+    // The turn that took both in ends without an answer: the first tells it.
+    let mut first = evidence(vec![attempt(1, 1_000)]);
+    first.joining = vec![ident(1, 2)];
+    first.runs.push(RecoveryRun {
+        run_id: ident(4, 1),
+        terminal_ms: Some(5_000),
+    });
+    let mut unanswered = rebuild(&first, &ledger);
+    let (outcome, _, notices) = step(&mut unanswered, &first, late).await;
+    assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
+    assert_eq!(notices.len(), 1);
+
+    // No turn took it in at all: its own notice.
+    let mut alone = evidence(vec![attempt(3, 1_000)]);
+    alone.attempts[0].queue_state = Some("queued".into());
+    let mut alone_row = rebuild(&alone, &ledger);
+    let (outcome, _, notices) = step(&mut alone_row, &alone, late).await;
+    assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
+    assert_eq!(notices.len(), 1);
+}
+
+/// The turn of two messages is cut by a release: it goes on with both.
+#[tokio::test]
+async fn a_cut_turn_goes_on_with_every_message_it_took_in() {
+    let ledger = EgressLedger::default();
+    let run = ident(4, 1);
+    let mut first = evidence(vec![attempt(1, 1_000)]);
+    first.runs.push(RecoveryRun {
+        run_id: run.clone(),
+        terminal_ms: Some(90_000),
+    });
+    first.joining = vec![ident(1, 2)];
+    let mut second = evidence(vec![attempt(2, 1_000)]);
+    second.attempts[0].text = "Synthetic addition".into();
+    second.joined = true;
+    let mut head = rebuild(&first, &ledger);
+    let mut stub = Stub {
+        snapshot: json!({
+            "window": {"window_id": ident(3, 1), "state": "closed", "work_deadline_ms": 121_000},
+            "settings": {"provider": "codex", "provider_generation": 3},
+            "released": [run],
+        }),
+        rows: vec![head.clone(), rebuild(&second, &ledger)],
+        now: 95.0,
+        ..Stub::default()
+    };
+    let seen = Observation {
+        deep: Some(json!({"run_id": run, "phase": "cancelled", "models": {"provider": "codex"}})),
+        ids: [run.clone()].into(),
+        caught_up: true,
+    };
+    let binding = Binding {
+        release_interruptions: true,
+        ..Binding::default()
+    };
+    Pass::new(&mut stub, &binding, 95.0)
+        .drive(&mut head, &seen)
+        .await;
+    assert_eq!(head.phase, "queued");
+    let text = head.turn_text();
+    assert!(text.contains("1. Synthetic request") && text.contains("2. Synthetic addition"));
 }
