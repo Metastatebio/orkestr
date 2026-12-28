@@ -445,11 +445,11 @@ for (const [name, keys] of [["v2-image.yml", 2], ["v2-browser.yml", 1], ["ci.yml
       fs.mkdirSync(bin);
       fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho ${Date.parse("2026-12-26T11:00:00Z") / 1000}\n`, { mode: 0o755 });
       fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\nfor url; do :; done\ncase "$url" in */runs*) cat "${root}/runs" ;; */caches*) cat "${root}/caches" ;; esac\n`, { mode: 0o755 });
-      const answer = (runs, total, created_at = "2026-12-26T12:00:00.5Z", attempt = "1") => {
+      const answer = (runs, total, created_at = "2026-12-26T12:00:00.5Z", attempt = "1", everything = "") => {
         fs.writeFileSync(path.join(root, "runs"), JSON.stringify({ workflow_runs: runs }));
         fs.writeFileSync(path.join(root, "caches"), JSON.stringify({ total_count: total, actions_caches: total ? [{ created_at }] : [] }));
         fs.writeFileSync(path.join(root, "output"), "");
-        const result = bash(script, { PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "t", INPUTS: "h", GITHUB_RUN_ATTEMPT: attempt, GITHUB_API_URL: "https://api.invalid", GITHUB_REPOSITORY: "o/r", GITHUB_SHA: sha, GITHUB_OUTPUT: path.join(root, "output") }, root);
+        const result = bash(script, { PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "t", INPUTS: "h", GITHUB_RUN_ATTEMPT: attempt, RUN_EVERYTHING: everything, GITHUB_API_URL: "https://api.invalid", GITHUB_REPOSITORY: "o/r", GITHUB_SHA: sha, GITHUB_OUTPUT: path.join(root, "output") }, root);
         assert.equal(result.status, 0, result.stderr);
         return fs.readFileSync(path.join(root, "output"), "utf8");
       };
@@ -460,6 +460,7 @@ for (const [name, keys] of [["v2-image.yml", 2], ["v2-browser.yml", 1], ["ci.yml
         assert.equal(answer([{ ...run, ...change }], 1), no, JSON.stringify(change));
       if (keys > 0) assert.equal(answer([run], 0), no, "cache missing");
       assert.equal(answer([run], 1, undefined, "2"), no, "a re-run builds");
+      assert.equal(answer([run], 1, undefined, "1", "on"), no, "the repository switch builds");
       if (keys === 1) assert.equal(answer([run], 1, "2026-12-26T10:00:00Z"), no, "cache older than the dependencies");
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

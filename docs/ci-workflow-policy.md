@@ -111,6 +111,12 @@ progress. `packaging/release/produce_product_debs.py` accepts a native source
 is a rollback, so for those the re-run is the only way; the queue import is no
 substitute.
 
+Locked releases also accept only push runs that really built their files. Before
+such a release, or one with a new native source, set the repository variable
+`ORKESTR_PUSH_RUNS_EVERYTHING` to `on` before the commit is merged: every push
+to `integration` then runs everything, as before. Remove it afterwards. The
+variable affects only runs that start after it is set.
+
 ## Ephemeral AWS runners
 
 The workflow policy allows the two exact runner selections in
