@@ -1,9 +1,8 @@
 //! Owner conversation sidebar: conversations in one activity-ordered list with previews, unread
 //! counts and live activity, forward-only read marks and import lineage.
-//! Retires: W4-07 (names, groups and parents from the older runtime's saved registry)
+//! Retires: W4-07 (sidebar of the older runtime)
 
 use crate::archived_history_http::owner_credential;
-use crate::sidebar_v1::V1Thread;
 use crate::*;
 use axum::extract::{
     rejection::{JsonRejection, QueryRejection},
@@ -131,55 +130,33 @@ pub(crate) fn activity(live: &LiveConversation) -> SidebarActivity {
     }
 }
 
-/// Conversation id -> the live V1 thread whose binding delegates its runtime
-/// to it by id (V1 `remoteThreadId`). Covers delegated chats that have no
-/// recorded lineage yet.
-pub(crate) fn delegations(threads: &[V1Thread]) -> HashMap<uuid::Uuid, String> {
-    let mut out = HashMap::new();
-    for thread in threads.iter().filter(|t| !t.retired) {
-        if let Some(conversation) = thread.delegated_conversation() {
-            out.entry(conversation).or_insert_with(|| thread.id.clone());
-        }
-    }
-    out
-}
-
-/// The V1 thread a conversation stands for: its durable lineage, its import
-/// or provisioning source, else the V1 thread delegated to it.
-pub(crate) fn linked_thread(
-    row: &SidebarConversation,
-    delegated: &HashMap<uuid::Uuid, String>,
-) -> Option<String> {
+/// The V1 thread a conversation stands for: its durable lineage, else its
+/// import or provisioning source.
+fn linked_thread(row: &SidebarConversation) -> Option<String> {
     row.lineage
         .as_ref()
         .map(|l| l.source_thread_id.clone())
         .or_else(|| row.source_thread_id.clone())
-        .or_else(|| delegated.get(&row.conversation_id.0).cloned())
         .filter(|t| valid_v1_thread_id(t))
 }
 
 mod projection {
     //! Compose and filter a sidebar page from already-loaded conversation data.
 
-    use super::{delegations, linked_thread, Native};
-    use crate::sidebar_v1::V1Thread;
+    use super::{linked_thread, Native};
     use crate::*;
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     /// Build the page. Pure: every input was read before.
     pub(super) fn compose(
         native: Vec<Native>,
-        threads: &[V1Thread],
         truncated: bool,
         observed_at_ms: i64,
     ) -> SidebarPage {
-        let registry: HashMap<&str, &V1Thread> =
-            threads.iter().map(|t| (t.id.as_str(), t)).collect();
-        let delegated = delegations(threads);
-        // V1 thread -> native entry it was imported into or delegated to.
+        // V1 thread -> native entry it was imported into.
         let mut imported: HashMap<String, String> = HashMap::new();
         for n in &native {
-            if let Some(thread) = linked_thread(&n.row, &delegated) {
+            if let Some(thread) = linked_thread(&n.row) {
                 imported
                     .entry(thread)
                     .or_insert_with(|| format!("v2:{}", n.row.conversation_id));
@@ -188,22 +165,13 @@ mod projection {
         let mut entries: Vec<(SidebarEntry, Option<String>)> = Vec::new();
         for n in native {
             let row = n.row;
-            let thread = linked_thread(&row, &delegated);
-            let whatsapp = thread
-                .as_deref()
-                .and_then(|t| registry.get(t))
-                .and_then(|record| record.whatsapp_group());
-            // Durable lineage first; the V1 registry fills a link not yet recorded.
+            let thread = linked_thread(&row);
+            let name = sidebar_v1::display(&row.name, SIDEBAR_NAME_MAX);
+            let whatsapp = row.whatsapp.then(|| name.clone());
             let parent = row
                 .lineage
                 .as_ref()
-                .and_then(|l| l.source_parent_thread_id.clone())
-                .or_else(|| {
-                    let record = registry.get(thread.as_deref()?)?;
-                    (record.kind.as_deref() != Some("task-agent"))
-                        .then(|| record.parent.clone())
-                        .flatten()
-                });
+                .and_then(|l| l.source_parent_thread_id.clone());
             let last = [
                 row.last_event_at.as_deref(),
                 row.last_archived_at.as_deref(),
@@ -221,7 +189,7 @@ mod projection {
                 SidebarEntry {
                     key: format!("v2:{}", row.conversation_id),
                     source: SidebarSource::V2,
-                    name: sidebar_v1::display(&row.name, SIDEBAR_NAME_MAX),
+                    name,
                     conversation_id: Some(row.conversation_id),
                     v1_thread_id: thread,
                     parent_key: None,
@@ -421,7 +389,6 @@ pub(crate) async fn read(
         list
     };
     let list = list.await?;
-    let threads = state.v1_threads.clone();
     let activity = activities(&state, &owner, &credential, &list.conversations).await;
     let native = list
         .conversations
@@ -429,7 +396,7 @@ pub(crate) async fn read(
         .zip(activity)
         .map(|(row, activity)| Native { row, activity })
         .collect();
-    let mut page = compose(native, &threads, list.truncated, now_ms());
+    let mut page = compose(native, list.truncated, now_ms());
     apply_visibility(&mut page, &list.hidden, query.include_hidden);
     if let Some(id) = state.store.working_coordinator().await {
         if let Some(entry) = page

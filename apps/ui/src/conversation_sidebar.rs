@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use orkestr_v2_contracts::{SidebarEntry, SidebarPage, SidebarSource};
+use orkestr_v2_contracts::{ConversationId, SidebarEntry, SidebarPage, SidebarSource};
 use orkestr_v2_ui::{
     conversation_directory::{ConversationSummary, Creation},
     route::Tab,
@@ -407,7 +407,7 @@ fn SidebarRow(
             button { class: "conversation-choice", r#type: "button", "aria-current": if selected { "page" } else { "false" },
                 onclick: { let entry = entry.clone(); move |_| onselect.call(entry.clone()) },
                 span { class: "avatar-wrap",
-                    Avatar { name: entry.name.clone(), thread: entry.v1_thread_id.clone() }
+                    Avatar { name: entry.name.clone(), icon: sidebar::icon(&entry) }
                     if let Some(label) = whatsapp.clone() {
                         WhatsAppIcon { label }
                     }
@@ -457,20 +457,20 @@ fn WhatsAppIcon(label: String) -> Element {
     }
 }
 
-/// The Orkestr icon of a chat that came from V1; initials otherwise.
+/// The Orkestr icon of the chat `icon` names; initials otherwise.
 #[component]
-pub fn Avatar(name: String, thread: Option<String>) -> Element {
-    let mut failed = use_signal(|| None::<String>);
+pub fn Avatar(name: String, icon: Option<ConversationId>) -> Element {
+    let mut failed = use_signal(|| None::<ConversationId>);
     let initial: String = name
         .trim_start_matches(|c: char| !c.is_alphanumeric())
         .chars()
         .next()
         .map(|c| c.to_uppercase().collect())
         .unwrap_or_else(|| "#".into());
-    match thread.filter(|t| failed.read().as_deref() != Some(t.as_str())) {
-        Some(thread) => rsx! {
-            img { class: "avatar avatar-icon", src: "/api/v2/thread-icons/{thread}", alt: "", "aria-hidden": "true",
-                loading: "lazy", decoding: "async", onerror: move |_| failed.set(Some(thread.clone())) }
+    match icon.filter(|id| failed.read().as_ref() != Some(id)) {
+        Some(id) => rsx! {
+            img { class: "avatar avatar-icon", src: "/api/v2/thread-icons/{id}", alt: "", "aria-hidden": "true",
+                loading: "lazy", decoding: "async", onerror: move |_| failed.set(Some(id.clone())) }
         },
         None => rsx! { span { class: "avatar", "aria-hidden": "true", "{initial}" } },
     }

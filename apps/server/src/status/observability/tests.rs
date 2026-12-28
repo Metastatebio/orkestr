@@ -159,7 +159,7 @@ fn log_lines_hold_templates_and_timings_only() {
     let line = log::line(&log::RequestLine {
         id: "0123456789abcdef",
         method: "GET",
-        route: "/api/v2/thread-icons/{thread}",
+        route: "/api/v2/thread-icons/{conversation}",
         status: 200,
         elapsed: Duration::from_millis(612),
         slow: true,
@@ -175,7 +175,7 @@ fn log_lines_hold_templates_and_timings_only() {
     assert_eq!(line["bytes"], 36_031);
     assert_eq!(line["rows"], 100);
     assert_eq!(line["level"], "warn");
-    assert_eq!(line["route"], "/api/v2/thread-icons/{thread}");
+    assert_eq!(line["route"], "/api/v2/thread-icons/{conversation}");
     assert_eq!(line["upstream"][0]["ms"], 321.0);
     assert_eq!(line["upstream_ms"], 321.0);
     assert_eq!(line["spans"]["db_list"], 4.2);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { A, C } from './headless-workspace-mock.mjs';
+import { A, C, GROUP } from './headless-workspace-mock.mjs';
 import { providerHandoff } from './headless-provider-handoff.mjs';
 import { virtualDesksAndAccountSettings } from './headless-virtual-desks-settings.mjs';
 import { credentialsPage } from './headless-credentials.mjs';
@@ -44,10 +44,10 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       assert.match(await rowText('Synthetic group', '.group-toggle'), /^1 ▸$/);
       // A parent with sub-chats stays aligned with every other top-level chat:
       // nothing indents it under the chat above.
-      // Chats from V1 keep their Orkestr icon; others show initials.
+      // WhatsApp chats and chats from V1 have their Orkestr icon; others show initials.
       await page.waitForFunction(() => [...document.querySelectorAll('.conversation-row img.avatar-icon')].every(i => i.complete && i.naturalWidth > 0)
         && document.querySelectorAll('.conversation-row img.avatar-icon').length === 1);
-      assert.match(await page.$eval('.conversation-row img.avatar-icon', i => i.getAttribute('src')), /^\/api\/v2\/thread-icons\/synthetic-group$/);
+      assert.equal(await page.$eval('.conversation-row img.avatar-icon', i => i.getAttribute('src')), `/api/v2/thread-icons/${GROUP}`);
       const lefts = await page.$$eval('.conversation-row[data-depth="0"] .avatar', n => [...new Set(n.map(a => Math.round(a.getBoundingClientRect().left)))]);
       assert.equal(lefts.length, 1, `top-level avatars misaligned: ${lefts}`);
       assert.equal(await rowText('Research notes', '.work-state'), 'thinking… · 1 worker');

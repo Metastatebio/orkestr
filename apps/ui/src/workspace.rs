@@ -287,7 +287,7 @@ pub fn Workspace(
                         }
                     } else {
                         if let Some(entry) = header.as_ref() {
-                            crate::conversation_sidebar::Avatar { key: "{entry.key}", name: entry.name.clone(), thread: entry.v1_thread_id.clone() }
+                            crate::conversation_sidebar::Avatar { key: "{entry.key}", name: entry.name.clone(), icon: orkestr_v2_ui::sidebar::icon(entry) }
                         }
                         div { class: "heading-title",
                             h2 { "{title}" }

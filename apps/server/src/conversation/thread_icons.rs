@@ -1,26 +1,15 @@
-//! Per-thread Orkestr chat icons: `GET /api/thread-icons/{thread}` serves the saved file when
-//! the older runtime's icon directory is readable, otherwise draws the same design.
+//! A chat's Orkestr icon, drawn from its name ("ORKESTR" over the chat name, "W<n>" for worker
+//! sub-chats) and served by conversation ID.
 //! Retires: W4-07 (older-runtime chat icons)
-
-// Per-thread Orkestr chat icons. Each chat icon is drawn from the chat label ("ORKESTR" over
-// the chat name, "W<n>" for worker sub-threads); `GET /api/thread-icons/{thread}` serves the
-// original saved file when the operator makes the older runtime's icon directory readable
-// (`ORKESTR_V2_V1_CHAT_ICONS_DIR`) and the association matches, otherwise it draws the same
-// design. Only threads the sidebar can show are served.
 
 use crate::*;
 use axum::{
     extract::Path,
     http::header::{CACHE_CONTROL, CONTENT_TYPE},
 };
-use sha1::{Digest, Sha1};
-use std::path::PathBuf;
-
-pub const V1_ICONS_ENV: &str = "ORKESTR_V2_V1_CHAT_ICONS_DIR";
-const FILE_MAX: u64 = 2 * 1024 * 1024;
 
 pub(crate) fn router() -> Router<AppState> {
-    Router::new().route("/api/v2/thread-icons/{thread}", get(icon))
+    Router::new().route("/api/v2/thread-icons/{conversation}", get(icon))
 }
 
 /// V1 `splitChatIconWords` (web UI).
@@ -140,76 +129,29 @@ pub(crate) fn svg(title: &str) -> String {
     )
 }
 
-/// V1's saved group picture for `(chat, title)`: `<name>-<sha1(chat:title)[..10]>.jpg`.
-pub(crate) fn original(dir: &std::path::Path, chat: &str, title: &str) -> Option<PathBuf> {
-    let digest = Sha1::digest(format!("{chat}:{title}").as_bytes());
-    let suffix: String = digest
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>()[..10]
-        .to_owned();
-    let wanted = format!("-{suffix}.jpg");
-    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
-        let name = entry.file_name().into_string().ok()?;
-        let meta = entry.metadata().ok()?;
-        (name.ends_with(&wanted) && meta.is_file() && meta.len() <= FILE_MAX).then(|| entry.path())
-    })
-}
-
 async fn icon(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path(thread): Path<String>,
+    Path(conversation): Path<String>,
 ) -> Result<Response, Error> {
     let (owner, credential) =
         crate::archived_history_http::owner_credential(&state, &headers).await?;
-    if !valid_v1_thread_id(&thread) {
-        return Err(Error(
-            StatusCode::BAD_REQUEST,
-            "invalid_thread",
-            "Invalid thread",
-        ));
-    }
-    let not_found = || {
-        Error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "No icon for this thread",
-        )
-    };
-    // Any thread of the V1 registry that one of the owner's conversations stands for.
-    let record = state
-        .v1_threads
-        .iter()
-        .find(|t| t.id == thread)
-        .cloned()
-        .ok_or_else(not_found)?;
-    // A page load asks for every icon at once: this check stays a keyed read
+    let not_found = || Error(StatusCode::NOT_FOUND, "not_found", "No icon for this chat");
+    let conversation = conversation.parse().map_err(|_| not_found())?;
+    // A page load asks for every icon at once: this stays a keyed read
     // rather than a full sidebar projection per icon.
-    let imported = state
+    let name = state
         .store
-        .v1_thread_linked(&credential, &owner, &record.id)
+        .sidebar_name(&credential, &owner, &ConversationId(conversation))
         .await
-        .map_err(|_| unauthorized())?;
-    if !imported && record.delegated_conversation().is_none() {
-        return Err(not_found());
-    }
-    let cache = (CACHE_CONTROL, "private, max-age=3600");
-    if let (Some(dir), Some(chat)) = (state.v1_chat_icons.as_deref(), record.chat_id.as_deref()) {
-        let (dir, chat, title) = (dir.clone(), chat.to_owned(), record.icon_title.clone());
-        let file = tokio::task::spawn_blocking(move || {
-            original(&dir, &chat, &title).and_then(|p| std::fs::read(p).ok())
-        })
-        .await
-        .ok()
-        .flatten();
-        if let Some(bytes) = file {
-            return Ok(([(CONTENT_TYPE, "image/jpeg"), cache], bytes).into_response());
-        }
-    }
+        .map_err(|_| unauthorized())?
+        .ok_or_else(not_found)?;
     Ok((
-        [(CONTENT_TYPE, "image/svg+xml"), cache],
-        svg(&record.icon_title),
+        [
+            (CONTENT_TYPE, "image/svg+xml"),
+            (CACHE_CONTROL, "private, max-age=3600"),
+        ],
+        svg(&name),
     )
         .into_response())
 }
@@ -235,25 +177,10 @@ mod tests {
     }
 
     #[test]
-    fn svg_is_escaped_and_original_files_match_by_chat_and_title() {
+    fn svg_is_escaped() {
         let s = svg("a<b>&c");
-        assert!(s.contains("A&lt;B&gt;") || s.contains("ORKESTR"));
+        assert!(s.contains("ORKESTR"));
         assert!(!s.contains("<b>"));
-        let dir = std::env::temp_dir().join(format!("icons-{}", Uuid::new_v4()));
-        std::fs::create_dir(&dir).unwrap();
-        // sha1("000@g.us:Synthetic group")[..10]
-        let digest = Sha1::digest(b"000@g.us:Synthetic group");
-        let suffix: String = digest
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()[..10]
-            .to_owned();
-        std::fs::write(dir.join(format!("Synthetic-group-{suffix}.jpg")), b"jpeg").unwrap();
-        std::fs::write(dir.join(format!("Synthetic-group-{suffix}.svg")), b"svg").unwrap();
-        let found = original(&dir, "000@g.us", "Synthetic group").unwrap();
-        assert!(found.to_string_lossy().ends_with(".jpg"));
-        assert!(original(&dir, "000@g.us", "Other title").is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// GET returning status, content type and raw body (icons are not JSON).
@@ -301,66 +228,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn served_for_known_threads_original_first_then_v1_design() {
+    async fn drawn_from_the_chats_name_for_its_owner() {
         use crate::conversation_resources_http::tests::case;
-        let mut case = case().await;
+        let case = case().await;
         let auth = case.auth();
-        let (status, _, _) = raw_get(
-            &case.state,
-            "/api/v2/thread-icons/group-coordinated",
-            &[&auth],
-        )
-        .await;
-        assert_eq!(status, 404, "no V1 registry, no icon");
-        case.state.v1_threads = crate::sidebar_v1::saved(serde_json::json!({"threads": [
-                {"id": "group-coordinated", "binding": {"connector": "whatsapp", "chatId": "000@g.us",
-                    "remoteThreadId": case.conversation.to_string()}},
-                {"id": "unlinked", "binding": {"connector": "whatsapp", "chatId": "001@g.us"}},
-        ]}));
-        let (status, kind, body) = raw_get(
-            &case.state,
-            "/api/v2/thread-icons/group-coordinated",
-            &[&auth],
-        )
-        .await;
+        let path = format!("/api/v2/thread-icons/{}", case.conversation);
+        let (status, kind, body) = raw_get(&case.state, &path, &[&auth]).await;
         assert_eq!((status, kind.as_str()), (200, "image/svg+xml"));
-        assert!(String::from_utf8_lossy(&body).contains(">ORKESTR</text>"));
-        // V1's saved picture for this chat wins when its directory is readable.
-        let dir = case.root.join("chat-icons");
-        std::fs::create_dir(&dir).unwrap();
-        let digest = Sha1::digest(b"000@g.us:000@g.us");
-        let suffix: String = digest
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()[..10]
-            .to_owned();
-        std::fs::write(
-            dir.join(format!("000-g-us-{suffix}.jpg")),
-            b"synthetic-jpeg",
-        )
-        .unwrap();
-        case.state = case.state.clone().with_v1_chat_icons(dir);
-        let (status, kind, body) = raw_get(
-            &case.state,
-            "/api/v2/thread-icons/group-coordinated",
-            &[&auth],
-        )
-        .await;
-        assert_eq!(
-            (status, kind.as_str(), body.as_slice()),
-            (200, "image/jpeg", &b"synthetic-jpeg"[..])
-        );
-        for unknown in ["unlinked", "no-such-thread"] {
-            let (status, _, _) = raw_get(
-                &case.state,
-                &format!("/api/v2/thread-icons/{unknown}"),
-                &[&auth],
-            )
-            .await;
+        let (owner, _) = case
+            .state
+            .store
+            .credentials("synthetic-owner")
+            .await
+            .unwrap()
+            .unwrap();
+        let name = case
+            .state
+            .store
+            .sidebar_name(&case.bearer, &owner, &case.conversation)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(String::from_utf8(body).unwrap(), svg(&name));
+        for unknown in [Uuid::new_v4().to_string(), "old-thread".into()] {
+            let path = format!("/api/v2/thread-icons/{unknown}");
+            let (status, _, _) = raw_get(&case.state, &path, &[&auth]).await;
             assert_eq!(status, 404, "{unknown}");
         }
-        let (status, _, _) =
-            raw_get(&case.state, "/api/v2/thread-icons/group-coordinated", &[]).await;
+        let (status, _, _) = raw_get(&case.state, &path, &[]).await;
         assert_eq!(status, 401);
         case.finish().await;
     }

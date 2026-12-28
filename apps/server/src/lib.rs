@@ -141,7 +141,6 @@ pub struct AppState {
     v1_threads: Arc<Vec<sidebar_v1::V1Thread>>,
     attachment_export: Option<Arc<message_attachments::ExportDir>>,
     attachment_ingest: Option<Arc<encrypted_upload_ingest::Ingest>>,
-    v1_chat_icons: Option<Arc<std::path::PathBuf>>,
     /// "New WhatsApp chat": owner numbers, accounts and the adapter client.
     whatsapp_chats: Option<Arc<whatsapp_chats::WhatsAppChats>>,
     /// The Core WhatsApp route's account and leaf sessions, when configured.
@@ -331,11 +330,6 @@ impl AppState {
         }
         Ok(self)
     }
-    /// Trusted startup only: V1's saved chat icon directory (read-only).
-    pub fn with_v1_chat_icons(mut self, dir: std::path::PathBuf) -> Self {
-        self.v1_chat_icons = Some(Arc::new(dir));
-        self
-    }
     /// Trusted startup only: where attached files are written for the provider.
     pub fn with_attachment_export(mut self, export: message_attachments::ExportDir) -> Self {
         self.store.configure_attachment_export(export.clone());
@@ -500,7 +494,6 @@ impl AppState {
             v1_threads: Default::default(),
             attachment_export: None,
             attachment_ingest: None,
-            v1_chat_icons: None,
             whatsapp_chats: None,
             whatsapp_leaf: None,
             password_rotation_ready: false,

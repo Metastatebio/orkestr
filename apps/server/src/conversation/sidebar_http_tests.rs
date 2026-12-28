@@ -1,18 +1,6 @@
 use super::*;
 use crate::conversation_resources_http::tests::{case, send};
 use serde_json::{json, Value};
-fn thread(id: &str, name: &str) -> Value {
-    json!({"id": id, "name": name,
-        "binding": {"connector": "whatsapp", "enabled": true, "chatId": "000@g.us"}})
-}
-/// Synthetic saved V1 registry: two groups and a worker sub-thread.
-fn registry() -> Value {
-    json!({"threads": [
-        thread("group-quiet", "Synthetic quiet group"),
-        thread("group-imported", "Synthetic imported group"),
-        {"id": "imported-worker", "name": "Synthetic imported worker", "threadKind": "worker", "parentThreadId": "group-quiet"},
-    ]})
-}
 
 fn row(name: &str, at: Option<&str>) -> SidebarConversation {
     SidebarConversation {
@@ -28,6 +16,7 @@ fn row(name: &str, at: Option<&str>) -> SidebarConversation {
         )),
         source_thread_id: None,
         lineage: None,
+        whatsapp: false,
     }
 }
 fn native(row: SidebarConversation) -> Native {
@@ -50,7 +39,6 @@ fn lineage(thread: &str, parent: Option<&str>) -> Option<ConversationLineage> {
 
 #[test]
 fn composes_conversations_in_activity_order_and_never_a_v1_thread() {
-    let threads = sidebar_v1::parse_registry(&registry()).unwrap();
     let plain = row("Synthetic native", Some("2026-01-02T12:00:00.000Z"));
     let mut imported = row("Synthetic imported group", None);
     imported.source_thread_id = Some("group-imported".into());
@@ -66,12 +54,7 @@ fn composes_conversations_in_activity_order_and_never_a_v1_thread() {
         format!("v2:{}", imported.conversation_id),
         format!("v2:{}", plain.conversation_id),
     ];
-    let page = compose(
-        vec![native(plain), native(imported), native(sub)],
-        &threads,
-        false,
-        1,
-    );
+    let page = compose(vec![native(plain), native(imported), native(sub)], false, 1);
     assert!(page.is_valid());
     let keys: Vec<&str> = page.entries.iter().map(|e| e.key.as_str()).collect();
     assert_eq!(keys, expected);
@@ -82,73 +65,22 @@ fn composes_conversations_in_activity_order_and_never_a_v1_thread() {
 }
 
 #[test]
-fn whatsapp_linked_conversations_carry_the_group() {
-    let conversation = Uuid::new_v4();
-    let mut delegated_by_id = thread("group-delegated", "Synthetic delegated");
-    delegated_by_id["binding"]["displayName"] = json!("Synthetic delegated group");
-    delegated_by_id["binding"]["remoteThreadId"] = json!(conversation.to_string());
-    delegated_by_id["binding"]["remoteRuntimeEnabled"] = json!(true);
-    // A remote id with the runtime switched off links nothing.
-    let mut local = thread("local-again", "Synthetic");
-    local["binding"]["remoteThreadId"] = json!(conversation.to_string());
-    local["binding"]["remoteRuntimeEnabled"] = json!(false);
-    let registry = json!({"threads": [
-        local,
-        delegated_by_id,
-        thread("group-migrated", "Synthetic migrated"),
-        {"id": "unbound", "name": "Synthetic unbound"},
-    ]});
-    let threads = sidebar_v1::parse_registry(&registry).unwrap();
-    let mut by_id = row("Synthetic delegated conversation", None);
-    by_id.conversation_id = ConversationId(conversation);
-    let mut by_lineage = row("Synthetic renamed", None);
-    by_lineage.lineage = lineage("group-migrated", None);
-    let mut plain = row("Synthetic native", None);
-    plain.source_thread_id = Some("unbound".into());
-    let (id_key, lineage_key, plain_key) = (
-        format!("v2:{}", by_id.conversation_id),
-        format!("v2:{}", by_lineage.conversation_id),
-        format!("v2:{}", plain.conversation_id),
-    );
-    let page = compose(
-        vec![native(by_id), native(by_lineage), native(plain)],
-        &threads,
-        false,
-        1,
-    );
-    assert!(page.is_valid());
-    let delegated = by_key(&page, &id_key);
-    assert_eq!(
-        delegated.whatsapp.as_deref(),
-        Some("Synthetic delegated group")
-    );
-    assert_eq!(delegated.v1_thread_id.as_deref(), Some("group-delegated"));
-    // A group without a chat display name is labelled by its thread name.
-    assert_eq!(
-        by_key(&page, &lineage_key).whatsapp.as_deref(),
-        Some("Synthetic migrated")
-    );
-    assert_eq!(
-        by_key(&page, &plain_key).whatsapp,
-        None,
-        "not a group thread"
-    );
-}
-
-#[test]
-fn registry_fills_a_parent_link_not_yet_recorded() {
-    let threads = sidebar_v1::parse_registry(&registry()).unwrap();
-    let mut parent = row("Synthetic quiet group", Some("2026-01-01T00:00:00Z"));
-    parent.source_thread_id = Some("group-quiet".into());
-    let mut child = row("Synthetic imported worker", Some("2026-01-02T00:00:00Z"));
-    child.source_thread_id = Some("imported-worker".into());
-    let parent_key = format!("v2:{}", parent.conversation_id);
+fn a_whatsapp_chat_carries_its_own_name_and_a_sub_chat_its_parent() {
+    let mut group = row("Synthetic group", Some("2026-01-01T00:00:00Z"));
+    group.source_thread_id = Some("group".into());
+    group.whatsapp = true;
+    let mut child = row("Synthetic worker", Some("2026-01-02T00:00:00Z"));
+    child.lineage = lineage("worker", Some("group"));
+    let group_key = format!("v2:{}", group.conversation_id);
     let child_key = format!("v2:{}", child.conversation_id);
-    let page = compose(vec![native(parent), native(child)], &threads, false, 1);
-    assert_eq!(
-        by_key(&page, &child_key).parent_key.as_deref(),
-        Some(parent_key.as_str())
-    );
+    let page = compose(vec![native(group), native(child)], false, 1);
+    assert!(page.is_valid());
+    let group = by_key(&page, &group_key);
+    assert_eq!(group.whatsapp.as_deref(), Some("Synthetic group"));
+    assert_eq!(group.v1_thread_id.as_deref(), Some("group"));
+    let child = by_key(&page, &child_key);
+    assert_eq!(child.whatsapp, None);
+    assert_eq!(child.parent_key.as_deref(), Some(group_key.as_str()));
 }
 
 #[test]
@@ -252,8 +184,8 @@ async fn sidebar_reads_live_state_only_for_open_windows() {
 }
 
 #[tokio::test]
-async fn sidebar_reads_with_and_without_the_registry_and_keeps_marks() {
-    let mut case = case().await;
+async fn sidebar_reads_and_keeps_marks() {
+    let case = case().await;
     let auth = case.auth();
     let (status, page) = send(&case.state, "GET", "/api/v2/sidebar", &[&auth], "").await;
     assert_eq!(status, 200);
@@ -262,10 +194,6 @@ async fn sidebar_reads_with_and_without_the_registry_and_keeps_marks() {
     assert_eq!(page["v1_status"], "ready");
     assert_eq!(page["entries"][0]["source"], "v2");
     assert_eq!(page["entries"][0]["read_only"], false);
-    case.state.v1_threads = sidebar_v1::saved(registry());
-    let (status, page) = send(&case.state, "GET", "/api/v2/sidebar", &[&auth], "").await;
-    assert_eq!(status, 200, "{page}");
-    assert_eq!(page["entries"].as_array().unwrap().len(), 1, "no V1 thread");
 
     // Read marks name a conversation and never pass its sequence.
     for (key, marker) in [
@@ -304,18 +232,16 @@ async fn sidebar_reads_with_and_without_the_registry_and_keeps_marks() {
 
 #[test]
 fn visibility_hides_marked_entries_their_sub_chats_and_moved_v1_threads() {
-    let threads = sidebar_v1::parse_registry(&registry()).unwrap();
     let plain = row("Synthetic native", Some("2026-01-02T12:00:00.000Z"));
     let mut moved = row("Synthetic quiet group", None);
     moved.source_thread_id = Some("group-quiet".into());
     let mut child = row("Synthetic imported worker", None);
-    child.source_thread_id = Some("imported-worker".into());
+    child.lineage = lineage("imported-worker", Some("group-quiet"));
     let [plain_key, moved_key, child_key] =
         [&plain, &moved, &child].map(|r| format!("v2:{}", r.conversation_id));
     let page = || {
         compose(
             [&plain, &moved, &child].map(|r| native(r.clone())).into(),
-            &threads,
             false,
             1,
         )

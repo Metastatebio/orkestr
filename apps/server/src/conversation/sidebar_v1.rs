@@ -1,10 +1,10 @@
-//! The saved thread registry of the older runtime: chat names, WhatsApp groups, parents and
-//! old links. Nothing here admits work.
+//! The saved thread registry of the older runtime, for its old links, and the sidebar's preview
+//! text. Nothing here admits work.
 //! Retires: W4-07 (older-runtime registry view)
 
 use orkestr_v2_contracts::{
     valid_v1_instance_ref, valid_v1_thread_id, valid_v1_thread_ref, SidebarAuthor, SidebarPreview,
-    SIDEBAR_NAME_MAX, SIDEBAR_PREVIEW_MAX,
+    SIDEBAR_PREVIEW_MAX,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -40,48 +40,14 @@ fn read_saved(path: &Path) -> Result<Vec<V1Thread>, &'static str> {
     parse_registry(&saved.saved_registry).ok_or("invalid")
 }
 
-/// One V1 thread, reduced to what the sidebar shows.
+/// One V1 thread, reduced to what its old links need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct V1Thread {
     pub id: String,
-    pub name: String,
-    pub parent: Option<String>,
-    pub kind: Option<String>,
-    /// Bound to an enabled WhatsApp chat (an owner group thread).
-    pub whatsapp: bool,
-    /// The remote (V2 conversation) id a delegated thread runs in.
-    pub delegated_to: Option<String>,
-    pub retired: bool,
     /// V1 public reference (`thr_…`) of old deep links.
     pub public_ref: Option<String>,
     /// The instance reference of its canonical path (`/instance/ins_…/…`).
     pub instance_ref: Option<String>,
-    /// Bound WhatsApp chat id and the label V1 draws its chat icon from.
-    pub chat_id: Option<String>,
-    pub icon_title: String,
-}
-
-impl V1Thread {
-    /// The WhatsApp group name of an owner group thread: the chat's display
-    /// name, else the thread name (never the raw chat id).
-    pub(crate) fn whatsapp_group(&self) -> Option<String> {
-        self.whatsapp.then(|| {
-            if self.chat_id.as_deref() == Some(self.icon_title.as_str()) {
-                self.name.clone()
-            } else {
-                self.icon_title.clone()
-            }
-        })
-    }
-
-    /// The V2 conversation this thread's runtime is delegated to, when the
-    /// V1 binding names it directly (`remoteThreadId` = conversation id).
-    pub(crate) fn delegated_conversation(&self) -> Option<uuid::Uuid> {
-        self.delegated_to
-            .as_deref()
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
-            .filter(|id| !id.is_nil())
-    }
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
@@ -91,9 +57,6 @@ fn text(value: &Value, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_owned)
-}
-fn flag(value: &Value, key: &str) -> bool {
-    value.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 /// Free display text: control characters become spaces, then bounded.
 pub(crate) fn display(value: &str, max: usize) -> String {
@@ -108,52 +71,8 @@ pub(crate) fn display(value: &str, max: usize) -> String {
 
 pub(crate) fn parse_thread(value: &Value) -> Option<V1Thread> {
     let id = text(value, "id").filter(|id| valid_v1_thread_id(id))?;
-    let name = text(value, "name")
-        .or_else(|| text(value, "title"))
-        .map(|n| display(&n, SIDEBAR_NAME_MAX))
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| id.clone());
-    let binding = value.get("binding").filter(|b| b.is_object());
-    let whatsapp = binding.is_some_and(|b| {
-        b.get("connector").and_then(Value::as_str) == Some("whatsapp")
-            && b.get("enabled").and_then(Value::as_bool) != Some(false)
-            && !flag(b, "retired")
-    });
-    // Mirrors V1 `remoteWhatsAppRuntimeBinding()`: a remote thread id and a
-    // runtime switch that is not off. Fails closed: any remote id counts
-    // unless V1 says the runtime is explicitly disabled.
-    let delegated_to = binding.and_then(|b| {
-        let remote = [
-            "remoteThreadId",
-            "remoteRuntimeThreadId",
-            "delegatedThreadId",
-        ]
-        .iter()
-        .find_map(|k| text(b, k))?;
-        (b.get("remoteRuntimeEnabled").and_then(Value::as_bool) != Some(false)
-            && b.get("remoteRouterEnabled").and_then(Value::as_bool) != Some(false))
-        .then_some(remote)
-    });
-    // V1 web UI: a chat-bound thread is labelled by its chat display name
-    // (or chat id), any other thread by its own name.
-    let chat_id = binding
-        .and_then(|b| text(b, "chatId"))
-        .filter(|c| c.len() <= 200 && !c.chars().any(char::is_control));
-    let icon_title = match &chat_id {
-        Some(chat) => binding
-            .and_then(|b| text(b, "displayName"))
-            .map(|n| display(&n, SIDEBAR_NAME_MAX))
-            .unwrap_or_else(|| chat.clone()),
-        None => name.clone(),
-    };
     Some(V1Thread {
-        chat_id,
-        icon_title,
-        parent: text(value, "parentThreadId").filter(|p| valid_v1_thread_id(p) && *p != id),
-        kind: text(value, "threadKind"),
-        whatsapp,
-        delegated_to,
-        retired: flag(value, "retired"),
+        id,
         public_ref: text(value, "publicRef").filter(|r| valid_v1_thread_ref(r)),
         instance_ref: text(value, "canonicalPath").and_then(|path| {
             path.strip_prefix("/instance/")
@@ -161,8 +80,6 @@ pub(crate) fn parse_thread(value: &Value) -> Option<V1Thread> {
                 .filter(|r| valid_v1_instance_ref(r))
                 .map(str::to_owned)
         }),
-        id,
-        name,
     })
 }
 
