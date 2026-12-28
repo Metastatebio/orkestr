@@ -80,6 +80,24 @@ pub(super) async fn check_enabled(c: &mut Conn, ctx: &Ctx<'_>) -> Result<()> {
     Ok(())
 }
 
+/// A chat has at most three open goals. One that already has more keeps them;
+/// only opening another is refused.
+async fn check_open_room(c: &mut Conn, owner: &str, conversation: &str) -> Result<()> {
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ledger_goals WHERE owner_id=? AND conversation_id=?
+         AND json_extract(state,'$.status') NOT IN ('paused','done')",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .fetch_one(c)
+    .await
+    .map_err(unavailable)?;
+    if open >= OPEN_GOALS_MAX as i64 {
+        return Err(ResourceError::Conflict("ledger_goal_open_limit"));
+    }
+    Ok(())
+}
+
 fn canonical<T: Ord + Clone>(items: &[T]) -> Vec<T> {
     let mut items = items.to_vec();
     items.sort_unstable();
@@ -173,6 +191,9 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
             receipt.note = Some("unchanged".into());
         }
         return Ok(receipt);
+    }
+    if state.status.is_open() && (stored.is_none() || !old.status.is_open()) {
+        check_open_room(c, &ctx.owner, &conversation).await?;
     }
     if let Some(as_of_ms) = cmd.as_of_ms {
         if old.as_of_ms.is_some_and(|last| as_of_ms < last) || as_of_ms > ctx.now {

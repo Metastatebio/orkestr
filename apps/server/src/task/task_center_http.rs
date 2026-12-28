@@ -66,6 +66,11 @@ fn failure(error: ResourceError) -> Error {
             "ledger_goal_limit",
             "This thread has reached the 32-goal limit.",
         ),
+        ResourceError::Conflict("ledger_goal_open_limit") => Error(
+            StatusCode::CONFLICT,
+            "ledger_goal_open_limit",
+            "This thread already has three active goals. Pause or finish one first.",
+        ),
         ResourceError::Conflict("ledger_revision_conflict") => Error(
             StatusCode::CONFLICT,
             "ledger_revision_conflict",

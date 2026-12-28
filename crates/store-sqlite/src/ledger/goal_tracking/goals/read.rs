@@ -35,6 +35,8 @@ impl GoalRead {
         let row = self.goal;
         let id = LedgerGoalId(Uuid::parse_str(&row.id).map_err(unavailable)?);
         let mut state = row.state()?;
+        // A paused task does not stop the goal's own date.
+        let pace = state.pace(&owner_date(now));
         // Legacy goal JSON can retain an earlier reported task list. Project
         // the current task assignments, including owner reassignment/unlink,
         // without changing the authored goal, its revision or link authority.
@@ -92,6 +94,7 @@ impl GoalRead {
             .map_or(IterationKind::Unknown, |pass| pass.kind);
         Ok(LedgerGoal {
             id,
+            pace,
             state,
             kind,
             revision: row.revision,
@@ -114,6 +117,14 @@ impl GoalRead {
             continuous,
         })
     }
+}
+
+/// Today for the owner, as YYYY-MM-DD.
+fn owner_date(now: i64) -> String {
+    jiff::Timestamp::from_millisecond(now)
+        .and_then(|at| at.in_tz("Europe/Berlin"))
+        .map(|at| at.date().to_string())
+        .unwrap_or_default()
 }
 
 pub(crate) async fn enabled(c: &mut Conn, owner: &str, conversation: &str) -> Result<bool> {

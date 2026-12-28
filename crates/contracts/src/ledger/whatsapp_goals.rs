@@ -14,6 +14,9 @@ pub struct WhatsappGoal {
     pub id: LedgerGoalId,
     pub title: String,
     pub done_when: Option<String>,
+    pub target: Option<String>,
+    pub due: Option<String>,
+    pub pace: Option<GoalPace>,
     pub status: WhatsappGoalStatus,
     pub progress: Option<String>,
     pub progress_text: Option<String>,
@@ -90,6 +93,8 @@ pub struct WhatsappGoalFlatCommand {
 struct WhatsappGoalCommandFields {
     title: Option<String>,
     done_when: Option<String>,
+    target: Option<String>,
+    due: Option<String>,
 }
 
 /// Register one adapter-verified WhatsApp goal action without starting a
@@ -129,6 +134,8 @@ impl From<WhatsappGoalFlatSource> for WhatsappGoalSource {
                 goal_id: flat.goal_id,
                 title: flat.fields.title,
                 done_when: flat.fields.done_when,
+                target: flat.fields.target,
+                due: flat.fields.due,
                 order: flat.order,
             },
         }
@@ -148,6 +155,8 @@ impl From<WhatsappGoalCommandRequest> for WhatsappGoalCommandEnvelope {
                     goal_id: flat.goal_id,
                     title: flat.fields.title,
                     done_when: flat.fields.done_when,
+                    target: flat.fields.target,
+                    due: flat.fields.due,
                     order: flat.order,
                 },
             },
@@ -161,6 +170,7 @@ pub enum WhatsappGoalCommandKind {
     Add,
     Edit,
     Pause,
+    Resume,
     Done,
     MakeMain,
     Reorder,
@@ -181,6 +191,11 @@ pub struct WhatsappGoalCommand {
     pub goal_id: Option<LedgerGoalId>,
     pub title: Option<String>,
     pub done_when: Option<String>,
+    /// An empty target or date clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
     pub order: Option<Vec<WhatsappGoalSelector>>,
 }
 
@@ -188,8 +203,11 @@ impl WhatsappGoalCommand {
     fn is_valid(&self) -> bool {
         let has_target = self.goal_n.is_some() || self.goal_id.is_some();
         let one_target = self.goal_n.is_some() ^ self.goal_id.is_some();
-        let has_fields = self.title.is_some() || self.done_when.is_some();
+        let has_fields = [&self.title, &self.done_when, &self.target, &self.due]
+            .into_iter()
+            .any(Option::is_some);
         if self.goal_id.is_some_and(|id| id.0.is_nil())
+            || !goal::valid_aim(self.target.as_deref(), self.due.as_deref())
             || self
                 .title
                 .as_deref()
@@ -210,7 +228,7 @@ impl WhatsappGoalCommand {
                     && self.order.is_none()
             }
             Edit => one_target && has_fields && self.order.is_none(),
-            Pause | Done | MakeMain => one_target && !has_fields && self.order.is_none(),
+            Pause | Resume | Done | MakeMain => one_target && !has_fields && self.order.is_none(),
             Reorder => {
                 !has_target
                     && !has_fields

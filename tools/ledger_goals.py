@@ -41,6 +41,7 @@ HINTS = {
     'continuous_iteration_stale': 'The goal, task, permission or Stop boundary changed. Read snapshot before acting.',
     'continuous_no_progress_held': 'The standing task stopped after two unchanged passes. Check the recorded next action and any specific owner decision.',
     'continuous_exact_approval_required': 'Use the exact action’s approval card. A refusal or revised direction can close the proposal.',
+    'ledger_goal_open_limit': 'This conversation already has three active goals. Finish or pause one first.',
     'ledger_goal_limit': 'This conversation has reached the goal limit.',
 }
 
