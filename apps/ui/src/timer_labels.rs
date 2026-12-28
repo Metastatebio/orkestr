@@ -194,10 +194,17 @@ pub fn silent_runs_label(stats: Option<&crate::timers::Stats>) -> Option<String>
     })
 }
 
-/// An event that has waited over 15 minutes for its run, whatever the reason.
-pub fn waiting_label(stats: Option<&crate::timers::Stats>, now_ms: i64) -> Option<String> {
+/// An event that waits for the end of a pause, or over 15 minutes for its run.
+pub fn waiting_label(
+    stats: Option<&crate::timers::Stats>,
+    paused: bool,
+    now_ms: i64,
+) -> Option<String> {
     let stats = stats?;
     let since = utc_time(stats.waiting_since_ms?);
+    if paused {
+        return Some(format!("Since {since}: starts after the pause"));
+    }
     if stats.mail_limit {
         return Some(format!("Since {since}: 24 mail starts in 24 hours reached"));
     }

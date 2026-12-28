@@ -714,70 +714,59 @@ mod event_triggers {
         );
         // The clock cadence is untouched by event runs.
         assert!(next_due(&f, namespace).await >= policy::FOREVER_MS);
-        // A pause drops what arrives during it.
-        f.store
-            .pause_timer(
-                &f.token,
-                &f.owner,
-                namespace,
-                Some(clock(&f).await + 3_600_000),
-            )
-            .await
-            .unwrap();
+        // A pause of the timer or of the chat keeps what arrives during it.
+        let until = Some(clock(&f).await + 3_600_000);
+        let pause = |until| f.store.pause_timer(&f.token, &f.owner, namespace, until);
+        let pause_chat = |until| {
+            f.store
+                .pause_conversation_timers(&f.token, &f.owner, &f.conversation, until)
+        };
+        pause(until).await.unwrap();
+        pause_chat(until).await.unwrap();
+        assert_eq!(record(TriggerSource::Other, "wa-3").await, 1);
         assert!(f
             .handle
             .admit_authorized_trigger_turn(&issuer, namespace, true)
             .await
             .unwrap()
             .is_none());
-        assert!(f
-            .handle
-            .pending_timer_trigger_namespaces(10)
-            .await
-            .unwrap()
-            .is_empty());
-        let read = f.store.check_service_levels().await.unwrap().unwrap();
-        for (outcome, value) in [("admitted", 1), ("coalesced", 1), ("suppressed", 1)] {
-            let counted = read.counts.iter();
-            let mut counted = counted.filter(|c| c.what == "events" && c.outcome == outcome);
-            assert_eq!(counted.next().map(|c| c.value), Some(value), "{outcome}");
-        }
-        assert!(read.levels.iter().all(|level| level.met() != Some(false)));
-
-        sqlx::query("UPDATE timer_policies SET pause_until_ms=NULL")
-            .execute(&f.store.pool)
-            .await
-            .unwrap();
-        // Only the copy records mail; one of these stands in for it.
-        sqlx::query("UPDATE timer_trigger_events SET source='email' WHERE event_key='hook-9'")
-            .execute(&f.store.pool)
-            .await
-            .unwrap();
-        // A claim is no start: both events stay late until the Deep run starts.
-        let levels = |minutes: i64| {
-            let store = &f.store;
-            async move {
-                sqlx::query("UPDATE timer_trigger_events SET received_ms=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)-60000*?")
-                    .bind(minutes)
-                    .execute(&store.pool)
-                    .await
-                    .unwrap();
-                let read = store.check_service_levels().await.unwrap().unwrap();
-                let value = |name| read.levels.iter().find(|l| l.name == name).unwrap().value;
-                (value("events_waiting"), value("mail_started"))
-            }
+        let pending = || async { f.handle.pending_timer_trigger_namespaces(10).await.unwrap() };
+        let listed = || async {
+            let timers = f
+                .store
+                .conversation_timers(&f.token, &f.owner, &f.conversation);
+            timers.await.unwrap().remove(0).stats.waiting_since_ms
         };
-        assert_eq!(levels(1).await, (Some(0.0), None));
-        assert_eq!(levels(1000).await, (Some(2.0), Some(0.0)));
-        let turn = next_turn(&f, &f.conversation, "mail").await;
-        assert_eq!(levels(1000).await, (Some(2.0), Some(0.0)));
-        let started = input(&turn, 1, ProviderEvent::Started);
-        f.handle
-            .append_provider_event(&f.owner, &turn, &started)
+        assert!(pending().await.is_empty());
+        assert!(listed().await.is_some());
+        pause(None).await.unwrap();
+        assert!(pending().await.is_empty(), "the chat is still paused");
+        pause_chat(None).await.unwrap();
+        assert_eq!(pending().await, vec![namespace]);
+        // The end of the pause gives one start for both, once the last run is long ago.
+        sqlx::query(
+            "UPDATE timer_policies SET trigger_json=json_set(trigger_json,'$.min_interval_s',0)",
+        )
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+        let admit = || {
+            f.handle
+                .admit_authorized_trigger_turn(&issuer, namespace, true)
+        };
+        assert!(admit().await.unwrap().is_some());
+        assert!(admit().await.unwrap().is_none());
+        assert!(pending().await.is_empty() && listed().await.is_none());
+        // Switched off during a pause: its events end and start nothing later.
+        pause(until).await.unwrap();
+        assert_eq!(record(TriggerSource::Other, "wa-4").await, 1);
+        sqlx::query("UPDATE dormant_timers SET state='disabled'")
+            .execute(&f.store.pool)
             .await
             .unwrap();
-        assert_eq!(levels(1000).await, (Some(0.0), Some(0.0)));
-        assert_eq!(levels(1).await, (Some(0.0), Some(100.0)));
+        assert_eq!(pending().await, vec![namespace]);
+        assert!(admit().await.unwrap().is_none());
+        assert!(pending().await.is_empty());
         finish(f).await;
     }
 }
@@ -877,6 +866,75 @@ mod quiet_delivery {
             .await
             .unwrap();
         assert_eq!(b.kind, OutcomeKind::Silent);
+        finish(f).await;
+    }
+
+    #[tokio::test]
+    async fn an_event_counts_as_started_when_its_deep_run_started() {
+        let f = setup().await;
+        let mut policy = quiet();
+        policy.trigger = Some(TriggerConfig {
+            sources: vec![TriggerSource::Other],
+            min_interval_s: 0,
+            mail: None,
+            other: Default::default(),
+        });
+        let namespace = create(&f, TimerSchedule::Event, policy, "started").await;
+        for key in ["one", "two"] {
+            f.store
+                .record_timer_trigger(
+                    &f.token,
+                    &f.owner,
+                    &f.conversation,
+                    TriggerSource::Other,
+                    key,
+                )
+                .await
+                .unwrap();
+        }
+        let issuer = f.handle.authorize_timer_scheduler(namespace).await.unwrap();
+        f.handle
+            .admit_authorized_trigger_turn(&issuer, namespace, true)
+            .await
+            .unwrap()
+            .unwrap();
+        let read = f.store.check_service_levels().await.unwrap().unwrap();
+        for outcome in ["admitted", "coalesced"] {
+            let counted = read.counts.iter();
+            let mut counted = counted.filter(|c| c.what == "events" && c.outcome == outcome);
+            assert_eq!(counted.next().map(|c| c.value), Some(1), "{outcome}");
+        }
+        assert!(read.levels.iter().all(|level| level.met() != Some(false)));
+        // Only the copy records mail; one of these stands in for it.
+        sqlx::query("UPDATE timer_trigger_events SET source='email' WHERE event_key='two'")
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        // A claim is no start: both events stay late until the Deep run starts.
+        let levels = |minutes: i64| {
+            let store = &f.store;
+            async move {
+                sqlx::query("UPDATE timer_trigger_events SET received_ms=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)-60000*?")
+                    .bind(minutes)
+                    .execute(&store.pool)
+                    .await
+                    .unwrap();
+                let read = store.check_service_levels().await.unwrap().unwrap();
+                let value = |name| read.levels.iter().find(|l| l.name == name).unwrap().value;
+                (value("events_waiting"), value("mail_started"))
+            }
+        };
+        assert_eq!(levels(1).await, (Some(0.0), None));
+        assert_eq!(levels(1000).await, (Some(2.0), Some(0.0)));
+        let turn = next_turn(&f, &f.conversation, "mail").await;
+        assert_eq!(levels(1000).await, (Some(2.0), Some(0.0)));
+        let started = input(&turn, 1, ProviderEvent::Started);
+        f.handle
+            .append_provider_event(&f.owner, &turn, &started)
+            .await
+            .unwrap();
+        assert_eq!(levels(1000).await, (Some(0.0), Some(0.0)));
+        assert_eq!(levels(1).await, (Some(0.0), Some(100.0)));
         finish(f).await;
     }
 }

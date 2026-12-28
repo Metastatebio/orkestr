@@ -60,14 +60,22 @@ impl Store {
 }
 
 /// Timers with pending events, for the supervisor's discovery pass. In random
-/// order, so that timers that have to wait never keep the others out.
+/// order, so that timers that have to wait never keep the others out. The events
+/// of a paused timer rest until the pause ends.
 pub(crate) async fn pending_in(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
     limit: u16,
+    now_ms: i64,
 ) -> Result<Vec<Uuid>> {
-    let rows: Vec<String> = sqlx::query_scalar("SELECT namespace FROM timer_trigger_events INDEXED BY timer_trigger_events_pending WHERE owner_id=? AND state='pending' GROUP BY namespace ORDER BY random() LIMIT ?")
-        .bind(owner.to_string()).bind(i64::from(limit))
+    let rows: Vec<String> = sqlx::query_scalar("SELECT e.namespace FROM timer_trigger_events e INDEXED BY timer_trigger_events_pending
+        CROSS JOIN dormant_timers t ON t.owner_id=e.owner_id AND t.namespace=e.namespace
+        LEFT JOIN timer_policies p ON p.owner_id=e.owner_id AND p.namespace=e.namespace
+        LEFT JOIN conversation_timer_pauses c ON c.owner_id=e.owner_id AND c.conversation_id=t.conversation_id
+        WHERE e.owner_id=?1 AND e.state='pending'
+          AND (t.state<>'enabled' OR max(COALESCE(p.pause_until_ms,0),COALESCE(c.pause_until_ms,0))<=?3)
+        GROUP BY e.namespace ORDER BY random() LIMIT ?2")
+        .bind(owner.to_string()).bind(i64::from(limit)).bind(now_ms)
         .fetch_all(&mut **tx).await.map_err(unavailable)?;
     rows.iter()
         .map(|id| Uuid::parse_str(id).map_err(unavailable))
@@ -113,8 +121,8 @@ pub(super) async fn recent_starts(
 }
 
 /// Admit one run for all pending events of a timer. `Ok(None)` means nothing
-/// ran: events were suppressed (paused, disabled, no grant) or are waiting out
-/// the minimum interval.
+/// ran: events were suppressed (disabled, no grant) or wait for the end of a
+/// pause, a skipped day or the minimum interval.
 pub(crate) async fn admit_pending_in_transaction(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &OwnerId,
@@ -153,9 +161,8 @@ pub(crate) async fn admit_pending_in_transaction(
     let conversation: String = current.get("conversation_id");
     let decoded = schedule::decode(current.get("schedule_json"))?;
     let supp = policy_pause::load(tx, owner, namespace, &decoded, Some(&conversation)).await?;
-    // Events during a pause or on a skipped day are dropped, not queued for later.
+    // Nothing is lost: all events of a pause or a skipped day give one start after it.
     if supp.until >= FOREVER_MS || supp.blocks(now_ms) {
-        settle_all(tx, owner, namespace, "suppressed", None).await?;
         return Ok(None);
     }
     let (starts, last) = recent_starts(tx, owner, namespace, timer.generation, now_ms).await?;

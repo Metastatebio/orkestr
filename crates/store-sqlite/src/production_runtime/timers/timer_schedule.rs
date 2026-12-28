@@ -60,7 +60,8 @@ impl Store {
             .validate(&mut tx)
             .await
             .map_err(timer_context_error)?;
-        let result = trigger::pending_in(&mut tx, &context.owner, limit).await?;
+        let now_ms = authority::store_clock(&mut tx).await?;
+        let result = trigger::pending_in(&mut tx, &context.owner, limit, now_ms).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(result)
     }
