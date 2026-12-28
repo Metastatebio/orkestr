@@ -38,6 +38,8 @@ pub struct File {
 pub struct Converted {
     pub text: String,
     pub files: Vec<File>,
+    /// The tables as they were written.
+    pub source: String,
 }
 
 /// Convert the tables of `text` into at most `room` files; `scrub` is the
@@ -97,9 +99,15 @@ pub fn convert(
         return None;
     }
     let tables: Vec<Table> = tables.into_iter().map(|(table, _)| table).collect();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let source: Vec<String> = tables
+        .iter()
+        .map(|table| lines[table.start..table.end].join("\n"))
+        .collect();
     Some(Converted {
         text: replaced(text, &tables, &drawn),
         files,
+        source: source.join("\n\n"),
     })
 }
 

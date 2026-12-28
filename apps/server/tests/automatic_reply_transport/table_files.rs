@@ -295,7 +295,9 @@ async fn every_kind_of_answer_sends_its_table_as_files() {
         (
             "web answer routine=False scrub=True",
             "web_answer",
-            "Deploy is fine. See /var/log/deploy.txt",
+            "Deploy is fine. See /var/log/deploy.txt\n[orkestr-attachment \
+             manifest=0b0b0b0b-0000-4000-8000-000000000001 \
+             reference=0b0b0b0b-0000-4000-8000-000000000002 name=\"plan.pdf\"]",
         ),
     ] {
         let c = Case::new(true).await;
@@ -312,7 +314,9 @@ async fn every_kind_of_answer_sends_its_table_as_files() {
         driver.sources.attachment_export = Some(&export);
         driver.export_root = Some(&c.root);
         let outputs = answered(&driver, name, answer, TABLE).await;
-        let found = outputs.iter().find(|(output, _)| output.kind.id == kind);
+        let found = outputs
+            .iter()
+            .find(|(output, _)| output.kind.id.starts_with(kind));
         let (output, files) = found.unwrap_or_else(|| panic!("{name}: {outputs:?}"));
         for _ in 0..2 {
             observer::action::enqueue_with_files(&driver, driver.export_root, output, files)
@@ -432,10 +436,90 @@ async fn the_table_stays_text_when_files_cannot_go() {
     }
 }
 
+/// The document of a long reply fails after its table files were made: the
+/// reply goes once without files, with the table as text.
+#[tokio::test]
+async fn refused_table_files_leave_the_table_as_text() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let export = exports(&c);
+    let mut driver = observed(
+        &c,
+        send_scope(&scope),
+        BindingPolicy::new(relay(), 10),
+        None,
+    );
+    driver.policy.attachments = true;
+    driver.sources.audience.scrub_paths = true;
+    driver.sources.attachment_export = Some(&export);
+    driver.export_root = Some(&c.root);
+    driver.sources.relay.limit = 1_000;
+    let text = format!("{}\n\n{TABLE}", "Some words. ".repeat(200));
+    let outputs = answered(&driver, "timer delivers", "Daily check done.", &text).await;
+    let (output, files) = &outputs[0];
+    assert_eq!(files.len(), 2);
+    assert!(output.document.is_some());
+    driver.sources.attachment_export = None;
+    for _ in 0..2 {
+        observer::action::enqueue_with_files(&driver, driver.export_root, output, files)
+            .await
+            .unwrap();
+    }
+    let rows = queued(&c).await;
+    assert!(rows.iter().all(|row| row.3.is_none()), "{rows:?}");
+    let last = &rows.last().unwrap().2;
+    assert!(
+        last.starts_with("The table files could not be sent."),
+        "{rows:?}"
+    );
+    assert!(last.contains("| Çay | 12 | tea.pdf (not attached) |"));
+    assert_eq!(rows.iter().filter(|row| row.2 == *last).count(), 1);
+    c.cleanup().await;
+}
+
+/// A long reply whose document was stored before a crash, while its table went
+/// as text: the retry with table files stores its own document.
+#[tokio::test]
+async fn a_long_reply_never_mixes_the_table_forms() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let text = format!("{}\n\n{TABLE}", "Some words. ".repeat(200));
+    post(&c, "note", Coordinator, &text).await;
+    let export = exports(&c);
+    let mut driver = binding(&c, send_scope(&scope));
+    driver.relay.limit = 1_000;
+    driver.attachment_export = Some(&export);
+    let crash = "CREATE TRIGGER fixture_crash BEFORE INSERT ON whatsapp_sends
+                 BEGIN SELECT RAISE(ABORT,'fixture crash'); END";
+    // The first try cannot store the table files, stores its document and crashes.
+    sql(
+        &c,
+        "CREATE TRIGGER fixture_full BEFORE INSERT ON attachment_objects WHEN hex(substr(NEW.bytes,1,4))='89504E47'
+         BEGIN SELECT RAISE(ABORT,'fixture full'); END",
+    )
+    .await;
+    sql(&c, crash).await;
+    assert!(driver.drive_posts().await.is_err());
+    sql(&c, "DROP TRIGGER fixture_full").await;
+    sql(&c, "DROP TRIGGER fixture_crash").await;
+    assert_eq!(driver.drive_posts().await.unwrap(), 1);
+    let rows = queued(&c).await;
+    let document = rows
+        .iter()
+        .find(|row| row.4.as_deref() == Some("text/markdown"))
+        .unwrap();
+    let path = c.root.join(c.conversation.to_string());
+    let digest = document.5.as_ref().unwrap();
+    let sent = std::fs::read_to_string(path.join(format!("{digest}.md"))).unwrap();
+    assert!(sent.contains(LINE) && !sent.contains("| Çay"), "{sent}");
+    assert_eq!(rows.last().unwrap().3.as_deref(), Some("Orders.xlsx"));
+    c.cleanup().await;
+}
+
 /// A reply's own files keep their places; the tables take what is left.
 #[tokio::test]
 async fn marked_files_come_first_and_the_limit_holds() {
-    for (own, extra) in [(1, 2), (6, 1), (7, 0)] {
+    for (own, extra) in [(1, 2), (6, 2), (7, 1), (8, 0)] {
         let c = Case::new(true).await;
         let scope = c.provision_whatsapp().await;
         let mut text = TABLE.to_owned();

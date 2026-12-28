@@ -5,8 +5,8 @@ use super::number::{Columns, Number};
 use std::fmt::Write as _;
 use std::io::Write as _;
 
-/// Excel's limit is 32,767 characters.
-const CELL_CHARS: usize = 32_000;
+/// Excel's limit, in UTF-16 units.
+const CELL_UNITS: usize = 32_767;
 const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const RELATIONS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -17,6 +17,12 @@ const TYPES: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml
 const STYLES: usize = 4;
 
 pub fn write(tables: &[(Table, Columns)]) -> Option<Vec<u8>> {
+    let mut cells = tables
+        .iter()
+        .flat_map(|(table, _)| table.rows.iter().chain([&table.header]).flatten());
+    if !cells.all(|cell| fits(&cell.text)) {
+        return None;
+    }
     let names = names(tables);
     let mut formats: Vec<&str> = Vec::new();
     for number in tables
@@ -216,15 +222,23 @@ fn column_name(mut column: usize) -> String {
     }
 }
 
-/// The text of a cell: with several links, their addresses follow it.
+fn fits(text: &str) -> bool {
+    text.encode_utf16().count() <= CELL_UNITS
+}
+
+/// The text of a cell: with several links, their addresses follow it if they fit.
 fn cell_text(text: &str, links: &[Link]) -> String {
-    let mut text = text.to_owned();
+    let mut long = text.to_owned();
     if links.len() > 1 {
         for link in links.iter().filter(|link| link.label != link.url) {
-            let _ = write!(text, "\n{}: {}", link.label, link.url);
+            let _ = write!(long, "\n{}: {}", link.label, link.url);
         }
     }
-    text.chars().take(CELL_CHARS).collect()
+    if fits(&long) {
+        long
+    } else {
+        text.to_owned()
+    }
 }
 
 fn sheet(table: &Table, columns: &Columns, formats: &[&str]) -> (String, Option<String>) {

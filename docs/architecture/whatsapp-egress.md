@@ -49,21 +49,22 @@ chat the file was sent to gets
 ## Tables
 
 WhatsApp cannot show a Markdown table. Core takes every table outside a code
-block out of an answer, post or digest and sends it as files after the text:
+block out of an answer, timer result or post and sends it as files after the text:
 one PNG picture per table (more for a long or wide one) and one Excel workbook
 with a sheet per table. The text keeps a short line in its place, and lists the
 table's web links, because a link in a picture cannot be tapped. The web chat
 still shows the table.
 
 - **Where.** `Binding::reply_files` is the one step all these outputs pass
-  before their text is split. Progress lines and chat commands do not pass it.
+  before their text is split. Progress lines, chat commands and the mirror of a
+  web message do not pass it. A digest does, but its items are one-line summaries.
   The table text has gone through the reply settings, and local paths are hidden
   in it exactly as in the text.
 - **How.** `whatsapp::tables` computes the files without a model, network or
   browser. Letters and emoji come from a prebuilt set
   (`apps/server/src/whatsapp/tables/glyphs`).
 - **Excel.** A clear number is a number. "1.234" is one only when other cells
-  show which separator the table uses. Dates, long digit strings and leading zeros
+  show how the table writes numbers. Dates, long digit strings and leading zeros
   stay text, and nothing becomes a formula.
 - **Limits.** At most six pictures per reply, inside the limit of eight files.
   A table that needs more, or whose script has no glyphs, goes only into the
@@ -75,7 +76,9 @@ still shows the table.
 - **Failure.** When a file cannot be made or stored within three seconds of
   computing, the reply goes with its text as written, and Core logs
   `ALERT whatsapp_table_files_failed`. A chat that takes no files also keeps
-  the text.
+  the text. When the queue step refuses the files, the text goes with the tables
+  as written after it. A file WhatsApp refuses later is named in the chat, like
+  every reply file.
 - **Switch.** `ORKESTR_V2_WHATSAPP_TABLE_FILES=0` turns it off. The default is on.
 
 ## Activation gate

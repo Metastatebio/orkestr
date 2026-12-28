@@ -1043,13 +1043,21 @@ pub(super) async fn answered(
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let cases = fixture["cases"].as_array().unwrap();
     let case = cases.iter().find(|case| case["name"] == name).unwrap();
-    let text = json!(text).to_string();
+    // A string's JSON without its quotes; the settings request holds it twice encoded.
+    let inner = |text: &str| {
+        let json = json!(text).to_string();
+        json[1..json.len() - 1].to_owned()
+    };
+    let (answer, text) = (inner(answer), inner(text));
+    let request = |text: &str| inner(&format!("\"text\":\"{text}"));
     let ledger = EgressLedger::default();
     let mut state = answers::State::default();
     let mut queued = Vec::new();
     for step in case["steps"].as_array().unwrap() {
         let script = step["script"].to_string();
-        let script = script.replace(answer, text.trim_matches('"'));
+        let script = script
+            .replace(&request(&answer), &request(&text))
+            .replace(&answer, &text);
         let view = ReplayView::from_script(&serde_json::from_str(&script).unwrap());
         let now_ms = step["now_ms"].as_i64().unwrap();
         let pass = Pass {

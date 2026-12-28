@@ -67,7 +67,7 @@ fn load(data: &[u8]) -> Option<Font> {
     let start = 16 + 3 * colours;
     let mut offset = start + RECORD * count;
     let mut records = Vec::with_capacity(count);
-    for bytes in raw.get(start..offset)?.chunks_exact(RECORD) {
+    for bytes in raw.get(start..offset)?.as_chunks::<RECORD>().0 {
         let record = Record {
             key: (u32::from_le_bytes(bytes[..4].try_into().ok()?), bytes[4]),
             left: bytes[5] as i8,

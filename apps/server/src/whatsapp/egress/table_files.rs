@@ -17,7 +17,9 @@ use crate::whatsapp::tables::{self, File};
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::{AttachmentReference, AttachmentState};
 use sha2::{Digest, Sha256};
-use std::sync::LazyLock;
+use std::collections::VecDeque;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use uuid::Uuid;
 
 /// Switch of the table files; on unless it says 0, false, no or off.
 pub const ENV: &str = "ORKESTR_V2_WHATSAPP_TABLE_FILES";
@@ -25,6 +27,41 @@ pub const ENV: &str = "ORKESTR_V2_WHATSAPP_TABLE_FILES";
 pub const REQUEST_PREFIX: &str = "whatsapp-reply-tables:";
 /// Bytes of one reply's table files at most.
 const BYTES: usize = 8 * 1024 * 1024;
+/// A reply over the relay's limit goes with a document. Its header and footer
+/// count too, so a place is kept for it from this many characters below.
+const NEAR_LIMIT: usize = super::relay::FOOTER_MAX_CHARS + 1_000;
+/// Replies whose tables are remembered as text.
+const SOURCES: usize = 32;
+
+/// The files of the replies prepared last, with their tables as text. The
+/// queue step reads them when it must send a reply without its files; that
+/// follows at once, and a restarted Core prepares the reply again.
+static PREPARED: Mutex<VecDeque<(Vec<Uuid>, String)>> = Mutex::new(VecDeque::new());
+
+/// For a table file: the tables of its reply as text with the first file, and
+/// an empty text with the others. None for any other file.
+pub fn source(file: &AttachmentReference) -> Option<String> {
+    let prepared = PREPARED.lock().unwrap_or_else(PoisonError::into_inner);
+    prepared.iter().find_map(|(files, source)| {
+        let at = files.iter().position(|id| *id == file.reference_id)?;
+        Some(if at == 0 {
+            format!("The table files could not be sent. As text:\n{source}")
+        } else {
+            String::new()
+        })
+    })
+}
+
+pub fn is_table(file: &AttachmentReference) -> bool {
+    source(file).is_some()
+}
+
+fn remember(files: Vec<Uuid>, source: String) {
+    let mut prepared = PREPARED.lock().unwrap_or_else(PoisonError::into_inner);
+    prepared.retain(|(known, _)| *known != files);
+    prepared.push_front((files, source));
+    prepared.truncate(SOURCES);
+}
 
 pub fn enabled() -> bool {
     static ENABLED: LazyLock<bool> =
@@ -45,8 +82,8 @@ pub async fn attach(binding: &Binding<'_>, policy: FilePolicy, prepared: Prepare
     {
         return prepared;
     }
-    // One place stays free for the document of a reply that is still too long.
-    let room = MAX_FILES.saturating_sub(prepared.files.len() + 1);
+    let long = prepared.text.encode_utf16().count() + NEAR_LIMIT > binding.relay.limit;
+    let room = MAX_FILES.saturating_sub(prepared.files.len() + usize::from(long));
     let text = prepared.text.clone();
     let audience = binding.audience;
     let started = std::time::Instant::now();
@@ -72,6 +109,12 @@ pub async fn attach(binding: &Binding<'_>, policy: FilePolicy, prepared: Prepare
     }
     match store(binding, &converted.files).await {
         Ok(references) => {
+            // Scrubbed like the text it stands for.
+            let source = adapter_exports::scrub(&converted.source, audience);
+            remember(
+                references.iter().map(|file| file.reference_id).collect(),
+                adapter_exports::scrub(&source, audience),
+            );
             let mut files = prepared.files;
             files.extend(references.into_iter().map(|reference| Descriptor {
                 mimetype: mimetype(&reference.media_type),

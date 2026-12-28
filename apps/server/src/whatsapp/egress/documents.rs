@@ -9,10 +9,12 @@
 //!
 //! The document name is `relay::document_name` of the output's export ID, so a
 //! replay names the same file. The import's request key and every attachment
-//! ID derive from the output kind and export ID: storing the same output again
-//! replays the first import.
+//! ID derive from the output kind, export ID and the reply's table files: storing the
+//! same output again replays the first import. A reply whose tables went as
+//! text the first time and go as files now is another document.
 
 use super::producer::{Document, Output};
+use super::table_files;
 use crate::message_attachments::{derived, export, ExportDir};
 use crate::whatsapp::automatic_reply_transport::file_part;
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
@@ -38,6 +40,8 @@ pub struct DocumentStore<'a> {
     pub owner: &'a OwnerId,
     pub conversation: &'a ConversationId,
     pub export: &'a ExportDir,
+    /// The reply's other files.
+    pub files: &'a [AttachmentReference],
 }
 
 impl DocumentStore<'_> {
@@ -48,7 +52,16 @@ impl DocumentStore<'_> {
         let Some(document) = &output.document else {
             return Ok(None);
         };
-        let key = format!("{REQUEST_PREFIX}{}:{}", output.kind.id, output.export_id);
+        let mut key = format!("{REQUEST_PREFIX}{}:{}", output.kind.id, output.export_id);
+        let mut digest = Sha256::new();
+        let mut tables = false;
+        for file in self.files.iter().filter(|file| table_files::is_table(file)) {
+            digest.update(file.reference_id);
+            tables = true;
+        }
+        if tables {
+            key.push_str(&format!(":{}", &format!("{:x}", digest.finalize())[..16]));
+        }
         let file = generated(document);
         let request = import_request(self.owner, self.conversation, &key, &[file])?;
         let (reference, bytes) = match self

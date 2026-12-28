@@ -219,6 +219,35 @@ fn the_scrub_reaches_titles_cells_names_and_links() {
 }
 
 #[test]
+fn the_scrub_reaches_what_shows_only_without_markdown() {
+    // Each pass opens one more layer, as with an encoded path.
+    let hide = |text: &str| match text.contains("%2F") {
+        true => text.replace("%2F", "/"),
+        false => text.replace("/secret/", "-"),
+    };
+    for cell in [
+        "%2Fsecret%2Fa",
+        "/sec**ret**/a",
+        "`/secret/`a",
+        "/se\\cret/a",
+    ] {
+        let text = format!("| a | b |\n|---|---|\n| {cell} | x |");
+        let out = convert(&text, 7, Duration::from_secs(60), &hide).unwrap();
+        let sheet = part(&out, "xl/worksheets/sheet1.xml");
+        assert!(!sheet.contains("/secret/"), "{cell}: {sheet}");
+    }
+}
+
+#[test]
+fn a_long_cell_is_whole() {
+    let text = format!("| a |\n|---|\n| {} |", "x".repeat(32_100));
+    let out = converted(&text);
+    let sheet = part(&out, "xl/worksheets/sheet1.xml");
+    assert!(sheet.contains(&"x".repeat(32_100)));
+    assert_eq!(out.source, text);
+}
+
+#[test]
 fn a_reply_prefix_stays_and_links_are_limited() {
     let mut text = String::from("Bot: | Job | Link |\n|---|---|\n");
     for n in 0..12 {
@@ -241,11 +270,22 @@ fn the_largest_reply_is_converted_in_time() {
             "| Some words in a cell that wrap | 1.234,50 € | more words, and an emoji ✅ |\n",
         );
     }
-    let started = Instant::now();
-    let out = converted(&text);
-    let took = started.elapsed();
-    eprintln!("largest reply: {} files in {took:?}", out.files.len());
-    assert!(took < Duration::from_secs(30), "{took:?}");
+    // The second one needs many pictures.
+    let words = "Words in a cell | 1.234,50 € | more words, and an emoji ✅ | ".repeat(3);
+    let pictures = format!(
+        "{}\n{}\n{}",
+        "| a ".repeat(9),
+        "|---".repeat(9),
+        format!("| {words}\n").repeat(44)
+    );
+    for (text, files) in [(text, 1), (pictures, 6)] {
+        let started = Instant::now();
+        let out = converted(&text);
+        let took = started.elapsed();
+        eprintln!("largest reply: {} files in {took:?}", out.files.len());
+        assert_eq!(out.files.len(), files);
+        assert!(took < Duration::from_secs(30), "{took:?}");
+    }
 }
 
 /// Write the sample pictures to `ORKESTR_TABLE_SAMPLES` when it names a directory.

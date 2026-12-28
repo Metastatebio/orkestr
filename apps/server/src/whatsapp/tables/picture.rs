@@ -324,7 +324,7 @@ fn paint(
         let ground = match index {
             0 => HEADER,
             // Stripes go on across pictures.
-            n if (n + page.rows.start) % 2 == 0 => STRIPE,
+            n if (n + page.rows.start).is_multiple_of(2) => STRIPE,
             _ => PLAIN,
         };
         canvas.fill(MARGIN, y + 1, inner, tall - 1, ground);

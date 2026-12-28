@@ -2,11 +2,15 @@
 //!
 //! The rules follow the web chat (`apps/ui/src/rich_text.rs`): a line with a
 //! pipe above a separator line starts a table, which ends at the first line
-//! without a pipe. A table inside a code block is code.
+//! without a pipe or at the start of another block. A table between code
+//! fences is code.
 
 /// Characters within which emphasis and link labels must close.
 const SPAN: usize = 1_000;
 const TITLE_CHARS: usize = 80;
+/// Cells of one table at most, the empty ones that fill short rows included:
+/// more than any even table in the largest reply has.
+const CELLS: usize = 20_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Align {
@@ -46,7 +50,7 @@ pub struct Table {
 }
 
 /// The tables of `text`; `scrub` is the chat's text scrub, applied to every
-/// cell and title before its Markdown is read.
+/// cell and title. No tables when one of them is too large.
 pub fn tables(text: &str, scrub: &dyn Fn(&str) -> String) -> Vec<Table> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut tables = Vec::new();
@@ -56,7 +60,8 @@ pub fn tables(text: &str, scrub: &dyn Fn(&str) -> String) -> Vec<Table> {
     while index < lines.len() {
         let line = lines[index].trim();
         if let Some(open) = &fence {
-            if line.ends_with(open.as_str()) {
+            let mark = open.chars().next().unwrap_or('`');
+            if line.len() >= open.len() && line.chars().all(|c| c == mark) {
                 fence = None;
             }
             index += 1;
@@ -64,9 +69,12 @@ pub fn tables(text: &str, scrub: &dyn Fn(&str) -> String) -> Vec<Table> {
         }
         fence = fence_open(line);
         if fence.is_none() {
-            if let Some(mut table) = table(&lines, index, scrub) {
+            if let Some(table) = table(&lines, index, scrub) {
+                let Some(mut table) = table else {
+                    return Vec::new();
+                };
                 table.title = title_above(&lines[..index])
-                    .map(|title| plain(&scrub(&title)))
+                    .map(|title| plain(&title, scrub))
                     .or_else(|| heading.clone())
                     .filter(|title| !title.is_empty());
                 index = table.end;
@@ -74,7 +82,7 @@ pub fn tables(text: &str, scrub: &dyn Fn(&str) -> String) -> Vec<Table> {
                 continue;
             }
             if let Some(title) = heading_text(line) {
-                heading = Some(plain(&scrub(title)));
+                heading = Some(plain(title, scrub));
             }
         }
         index += 1;
@@ -89,7 +97,19 @@ fn fence_open(line: &str) -> Option<String> {
     (run.len() >= 3 && !line[run.len()..].contains(&run)).then_some(run)
 }
 
-fn table(lines: &[&str], start: usize, scrub: &dyn Fn(&str) -> String) -> Option<Table> {
+/// Whether `line` starts a quote, code block, heading or list, which ends a table.
+fn other_block(line: &str) -> bool {
+    let line = line.trim();
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    line.starts_with('>')
+        || fence_open(line).is_some()
+        || heading_text(line).is_some()
+        || ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
+        || digits > 0 && [". ", ") "].iter().any(|m| line[digits..].starts_with(m))
+}
+
+/// The table whose header is line `start`; `Some(None)` when it is too large.
+fn table(lines: &[&str], start: usize, scrub: &dyn Fn(&str) -> String) -> Option<Option<Table>> {
     let head = lines[start].trim();
     if !head.contains('|') || head.starts_with('>') {
         return None;
@@ -106,18 +126,25 @@ fn table(lines: &[&str], start: usize, scrub: &dyn Fn(&str) -> String) -> Option
     }
     let mut end = start + 2;
     let mut rows = Vec::new();
-    while end < lines.len() && lines[end].contains('|') {
+    let piped = head.starts_with('|') || separator.starts_with('|');
+    while end < lines.len()
+        && lines[end].contains('|')
+        && !(piped && other_block(lines[end]) || lines[end].trim().starts_with('>'))
+    {
         rows.push(cells(lines[end]));
         end += 1;
     }
     let width = rows.iter().map(Vec::len).max()?.max(header.len());
+    if width * (rows.len() + 1) > CELLS {
+        return Some(None);
+    }
     let read = |row: Vec<String>| -> Vec<Cell> {
-        let mut row: Vec<Cell> = row.iter().map(|raw| cell(&scrub(raw))).collect();
+        let mut row: Vec<Cell> = row.iter().map(|raw| cell(raw, scrub)).collect();
         row.resize(width, Cell::default());
         row
     };
     align.resize(width, None);
-    Some(Table {
+    Some(Some(Table {
         start,
         end,
         lead,
@@ -125,7 +152,7 @@ fn table(lines: &[&str], start: usize, scrub: &dyn Fn(&str) -> String) -> Option
         header: read(header),
         rows: rows.into_iter().map(read).collect(),
         align,
-    })
+    }))
 }
 
 fn cells(row: &str) -> Vec<String> {
@@ -216,14 +243,30 @@ fn title_above(above: &[&str]) -> Option<String> {
 }
 
 /// A title's words on one line.
-fn plain(raw: &str) -> String {
-    let text = cell(raw).text;
+fn plain(raw: &str, scrub: &dyn Fn(&str) -> String) -> String {
+    let text = cell(raw, scrub).text;
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn cell(raw: &str) -> Cell {
+/// The text of a reply is scrubbed more than once on its way, and Markdown can
+/// hide what the scrub looks for: the raw cell is scrubbed until it stays the same, then
+/// what is shown.
+fn cell(raw: &str, scrub: &dyn Fn(&str) -> String) -> Cell {
+    let mut raw = raw.to_owned();
+    for _ in 0..4 {
+        let next = scrub(&raw);
+        if next == raw {
+            break;
+        }
+        raw = next;
+    }
     let mut out = Cell::default();
-    inline(raw, 0, &mut out);
+    inline(&raw, 0, &mut out);
+    out.text = scrub(&out.text);
+    for link in &mut out.links {
+        link.label = scrub(&link.label);
+        link.url = scrub(&link.url);
+    }
     out.text = out
         .text
         .split('\n')
@@ -293,8 +336,8 @@ fn near(text: &str) -> &str {
 
 /// `[label](target)` and `![label](target)`.
 fn link(rest: &str, depth: usize, out: &mut Cell) -> Option<usize> {
-    let open = if rest.starts_with('!') { 2 } else { 1 };
-    if !rest[..open.min(rest.len())].ends_with('[') {
+    let open = if rest.starts_with("![") { 2 } else { 1 };
+    if open == 1 && !rest.starts_with('[') {
         return None;
     }
     let middle = near(rest).find("](")?;
@@ -475,6 +518,7 @@ mod tests {
             format!("~~~\n{table}\n~~~"),
             format!("````\n```\n{table}\n```\n````"),
             format!("```\n{table}"),
+            format!("```\nlast words```\n{table}\n```"),
             "a | b\n---\nc | d".to_owned(),
             "run a | b\nthen c | d".to_owned(),
             "| a | b |\n|---|---|\nno rows".to_owned(),
@@ -484,6 +528,28 @@ mod tests {
             assert_eq!(read(&text), vec![], "{text}");
         }
         assert_eq!(read(&format!("```\ncode\n```\n{table}")).len(), 1);
+    }
+
+    #[test]
+    fn a_table_ends_where_another_block_begins() {
+        for next in [
+            "> keep | this",
+            "- a | b",
+            "1. a | b",
+            "## a | b",
+            "```",
+            "end",
+        ] {
+            let text = format!("| a | b |\n|---|---|\n| 1 | 2 |\n{next}");
+            assert_eq!(read(&text)[0].end, 3, "{next}");
+        }
+        assert_eq!(read("a | b\n---|---\n1. x | 2")[0].rows.len(), 1);
+    }
+
+    #[test]
+    fn a_table_that_padding_would_blow_up_stays_text() {
+        let text = format!("|a|b\n|-|-\n{}{}", "|x\n".repeat(5_000), "|".repeat(17_000));
+        assert_eq!(read(&text), vec![]);
     }
 
     #[test]
@@ -506,10 +572,17 @@ mod tests {
             ("***", "***"),
             ("**Straße** İzmir", "Straße İzmir"),
             ("[x](notes.md)", "x"),
+            (
+                "Vorsicht!é ![Bild](https://example.org/b.png)",
+                "Vorsicht!é Bild",
+            ),
         ] {
-            assert_eq!(cell(raw).text, text, "{raw}");
+            assert_eq!(cell(raw, &str::to_owned).text, text, "{raw}");
         }
-        let linked = cell("See [**Docs**](https://example.org/a_(b)) or https://example.org/c.");
+        let linked = cell(
+            "See [**Docs**](https://example.org/a_(b)) or https://example.org/c.",
+            &str::to_owned,
+        );
         assert_eq!(linked.text, "See Docs or https://example.org/c.");
         assert_eq!(
             linked.links,
