@@ -62,12 +62,7 @@ export function createState() {
     fastConversation: null,
     fastSettings: { schema_version: 1, conversation_id: A, revision: 0, model: null, reasoning_effort: null, parallel_replies: false, updated_at_ms: null }, fastSettingsPuts: [],
     desktopActions: [], deskReserved: false, deskResetRefused: false, deskRuntime: { 'idle-desk': 'inactive', 'held-desk': 'active', 'unbound-desk': 'unknown' }, deskOwnerActions: [], deskStopConflict: false, deskStartFailure: false,
-    deskSharing: { schema_version: 1, share_all_desks: false, revision: 0, updated_at_ms: null }, sharingPuts: [], settingsPuts: [], bindingPuts: [], signInPosts: [], signIn: { codex: { signed_in: false, method: null, login: null } }, desktopBindings: {}, timerCalls: [], timerPause: null, chatTimerPause: null, timerRevision: 2, timerText: null,
-    // Linked V1 chat management (synthetic V1 state behind the server).
-    v1Model: { model: 'synthetic-model', effort: 'low' }, v1Calls: [],
-    v1Timers: [{ id: 'timer-1', label: 'Synthetic digest', cadence: 'daily', time: '08:00', every: null, timezone: 'Europe/Berlin',
-      run_at: null, prompt: 'Synthetic prompt', enabled: true, owned_by_v2: false, next_run_at: '2026-01-02T07:00:00Z', last_run_at: null, last_error: null }],
-    v1WhatsApp: { reply_prefix: 'synthetic:', suppress_updates: true, suppress_debug_footer: false, additional_participants_enabled: false, additional_participant_ids: [] } };
+    deskSharing: { schema_version: 1, share_all_desks: false, revision: 0, updated_at_ms: null }, sharingPuts: [], settingsPuts: [], bindingPuts: [], signInPosts: [], signIn: { codex: { signed_in: false, method: null, login: null } }, desktopBindings: {}, timerCalls: [], timerPause: null, chatTimerPause: null, timerRevision: 2, timerText: null };
 }
 
 // Synthetic host metrics: a fixed 12-core host with gentle waves; the 7 d

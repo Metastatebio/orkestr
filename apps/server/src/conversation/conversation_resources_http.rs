@@ -15,14 +15,6 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/v2/conversations/{id}/settings/render", post(render))
         .route("/api/v2/conversations/{id}/settings/models", get(models))
-        .route(
-            "/api/v2/conversations/{id}/legacy-workers",
-            get(workers).post(register_workers),
-        )
-        .route(
-            "/api/v2/conversations/{id}/legacy-workers/transition",
-            post(transition_worker),
-        )
         .layer(DefaultBodyLimit::max(512 * 1024))
 }
 
@@ -162,52 +154,6 @@ async fn render(
         reply: settings.render_reply(&request.text),
     })
     .into_response())
-}
-
-async fn workers(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Response, Error> {
-    let (owner, credential) = owner_credential(&state, &headers).await?;
-    let value = state
-        .store
-        .legacy_workers(&credential, &owner, &conversation(&id)?)
-        .await
-        .map_err(failure)?;
-    Ok(Json(value).into_response())
-}
-
-async fn register_workers(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    request: Result<Json<LegacyWorkerRegisterRequest>, JsonRejection>,
-) -> Result<Response, Error> {
-    let (owner, credential) = owner_credential(&state, &headers).await?;
-    let conversation = conversation(&id)?;
-    let value = state
-        .store
-        .register_legacy_workers(&credential, &owner, &conversation, &body(request)?)
-        .await
-        .map_err(failure)?;
-    Ok(Json(value).into_response())
-}
-
-async fn transition_worker(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    request: Result<Json<LegacyWorkerTransition>, JsonRejection>,
-) -> Result<Response, Error> {
-    let (owner, credential) = owner_credential(&state, &headers).await?;
-    let conversation = conversation(&id)?;
-    let value = state
-        .store
-        .transition_legacy_worker(&credential, &owner, &conversation, &body(request)?)
-        .await
-        .map_err(failure)?;
-    Ok(Json(value).into_response())
 }
 
 #[cfg(test)]
