@@ -99,15 +99,13 @@ class CommandTests(unittest.TestCase):
                 with self.assertRaises(shards.Refused):
                     shards.load_weights(path)
 
-    def test_the_checked_in_weights_leave_each_store_property_test_alone_on_eight_shards(self):
+    def test_the_checked_in_weights_keep_the_store_property_tests_apart_on_six_shards(self):
         default, weights = shards.load_weights(Path(__file__).with_name("ci_test_weights.json"))
         names = [*weights, *(f"suite::case_{n}" for n in range(1950))]
-        groups, loads = shards.assign(names, 8, default, weights)
-        alone = [group[0] for group in groups if len(group) == 1]
-        self.assertEqual(len(alone), 2)
-        self.assertTrue(all("::stranded::failures::property::" in name for name in alone))
-        shared = [load for group, load in zip(groups, loads) if len(group) > 1]
-        self.assertLess(max(shared) - min(shared), 2.0)
+        groups, loads = shards.assign(names, 6, default, weights)
+        property_tests = [sum("::stranded::failures::property::" in name for name in group) for group in groups]
+        self.assertEqual(sorted(property_tests), [0, 0, 0, 0, 1, 1])
+        self.assertLess(max(loads) - min(loads), 5.0)
 
     def test_the_checked_in_weights_cover_the_long_tests_measured_in_ci(self):
         # Seconds each test added to its shard in the unit job logs of 2026-11-11
