@@ -11,6 +11,8 @@ const TITLE_CHARS: usize = 80;
 /// Cells of one table at most, the empty ones that fill short rows included:
 /// more than any even table in the largest reply has.
 const CELLS: usize = 20_000;
+/// Tables of one reply at most.
+const TABLES: usize = 100;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Align {
@@ -50,7 +52,7 @@ pub struct Table {
 }
 
 /// The tables of `text`; `scrub` is the chat's text scrub, applied to every
-/// cell and title. No tables when one of them is too large.
+/// cell and title. No tables when one is too large or there are too many.
 pub fn tables(text: &str, scrub: &dyn Fn(&str) -> String) -> Vec<Table> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut tables = Vec::new();
@@ -67,7 +69,9 @@ pub fn tables(text: &str, scrub: &dyn Fn(&str) -> String) -> Vec<Table> {
             index += 1;
             continue;
         }
-        fence = fence_open(line);
+        // The reply prefix can stand before the first line's fence.
+        let code = if index == 0 { line.find("```") } else { None };
+        fence = fence_open(&line[code.unwrap_or(0)..]);
         if fence.is_none() {
             if let Some(table) = table(&lines, index, scrub) {
                 let Some(mut table) = table else {
@@ -79,6 +83,9 @@ pub fn tables(text: &str, scrub: &dyn Fn(&str) -> String) -> Vec<Table> {
                     .filter(|title| !title.is_empty());
                 index = table.end;
                 tables.push(table);
+                if tables.len() > TABLES {
+                    return Vec::new();
+                }
                 continue;
             }
             if let Some(title) = heading_text(line) {
@@ -126,11 +133,7 @@ fn table(lines: &[&str], start: usize, scrub: &dyn Fn(&str) -> String) -> Option
     }
     let mut end = start + 2;
     let mut rows = Vec::new();
-    let piped = head.starts_with('|') || separator.starts_with('|');
-    while end < lines.len()
-        && lines[end].contains('|')
-        && !(piped && other_block(lines[end]) || lines[end].trim().starts_with('>'))
-    {
+    while end < lines.len() && lines[end].contains('|') && !other_block(lines[end]) {
         rows.push(cells(lines[end]));
         end += 1;
     }
@@ -173,6 +176,11 @@ fn cells(row: &str) -> Vec<String> {
             '\\' if chars.peek() == Some(&'|') => {
                 last.push('|');
                 chars.next();
+            }
+            '\\' if !code && chars.peek() == Some(&'`') => {
+                last.push_str("\\`");
+                chars.next();
+                ticks -= 1;
             }
             '`' => {
                 ticks -= 1;
@@ -518,6 +526,7 @@ mod tests {
             format!("~~~\n{table}\n~~~"),
             format!("````\n```\n{table}\n```\n````"),
             format!("```\n{table}"),
+            format!("Bot: ```markdown\n{table}\n```"),
             format!("```\nlast words```\n{table}\n```"),
             "a | b\n---\nc | d".to_owned(),
             "run a | b\nthen c | d".to_owned(),
@@ -543,7 +552,10 @@ mod tests {
             let text = format!("| a | b |\n|---|---|\n| 1 | 2 |\n{next}");
             assert_eq!(read(&text)[0].end, 3, "{next}");
         }
-        assert_eq!(read("a | b\n---|---\n1. x | 2")[0].rows.len(), 1);
+        assert_eq!(read("a | b\n---|---\n1 | 2\n- keep | this")[0].end, 3);
+        let ticks = read("| a | b |\n|---|---|\n| \\`x | y\\` |");
+        assert_eq!(texts(&ticks[0].rows[0]), ["`x", "y`"]);
+        assert_eq!(read(&"|a|\n|-|\n|x|\n\n".repeat(1_400)), vec![]);
     }
 
     #[test]

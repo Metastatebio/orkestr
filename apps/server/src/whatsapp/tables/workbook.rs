@@ -131,6 +131,7 @@ fn names(tables: &[(Table, Columns)]) -> Vec<String> {
             .chars()
             .map(|c| match c {
                 '[' | ']' | ':' | '*' | '?' | '/' | '\\' => ' ',
+                '\u{fffe}' | '\u{ffff}' => ' ',
                 c if c.is_control() => ' ',
                 c => c,
             })

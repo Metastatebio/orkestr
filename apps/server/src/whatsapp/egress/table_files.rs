@@ -30,8 +30,8 @@ const BYTES: usize = 8 * 1024 * 1024;
 /// A reply over the relay's limit goes with a document. Its header and footer
 /// count too, so a place is kept for it from this many characters below.
 const NEAR_LIMIT: usize = super::relay::FOOTER_MAX_CHARS + 1_000;
-/// Replies whose tables are remembered as text.
-const SOURCES: usize = 32;
+/// Replies whose tables are remembered as text: more than one pass prepares.
+const SOURCES: usize = 1_000;
 
 /// The files of the replies prepared last, with their tables as text. The
 /// queue step reads them when it must send a reply without its files; that
@@ -82,7 +82,9 @@ pub async fn attach(binding: &Binding<'_>, policy: FilePolicy, prepared: Prepare
     {
         return prepared;
     }
-    let long = prepared.text.encode_utf16().count() + NEAR_LIMIT > binding.relay.limit;
+    let limit = binding.relay.limit;
+    let near = |text: &str| text.encode_utf16().count() + NEAR_LIMIT > limit;
+    let long = near(&prepared.text);
     let room = MAX_FILES.saturating_sub(prepared.files.len() + usize::from(long));
     let text = prepared.text.clone();
     let audience = binding.audience;
@@ -98,6 +100,10 @@ pub async fn attach(binding: &Binding<'_>, policy: FilePolicy, prepared: Prepare
         Ok(None) => return prepared,
         Err(_) => return kept(binding, prepared, "panic"),
     };
+    // Many tiny tables with links can make the text longer, not shorter.
+    if !long && near(&converted.text) {
+        return kept(binding, prepared, "too_long");
+    }
     let taken: u64 = prepared
         .files
         .iter()
