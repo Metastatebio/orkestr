@@ -176,6 +176,8 @@ async fn older_owned_input_is_not_replaced_by_newer_terminal_history() {
             "event_id" => "?3".to_owned(),
             "scope_sequence" => "?4".to_owned(),
             "incarnation_id" => "?5".to_owned(),
+            // Its end released the session, which counts the generation up.
+            "binding_generation" => "binding_generation-1".to_owned(),
             "state" => "'cancelled'".to_owned(),
             "request_key" => "'historical-newer'".to_owned(),
             _ => format!("\"{name}\""),
