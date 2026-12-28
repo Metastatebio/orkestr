@@ -393,13 +393,6 @@ async fn activities(
     out
 }
 
-async fn registry(state: &AppState) -> Arc<Vec<V1Thread>> {
-    match &state.desktop_broker {
-        Some(broker) => state.sidebar_v1.registry(broker).await.unwrap_or_default(),
-        None => Default::default(),
-    }
-}
-
 #[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SidebarQuery {
@@ -427,7 +420,8 @@ pub(crate) async fn read(
         crate::observability::span("db_list", started);
         list
     };
-    let (list, threads) = tokio::try_join!(list, async { Ok(registry(&state).await) })?;
+    let list = list.await?;
+    let threads = state.v1_threads.clone();
     let activity = activities(&state, &owner, &credential, &list.conversations).await;
     let native = list
         .conversations

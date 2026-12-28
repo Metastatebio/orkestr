@@ -19,7 +19,7 @@ fn configure(case: &mut Case) -> std::path::PathBuf {
     std::fs::create_dir(&rules).unwrap();
     let grants = case.root.join("grants");
     case.state.whatsapp_chats = Some(Arc::new(
-        chats::synthetic("http://127.0.0.1:1", &"a".repeat(32))
+        chats::synthetic()
             .with_rules_dir(rules.to_str().unwrap())
             .with_agent_timers(grants.to_str().unwrap()),
     ));

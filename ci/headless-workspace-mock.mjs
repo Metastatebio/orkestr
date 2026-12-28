@@ -235,7 +235,7 @@ async function api(state, req, res, url) {
     const stopped = state.chatStopFirst; state.chatStopFirst = false;
     return json(res, stopped ? 202 : 201, { client_request_id: request.client_request_id, conversation_id: D, name: request.name,
       v1_thread_id: 'synthetic-new-thread', remote_thread_id: uuid(902), workspace: request.workspace ?? null,
-      chat_id: '120000000000000009@g.us', stage: stopped ? 'group' : 'relay_pending', error: stopped ? 'adapter_binding_conflict' : null,
+      chat_id: '120000000000000009@g.us', stage: stopped ? 'group' : 'ready', error: stopped ? 'chat_rules_failed' : null,
       archived: false, created_at_ms: Date.now(), updated_at_ms: Date.now() });
   }
   const link = /^\/api\/v2\/v1-links\/(thr_[A-Za-z0-9_-]{22})$/.exec(path);

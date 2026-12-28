@@ -2,22 +2,44 @@
 //! old links. Nothing here admits work.
 //! Retires: W4-07 (older-runtime registry view)
 
-use crate::desktop_broker::Broker;
 use orkestr_v2_contracts::{
     valid_v1_instance_ref, valid_v1_thread_id, valid_v1_thread_ref, SidebarAuthor, SidebarPreview,
     SIDEBAR_NAME_MAX, SIDEBAR_PREVIEW_MAX,
 };
 use serde_json::Value;
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::path::Path;
 
-/// V1 registry responses are large (every thread's runtime state).
-const REGISTRY_CAP: usize = 8 * 1024 * 1024;
-const FRESH: Duration = Duration::from_secs(15);
-/// A stale registry is still better than none while V1 restarts.
-const STALE: Duration = Duration::from_secs(120);
+/// Next to the configured file, so that no release setting changes.
+const SAVED_FILE: &str = "v1-registry.json";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedFile {
+    saved_registry: Value,
+}
+
+/// `{"saved_registry":{"threads":[...]}}` in [`SAVED_FILE`] next to `config`: a private (0600)
+/// regular file of the service user. It never keeps Core from starting: an unusable file is an
+/// empty list and one alert.
+pub(crate) fn load(config: &Path) -> Vec<V1Thread> {
+    read_saved(&config.with_file_name(SAVED_FILE)).unwrap_or_else(|reason| {
+        eprintln!("ALERT orkestr-v2-server v1_registry_unusable reason={reason:?}");
+        Vec::new()
+    })
+}
+
+fn read_saved(path: &Path) -> Result<Vec<V1Thread>, &'static str> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).map_err(|_| "unreadable")?;
+    let uid = std::fs::metadata("/proc/self").map_or(u32::MAX, |m| m.uid());
+    if !meta.file_type().is_file() || meta.mode() & 0o077 != 0 || meta.uid() != uid {
+        return Err("must be a private regular file");
+    }
+    let raw = std::fs::read(path).map_err(|_| "unreadable")?;
+    let saved: SavedFile = serde_json::from_slice(&raw).map_err(|_| "invalid")?;
+    parse_registry(&saved.saved_registry).ok_or("invalid")
+}
+
 /// One V1 thread, reduced to what the sidebar shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct V1Thread {
@@ -149,6 +171,11 @@ pub(crate) fn parse_registry(value: &Value) -> Option<Vec<V1Thread>> {
     Some(threads.iter().filter_map(parse_thread).collect())
 }
 
+#[cfg(test)]
+pub(crate) fn saved(registry: Value) -> std::sync::Arc<Vec<V1Thread>> {
+    std::sync::Arc::new(parse_registry(&registry).unwrap())
+}
+
 /// One line of preview text: connector headers such as `[WhatsApp: …]` and
 /// blank lines are skipped; whitespace is collapsed; bounded.
 pub(crate) fn preview_text(value: &str) -> String {
@@ -184,99 +211,6 @@ pub(crate) fn preview(author: SidebarAuthor, value: &str) -> Option<SidebarPrevi
     }
     let text = preview_text(value);
     (!text.is_empty()).then_some(SidebarPreview { author, text })
-}
-
-#[derive(Default)]
-struct CacheState {
-    registry: Option<(Instant, Arc<Vec<V1Thread>>)>,
-    /// A background registry read is running.
-    refreshing: bool,
-}
-
-/// Process-wide cache. The registry is read from V1 at most once per
-/// `FRESH` interval; after that the cached copy is served at once while one
-/// background read replaces it, so no sidebar request waits for V1's
-/// multi-megabyte registry unless no copy younger than `STALE` exists.
-#[derive(Default, Clone)]
-pub(crate) struct V1Cache {
-    state: Arc<std::sync::Mutex<CacheState>>,
-    /// Single flight: concurrent cold callers share one registry read.
-    fetch: Arc<tokio::sync::Mutex<()>>,
-}
-
-async fn read_registry(broker: &Broker) -> Option<Arc<Vec<V1Thread>>> {
-    match broker
-        .read("/api/threads/summary?includeRetired=1", REGISTRY_CAP)
-        .await
-    {
-        Ok((200, value)) => parse_registry(&value).map(Arc::new),
-        _ => None,
-    }
-}
-
-impl V1Cache {
-    fn lock(&self) -> std::sync::MutexGuard<'_, CacheState> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// A copy younger than `limit`, if any.
-    fn cached(&self, limit: Duration) -> Option<Arc<Vec<V1Thread>>> {
-        self.lock()
-            .registry
-            .as_ref()
-            .filter(|(at, _)| at.elapsed() < limit)
-            .map(|(_, threads)| threads.clone())
-    }
-
-    /// One registry read; keeps the previous copy when V1 does not answer.
-    async fn refresh(&self, broker: &Broker) -> Option<Arc<Vec<V1Thread>>> {
-        let fetched = read_registry(broker).await;
-        let mut state = self.lock();
-        state.refreshing = false;
-        match fetched {
-            Some(threads) => {
-                state.registry = Some((Instant::now(), threads.clone()));
-                Some(threads)
-            }
-            None => state
-                .registry
-                .as_ref()
-                .filter(|(at, _)| at.elapsed() < STALE)
-                .map(|(_, t)| t.clone()),
-        }
-    }
-
-    pub(crate) async fn registry(&self, broker: &Arc<Broker>) -> Option<Arc<Vec<V1Thread>>> {
-        {
-            let mut state = self.lock();
-            if let Some((at, threads)) = &state.registry {
-                let age = at.elapsed();
-                if age < FRESH {
-                    return Some(threads.clone());
-                }
-                if age < STALE {
-                    let threads = threads.clone();
-                    if !state.refreshing {
-                        state.refreshing = true;
-                        let (cache, broker) = (self.clone(), broker.clone());
-                        tokio::spawn(async move {
-                            let _single = cache.fetch.lock().await;
-                            cache.refresh(&broker).await;
-                        });
-                    }
-                    return Some(threads);
-                }
-            }
-        }
-        // No usable copy: wait for one read, shared with concurrent callers.
-        let _single = self.fetch.lock().await;
-        if let Some(threads) = self.cached(FRESH) {
-            return Some(threads);
-        }
-        self.refresh(broker).await
-    }
 }
 
 #[cfg(test)]

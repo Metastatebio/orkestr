@@ -1,12 +1,11 @@
-use super::super::tests as legacy;
-use super::super::{create, directory, relay_registered};
+use super::super::tests as http;
+use super::super::{archive, create, directory};
 use super::*;
 use crate::whatsapp::leaf_link::{FrameWriter, LeafHandle, LeafLink};
 use axum::body::to_bytes;
 use orkestr_v2_contracts::whatsapp_transport::group::{GroupEnvelopeV1, GroupSource};
 use orkestr_v2_contracts::whatsapp_transport::{Decimal, FailureCode};
 use orkestr_v2_store_sqlite::whatsapp_switch::{RouteManifest, RouteOwner, MANIFEST_FORMAT};
-use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc as StdArc, Mutex as StdMutex};
 use tokio::io::AsyncReadExt;
@@ -177,9 +176,9 @@ struct CoreFixture {
 }
 
 /// The new-chat config, and a Core-owned route whose manifest holds one
-/// existing chat. No older runtime client is configured.
+/// existing chat.
 async fn core_fixture() -> CoreFixture {
-    let (root, mut state, headers) = legacy::fixture().await;
+    let (root, mut state, headers) = http::fixture().await;
     let credential = browser::credential(&headers).unwrap_or_else(|e| panic!("{}", e.1));
     let owner = browser::owner(&state, &headers)
         .await
@@ -188,7 +187,7 @@ async fn core_fixture() -> CoreFixture {
     std::fs::create_dir(&rules_dir).unwrap();
     let grant_dir = root.join("grants");
     state.whatsapp_chats = Some(Arc::new(
-        chats::synthetic("http://127.0.0.1:1", legacy::ADAPTER_TOKEN)
+        chats::synthetic()
             .with_rules_dir(rules_dir.to_str().unwrap())
             .with_agent_timers(grant_dir.to_str().unwrap()),
     ));
@@ -277,7 +276,7 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
     // Without a leaf session nothing is created; the route is still offered.
     assert!(listing(&f.state, &f.headers).await.available);
     let (status, waiting) =
-        legacy::post(&f.state, &f.headers, legacy::request(1, "Synthetic chat")).await;
+        http::post(&f.state, &f.headers, http::request(1, "Synthetic chat")).await;
     assert_eq!(
         (status, waiting.stage, waiting.error.as_deref()),
         (
@@ -292,8 +291,7 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
         format!("whatsapp-core:{}", waiting.remote_thread_id)
     );
     connect(&f.handle, leaf.clone(), 7);
-    let (status, chat) =
-        legacy::post(&f.state, &f.headers, legacy::request(1, "Synthetic chat")).await;
+    let (status, chat) = http::post(&f.state, &f.headers, http::request(1, "Synthetic chat")).await;
     assert_eq!(status, StatusCode::CREATED, "{chat:?}");
     assert_eq!(chat.stage, WhatsAppChatStage::Ready);
     assert_eq!(chat.chat_id.as_deref(), Some(GROUP));
@@ -353,7 +351,7 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
         ),
         ("synthetic-owner", "owner", ManifestRole::Owner, "Owner")
     );
-    // Its rules and grant, as on the adapter route.
+    // Its rules and grant.
     let rules = std::fs::read_to_string(
         f.rules_dir
             .join(format!("chat-{}.md", chat.conversation_id)),
@@ -368,32 +366,22 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
 
     // A retry of a ready chat asks the leaf nothing.
     let (status, again) =
-        legacy::post(&f.state, &f.headers, legacy::request(1, "Synthetic chat")).await;
+        http::post(&f.state, &f.headers, http::request(1, "Synthetic chat")).await;
     assert_eq!(
         (status, again.stage),
         (StatusCode::CREATED, WhatsAppChatStage::Ready)
     );
     assert_eq!(leaf.commands.lock().unwrap().len(), 1);
-    // The same id for another chat is a conflict, as on the adapter route.
+    // The same id for another chat is a conflict.
     let error = create(
         State(f.state.clone()),
         f.headers.clone(),
-        Ok(Json(legacy::request(1, "Other chat"))),
+        Ok(Json(http::request(1, "Other chat"))),
     )
     .await
     .err()
     .unwrap();
     assert_eq!(error.1, "whatsapp_chat_conflict");
-    // Relay registration has nothing left to do for a ready chat.
-    let response = relay_registered(
-        State(f.state.clone()),
-        f.headers.clone(),
-        Path(chat.client_request_id.clone()),
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{}", e.1));
-    assert_eq!(response.status(), StatusCode::OK);
-
     // Members for the finish helper: owner numbers and the creating account.
     let found = members_of(&f.state, &f.headers, &chat.client_request_id)
         .await
@@ -411,8 +399,7 @@ async fn a_lost_group_result_is_settled_by_the_leaf_journal_without_a_second_gro
     let leaf = FakeLeaf::new();
     connect(&f.handle, leaf.clone(), 7);
     *leaf.next.lock().unwrap() = Next::CreateThenDrop;
-    let (status, lost) =
-        legacy::post(&f.state, &f.headers, legacy::request(2, "Synthetic lost")).await;
+    let (status, lost) = http::post(&f.state, &f.headers, http::request(2, "Synthetic lost")).await;
     assert_eq!(
         (
             status,
@@ -430,8 +417,7 @@ async fn a_lost_group_result_is_settled_by_the_leaf_journal_without_a_second_gro
     assert!(f.handle.links().current(ACCOUNT).is_none());
     // Reconnect under a new epoch; the retry gets the journaled group.
     connect(&f.handle, leaf.clone(), 8);
-    let (status, chat) =
-        legacy::post(&f.state, &f.headers, legacy::request(2, "Synthetic lost")).await;
+    let (status, chat) = http::post(&f.state, &f.headers, http::request(2, "Synthetic lost")).await;
     assert_eq!(
         (status, chat.stage, chat.chat_id.as_deref()),
         (StatusCode::CREATED, WhatsAppChatStage::Ready, Some(GROUP))
@@ -440,12 +426,8 @@ async fn a_lost_group_result_is_settled_by_the_leaf_journal_without_a_second_gro
 
     // An outcome the leaf cannot prove records no group and asks again later.
     *leaf.next.lock().unwrap() = Next::Unknown;
-    let (status, unknown) = legacy::post(
-        &f.state,
-        &f.headers,
-        legacy::request(3, "Synthetic unknown"),
-    )
-    .await;
+    let (status, unknown) =
+        http::post(&f.state, &f.headers, http::request(3, "Synthetic unknown")).await;
     assert_eq!(
         (status, unknown.error.as_deref(), unknown.chat_id.as_deref()),
         (
@@ -454,12 +436,8 @@ async fn a_lost_group_result_is_settled_by_the_leaf_journal_without_a_second_gro
             None
         )
     );
-    let (status, settled) = legacy::post(
-        &f.state,
-        &f.headers,
-        legacy::request(3, "Synthetic unknown"),
-    )
-    .await;
+    let (status, settled) =
+        http::post(&f.state, &f.headers, http::request(3, "Synthetic unknown")).await;
     assert_eq!(status, StatusCode::CREATED, "{settled:?}");
     assert_eq!(leaf.creates(), 2, "one group per request");
     f.state.store.close().await;
@@ -496,12 +474,8 @@ async fn a_refused_enrollment_stops_after_the_group_and_resumes_there() {
         .enroll_whatsapp_binding(ACCOUNT, &f.owner, &squatter)
         .await
         .unwrap();
-    let (status, refused) = legacy::post(
-        &f.state,
-        &f.headers,
-        legacy::request(4, "Synthetic refused"),
-    )
-    .await;
+    let (status, refused) =
+        http::post(&f.state, &f.headers, http::request(4, "Synthetic refused")).await;
     assert_eq!(
         (status, refused.stage, refused.error.as_deref()),
         (
@@ -517,12 +491,8 @@ async fn a_refused_enrollment_stops_after_the_group_and_resumes_there() {
         .join(format!("chat-{}.md", refused.conversation_id))
         .is_file());
     // The retry continues at the binding and never asks for another group.
-    let (status, again) = legacy::post(
-        &f.state,
-        &f.headers,
-        legacy::request(4, "Synthetic refused"),
-    )
-    .await;
+    let (status, again) =
+        http::post(&f.state, &f.headers, http::request(4, "Synthetic refused")).await;
     assert_eq!(
         (status, again.stage, again.error.as_deref()),
         (
@@ -537,20 +507,19 @@ async fn a_refused_enrollment_stops_after_the_group_and_resumes_there() {
 }
 
 #[tokio::test]
-async fn a_core_chat_is_never_continued_on_the_adapter_route() {
+async fn a_chat_is_not_continued_after_core_loses_the_route() {
     let f = core_fixture().await;
     let leaf = FakeLeaf::new();
     connect(&f.handle, leaf.clone(), 7);
-    let (_, chat) = legacy::post(&f.state, &f.headers, legacy::request(5, "Synthetic route")).await;
+    let (_, chat) = http::post(&f.state, &f.headers, http::request(5, "Synthetic route")).await;
     assert_eq!(chat.stage, WhatsAppChatStage::Ready);
     // The finished chat's group holds only owner accounts.
-    let mut state = f.state.clone();
+    let state = f.state.clone();
     let found = members_of(&state, &f.headers, &chat.client_request_id)
         .await
         .unwrap();
     assert!(found.owner_only);
-    // Back to the adapter route: the Core chat is refused there, and
-    // without an older runtime client the route is not offered.
+    // Core no longer owns the route: nothing is offered or continued.
     f.handle
         .links()
         .remove(&f.handle.links().current(ACCOUNT).unwrap());
@@ -560,40 +529,28 @@ async fn a_core_chat_is_never_continued_on_the_adapter_route() {
         .await
         .unwrap();
     assert!(!listing(&state, &f.headers).await.available);
-    state.desktop_broker = Some(Arc::new(
-        crate::desktop_broker::Broker::new("http://127.0.0.1:1", legacy::V1_TOKEN.into()).unwrap(),
-    ));
-    let error = create(
-        State(state.clone()),
-        f.headers.clone(),
-        Ok(Json(legacy::request(5, "Synthetic route"))),
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(error.1, "whatsapp_route_changed");
+    for id in [5, 6] {
+        let error = create(
+            State(state.clone()),
+            f.headers.clone(),
+            Ok(Json(http::request(id, "Synthetic route"))),
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(error.1, "whatsapp_chats_unconfigured");
+    }
     assert_eq!(
         members_of(&state, &f.headers, &chat.client_request_id).await,
         Err("whatsapp_route_not_core")
     );
-    // A new chat on the adapter route without its client stays unconfigured.
-    state.desktop_broker = None;
-    let error = create(
-        State(state.clone()),
-        f.headers.clone(),
-        Ok(Json(legacy::request(6, "Synthetic adapter"))),
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(error.1, "whatsapp_chats_unconfigured");
     state.store.close().await;
     std::fs::remove_dir_all(&f.root).unwrap();
 }
 
 #[test]
 fn members_are_owner_only_when_every_member_is_an_owner_account() {
-    let config = chats::synthetic("http://127.0.0.1:1", legacy::ADAPTER_TOKEN);
+    let config = chats::synthetic();
     let id = |v: &str| WireId::try_from(v.to_owned()).unwrap();
     let member = |v: &str| GroupMember {
         participant_id: id(v),
@@ -622,226 +579,117 @@ fn members_are_owner_only_when_every_member_is_an_owner_account() {
     assert!(!chat_members(&config, GROUP, None, &[member("10000000009@c.us")]).owner_only);
 }
 
-/// Replace a provision's own identifiers so two routes' outputs compare.
-fn normalized(text: &str, chat: &WhatsAppChatProvision) -> String {
-    text.replace(&chat.conversation_id.to_string(), "<conversation>")
-        .replace(&chat.v1_thread_id, "<thread>")
-        .replace(chat.chat_id.as_deref().unwrap(), "<group>")
-}
-
-/// The route switch's mapping of an adapter binding document
-/// (hard-switch `route_manifest.py`): principals become owner aliases
-/// (participant `owner`, label `owner_label` or `Owner`), `participants`
-/// with role `member` become member aliases, the limits carry over.
-fn manifest_entry(document: &Value) -> Value {
-    let label = document["owner_label"].as_str().unwrap_or("Owner");
-    let mut aliases: Vec<Value> = document["allowed_principals"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(
-            |p| json!({"sender_id": p, "participant_id": "owner", "role": "owner", "label": label}),
-        )
-        .collect();
-    for person in document["participants"].as_array().unwrap() {
-        if person["role"] == "member" {
-            for sender in person["ids"].as_array().unwrap() {
-                aliases.push(json!({"sender_id": sender, "participant_id": "member",
-                    "role": "member", "label": person["label"]}));
-            }
-        }
-    }
-    aliases.sort_by(|a, b| a["sender_id"].as_str().cmp(&b["sender_id"].as_str()));
-    json!({
-        "chat_id": document["chat_id"],
-        "chat_kind": "group",
-        "conversation_id": document["conversation_id"],
-        "pending_limit": document["max_outstanding_inputs"],
-        "attachments_enabled": document["attachments"],
-        "aliases": aliases,
-    })
-}
-
-struct Outcome {
-    chat: WhatsAppChatProvision,
-    settings: Value,
-    rules: String,
-    grant: (bool, i64, Value),
-    audience: Value,
-    progression: Vec<(WhatsAppChatStage, Option<String>)>,
-}
-
-async fn outcome(
-    state: &AppState,
-    headers: &HeaderMap,
-    rules_dir: &std::path::Path,
-    chat: WhatsAppChatProvision,
-    audience: Value,
-    progression: Vec<(WhatsAppChatStage, Option<String>)>,
-) -> Outcome {
-    let credential = browser::credential(headers).unwrap_or_else(|e| panic!("{}", e.1));
-    let owner = browser::owner(state, headers)
-        .await
-        .unwrap_or_else(|e| panic!("{}", e.1));
-    let settings = state
-        .store
-        .conversation_settings(&credential, &owner, &chat.conversation_id)
-        .await
-        .unwrap();
-    let grant = state
-        .store
-        .agent_timer_grant(&credential, &owner, &chat.conversation_id)
-        .await
-        .unwrap();
-    let limits = state
-        .store
-        .agent_timer_limits(&credential, &owner, &chat.conversation_id)
-        .await
-        .unwrap();
-    let rules =
-        std::fs::read_to_string(rules_dir.join(format!("chat-{}.md", chat.conversation_id)))
-            .unwrap();
-    Outcome {
-        settings: json!({
-            "provider": settings.provider, "model": settings.model,
-            "reasoning_effort": settings.reasoning_effort, "revision": settings.revision,
-        }),
-        // Each run has its own scratch directory for grants and rules.
-        rules: normalized(&rules, &chat)
-            .replace(rules_dir.parent().unwrap().to_str().unwrap(), "<scratch>"),
-        grant: (grant.issued, grant.generation, {
-            let mut limits = serde_json::to_value(&limits).unwrap();
-            limits["conversation_id"] = json!("<conversation>");
-            limits
-        }),
-        audience,
-        progression,
-        chat,
-    }
-}
-
 fn set_mode(path: &std::path::Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// Post the request with an unwritable rules directory, then again after it
-/// is writable: the stage and code after each attempt.
-async fn refused_then_finished(
-    state: &AppState,
-    headers: &HeaderMap,
-    rules_dir: &std::path::Path,
-) -> (
-    WhatsAppChatProvision,
-    Vec<(WhatsAppChatStage, Option<String>)>,
-) {
-    let mut progression = Vec::new();
-    set_mode(rules_dir, 0o500);
-    let (_, refused) = legacy::post(state, headers, legacy::request(10, "Synthetic same")).await;
-    progression.push((refused.stage, refused.error.clone()));
-    set_mode(rules_dir, 0o700);
-    let (status, chat) = legacy::post(state, headers, legacy::request(10, "Synthetic same")).await;
-    assert_eq!(status, StatusCode::CREATED, "{chat:?}");
-    progression.push((chat.stage, chat.error.clone()));
-    (chat, progression)
-}
-
-/// The same request through the adapter route (older runtime and adapter
-/// fakes) and the Core route (fake leaf), refused once at the rules file and
-/// then retried.
+/// Refused once at the rules file, then retried with other settings: the first settings, the one
+/// grant and the group stay. An operator's edit of the rules survives a later retry.
 #[tokio::test]
-async fn both_routes_produce_the_same_chat() {
-    // Adapter route.
-    let (root, mut state, headers) = legacy::fixture().await;
-    let v1_peer: legacy::Shared = Default::default();
-    let adapter_peer: legacy::Shared = Default::default();
-    let v1_url = legacy::serve(v1_peer.clone(), legacy::V1_TOKEN, false).await;
-    let adapter_url = legacy::serve(adapter_peer.clone(), legacy::ADAPTER_TOKEN, true).await;
-    state.desktop_broker = Some(Arc::new(
-        crate::desktop_broker::Broker::new(&v1_url, legacy::V1_TOKEN.into()).unwrap(),
-    ));
-    let rules_dir = root.join("rules");
-    std::fs::create_dir(&rules_dir).unwrap();
-    state.whatsapp_chats = Some(Arc::new(
-        chats::synthetic(&adapter_url, legacy::ADAPTER_TOKEN)
-            .with_rules_dir(rules_dir.to_str().unwrap())
-            .with_agent_timers(root.join("grants").to_str().unwrap()),
-    ));
-    let (chat, progression) = refused_then_finished(&state, &headers, &rules_dir).await;
-    let document = adapter_peer.lock().unwrap().bindings[&chat.remote_thread_id].clone();
-    assert_eq!(document["participants"], json!([]));
-    assert_eq!(document["owner_only_verified"], false);
-    let adapter = outcome(
-        &state,
-        &headers,
-        &rules_dir,
-        chat,
-        manifest_entry(&document),
-        progression,
-    )
-    .await;
-    state.store.close().await;
-    std::fs::remove_dir_all(&root).unwrap();
-
-    // Core route.
+async fn a_retry_keeps_settings_grant_group_and_edited_rules() {
+    use std::os::unix::fs::PermissionsExt;
     let f = core_fixture().await;
     let leaf = FakeLeaf::new();
     connect(&f.handle, leaf.clone(), 7);
-    let (chat, progression) = refused_then_finished(&f.state, &f.headers, &f.rules_dir).await;
-    let enrolled = f
+    let mut first = http::request(10, "Synthetic same");
+    first.model = None;
+    first.reasoning_effort = None;
+    set_mode(&f.rules_dir, 0o500);
+    let (status, refused) = http::post(&f.state, &f.headers, first).await;
+    assert_eq!(
+        (status, refused.stage, refused.error.as_deref()),
+        (
+            StatusCode::ACCEPTED,
+            WhatsAppChatStage::Group,
+            Some("chat_rules_failed")
+        )
+    );
+    let grant_path = f
+        .grant_dir
+        .join(format!("{}.grant", refused.conversation_id));
+    let grant = std::fs::read_to_string(&grant_path).unwrap();
+    let mode = std::fs::metadata(&grant_path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    set_mode(&f.rules_dir, 0o700);
+    let again = || http::post(&f.state, &f.headers, http::request(10, "Synthetic same"));
+    let (status, chat) = again().await;
+    assert_eq!(
+        (status, chat.stage, chat.error.as_deref()),
+        (StatusCode::CREATED, WhatsAppChatStage::Ready, None)
+    );
+    assert_eq!((leaf.create_commands(), leaf.creates()), (1, 1));
+
+    let settings = f
         .state
         .store
-        .enrolled_whatsapp_binding(&chat.remote_thread_id)
+        .conversation_settings(&f.credential, &f.owner, &chat.conversation_id)
         .await
-        .unwrap()
         .unwrap();
-    assert!(enrolled.egress_matches);
-    let mut audience = serde_json::to_value(&enrolled.binding).unwrap();
-    audience.as_object_mut().unwrap().remove("binding_id");
-    let core = outcome(
-        &f.state,
-        &f.headers,
-        &f.rules_dir,
-        chat,
-        audience,
-        progression,
+    assert_eq!(
+        (settings.model, settings.reasoning_effort, settings.revision),
+        (
+            Some(orkestr_v2_store_sqlite::codex_default_model()),
+            None,
+            1
+        )
+    );
+    // One grant, with the caps of an owner-only group; the rules never show it.
+    assert_eq!(std::fs::read_to_string(&grant_path).unwrap(), grant);
+    let issued = f
+        .state
+        .store
+        .agent_timer_grant(&f.credential, &f.owner, &chat.conversation_id)
+        .await
+        .unwrap();
+    assert_eq!((issued.issued, issued.generation), (true, 1));
+    let limits = f
+        .state
+        .store
+        .agent_timer_limits(&f.credential, &f.owner, &chat.conversation_id)
+        .await
+        .unwrap();
+    assert_eq!(limits.mode, AgentTimerCapMode::OwnerOnly);
+    let rules_path = f
+        .rules_dir
+        .join(format!("chat-{}.md", chat.conversation_id));
+    let rules = std::fs::read_to_string(&rules_path).unwrap();
+    assert!(rules.contains(&format!("--conversation {} \\\n", chat.conversation_id)));
+    assert!(!rules.contains(grant.trim()));
+    let mode = std::fs::metadata(&rules_path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o037, 0, "no group write, nothing for others");
+    std::fs::write(&rules_path, "operator rules\n").unwrap();
+    assert_eq!(again().await.0, StatusCode::CREATED);
+    assert_eq!(
+        std::fs::read_to_string(&rules_path).unwrap(),
+        "operator rules\n"
+    );
+
+    // Owner numbers stay private, and the archive mark keeps the row.
+    let list = listing(&f.state, &f.headers).await;
+    assert_eq!((list.participants, list.provisions.len()), (1, 1));
+    assert!(!serde_json::to_string(&list)
+        .unwrap()
+        .contains("10000000001"));
+    let response = archive(
+        State(f.state.clone()),
+        f.headers.clone(),
+        Path(chat.client_request_id.clone()),
+        Ok(Json(serde_json::json!({}))),
     )
-    .await;
-    assert_eq!((leaf.create_commands(), leaf.creates()), (1, 1));
+    .await
+    .unwrap_or_else(|e| panic!("{}", e.1));
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // A grant directory another account could write to is refused.
+    set_mode(&f.grant_dir, 0o777);
+    let (_, open) = http::post(&f.state, &f.headers, http::request(11, "Synthetic open")).await;
+    assert_eq!(
+        (open.stage, open.error.as_deref()),
+        (WhatsAppChatStage::Group, Some("agent_timer_grant_failed"))
+    );
     f.state.store.close().await;
     std::fs::remove_dir_all(&f.root).unwrap();
-
-    // Equal: conversation settings, rules bytes (own identifiers aside), the
-    // agent timer grant with its owner-only caps, and the binding audience:
-    // the adapter document mapped as the route switch maps it equals the
-    // Core binding, owner aliases only.
-    assert_eq!(adapter.settings, core.settings);
-    assert_eq!(adapter.rules, core.rules);
-    assert_eq!(adapter.grant, core.grant);
-    assert!(adapter.grant.0);
-    let normalize = |mut audience: Value| {
-        audience["conversation_id"] = json!("<conversation>");
-        audience["chat_id"] = json!("<group>");
-        audience
-    };
-    assert_eq!(normalize(adapter.audience), normalize(core.audience));
-    // Progression: both stop at the group with the same code and keep it on
-    // the retry. Intended difference: the Core route ends at `ready`, since
-    // it has no relay registration.
-    let refused = (
-        WhatsAppChatStage::Group,
-        Some("chat_rules_failed".to_owned()),
-    );
-    assert_eq!(
-        adapter.progression,
-        vec![refused.clone(), (WhatsAppChatStage::RelayPending, None)]
-    );
-    assert_eq!(
-        core.progression,
-        vec![refused, (WhatsAppChatStage::Ready, None)]
-    );
-    assert!(adapter.chat.is_valid() && core.chat.is_valid());
-    assert!(!is_core(&adapter.chat) && is_core(&core.chat));
 }
 
 #[tokio::test]
@@ -874,7 +722,7 @@ async fn service_browser_cannot_start_a_core_group_provision() {
     let response = create(
         State(f.state.clone()),
         service_headers,
-        Ok(Json(legacy::request(7, "Synthetic service"))),
+        Ok(Json(http::request(7, "Synthetic service"))),
     )
     .await;
     assert!(response.is_err());
@@ -890,8 +738,7 @@ async fn group_metadata_uses_the_verified_binding_account() {
     let f = core_fixture().await;
     let leaf = FakeLeaf::new();
     connect(&f.handle, leaf.clone(), 7);
-    let (_, chat) =
-        legacy::post(&f.state, &f.headers, legacy::request(8, "Synthetic scoped")).await;
+    let (_, chat) = http::post(&f.state, &f.headers, http::request(8, "Synthetic scoped")).await;
     assert_eq!(chat.stage, WhatsAppChatStage::Ready);
 
     // Change the configured default and register another leaf. The provision
@@ -917,9 +764,9 @@ async fn group_metadata_uses_the_verified_binding_account() {
 }
 
 #[tokio::test]
-async fn legacy_create_reaches_its_existing_configuration_gate_without_a_provision_read() {
+async fn create_reaches_its_configuration_gate_without_a_provision_read() {
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-    let (root, state, headers) = legacy::fixture().await;
+    let (root, state, headers) = http::fixture().await;
     let db = SqlitePoolOptions::new()
         .connect_with(SqliteConnectOptions::new().filename(root.join("core.sqlite3")))
         .await
@@ -931,7 +778,7 @@ async fn legacy_create_reaches_its_existing_configuration_gate_without_a_provisi
     let error = create(
         State(state.clone()),
         headers,
-        Ok(Json(legacy::request(9, "Synthetic unconfigured"))),
+        Ok(Json(http::request(9, "Synthetic unconfigured"))),
     )
     .await
     .err()
