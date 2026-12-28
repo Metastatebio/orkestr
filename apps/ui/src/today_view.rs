@@ -5,13 +5,15 @@ use crate::{
 };
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
-    ledger::NeedsYouRequest,
-    task_center::{NeedsOwner, NotInList, NotStarted, RunningChat, StuckChat, Today, TODAY_PATH},
+    ledger::{BlockedOn, NeedsYouRequest},
+    task_center::{
+        Blocked, NeedsOwner, NotInList, NotStarted, RunningChat, StuckChat, Today, TODAY_PATH,
+    },
 };
 use orkestr_v2_ui::{
     ledger, message_time,
     route::{Route, Tab},
-    task_center::{broken_text, stuck_text},
+    task_center::{blocked_text, broken_text, stuck_text},
     thread_answer::answer_in_list,
 };
 use serde_json::Value;
@@ -52,6 +54,7 @@ struct Groups {
     not_started: Group<Vec<NotStarted>>,
     stuck: Group<Vec<StuckChat>>,
     running: Group<Vec<RunningChat>>,
+    blocked: Group<Vec<Blocked>>,
     not_in_list: Group<Vec<NotInList>>,
 }
 
@@ -84,6 +87,7 @@ pub fn TodayList(csrf: String) -> Element {
                 groups.not_started.update(read.read_ms, read.not_started);
                 groups.stuck.update(read.read_ms, read.stuck);
                 groups.running.update(read.read_ms, read.running);
+                groups.blocked.update(read.read_ms, read.blocked);
                 groups.not_in_list.update(read.read_ms, read.not_in_list);
             });
             transport::sleep(EVERY_MS).await;
@@ -107,16 +111,26 @@ pub fn TodayList(csrf: String) -> Element {
     let stuck = groups.stuck.rows.as_deref().unwrap_or_default();
     let running = groups.running.rows.as_deref().unwrap_or_default();
     let not_in_list = groups.not_in_list.rows.as_deref().unwrap_or_default();
+    let blocked = groups.blocked.rows.as_deref().unwrap_or_default();
+    // Only what names nobody is put away when it gets old.
+    let (unchecked, checked): (Vec<_>, Vec<_>) =
+        (blocked.iter()).partition(|row| row.on.is_none() && unchecked(row, now));
+    let (on_owner, on_others): (Vec<_>, Vec<_>) =
+        (checked.into_iter()).partition(|row| row.on == Some(BlockedOn::Owner));
     rsx! {
         section { "aria-labelledby": "today-needs-you",
             h3 { id: "today-needs-you", "Needs you" }
-            GroupState { read_ms: groups.needs_you.read_ms, failed: groups.needs_you.failed, now,
-                empty: needs_you.is_some() && requests.is_empty() && alerts.is_empty(),
+            GroupState { read_ms: groups.needs_you.read_ms, now,
+                failed: groups.needs_you.failed || groups.blocked.failed,
+                empty: needs_you.is_some() && requests.is_empty() && alerts.is_empty() && on_owner.is_empty(),
                 nothing: "Nothing needs you" }
             if remaining > 0 { p { "{remaining} more chats have a question for you. They appear when these are answered." } }
             ul {
                 for row in requests {
                     Question { key: "{row.item.request.id}", item: row.item.clone(), more: row.more, now }
+                }
+                for (n, row) in on_owner.into_iter().enumerate() {
+                    BlockedRow { key: "{n}", row: row.clone(), now }
                 }
                 for alert in alerts {
                     li { key: "{alert.id}", class: "today-row",
@@ -141,6 +155,27 @@ pub fn TodayList(csrf: String) -> Element {
                 for row in stuck {
                     StuckRow { key: "{row.conversation.id}", row: row.clone(), csrf: csrf.clone(), now,
                         ondone: move |()| again += 1 }
+                }
+            }
+        }
+        section { "aria-labelledby": "today-waiting",
+            h3 { id: "today-waiting", "Waiting for others" }
+            GroupState { read_ms: groups.blocked.read_ms, failed: groups.blocked.failed, now,
+                empty: groups.blocked.rows.is_some() && on_others.is_empty(), nothing: "Nothing waits for others" }
+            ul {
+                for (n, row) in on_others.into_iter().enumerate() {
+                    BlockedRow { key: "{n}", row: row.clone(), now }
+                }
+            }
+            if !unchecked.is_empty() {
+                details {
+                    summary { "Older blockers that do not say who must act" }
+                    p { "Each chat checks its own in its next session. They may be over." }
+                    ul {
+                        for (n, row) in unchecked.into_iter().enumerate() {
+                            BlockedRow { key: "{n}", row: row.clone(), now }
+                        }
+                    }
                 }
             }
         }
@@ -268,6 +303,41 @@ fn StuckRow(row: StuckChat, csrf: String, now: i64, ondone: EventHandler<()>) ->
                 }
             }
             if !notice().is_empty() { p { class: "ledger-error", role: "alert", "{notice}" } }
+        }
+    }
+}
+
+/// Nobody looked at it for a week: it may be over.
+fn unchecked(row: &Blocked, now: i64) -> bool {
+    row.checked_ms
+        .is_none_or(|at| now - at >= 7 * 24 * 60 * 60 * 1000)
+}
+
+/// What blocks a goal, who must act and since when.
+#[component]
+fn BlockedRow(row: Blocked, now: i64) -> Element {
+    let id = row.conversation.id.to_string();
+    let next = blocked_text(row.on.as_ref());
+    rsx! {
+        li { class: "today-row", "data-thread": "{id}",
+            a { href: chat(&id), {chat_title(&row.conversation)} }
+            if let Some(at) = row.since_ms { Since { at, now } }
+            p { "{row.text}" span { class: "ledger-meta", " · {row.title}" } }
+            if let Some(at) = row.checked_ms {
+                p { class: "ledger-meta",
+                    if unchecked(&row, now) { "Not checked since " } else { "Checked " }
+                    {message_time::short(at, now)}
+                }
+            } else if row.on.is_some() {
+                p { class: "ledger-meta", "Not checked yet" }
+            }
+            if row.on.is_some() || row.checked_ms.is_some() {
+                p { class: "today-next",
+                    "Next: {next}"
+                    if let Some(at) = row.until_ms { ", until {message_time::short(at, now)}" }
+                }
+            }
+            a { class: "today-answer", href: chat(&id), "Open the chat" }
         }
     }
 }

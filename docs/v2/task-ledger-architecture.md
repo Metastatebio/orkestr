@@ -105,6 +105,16 @@ UPDATE dormant_timers SET state='disabled',generation=generation+1,revision=revi
  WHERE state='enabled' AND namespace IN (SELECT namespace FROM dormant_timer_targets WHERE source_thread_id='orkestr:goals');
 ```
 
+### Blockers
+
+Each blocker of a goal says who must act: `owner`, `chat:NAME`, `person:NAME` or
+`machine:NAME`. Core keeps since when. Recording the list again is the check, and every
+goal session does it. "Today" shows the blockers of all active goals: those on the owner
+under "Needs you", the others under "Waiting for others". Every open wait of a task and
+every recorded condition of a goal or task is listed too, on the one who must act. A question
+of the chat is listed beside them: nothing links it to a blocker. Each says when it was last
+checked. Only old ones that name nobody are in a closed list below.
+
 ### Continuous goals
 
 The owner can let one standing task of a goal continue by itself. After each pass the

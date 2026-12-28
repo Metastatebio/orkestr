@@ -86,7 +86,13 @@ impl GoalBlocker {
     pub(super) fn valid_list(notes: &[Self]) -> bool {
         notes.len() <= GOAL_BLOCKERS_MAX
             && notes.iter().all(|note| {
-                valid_ledger_text(note.text(), 200) && !note.text().contains(['\n', '\r'])
+                let owner = match note {
+                    Self::Named(note) => note.owner.as_deref(),
+                    Self::Legacy(_) => None,
+                };
+                valid_ledger_text(note.text(), 200)
+                    && !note.text().contains(['\n', '\r'])
+                    && owner.is_none_or(|owner| valid_ledger_text(owner, 100))
             })
     }
 }
@@ -130,6 +136,9 @@ pub struct GoalState {
     pub progress: Option<String>,
     pub evidence: Vec<GoalEvidence>,
     pub blockers: Vec<GoalBlocker>,
+    /// When the chat last recorded this list. Core sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blockers_checked_ms: Option<i64>,
     #[serde(default)]
     pub linked_task_ids: Vec<LedgerTaskId>,
     pub next_recommendation: Option<String>,

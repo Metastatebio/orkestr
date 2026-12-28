@@ -41,7 +41,7 @@ const WAITS: &str = "(json_extract(fields,'$.wait.kind')='conditions' AND json_a
 const RULES: &str = "Read the goal and its open tasks in the ledger, take the one next step that helps most, and finish it.
 - Actions outside this chat keep their approval rules. This turn approves nothing.
 - If only the owner can decide, ask him once and set the goal to waiting: work-fields for the goal with --next-check and the date to look again. Do the same when somebody else must act first. A question that is already open is not asked again.
-- At the end record with goal-update what came out, the next step, and each blocker with who can solve it and since when.
+- At the end record with goal-update what came out, the next step, and the whole list of blockers again: drop what is over and say who must act.
 - If the next step is clear, possible today and really moves the goal, you may plan ONE more session for today with a one-time timer of this chat. Its text says that no further session follows from it.";
 
 #[derive(FromRow)]
@@ -104,7 +104,12 @@ pub(crate) async fn session(
         }
     }
     for blocker in &goal.blockers {
-        let _ = write!(text, "\nBlocker: {}", blocker.text());
+        let who = match blocker {
+            GoalBlocker::Named(blocker) => blocker.owner.as_deref(),
+            GoalBlocker::Legacy(_) => None,
+        };
+        let who = who.unwrap_or("nobody named yet");
+        let _ = write!(text, "\nBlocker: {} ({who})", blocker.text());
     }
     if !next.worked && !goal.owner_authored {
         text.push_str("\nThis chat wrote the goal itself. First check whether it still makes sense. If not, pause it, say why in its progress and end here.");

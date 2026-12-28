@@ -142,7 +142,7 @@ class LedgerCli(unittest.TestCase):
         }})
 
     def test_audit_agent_tool_accepts_optional_notes_and_sends_action_gate(self):
-        note = {'text': 'Optional sample note'}
+        note = {'text': 'Optional sample note', 'owner': 'person:Reviewer'}
         command = {'kind': 'goal.update', 'goal_id': TASK, 'blockers': [note]}
         FakeV2.answer = (201, receipt(kind='goal.update'))
         code, _, _ = self.run_cli('goal-update', TASK, '--blockers', json.dumps([note]))
@@ -219,6 +219,12 @@ class LedgerCli(unittest.TestCase):
             'source': {'completion_event_id': MESSAGE, 'acceptance_sequence': 7},
             'question': 'Which format?', 'context': 'The report needs a format',
             'after_answer': 'Render the report'})
+
+    def test_a_goal_blocker_says_who_must_act(self):
+        for blocker in ('Plain text', {'text': 'Nobody named'}, {'text': 'Unknown kind', 'owner': 'somebody'}):
+            with self.subTest(blocker=blocker), self.assertRaises(SystemExit):
+                self.run_cli('goal-update', TASK, '--blockers', json.dumps([blocker]))
+        self.assertEqual(FakeV2.calls, [])
 
     def test_goal_commands_forward_only_sparse_fields_and_reuse_explicit_ids(self):
         for argv, kind, expected in (
