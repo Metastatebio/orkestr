@@ -44,7 +44,7 @@ jobs:
         id: queue
         env:
           GH_TOKEN: ${{ github.token }}
-          # Repository variable: "on" makes every push run everything.
+          # Repository variable: "on" makes a push run these jobs anyway.
           RUN_EVERYTHING: ${{ vars.ORKESTR_PUSH_RUNS_EVERYTHING }}
         run: |
           # Only a push saves the dependency cache, so it still builds when the cache
