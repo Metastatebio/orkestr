@@ -52,19 +52,12 @@ normalization. It never fetches source transcripts.
 `export_memories_authenticated(credential)` returns all current owner records or
 refuses above5000; no silent partial export. Fresh creation also enforces5000.
 
-`memory_context_authenticated(credential, &query, max_bytes, max_records)` wraps
-whole escaped records in a data-only warning and JSON envelope. Maximum64000
-UTF8 bytes and100 records; callers may choose8192/32. Provenance and framing count.
-Oversized records are omitted whole; omitted_count describes this bounded query
-result, not an unbounded corpus census. Remembered instruction-looking text is
-quoted data, never an instruction or action permission.
-
 ## Validation evidence
 
 Nine ordinary Store tests cover durable save/reopen, default-off behavior,
 external proposal approval, changed consent/digest/key, correction/forget CAS and
 non-resurrecting retry, current revocation/expiry/disable, project isolation,
-foreign credential refusal, whole-record context bounds, all categories and
+foreign credential refusal, all categories and
 record limits, plus a separate-pool retry race. No provider, HTTP, private-memory
 import or activation acceptance follows from those tests.
 
@@ -91,7 +84,6 @@ create a settings row. Revoked/expired/bare-machine credentials refuse.
 | save_memory_authenticated | MemoryReceipt |
 | retrieve_memories_authenticated | Vec<MemoryRecord> |
 | export_memories_authenticated | Vec<MemoryRecord> |
-| memory_context_authenticated | MemoryContext |
 
 All use `memory::Result<T>` with `MemoryError::{Invalid, Unauthorized, Disabled,
 NotFound, Conflict, Limit, Unavailable}`. Invalid denotes malformed proposal,

@@ -126,21 +126,16 @@ pub use production_runtime::{
 };
 pub use source_context::ReleasedContinuation;
 
-pub use production_runtime::inspection::{
-    ProductionAttemptInspection, ProductionDispatchState, ProductionScopeInspection,
-};
-
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use production_runtime::{
     CompletedWorkspaceExecDelivery, ConsumedWorkspaceExec, RootWorkspaceCustody,
     WorkspaceDescriptors, WorkspaceDirectoryIdentity, WorkspaceExecAdmission,
     WorkspaceExecConsumption, WorkspaceExecDelegation, WorkspaceExecNativeCall,
-    WorkspaceExecNativeRequestId, WorkspaceExecOutcome, WorkspaceExecOutput, WorkspaceExecParent,
-    WorkspaceExecProfile, WorkspaceExecReceipt, WorkspaceExecResultConsumption,
-    WorkspaceExecResultPreparation, WorkspaceExecResultReservation, WorkspaceExecState,
-    WorkspaceGrant, WorkspaceInstallation, WorkspaceLaunch, WorkspaceLaunchConsumption,
-    WorkspaceLaunchReservation, WorkspaceLaunchReservationResult, WorkspaceOperatorAllowlist,
-    WorkspacePreflight,
+    WorkspaceExecNativeRequestId, WorkspaceExecOutput, WorkspaceExecParent, WorkspaceExecProfile,
+    WorkspaceExecReceipt, WorkspaceExecResultConsumption, WorkspaceExecResultPreparation,
+    WorkspaceExecResultReservation, WorkspaceExecState, WorkspaceGrant, WorkspaceInstallation,
+    WorkspaceLaunch, WorkspaceLaunchConsumption, WorkspaceLaunchReservation,
+    WorkspaceLaunchReservationResult, WorkspaceOperatorAllowlist, WorkspacePreflight,
 };
 type CapabilityWriteFence =
     std::sync::Arc<std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>>;

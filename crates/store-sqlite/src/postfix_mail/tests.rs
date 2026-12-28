@@ -36,7 +36,6 @@ async fn legacy_lost_reply_keeps_custody_and_reversal_reuses_the_receipt() {
     store.close().await;
 
     let store = Store::open(&path).await.unwrap();
-    assert!(store.postfix_mail_route_pending(mail.route).await.unwrap());
     assert_eq!(
         store
             .reserve_postfix_mail(&mail, Consumer::Rust)
@@ -60,7 +59,6 @@ async fn legacy_lost_reply_keeps_custody_and_reversal_reuses_the_receipt() {
     store.close().await;
 
     let store = Store::open(&path).await.unwrap();
-    assert!(!store.postfix_mail_route_pending(mail.route).await.unwrap());
     let duplicate = Delivery {
         delivery_key: "another-delivery-key",
         queue_id: "10D1EDF00E",

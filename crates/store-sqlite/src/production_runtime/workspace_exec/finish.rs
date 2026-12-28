@@ -1,52 +1,6 @@
 use super::*;
 
 impl Store {
-    /// Trusted executor attests bounded output only after child termination.
-    /// Current authority is required even for replay; completion is not acceptance.
-    pub async fn finish_workspace_exec(
-        &self,
-        credential: &str,
-        launch: &ConsumedWorkspaceExec,
-        outcome: WorkspaceExecOutcome,
-        output_digest: &str,
-    ) -> Result<WorkspaceExecReceipt> {
-        let state = match outcome {
-            WorkspaceExecOutcome::Completed => "completed",
-            WorkspaceExecOutcome::Failed => "failed",
-            WorkspaceExecOutcome::Cancelled => return Err(RuntimeStoreError::InvalidInput),
-        };
-        if output_digest.len() != 64
-            || !output_digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(RuntimeStoreError::InvalidInput);
-        }
-        let checked_workspace = launch.profile.workspace.check_before_writer(self).await?;
-        let store = &*checked_workspace;
-        let mut tx = store.begin_writer().await?;
-        let row = authority::live(store, &mut tx, credential, launch).await?;
-        if !launch.spawn_spent.load(Ordering::Acquire) {
-            return Err(RuntimeStoreError::Conflict);
-        }
-        let result = match row.get::<&str, _>("state") {
-            "delivery_unknown" => {
-                let row = sqlx::query("UPDATE workspace_exec_delegations SET state=?,outcome_digest=?,revision=revision+1 WHERE id=? AND state='delivery_unknown' RETURNING *")
-                    .bind(state).bind(output_digest).bind(launch.id().to_string()).fetch_one(&mut *tx).await.map_err(db)?;
-                receipt(&row)?
-            }
-            actual
-                if actual == state
-                    && row.get::<Option<&str>, _>("outcome_digest") == Some(output_digest) =>
-            {
-                receipt(&row)?
-            }
-            _ => return Err(RuntimeStoreError::Conflict),
-        };
-        tx.commit().await.map_err(db)?;
-        Ok(result)
-    }
-
     /// Trusted owned-child kill/reap evidence is required before this call. The
     /// exact Core-issued parent control authenticates acknowledgement, never launch.
     pub async fn acknowledge_workspace_exec_cancel(
