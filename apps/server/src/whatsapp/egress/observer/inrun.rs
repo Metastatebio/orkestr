@@ -1594,7 +1594,8 @@ mod tests {
             .iter()
             .find(|(_, text)| text.starts_with("Minute 16"))
             .unwrap();
-        assert!((960..=970).contains(at), "{at}");
+        // One pass sees a new text, the next one sends it.
+        assert_eq!(*at, 990);
     }
 
     /// The minute-by-minute payloads of a long task, from `from` on.

@@ -10,6 +10,28 @@ fn frame_limit(delivery: &ConsumedSteering) -> usize {
         AGENT_WORK_CONTEXT_FRAME_MAX + 1 // actual FD write includes newline
     }
 }
+/// The browser session that sent the steer still holds. One that ended fences
+/// the rest of the delivery, its answer included.
+/// A message the run took from its queue came through no browser.
+async fn signed_in(
+    conn: &mut SqliteConnection,
+    authority: &CodexSteeringAuthority,
+    session: &str,
+) -> Result<()> {
+    if session.starts_with(FROM_QUEUE) {
+        return Ok(());
+    }
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM auth_sessions WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch()")
+        .bind(session)
+        .bind(authority.provider.run.owner_id.to_string())
+        .fetch_one(conn)
+        .await
+        .map_err(db)?;
+    if live != 1 {
+        return Err(RuntimeStoreError::Unauthorized);
+    }
+    Ok(())
+}
 async fn issued(
     store: &Store,
     conn: &mut SqliteConnection,
@@ -18,15 +40,7 @@ async fn issued(
     current(store, conn, &reservation.authority).await?;
     let row=sqlx::query("SELECT s.*,m.text,t.native_turn_id FROM production_steering s JOIN messages m ON m.id=s.message_id JOIN production_steering_turns t ON t.run_id=s.run_id WHERE s.id=? AND s.run_id=?")
         .bind(reservation.id.to_string()).bind(reservation.authority.provider.run.run_id.to_string()).fetch_optional(&mut *conn).await.map_err(db)?.ok_or(RuntimeStoreError::NotFound)?;
-    let authenticated:i64=sqlx::query_scalar("SELECT count(*) FROM auth_sessions WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch()")
-        .bind(row.get::<String,_>("browser_token_hash")).bind(reservation.authority.provider.run.owner_id.to_string()).fetch_one(&mut *conn).await.map_err(db)?;
-    if authenticated != 1
-        && !row
-            .get::<&str, _>("browser_token_hash")
-            .starts_with(FROM_QUEUE)
-    {
-        return Err(RuntimeStoreError::Unauthorized);
-    }
+    signed_in(conn, &reservation.authority, row.get("browser_token_hash")).await?;
     if row.get::<String, _>("text") != reservation.text
         || row.get::<String, _>("native_turn_id") != reservation.turn
     {
@@ -58,18 +72,22 @@ async fn answered(
 ) -> Result<()> {
     let context = store.context()?;
     let authority = &delivery.reservation.authority;
-    let open: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM production_steering WHERE id=? AND run_id=? AND state='delivery_unknown' AND delivery_hash=? AND written_bytes=?)")
+    let session: Option<String> = sqlx::query_scalar("SELECT browser_token_hash FROM production_steering WHERE id=? AND run_id=? AND state='delivery_unknown' AND delivery_hash=? AND written_bytes=?")
         .bind(delivery.reservation.id.to_string())
         .bind(authority.provider.run.run_id.to_string())
         .bind(hash("steering-delivery-v1", &[&delivery.nonce]))
         .bind(delivery.offset as i64)
-        .fetch_one(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await
         .map_err(db)?;
-    if !open || context.id != authority.context || context.incarnation != authority.incarnation {
-        return Err(RuntimeStoreError::Fenced);
+    match session {
+        Some(session)
+            if context.id == authority.context && context.incarnation == authority.incarnation =>
+        {
+            signed_in(conn, authority, &session).await
+        }
+        _ => Err(RuntimeStoreError::Fenced),
     }
-    Ok(())
 }
 impl Store {
     /// Irreversible delivery_unknown COMMIT precedes returning any write grant.
