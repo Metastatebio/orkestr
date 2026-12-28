@@ -137,7 +137,7 @@ python3 -B -I -S tests/capabilities/run_capability_tests.py
 
 ### Alert monitor policy replays
 
-The five alert monitor packages carry the pinned Host policy for their
+The three alert monitor packages carry the pinned Host policy for their
 observations and notification decisions. The replay suite exercises the
 policies with synthetic evidence, isolated state directories and recording
 adapters. It compares notification payloads and state bytes against recorded
@@ -148,10 +148,8 @@ source commits in the package pins to run the legacy code on the same inputs.
 PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B capabilities/tests/test_alert_monitor_ports.py
 ```
 
-The replay covers verified delivery and handback evidence, carried state and
-transport outcomes. Delivery SLO and latency use
-the scoped Core intake and post projections together with the mounted external
-receipts. Owner notice replay also exercises the private gateway settlement and
+The replay covers handback evidence, carried state and transport outcomes.
+Owner notice replay also exercises the private gateway settlement and
 the router's retry after losing a committed post acknowledgment. The Host pair
 must enroll the exact mounts, dedicated identities and reviewed routes before
 cutover.

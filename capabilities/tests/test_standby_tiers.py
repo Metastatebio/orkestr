@@ -1,4 +1,4 @@
-"""The Core tier test's table of the six switched packages matches their manifests."""
+"""The Core tier test's table of the four switched packages matches their manifests."""
 import json
 from pathlib import Path
 import re
@@ -21,9 +21,8 @@ def declared(package):
 class StandbyTiers(unittest.TestCase):
     def test_table_equals_the_manifests(self):
         table = json.loads(TABLE.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(table), ["platform.delivery-slo", "platform.latency-report", "platform.owner-notify",
-                                         "platform.owner-notify-delivery", "platform.timer-stall-watch",
-                                         "platform.window-queue-watch"])
+        self.assertEqual(sorted(table), ["platform.owner-notify", "platform.owner-notify-delivery",
+                                         "platform.timer-stall-watch", "platform.window-queue-watch"])
         for package, shape in table.items():
             with self.subTest(package=package):
                 kind, permissions, secrets = declared(package)
@@ -31,7 +30,7 @@ class StandbyTiers(unittest.TestCase):
                 self.assertEqual(secrets, [])
 
     def test_only_confined_watchers_read_host_files(self):
-        """A host tool or skill with fs:read would be T2, so none of the six may declare it."""
+        """A host tool or skill with fs:read would be T2, so none of the four may declare it."""
         for package, shape in json.loads(TABLE.read_text(encoding="utf-8")).items():
             with self.subTest(package=package):
                 reads = [item for item in shape["permissions"] if item.startswith("fs:read:")]

@@ -10,14 +10,12 @@ import itertools
 import json
 import os
 from pathlib import Path
-import re
 from socketserver import UnixStreamServer
 import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -27,10 +25,8 @@ HOST = os.environ.get("ORKESTR_PARITY_HOST_CHECKOUT")
 CHAT = "00000000-0000-4000-8000-000000000001"
 OTHER = "00000000-0000-4000-8000-000000000002"
 NOW = 1_800_000_000_000
-DELIVERY = "ops/delivery-slo/coordinator_receipts.py"
 WINDOW = "ops/window-queue-watch/usr/local/libexec/orkestr-v2-window-queue-watch.d/src/window_queue_watch.py"
 ENTRIES = {
-    "platform.delivery-slo": "watch", "platform.latency-report": "watch",
     "platform.window-queue-watch": "watch", "platform.owner-notify": "deliver-immediate",
     "orkestr.local-files": "plan",
 }
@@ -111,16 +107,15 @@ class Rewrites(unittest.TestCase):
 
     def test_owner_ingress_preserves_authorized_monitor_routes(self):
         ingress = load("platform.owner-notify", "notice-ingress")
-        scheduled = load("platform.latency-report", "report_notice.py")
         episode = {"key": "fixture-watch:size", "severity": "info", "route": "digest", "title": "Fixture",
                    "summary": "Size", "impact": "Lag", "action": "Review", "evidence": ["/fixture/session.jsonl"],
                    "body": "", "email-subject": ""}
-        report_args = ["orkestr-notify", "--key", "latency-report-daily", "--severity", "info",
-                       "--title", "Daily latency", "--summary", "Summary", "--body", "# Report\n" + "x" * 9000,
-                       "--report", "--route", "immediate", "--evidence", "/fixture/latency.md"]
+        report = {"key": "fixture-report-daily", "severity": "info", "route": "immediate", "title": "Daily report",
+                  "summary": "Summary", "impact": "", "action": "", "evidence": ["/fixture/report.md"],
+                  "body": "# Report\n" + "x" * 9000, "email-subject": "", "report": True}
         for kind, packet, prefix, route in (
             ("digest-episode", episode, "fixture-watch:", "digest"),
-            ("scheduled-report", scheduled.report_notice(report_args), "latency-report-daily", "immediate"),
+            ("scheduled-report", report, "fixture-report-daily", "immediate"),
         ):
             producer = {"unit": "fixture.service", "notice_kind": kind, "severities": ["info"],
                         "key_prefixes": [prefix]}
@@ -168,52 +163,6 @@ class Rewrites(unittest.TestCase):
                         patch.object(sys, "stderr", StringIO()):
                     self.assertEqual(tool.main(), 1)
             observe.assert_not_called()
-
-    def test_delivery_slo_preserves_anchors_and_never_reports_slo(self):
-        tool = load("platform.delivery-slo")
-        post = {"conversation_id": CHAT, "post_id": "synthetic-post", "author": "coordinator",
-                "created_ms": NOW, "delivered_ms": None, "after_sequence": 7,
-                "inbox_parent": {"status": "sequence_anchor", "message_id": "prior-fixture-input"}}
-        fixtures = {"activity": [{"conversation_id": CHAT, "pending_inbox": 2}],
-                    "window-queue": [{"conversation_id": CHAT, "state": "queued"},
-                                     {"conversation_id": CHAT, "state": "withdrawn"}],
-                    "posts": [post, {**post, "author": "operator", "post_id": "alert"}]}
-        with patch.object(tool, "pages", projected(fixtures)):
-            value = tool.observe(NOW)
-        self.assertFalse(value["delivery_slo_available"])
-        row, = value["rows"]
-        item, = row["posts"]
-        self.assertEqual((row["pending_inbox"], row["queued_windows"], item["after_sequence"]), (2, 1, 7))
-        self.assertIsNone(item["delivered_ms"])
-        self.assertEqual(item["inbox_parent"], post["inbox_parent"])
-        if HOST:
-            oracle = host_defs(DELIVERY, {"coordinator_posts"}, re=re)["coordinator_posts"]
-
-            def execute(query, parameters):
-                if query.startswith("SELECT id,after_sequence"):
-                    return [{"id": post["post_id"], "after_sequence": post["after_sequence"], "request_key": "fixture"}]
-                self.assertEqual(parameters, (CHAT, item["after_sequence"]))
-                return SimpleNamespace(fetchone=lambda: {"message_id": "prior-fixture-input"})
-
-            self.assertEqual(oracle(SimpleNamespace(execute=execute), CHAT),
-                             {"prior-fixture-input": {item["post_id"]}})
-
-    def test_latency_coordinator_time_fallback_and_sort(self):
-        tool = load("platform.latency-report")
-        one = {"conversation_id": CHAT, "author": "coordinator", "created_ms": NOW, "delivered_ms": NOW + 2_000}
-        rows = [one, {**one, "created_ms": NOW + 1_000, "delivered_ms": None}]
-        expected = [NOW / 1000 + 1, NOW / 1000 + 2]
-        self.assertEqual(tool.answer_times(rows), {CHAT: expected})
-        with self.assertRaises(tool.ReadRefused):
-            tool.answer_times([{**one, "author": "operator"}])
-        if HOST:
-            oracle = host_defs(DELIVERY, {"coordinator_post_times"})["coordinator_post_times"]
-            self.assertEqual(expected, oracle(SimpleNamespace(execute=lambda *_: rows), CHAT))
-        post = {**one, "post_id": "post", "inbox_parent": {"status": "sequence_anchor", "message_id": "inbox"}}
-        explicit = {**post, "post_id": "explicit", "inbox_parent": {"status": "explicit_unverified"}}
-        with patch.object(tool, "pages", projected({"conversations": [], "posts": [post, explicit]})):
-            self.assertEqual(tool.observe(NOW)["rows"][0]["coordinator_sequence_anchors"], [
-                {"post_id": "post", "message_id": "inbox", "answer_ms": NOW + 2_000}])
 
     def test_queue_preserves_warning_and_ignores_queued(self):
         tool = load("platform.window-queue-watch")
@@ -296,12 +245,6 @@ class Rewrites(unittest.TestCase):
                     self.assertEqual(tree, pins["source_tree"])
             subprocess.run([sys.executable, "-I", "-S", "-B", str(cap / "bin/health")], check=True)
         self.assertEqual(len(clients), 1)
-
-    def test_delivery_monitors_share_the_same_receipt_join(self):
-        delivery = ROOT / "platform.delivery-slo/bin"
-        latency = ROOT / "platform.latency-report/bin"
-        for name in ("delivery_input.py", "delivery_receipts.py"):
-            self.assertEqual((delivery / name).read_bytes(), (latency / name).read_bytes())
 
 
 class SocketClient(unittest.TestCase):

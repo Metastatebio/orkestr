@@ -1,28 +1,4 @@
 {
-  "platform.delivery-slo": {
-    "kind": "watcher",
-    "permissions": [
-      "core:read:all-conversations",
-      "core:read:all-windows",
-      "core:read:all-posts",
-      "core:read:all-post-parents",
-      "core:read:delivery-intakes",
-      "fs:read:delivery-evidence",
-      "host:deliver:owner-notice"
-    ]
-  },
-  "platform.latency-report": {
-    "kind": "watcher",
-    "permissions": [
-      "core:read:all-conversations",
-      "core:read:all-windows",
-      "core:read:all-posts",
-      "core:read:all-post-parents",
-      "core:read:delivery-intakes",
-      "fs:read:delivery-evidence",
-      "host:deliver:owner-notice"
-    ]
-  },
   "platform.owner-notify": {
     "kind": "host_tool",
     "permissions": [
