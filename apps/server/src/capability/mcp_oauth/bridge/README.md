@@ -78,6 +78,48 @@ a shell calls `/mcp/download/file` with the secret as bearer. The link works for
 15 minutes and at most five downloads; each one checks the grant, chat and file
 again.
 
+A voice key lets one phone or watch ask by voice. The owner makes it on
+`/api/v2/mcp-oauth/connections`, sees it once, and ends it there with
+Disconnect; it has no end date. It is an access token for the resource
+`/mcp/voice`, so `/mcp`, `/api/v2`, files and WhatsApp refuse it. Each key has a
+voice chat of its own, which the app shows: questions and answers are posts
+there and start no run.
+
+- `POST /mcp/voice/turn` with `{"request_id":"...","text":"..."}` waits up to
+  20 seconds. A repeated `request_id` answers for the first question; with
+  another text it is refused with 409.
+- `GET /mcp/voice/turn/{id}` waits as long for the same question.
+- `GET /mcp/voice/latest` gives this device's newest answer.
+
+Core asks a Claude process without tools, memory, settings or a session
+(`voice_ask` in `provider-broker`). A question has at most 3 rounds and 50 seconds,
+two are worked on at a time, and a key asks 60 in an hour. The process is told a
+few KB: earlier voice lines, open goals with what blocks them, and the chats
+last used. It answers, asks for the last messages of one chat, or asks for a
+note. Restricted, archived and hidden chats are not there for it, and lines
+about passwords or secrets are left out. A question that holds one is refused and
+not kept. The model names a chat by an id that Core made for this question; Core
+checks again that the chat is still open, has the same name and is the only one
+that sounds like it. Other voice chats are not offered.
+
+A note is one short line of at most 400 characters, 10 in an hour for one key,
+and not after a chat was read in the same question. Core writes its first line
+and its author `v1_agent`, so it answers no approval. Note and spoken answer are
+stored together; the answer is Core's own sentence with the chat and the exact
+text. An answer is only taken as an action if it is exactly one closed JSON
+object. A question that was cut off by a restart is `failed` and can be asked
+again.
+
+Each answer has a `status` (`answered`, `working`, `failed`, `none`) and
+`spoken`, up to 600 characters without Markdown; `more` says that the voice chat
+has the rest. Refusals carry a `spoken` sentence too.
+
+Going back to a release without this: disconnect every voice key first, since a
+key that stays works again after the next upgrade. Notes that wait are ordinary
+inputs and would still run. Let them finish, or press Stop in their chats; they
+are the queued `reasoning_inbox` rows whose message has a `request_key` like
+`mcp:voice_%`. No setting has to be removed.
+
 For WhatsApp, enroll the native Orkestr account with `whatsapp_account_id` and
 the original 64-hex-character `whatsapp_ref_key` to preserve opaque references.
 The German read-only bridge uses `german_whatsapp` with the Core `owner_id`,

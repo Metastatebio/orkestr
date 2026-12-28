@@ -363,6 +363,7 @@ async fn every_route_is_off_without_configuration() {
         ("GET", super::CONNECTIONS),
         ("POST", "/api/v2/mcp-oauth/connections/fixture/revoke"),
         ("POST", super::REVOKE_FORM),
+        ("POST", super::VOICE_KEY_FORM),
     ] {
         let request = Request::builder()
             .method(method)
@@ -651,6 +652,50 @@ async fn owner_page_lists_and_disconnects_assistants_with_a_session_bound_form()
     )
     .await;
     assert_eq!(status, 404, "a revoked connection is gone");
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn owner_page_makes_a_voice_key_for_one_device_and_shows_it_once() {
+    let lab = Lab::new(true, Value::Null).await;
+    let session = format!("orkestr_v2_session={COOKIE}");
+    let html = [("accept", "text/html"), ("cookie", session.as_str())];
+    let (status, _, page) = browser(&lab, "GET", super::CONNECTIONS, &html, None).await;
+    assert_eq!(status, 200);
+    let after = page.split("name=\"csrf_token\" value=\"").nth(1).unwrap();
+    let token = after.split('"').next().unwrap();
+    let form = |device: &str, token: &str| format!("device={}&csrf_token={token}", enc(device));
+    let post = [("origin", "http://localhost"), ("cookie", session.as_str())];
+    let foreign = [post[1], ("origin", "https://other.example.test")];
+    for (headers, body, expected) in [
+        (&post[..], form("iPhone", ""), 403),
+        (&foreign[..], form("iPhone", token), 403),
+        (&post[..1], form("iPhone", token), 401),
+        (&post[..], form("", token), 400),
+        (&post[..], form("a]\nb", token), 400),
+        (
+            &post[..],
+            form("a device with a much too long name", token),
+            400,
+        ),
+    ] {
+        let (status, _, text) =
+            browser(&lab, "POST", super::VOICE_KEY_FORM, headers, Some(body)).await;
+        assert_eq!(status, expected, "{text}");
+        assert!(!text.contains("ovk_"));
+    }
+    let body = Some(form("iPhone", token));
+    let (status, headers, shown) = browser(&lab, "POST", super::VOICE_KEY_FORM, &post, body).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(headers["cache-control"], "no-store");
+    let key = shown.split("ovk_").nth(1).unwrap().split('<').next();
+    let bearer = format!("Bearer ovk_{}", key.unwrap());
+    let latest = "/mcp/voice/latest";
+    let (status, _, _) = lab.call("GET", latest, None, None, Some(&bearer)).await;
+    assert_eq!(status, 200);
+    let (_, _, page) = browser(&lab, "GET", super::CONNECTIONS, &html, None).await;
+    assert!(page.contains("Disconnect iPhone voice key"), "{page}");
+    assert!(!page.contains("ovk_"));
     lab.finish().await;
 }
 

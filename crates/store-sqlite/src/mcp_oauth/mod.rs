@@ -16,6 +16,8 @@ pub(crate) mod journal;
 #[cfg(test)]
 pub(crate) mod tests;
 mod timeline;
+mod voice;
+mod voice_context;
 
 use crate::{db, sidebar_visibility::UNLISTED_CONVERSATIONS, Store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -35,6 +37,7 @@ pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
 pub use files::{ChatFile, FilesSeen, SentFile, StoredFile, FILE_MAX_BYTES};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
+pub use voice::question_key as voice_question_key;
 
 /// Scopes a remote MCP client can hold, in the order they are offered.
 pub const SCOPES: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
