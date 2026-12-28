@@ -208,10 +208,6 @@ pub struct ActionGate {
 }
 
 impl ActionGate {
-    pub fn blocks(&self, action: &str) -> bool {
-        same_action(&self.blocked_action, action)
-    }
-
     fn is_valid(&self) -> bool {
         let specific = |value: &str| {
             valid_ledger_text(value, LEDGER_LINE_MAX)
@@ -236,7 +232,7 @@ impl ActionGate {
     }
 }
 
-pub fn same_action(left: &str, right: &str) -> bool {
+fn same_action(left: &str, right: &str) -> bool {
     left.split_whitespace()
         .map(str::to_lowercase)
         .eq(right.split_whitespace().map(str::to_lowercase))

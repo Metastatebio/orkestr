@@ -240,7 +240,7 @@ async fn only_a_chat_that_takes_part_has_sessions() {
         tell_thread: false,
     };
     let create = LedgerCommand::GoalSet(set.clone());
-    let id = lab.owner("create", create).await.unwrap().goal.unwrap().id;
+    lab.owner("create", create).await.unwrap();
     assert!(page(&lab).await.goals_enabled);
     // A goal from before the switch existed: nobody ever set it, so the chat takes part.
     for sql in [
@@ -262,17 +262,11 @@ async fn only_a_chat_that_takes_part_has_sessions() {
         SELECT owner_id,'v2:'||conversation_id,'Archived by the owner; timers stopped',1 FROM ledger_enrollments";
     let restricted = "INSERT INTO restricted_threads(conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
         SELECT conversation_id,owner_id,1,1,'{}','synthetic',0 FROM ledger_enrollments";
-    let old_engine = format!("INSERT INTO ledger_continuous_goals SELECT g.owner_id,g.conversation_id,g.id,t.id,1,2,1 FROM ledger_goals g,ledger_tasks t WHERE g.id='{id}'");
-    lab.task("standing").await;
     let mut due = first;
     for (off, on) in [
         (opted_out.as_str(), "DELETE FROM ledger_enrollment_policy"),
         (archived, "DELETE FROM sidebar_hidden_entries"),
         (restricted, "DELETE FROM restricted_threads"),
-        (
-            &old_engine,
-            "UPDATE ledger_continuous_goals SET max_wakes=0",
-        ),
     ] {
         set_sql(&lab, off).await;
         assert!(pass(&lab, due).await.is_empty(), "{off}");

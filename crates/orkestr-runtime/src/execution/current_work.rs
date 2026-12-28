@@ -30,27 +30,6 @@ pub(super) fn projection(work: &CurrentWork, limit: usize) -> Value {
     });
     value["current_task_ids"] = json!(work.current_task_id.into_iter().collect::<Vec<_>>());
     value["current_goal_ids"] = json!(work.selected_goal_id.into_iter().collect::<Vec<_>>());
-    if let Some(goal) = work
-        .goals
-        .iter()
-        .find(|goal| Some(goal.id) == work.selected_goal_id)
-    {
-        if let Some(continuous) = &goal.continuous {
-            value["continuous_goal"] = json!({
-                "goal_id": goal.id,
-                "task_id": continuous.task_id,
-                "policy_revision": continuous.policy_revision,
-                "goal_revision": goal.revision,
-                "hold": continuous.hold,
-                "status_line": continuous.status_line,
-                "pending_evidence_id": continuous.latest.as_ref()
-                    .filter(|result| result.decision.is_none()).map(|result| result.evidence_id),
-                "proposed_alternate": continuous.latest.as_ref()
-                    .and_then(|result| result.alternate_action.as_deref()),
-                "guidance": (continuous.max_wakes > 0).then_some("Record each standing-task pass with goal-iteration-result. Use measurement for repeat checks, outcome_delta for a changed metric with new scoped evidence, or action_changed for a different ordered priority list. Record the action attempted and ranked concrete next actions. Take the authorized step most likely to change the outcome. If it fails, try a useful authorized alternative. Record a wait only for an observable condition. The owner can reply 'continue' in this thread after a pause. If the card proposed an alternate, take that step when authorized.")
-            });
-        }
-    }
     if limit == 0 {
         if let Some(declaration) = work.unassigned_work.first() {
             // Keep the exact owner-input bookmark even when the reported

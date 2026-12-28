@@ -47,17 +47,9 @@ async fn reconcile_gates(
     }
     let id = subject.id().to_string();
     let last_delta: Option<i64> = sqlx::query_scalar(
-        "SELECT max(at) FROM (
-            SELECT occurred_ms AS at FROM ledger_progress_marks
-             WHERE owner_id=?1 AND subject_kind=?2 AND subject_id=?3
-               AND verified=1 AND kind IN ('deliverable','blocker_resolution')
-            UNION ALL
-            SELECT recorded_ms AS at FROM ledger_goal_iterations
-             WHERE owner_id=?1 AND (CASE ?2 WHEN 'goal' THEN goal_id ELSE task_id END)=?3
-               AND json_extract(outcome,'$.audit.kind')='outcome_delta'
-               AND json_extract(outcome,'$.outcome')='progress'
-               AND json_extract(outcome,'$.no_progress_passes')=0
-        )",
+        "SELECT max(occurred_ms) FROM ledger_progress_marks
+         WHERE owner_id=? AND subject_kind=? AND subject_id=?
+           AND verified=1 AND kind IN ('deliverable','blocker_resolution')",
     )
     .bind(owner)
     .bind(subject.kind())
