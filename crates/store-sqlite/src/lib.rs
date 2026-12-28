@@ -508,7 +508,8 @@ pub use production_runtime::{
 };
 
 pub use production_runtime::{
-    CodexSteeringAuthority, ConsumedSteering, SteeringConsumption, SteeringReservation,
+    CodexSteeringAuthority, ConsumedSteering, SteerWaiting, SteeringConsumption,
+    SteeringReservation,
 };
 
 #[path = "capability/capability_registry/mod.rs"]
