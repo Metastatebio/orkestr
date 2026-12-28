@@ -3,6 +3,40 @@
 use super::rows::{requests_with_answers, task, TASK_SELECT};
 use super::*;
 
+/// The open approvals of other chats that the owner's own message `input`, or
+/// its quote, names.
+pub(super) async fn named_elsewhere(
+    c: &mut Conn,
+    owner: &str,
+    conversation: &ConversationId,
+    input: Uuid,
+) -> Result<Vec<LedgerRequest>> {
+    let text: Option<String> = sqlx::query_scalar(
+        "SELECT m.text FROM messages m JOIN message_authors a ON a.message_id=m.id AND a.author='owner'
+         WHERE m.id=? AND m.owner_id=? AND m.conversation_id=?",
+    )
+    .bind(input.to_string())
+    .bind(owner)
+    .bind(conversation.to_string())
+    .fetch_optional(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let numbers = text.map_or_else(Vec::new, |text| {
+        let mut numbers = super::binding_text::request_numbers(&text);
+        let words = super::binding_text::body(&text);
+        numbers.extend(super::bind_approval::plain_numbers(words));
+        numbers
+    });
+    if numbers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query("SELECT * FROM ledger_requests WHERE owner_id=? AND conversation_id<>? AND kind='approval' AND state IN ('open','response_received') AND number IN (SELECT value FROM json_each(?)) ORDER BY number")
+        .bind(owner).bind(conversation.to_string())
+        .bind(serde_json::to_string(&numbers).map_err(unavailable)?)
+        .fetch_all(&mut *c).await.map_err(unavailable)?;
+    requests_with_answers(c, owner, &rows).await
+}
+
 const REQUEST_WINDOW_MS: i64 = 86_400_000;
 
 pub(crate) async fn read(
@@ -49,6 +83,7 @@ pub(crate) async fn read(
         input_message_id: input,
         tasks,
         requests,
+        named_elsewhere: Vec::new(),
         snapshot_sequence: event_sequence(c, owner).await?,
     })
 }

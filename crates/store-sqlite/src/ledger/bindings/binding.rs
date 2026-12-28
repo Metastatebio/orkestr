@@ -11,10 +11,11 @@
 // (`binding_text.rs`).
 
 use super::binding_text::{
-    after_leading_ref, approval_decision, body, chosen, owner_words, request_numbers,
-    unclipped_quote, REFS_MAX,
+    after_leading_ref, approval_decision, chosen, owner_words, request_numbers, unclipped_quote,
+    REFS_MAX,
 };
 use super::rows::load_request;
+use super::source::received_ms;
 use super::*;
 use crate::intake::ReplyContext;
 use sqlx::Connection;
@@ -134,7 +135,9 @@ pub(super) async fn consider(
     if goal_source {
         return Ok(false);
     }
-    let link = decide(tx, candidate, input.as_ref(), accepted).await?;
+    // When WhatsApp received it, not when a waiting input was admitted.
+    let received = received_ms(tx, owner, conversation, *message).await?;
+    let link = decide(tx, candidate, input.as_ref(), received.unwrap_or(accepted)).await?;
     sqlx::query("INSERT INTO ledger_message_links(owner_id,message_id,conversation_id,binding,request_id,response_id,considered_ms) VALUES(?,?,?,?,?,?,?)")
         .bind(owner).bind(message.to_string()).bind(conversation).bind(link.binding.as_str())
         .bind(link.request.map(|r| r.to_string())).bind(link.response.map(|r| r.to_string())).bind(now_ms())
@@ -155,8 +158,8 @@ async fn decide(
     } = candidate;
     let id = message.to_string();
     // The agent already bound this message (`request.bind_message`).
-    let bound: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT id,request_id,binding FROM ledger_responses WHERE owner_id=? AND source_message_id=? ORDER BY created_ms,id LIMIT 1")
-        .bind(owner).bind(&id)
+    let bound: Option<(String, String, Option<String>)> = sqlx::query_as("SELECT r.id,r.request_id,r.binding FROM ledger_responses r JOIN ledger_requests q ON q.id=r.request_id AND q.owner_id=r.owner_id AND q.conversation_id=? WHERE r.owner_id=? AND r.source_message_id=? ORDER BY r.created_ms,r.id LIMIT 1")
+        .bind(conversation).bind(owner).bind(&id)
         .fetch_optional(&mut **tx).await.map_err(unavailable)?;
     if let Some((response, request, binding)) = bound {
         return Ok(Link {
@@ -220,7 +223,7 @@ async fn decide(
         None => None,
     };
     let quoted = quote.map_or("", |quote| unclipped_quote(&quote.text));
-    let body = body(&input.text);
+    let body = input.words();
     let mut refs: Vec<(i64, bool)> = request_numbers(quoted)
         .into_iter()
         .map(|n| (n, true))
@@ -304,8 +307,7 @@ async fn decide(
                         super::binding_web::explicit_text(after_leading_ref(body, named.number))
                     })
             } else {
-                owner_words(&input.text, Some(named.number))
-                    .map(|text| ResponseValue::Text { text })
+                owner_words(body, Some(named.number)).map(|text| ResponseValue::Text { text })
             }
         }
     };
@@ -341,6 +343,22 @@ async fn apply_channel(
     } else {
         MessageBinding::ExplicitRef
     };
+    if channel == LedgerChannel::Whatsapp
+        && matches!(value, ResponseValue::Approval { .. })
+        && received_ms(
+            tx,
+            &candidate.owner,
+            &candidate.conversation,
+            candidate.message,
+        )
+        .await?
+        .is_none()
+    {
+        return Ok(Link::unbound(
+            MessageBinding::Ambiguous,
+            Some(named.request),
+        ));
+    }
     let caller = Caller::Owner {
         owner: OwnerId(Uuid::parse_str(&candidate.owner).map_err(unavailable)?),
         channel,
@@ -380,7 +398,7 @@ async fn apply_channel(
 /// Request `R-number` of this conversation with its revision at `at` (when
 /// the owner saw it). `None` for another conversation's request and for one
 /// opened only after the message. A card time before the request existed is
-/// a clock difference, not an earlier request: the revision at acceptance.
+/// a clock difference, not an earlier request: its first text.
 async fn resolve(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
@@ -389,8 +407,8 @@ async fn resolve(
     at: i64,
     accepted: i64,
 ) -> Result<Option<(Uuid, i64)>> {
-    const REVISION: &str = "SELECT max(v.entity_revision) FROM ledger_events v WHERE v.owner_id=q.owner_id AND v.entity='request' AND v.entity_id=q.id AND v.event IN ('request.opened','request.revised') AND v.occurred_ms<";
-    let row: Option<(String, Option<i64>)> = sqlx::query_as(&format!("SELECT q.id,coalesce(({REVISION}?1),({REVISION}?2)) FROM ledger_requests q WHERE q.owner_id=?3 AND q.conversation_id=?4 AND q.number=?5"))
+    const REVISION: &str = "(v.entity_revision) FROM ledger_events v WHERE v.owner_id=q.owner_id AND v.entity='request' AND v.entity_id=q.id AND v.event IN ('request.opened','request.revised') AND v.occurred_ms<";
+    let row: Option<(String, Option<i64>)> = sqlx::query_as(&format!("SELECT q.id,coalesce((SELECT max{REVISION}?1),(SELECT min{REVISION}?2)) FROM ledger_requests q WHERE q.owner_id=?3 AND q.conversation_id=?4 AND q.number=?5"))
         .bind(at).bind(accepted).bind(owner).bind(conversation).bind(number)
         .fetch_optional(&mut **tx).await.map_err(unavailable)?;
     match row {
@@ -401,16 +419,14 @@ async fn resolve(
     }
 }
 
-/// When a quoted card was sent (UTC ms), from the relay's ISO timestamp; a
-/// time in whole seconds covers the rest of its second.
-async fn card_time(tx: &mut Transaction<'_, Sqlite>, sent: &str) -> Result<Option<i64>> {
-    let at: Option<i64> =
-        sqlx::query_scalar("SELECT CAST(ROUND(unixepoch(?,'subsec')*1000) AS INTEGER)")
-            .bind(sent)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(unavailable)?;
-    Ok(at.map(|at| if sent.contains('.') { at } else { at + 999 }))
+/// The second in which a quoted card was sent (UTC ms). A text from later in
+/// that second does not count as shown.
+pub(super) async fn card_time(c: &mut Conn, sent: &str) -> Result<Option<i64>> {
+    sqlx::query_scalar("SELECT unixepoch(?)*1000")
+        .bind(sent)
+        .fetch_one(c)
+        .await
+        .map_err(unavailable)
 }
 
 /// The reply binder's own answer to `request` from `message`, if it recorded

@@ -1,6 +1,6 @@
 //! `request.bind_message`: an agent binds only the owner's own message that
-//! its running turn serves; choices are judged as of the message's arrival;
-//! approvals are never agent-bound.
+//! its running turn serves; choices are judged as of the message's arrival.
+//! Approvals: `tests_bind_approval.rs`.
 use super::bind::{mentions, names_request};
 use super::binding_text::owner_words;
 use super::tests_fixture::*;
@@ -126,37 +126,6 @@ async fn a_choice_binds_by_reference_or_as_the_only_request_open_on_arrival() {
     lab.next_turn("turn-4").await;
     assert!(
         lab.agent("b4", bind(c3.id, 1, pick("a"), plain))
-            .await
-            .unwrap()
-            .applied
-    );
-    lab.finish().await;
-}
-
-#[tokio::test]
-async fn approvals_are_never_bound_by_the_agent() {
-    let mut lab = Lab::new().await;
-    let task = lab.task("send").await;
-    let a = lab
-        .open("appr-1", approval("send-v3", Some(task), 'a'))
-        .await;
-    let said = lab
-        .message("o1", "R-1 approved", Some(InputAuthor::Owner))
-        .await;
-    lab.next_turn("turn-2").await;
-    let approve = ResponseValue::Approval {
-        decision: ApprovalDecision::Approve,
-        action_digest: "a".repeat(64),
-        note: None,
-    };
-    assert_eq!(
-        lab.agent("b1", bind(a.id, 1, approve.clone(), said)).await,
-        Err(ResourceError::Conflict("ledger_approval_needs_owner_form"))
-    );
-    assert_eq!(lab.count("SELECT count(*) FROM ledger_responses").await, 0);
-    // The owner approves the exact digest himself.
-    assert!(
-        lab.owner("w1", respond(a.id, 1, approve))
             .await
             .unwrap()
             .applied

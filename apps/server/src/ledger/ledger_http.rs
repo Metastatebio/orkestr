@@ -409,6 +409,16 @@ async fn agent_command(
         .ledger_agent_command(&grant, &conversation, &envelope)
         .await
         .map_err(failure)?;
+    // An answer recorded for another chat queued that chat's window.
+    if receipt
+        .continuation
+        .as_ref()
+        .is_some_and(|c| c.state == ContinuationState::Queued)
+    {
+        if let Some(controller) = &state.window_controller {
+            controller.wake_dispatcher();
+        }
+    }
     Ok(receipt_response(receipt))
 }
 

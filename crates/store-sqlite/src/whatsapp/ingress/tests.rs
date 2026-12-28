@@ -756,6 +756,11 @@ mod review_regressions {
                 reply.message_id, None,
                 "a quote of an own message names no request"
             );
+            assert_eq!(
+                reply.sent_at.is_some(),
+                reply.is_own_reply,
+                "it says when it was sent"
+            );
             store
                 .drain_whatsapp_ingress(&owner, group().binding_id)
                 .await
