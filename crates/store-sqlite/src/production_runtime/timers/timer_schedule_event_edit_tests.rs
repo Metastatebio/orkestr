@@ -43,6 +43,7 @@ async fn editing_queued_event_text_waits_for_a_new_real_trigger() {
             detail.receipt.revision,
             &TimerSchedule::Event,
             Some("Current synthetic event instruction."),
+            None,
         )
         .await
         .unwrap();

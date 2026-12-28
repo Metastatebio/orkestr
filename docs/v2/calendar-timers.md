@@ -38,7 +38,7 @@ never changes the timer's revision or generation and grants no authority.
 | `silent_mode` | `off` or `unless_changed`. |
 | `pause_until_ms` | No run before this instant; resume = `null`. `4102444800000` is "until resumed". |
 | `skip_dates` | `YYYY-MM-DD` local dates (the rule's zone) that never run, for example holidays. |
-| `trigger` | `{sources: [message,email,other], min_interval_s}`: runs on inbound events. |
+| `trigger` | `{sources: [email,other], min_interval_s, mail}`: runs on inbound events. |
 
 Pause and skip dates move the *next due time* to the first occurrence at or
 after the pause end that is not on a skip date (no catch-up burst), and also
@@ -71,16 +71,16 @@ admits one run per timer with pending events, under the same grant and fences
 as a clock run: events during a pause or on a skip date are dropped, bursts
 coalesce into one run, and `min_interval_s` spaces runs (events wait, they are
 not lost). The run's instruction gets a trailing `[Trigger: new inbound ...]`
-line. Nothing reports inbound WhatsApp messages today (`source: message`, event
-key = the public message id). Gmail push and Instagram hooks use the same
-endpoint with `source: email` / `other`; wiring those producers is separate.
+line. Only `source: other` is accepted here; mail comes from the Inbox.
 
 ### Mail
 
 `trigger.mail` says which mail starts the timer: `account` (the mailbox as the Inbox
 names it), and `from` (an address, or a domain with its subdomains), `subject` (up to
-five texts that must all be in the subject), or both. `sources` must contain `email`.
-A filter without sender and subject fits every mail and is refused.
+five texts that must all be in the subject), or both. `sources` contains `email`
+exactly when `mail` is set.
+A filter without sender and subject fits every mail and is refused, and so is a mailbox
+from which no mail was ever copied.
 
 A host job copies new mail to the [Inbox](operator-alerts.md) every five minutes, read
 only. When Core stores a new entry, it records one event for each enabled timer whose
@@ -113,7 +113,8 @@ rule of a natively created timer (not an imported V1 one) and replans it.
 The Timers tab of a chat lists its timers as cards: the rule in plain words
 (the server's wording), status (Running, Paused until ..., Chat paused until ...,
 Disabled), next run and last result in the timer's own zone, the silent-run
-count since the last delivered message, and the policy tags (silent,
+count since the last delivered message, an event that has waited over 15 minutes or for the
+daily limit, and the policy tags (silent,
 skipped dates). Each timer can be paused (1 hour, tomorrow 09:00, next week, until
 resumed, or an exact local date and time) and resumed; the whole chat can be
 paused the same way. "New timer" and "Edit" open one form (days, window, hours

@@ -36,7 +36,33 @@ pub struct MailFilter {
     pub since_ms: i64,
 }
 
+/// Whether new mail of this mailbox is copied into the Inbox.
+pub(super) async fn known(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    account: &str,
+) -> Result<bool> {
+    let accounts = accounts(tx, owner).await?;
+    Ok(accounts.iter().any(|a| a.eq_ignore_ascii_case(account)))
+}
+
+/// The mailboxes with copied mail. Other copied items name no address.
+pub(crate) async fn accounts(tx: &mut Transaction<'_, Sqlite>, owner: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT substr(source,7) FROM operator_alerts
+         WHERE owner_id=? AND substr(source,1,6)='inbox:' AND instr(what,'@') ORDER BY 1",
+    )
+    .bind(owner)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(unavailable)
+}
+
 impl MailFilter {
+    pub(crate) fn describe(&self) -> String {
+        orkestr_v2_contracts::mail_start_words(&self.account, self.from.as_deref(), &self.subject)
+    }
+
     /// Refuses a filter that would fit every mail of the account.
     pub(super) fn normalize(&mut self, old: Option<&Self>, now_ms: i64) -> Result<()> {
         let clean = |text: &str| text.trim().to_lowercase();

@@ -1,7 +1,7 @@
 //! The calendar timer form: parse what the owner typed into the exact request
 //! bodies, and render the rule in plain words for a live preview. Pure; the
 //! server stays the authority on every rule (zone names, ranges, grants).
-use crate::timers::{Listed, Schedule};
+use crate::timers::{Listed, MailRule, Schedule};
 use orkestr_v2_contracts::{CalendarRule, ConversationId};
 use serde_json::{json, Value};
 
@@ -13,7 +13,7 @@ pub const FOREVER_MS: i64 = 4_102_444_800_000;
 pub enum Kind {
     /// Runs on the calendar rule.
     Schedule,
-    /// Runs only when a message or email arrives.
+    /// Runs only when a fitting mail comes.
     Event,
 }
 
@@ -30,8 +30,13 @@ pub struct RuleForm {
     pub instruction: String,
     pub silent: bool,
     pub skip_dates: String,
-    pub on_message: bool,
     pub on_email: bool,
+    pub mail_account: String,
+    pub mail_from: String,
+    /// One phrase per line.
+    pub mail_subject: String,
+    /// Another event source of an existing timer; kept, not offered.
+    pub on_other: bool,
     pub min_interval_s: String,
     /// Set when editing: the timer and the revisions the edit is based on.
     pub editing: Option<Editing>,
@@ -61,8 +66,11 @@ impl Default for RuleForm {
             instruction: String::new(),
             silent: true,
             skip_dates: String::new(),
-            on_message: false,
             on_email: false,
+            mail_account: String::new(),
+            mail_from: String::new(),
+            mail_subject: String::new(),
+            on_other: false,
             min_interval_s: "60".into(),
             editing: None,
         }
@@ -137,15 +145,15 @@ impl RuleForm {
 
     fn trigger(&self) -> Result<Option<Value>, String> {
         let mut sources = Vec::new();
-        if self.on_message {
-            sources.push("message");
+        if self.on_other {
+            sources.push("other");
         }
         if self.on_email {
             sources.push("email");
         }
         if sources.is_empty() {
             return if self.kind == Kind::Event {
-                Err("Choose what starts this timer: a message, an email, or both.".into())
+                Err("Choose which new mail starts this timer.".into())
             } else {
                 Ok(None)
             };
@@ -157,9 +165,29 @@ impl RuleForm {
             .ok()
             .filter(|v| *v <= 86_400)
             .ok_or("Minimum seconds between event runs must be 0 to 86400.")?;
-        Ok(Some(
-            json!({"sources": sources, "min_interval_s": interval}),
-        ))
+        let mut trigger = json!({"sources": sources, "min_interval_s": interval});
+        if self.on_email {
+            trigger["mail"] = json!(self.mail()?);
+        }
+        Ok(Some(trigger))
+    }
+
+    fn mail(&self) -> Result<MailRule, String> {
+        let account = self.mail_account.trim().to_owned();
+        if account.is_empty() {
+            return Err("Name the mailbox, as the Inbox shows it.".into());
+        }
+        let parts = self.mail_subject.lines().map(str::trim);
+        let subject: Vec<String> = parts.filter(|p| !p.is_empty()).map(str::to_owned).collect();
+        let from = Some(self.mail_from.trim().to_owned()).filter(|from| !from.is_empty());
+        if from.is_none() && subject.is_empty() {
+            return Err("Enter a sender or words of the subject; otherwise every mail would start this timer.".into());
+        }
+        Ok(MailRule {
+            account,
+            from,
+            subject,
+        })
     }
 
     /// The `policy` object shared by create and edit.
@@ -200,11 +228,9 @@ impl RuleForm {
     }
 
     pub fn event_summary(&self) -> String {
-        match (self.on_message, self.on_email) {
-            (true, true) => "When a new message or email arrives".into(),
-            (true, false) => "When a new message arrives".into(),
-            (false, true) => "When a new email arrives".into(),
-            (false, false) => "When something arrives".into(),
+        match self.mail() {
+            Ok(mail) if self.on_email => format!("Runs {}", mail.words()),
+            _ => "Runs when something arrives".into(),
         }
     }
 
@@ -228,7 +254,7 @@ impl RuleForm {
     }
 
     /// Bodies for an edit: changed schedule/instructions and the policy.
-    pub fn edit_bodies(&self) -> Result<(Option<Value>, Value), String> {
+    pub fn edit_request(&self) -> Result<(&'static str, &'static str, Value), String> {
         let editing = self.editing.as_ref().ok_or("Nothing is being edited.")?;
         let built = self.build()?;
         let text_changed = editing
@@ -248,7 +274,14 @@ impl RuleForm {
                 body
             });
         let policy = json!({"expected_revision": editing.policy_revision, "policy": built.policy});
-        Ok((schedule, policy))
+        // One request, so a refused filter leaves the old rule and text.
+        Ok(match schedule {
+            Some(mut body) => {
+                body["policy"] = policy;
+                ("POST", "schedule", body)
+            }
+            None => ("PUT", "policy", policy),
+        })
     }
 
     /// A form pre-filled from an existing timer.
@@ -304,8 +337,13 @@ impl RuleForm {
                 }
             }
             if let Some(trigger) = &policy.trigger {
-                form.on_message = trigger.sources.iter().any(|s| s == "message");
+                form.on_other = trigger.sources.iter().any(|s| s == "other");
                 form.on_email = trigger.sources.iter().any(|s| s == "email");
+                if let Some(mail) = &trigger.mail {
+                    form.mail_account.clone_from(&mail.account);
+                    form.mail_from = mail.from.clone().unwrap_or_default();
+                    form.mail_subject = mail.subject.join("\n");
+                }
                 form.min_interval_s = trigger.min_interval_s.to_string();
             }
         }

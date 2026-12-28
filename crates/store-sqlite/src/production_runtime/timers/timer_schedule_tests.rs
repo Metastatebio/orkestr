@@ -526,7 +526,7 @@ mod event_triggers {
     async fn a_timer_with_an_event_field_of_a_later_release_loads_and_keeps_it() {
         let f = setup().await;
         let plain = || TriggerConfig {
-            sources: vec![TriggerSource::Email],
+            sources: vec![TriggerSource::Other],
             min_interval_s: 0,
             other: Default::default(),
             mail: None,
@@ -565,7 +565,7 @@ mod event_triggers {
         let f = setup().await;
         let mut policy = quiet();
         policy.trigger = Some(TriggerConfig {
-            sources: vec![TriggerSource::Email],
+            sources: vec![TriggerSource::Other],
             min_interval_s: 0,
             other: Default::default(),
             mail: None,

@@ -93,11 +93,21 @@ impl Store {
         expected_revision: i64,
         new: &TimerSchedule,
     ) -> Result<TimerReceipt> {
-        self.update_calendar_timer(credential, owner, namespace, expected_revision, new, None)
-            .await
+        self.update_calendar_timer(
+            credential,
+            owner,
+            namespace,
+            expected_revision,
+            new,
+            None,
+            None,
+        )
+        .await
     }
 
-    /// Atomically edit a native timer's schedule and optional instructions.
+    /// Atomically edit a native timer's schedule, optional instructions and
+    /// optional policy with the policy revision it is based on.
+    #[allow(clippy::too_many_arguments)]
     /// This does not enable a dormant timer or renew authority across Stop.
     pub async fn update_calendar_timer(
         &self,
@@ -107,6 +117,7 @@ impl Store {
         expected_revision: i64,
         new: &TimerSchedule,
         instruction: Option<&str>,
+        policy: Option<(i64, &PolicyUpdate)>,
     ) -> Result<TimerReceipt> {
         if !native_schedule(new) {
             return Err(HistoryError::Invalid);
@@ -126,6 +137,13 @@ impl Store {
             || matches!(state, TimerState::Stopped | TimerState::RolledBack)
         {
             return Err(HistoryError::Conflict);
+        }
+        if let Some((revision, update)) = policy {
+            let update = update.clone();
+            super::policy::write_in(&mut tx, owner, namespace, Some(revision), now_ms, |u, _| {
+                *u = update
+            })
+            .await?;
         }
         let generation: i64 = current.get("generation");
         let conversation: Option<String> = current.get("conversation_id");

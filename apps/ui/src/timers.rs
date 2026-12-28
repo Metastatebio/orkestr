@@ -75,10 +75,24 @@ pub struct Policy {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TriggerRule {
-    /// `message`, `email` or `other`.
+    /// `email` or `other`.
     pub sources: Vec<String>,
     #[serde(default)]
     pub min_interval_s: u32,
+    pub mail: Option<MailRule>,
+}
+/// Which new mail starts the timer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MailRule {
+    pub account: String,
+    pub from: Option<String>,
+    #[serde(default)]
+    pub subject: Vec<String>,
+}
+impl MailRule {
+    pub fn words(&self) -> String {
+        orkestr_v2_contracts::mail_start_words(&self.account, self.from.as_deref(), &self.subject)
+    }
 }
 /// Latest result and the quiet streak of one timer.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -89,6 +103,9 @@ pub struct Stats {
     pub last_at_ms: Option<i64>,
     pub silent_runs: i64,
     pub total_runs: i64,
+    pub waiting_since_ms: Option<i64>,
+    #[serde(default)]
+    pub mail_limit: bool,
 }
 /// Server-formatted local times (the timer's own zone), so the page never
 /// computes zone arithmetic.

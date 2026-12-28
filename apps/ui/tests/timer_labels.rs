@@ -95,6 +95,7 @@ mod calendar_labels {
     use orkestr_v2_ui::{
         timer_labels::{
             last_result_label, run_status, schedule_label, silent_runs_label, trigger_label,
+            waiting_label,
         },
         timers::{full_listing, Listed},
     };
@@ -176,6 +177,8 @@ mod calendar_labels {
             last_at_ms: Some(NOW),
             silent_runs: quiet,
             total_runs: 9,
+            waiting_since_ms: Some(NOW),
+            mail_limit: false,
         };
         assert_eq!(
             last_result_label(
@@ -196,12 +199,21 @@ mod calendar_labels {
                 last_summary: None,
                 last_at_ms: None,
                 silent_runs: 0,
-                total_runs: 0
+                total_runs: 0,
+                waiting_since_ms: None,
+                mail_limit: false,
             }),
             None
         )
         .is_none());
         assert!(last_result_label(None, None).is_none());
+        let mut waiting = stats("silent", "x", 1);
+        assert!(waiting_label(Some(&waiting), NOW + 900_000).is_none());
+        let label = waiting_label(Some(&waiting), NOW + 900_001).unwrap();
+        assert!(label.ends_with("did not start yet"));
+        waiting.mail_limit = true;
+        let label = waiting_label(Some(&waiting), NOW).unwrap();
+        assert!(label.ends_with("24 mail starts in 24 hours reached"));
         assert_eq!(
             silent_runs_label(Some(&stats("silent", "x", 1))).unwrap(),
             "1 silent run since the last message"
@@ -216,13 +228,22 @@ mod calendar_labels {
     #[test]
     fn triggers_are_named() {
         let listed = row(
-            policy(json!({"trigger":{"sources":["message","email"],"min_interval_s":300}})),
+            policy(
+                json!({"trigger":{"sources":["email","other"],"min_interval_s":300,"mail":{"account":"Work","from":"bank.example","subject":["loan"],"since_ms":5}}}),
+            ),
             "enabled",
         );
         assert_eq!(
             trigger_label(listed.policy.as_ref()).unwrap(),
-            "Also runs on a new message or a new email, at most every 5 min"
+            "Also runs on mail in Work from bank.example with \"loan\" in the subject or on another event, at most every 5 min"
         );
         assert!(trigger_label(row(policy(json!({})), "enabled").policy.as_ref()).is_none());
+        for old in ["message", "email"] {
+            let old = policy(json!({"trigger":{"sources":[old],"min_interval_s":300}}));
+            assert_eq!(
+                trigger_label(row(old, "enabled").policy.as_ref()).unwrap(),
+                "Needs a new start condition"
+            );
+        }
     }
 }
