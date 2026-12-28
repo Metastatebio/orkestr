@@ -57,7 +57,7 @@ still shows the table.
 
 - **Where.** `Binding::reply_files` is the one step all these outputs pass
   before their text is split. Progress lines, chat commands and the mirror of a
-  web message do not pass it. A digest does, but its items are one-line summaries.
+  web message do not pass it.
   The table text has gone through the reply settings, and local paths are hidden
   in it exactly as in the text.
 - **How.** `whatsapp::tables` computes the files without a model, network or

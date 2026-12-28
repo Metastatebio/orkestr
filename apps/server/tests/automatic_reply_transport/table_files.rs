@@ -353,38 +353,6 @@ async fn a_post_picture_hides_local_paths() {
     assert_eq!(pictures[0], pictures[1]);
 }
 
-#[tokio::test]
-async fn a_digest_with_a_table_carries_its_files() {
-    let c = Case::new(true).await;
-    let scope = c.provision_whatsapp().await;
-    let mut db = database(&c).await;
-    sqlx::query("PRAGMA foreign_keys=OFF")
-        .execute(&mut db)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO timer_digests(id,owner_id,namespace,conversation_id,slot_ms,text,item_count,
-           created_ms,delivered_ms) VALUES(?,?,?,?,1,?,1,1,NULL)",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(c.owner.to_string())
-    .bind(Uuid::new_v4().to_string())
-    .bind(c.conversation.to_string())
-    .bind(TABLE)
-    .execute(&mut db)
-    .await
-    .unwrap();
-    db.close().await.unwrap();
-    let export = exports(&c);
-    let mut driver = binding(&c, send_scope(&scope));
-    driver.attachment_export = Some(&export);
-    assert_eq!(driver.drive_digests().await.unwrap(), 1);
-    let rows = queued(&c).await;
-    assert_group(&rows);
-    assert!(!workbook(&c, &rows).contains("/home/"));
-    c.cleanup().await;
-}
-
 /// Without files, or when storing them fails, the table goes as text once.
 #[tokio::test]
 async fn the_table_stays_text_when_files_cannot_go() {
