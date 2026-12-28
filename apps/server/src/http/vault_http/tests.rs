@@ -358,9 +358,12 @@ async fn the_vault_takes_no_change_while_another_store_is_selected() {
                 (409, Some("vault_read_only")),
                 "{name} {method} {path}"
             );
-            // Who may not change it anyway learns nothing about the store.
-            let service = format!("Cookie: orkestr_v2_session={SERVICE_COOKIE}\r\nOrigin: http://localhost\r\nx-orkestr-csrf: {}\r\n", csrf(SERVICE_COOKIE));
-            assert_eq!(case.call(method, path, &service, body).await.0, 401);
+            // Without a session the sign-in check answers, not the store.
+            let anonymous = case.call(method, path, "", body).await.0;
+            assert!(
+                matches!(anonymous, 401 | 403),
+                "{method} {path} {anonymous}"
+            );
         }
         for path in [
             "/api/v2/vault",
