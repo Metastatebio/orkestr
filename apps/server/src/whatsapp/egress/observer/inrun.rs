@@ -1712,7 +1712,10 @@ mod tests {
         view.says(RETRY, "accepted");
         drive(&view, &mut state, &mut records, 30..60).await;
         assert!(state.inputs[0].state.completed());
-        assert!(state.inputs[0].state.cursor > 2, "its journal was read once");
+        assert!(
+            state.inputs[0].state.cursor > 2,
+            "its journal was read once"
+        );
         assert!(!state.inputs[1].state.completed());
     }
 
