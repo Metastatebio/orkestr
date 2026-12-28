@@ -37,14 +37,17 @@ A wait for another system is a dependency, not a request to a person.
   WhatsApp; see [goals and tasks in WhatsApp](../whatsapp-goals-tasks.md). Some
   commands are only for agents, such as the report at the end of a turn.
 - **Agent.** Records of its own chat, with the grant of the current run. It can
-  update progress, blockers, the next step and evidence of a goal. It cannot change
-  a goal's agreed objective; it can only propose a change, which the owner decides.
+  create goals and set the target, last day, progress, blockers, next step and evidence
+  of any goal, without an approval. It cannot change a goal's agreed objective; it can
+  only propose a change, which the owner decides.
 - **Coordinator service.** Cards in the one chat its credential names, at most 20 new
   ones per hour. Its credential cannot open a browser session.
 - **WhatsApp service.** Commands that the verified owner sent in that chat.
 
-A chat takes part only after it is enrolled. Agent updates of goals are off until the
-owner switches them on. Switching off keeps all records.
+A chat takes part only after it is enrolled. Goal proposals and continuous work are off
+until the owner switches goal tracking on. Switching off keeps all records.
+
+The agent gives each task its goal. It cannot move a task that the owner linked.
 
 ## Automatic continuation
 
@@ -83,7 +86,7 @@ It also shows signals, for example:
 - a wait or an outside answer that is overdue
 - a long run without verified progress
 - a failed run
-- an open goal without a task
+- an open goal without a task, or without a date after one day
 
 A signal is only a hint. It starts nothing and disappears once its cause is gone. The
 thresholds are constants in `ledger/tasks/task_center/signals.rs`.

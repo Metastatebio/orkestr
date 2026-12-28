@@ -16,7 +16,11 @@ A complete decision requires completion already verified by Core.
 """
 
 INSTRUCTIONS = """
-Goals and continuous work
+Goals
+- Every chat with real work has one to three goals. Each says what is reached (--target, for example "50 per week") by its last day (--due YYYY-MM-DD). Take both from what the owner already said and record them yourself, without a question or an approval. When he changes a goal in any words, change it at once. A target or date of a recorded goal needs --expected-revision from snapshot. On a conflict read the goal again; a newer change by the owner stays. Leave out a target or date he never said; Core lists a goal without a date for him.
+- A new goal needs a new UUID, --title and --status active. A fourth open goal is refused: finish or merge one. A chat for tests or notices needs no goal.
+- Give every new task its goal with task-set-goal, and link or close every open task without one.
+Continuous work
 - Reuse relevant recorded goals. Preserve the owner's accepted objective and done condition. Use goal-update for changed progress, specific blockers and next recommendation, and goal-propose for a proposed objective change. Reuse an existing pending decision.
 - goal-event records a verified run or tool outcome; it does not prove the goal is complete. Keep routine checks internal and distinguish useful output or learning from a measured goal outcome.
 - At a meaningful work boundary, when a linked standing task has continuous work enabled, checkpoint the result and next step. Record work-progress for the task with checkpoint evidence citing the applied task-checkpoint event sequence.
@@ -28,7 +32,7 @@ Goals and continuous work
 
 HINTS = {
     'ledger_goals_disabled': 'Goals are off for this conversation.',
-    'ledger_goal_owner_authored': 'The owner sets the title, objective and status. Update progress, blockers or the next step.',
+    'ledger_goal_owner_authored': 'The owner sets the title, objective and status. Update the target, date, progress, blockers or the next step.',
     'ledger_goal_paused': 'The goal is paused. Record progress without changing its status.',
     'ledger_goal_invalid_as_of': 'Use a current observation time for changed facts.',
     'ledger_goal_decision_pending': 'The owner already has an open decision for this goal.',
@@ -58,9 +62,12 @@ def blocker_list(raw):
 
 
 def add_parsers(mutation):
-    update = mutation('goal-update', 'Record changed goal facts in an opted-in conversation.')
+    update = mutation('goal-update', 'Create a goal or record changed goal facts.')
     update.add_argument('goal_id')
     update.add_argument('--title', help='required on the first update, then fixed')
+    update.add_argument('--target', help='what is reached, for example "50 per week"; "" clears it')
+    update.add_argument('--due', help='last day, YYYY-MM-DD; "" clears it')
+    update.add_argument('--expected-revision', type=int, help='goal revision from snapshot; needed to set or change the target or date of a recorded goal')
     update.add_argument('--status', choices=('active', 'paused', 'done', 'failed', 'unknown'))
     update.add_argument('--owner', choices=('owner', 'agent', 'coordinator', 'unknown'))
     update.add_argument('--as-of-ms', type=int)
@@ -109,7 +116,7 @@ def build(args, uuid_arg, error):
         if args.evidence_id is not None:
             command['evidence_id'] = uuid_arg(args.evidence_id, 'invalid_evidence_id')
     fields = {
-        'goal-update': ('title', 'status', 'owner', 'as_of_ms', 'progress', 'next_step', 'evidence', 'blockers', 'linked_task_ids'),
+        'goal-update': ('title', 'target', 'due', 'expected_revision', 'status', 'owner', 'as_of_ms', 'progress', 'next_step', 'evidence', 'blockers', 'linked_task_ids'),
         'goal-propose': ('objective', 'next_recommendation'),
         'goal-event': ('event_kind', 'run_id', 'tool_ref', 'reason_code'),
         'goal-iteration-result': ('expected_goal_revision', 'expected_task_revision', 'expected_policy_revision', 'outcome'),
@@ -142,6 +149,7 @@ def snapshot_lines(snapshot):
     for priority, goal in enumerate(goals, 1):
         out.append(f'{goal.get("priority", priority)}. {goal["title"]} [{goal["status"]}] (goal id {goal["id"]})')
         out.append(f'    objective: {goal.get("objective") or "unknown"}')
+        out.append(f'    target: {goal.get("target") or "none"} | due: {goal.get("due") or "none"} | {goal.get("pace") or "paused"} | revision: {goal.get("revision")}')
         out.append(f'    owner: {goal["owner"]} | as_of_ms: {goal.get("as_of_ms") or "unknown"}')
         out.append(f'    pass kind: {goal.get("kind", "unknown")}')
         for field in ('progress', 'evidence', 'linked_task_ids', 'source_failure', 'next_recommendation'):

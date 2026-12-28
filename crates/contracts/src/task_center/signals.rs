@@ -14,6 +14,7 @@ pub enum SignalKind {
     ExternalResponseOverdue,
     RunningWithoutVerifiedProgress,
     NoActiveTaskObjectiveOpen,
+    GoalWithoutDate,
     ExecutionFailed,
     StateUnverifiable,
 }

@@ -92,25 +92,36 @@ pub(super) async fn assign_goal(
     goal: Option<LedgerGoalId>,
 ) -> Result<bool> {
     let id = task.id.to_string();
-    let agent = matches!(ctx.caller, Caller::Agent { .. });
     if let Some(goal) = goal {
-        let owner_authored: bool = sqlx::query_scalar(
-            "SELECT coalesce(json_extract(state,'$.owner_authored'),0) FROM ledger_goals
-             WHERE id=? AND owner_id=? AND conversation_id=?",
+        let here: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ledger_goals WHERE id=? AND owner_id=? AND conversation_id=?)",
         )
         .bind(goal.to_string())
         .bind(&ctx.owner)
         .bind(task.conversation_id.to_string())
-        .fetch_optional(&mut *c)
+        .fetch_one(&mut *c)
         .await
-        .map_err(unavailable)?
-        .ok_or(ResourceError::NotFound)?;
-        if agent && owner_authored {
-            return Err(ResourceError::Conflict("ledger_goal_owner_authored"));
+        .map_err(unavailable)?;
+        if !here {
+            return Err(ResourceError::NotFound);
         }
     }
-    if agent {
-        check_agent_assignment(c, &ctx.owner, &id).await?;
+    if matches!(ctx.caller, Caller::Agent { .. }) {
+        // Linked by the owner, or by his instruction that Core checked.
+        let set_by_owner: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ledger_task_goal_links
+             WHERE owner_id=?1 AND task_id=?2 AND set_by='owner')
+             OR EXISTS(SELECT 1 FROM ledger_work_authority_sources
+             WHERE owner_id=?1 AND task_id=?2)",
+        )
+        .bind(&ctx.owner)
+        .bind(&id)
+        .fetch_one(&mut *c)
+        .await
+        .map_err(unavailable)?;
+        if set_by_owner {
+            return Err(ResourceError::Unauthorized);
+        }
     }
     let changed = match goal {
         Some(goal) => {
@@ -118,7 +129,8 @@ pub(super) async fn assign_goal(
                 "INSERT INTO ledger_task_goal_links(owner_id,task_id,goal_id,set_by,set_ms)
                  VALUES(?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET
                  goal_id=excluded.goal_id,set_by=excluded.set_by,set_ms=excluded.set_ms
-                 WHERE ledger_task_goal_links.goal_id<>excluded.goal_id",
+                 WHERE ledger_task_goal_links.goal_id<>excluded.goal_id
+                    OR (ledger_task_goal_links.set_by='agent' AND excluded.set_by='owner')",
             )
             .bind(&ctx.owner)
             .bind(id)
@@ -161,24 +173,6 @@ pub(super) async fn attach_mandated_goal(
         return Err(ResourceError::Unavailable);
     }
     Ok(())
-}
-
-async fn check_agent_assignment(c: &mut Conn, owner: &str, task: &str) -> Result<()> {
-    let existing: Option<(bool, bool)> = sqlx::query_as(&format!(
-        "SELECT l.set_by='owner',coalesce(json_extract(g.state,'$.owner_authored'),0)
-         FROM {LINKED_TASKS} LEFT JOIN ledger_goals g ON {LINKED_TASK_GOAL}
-         WHERE l.owner_id=? AND l.task_id=?"
-    ))
-    .bind(owner)
-    .bind(task)
-    .fetch_optional(c)
-    .await
-    .map_err(unavailable)?;
-    match existing {
-        Some((true, _)) => Err(ResourceError::Unauthorized),
-        Some((false, true)) => Err(ResourceError::Conflict("ledger_goal_owner_authored")),
-        _ => Ok(()),
-    }
 }
 
 pub(super) async fn change_message(

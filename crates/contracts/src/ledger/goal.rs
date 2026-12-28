@@ -311,6 +311,15 @@ pub struct GoalUpdate {
     /// Required for the first update only. Identity stays stable thereafter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// An empty target or date clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    /// The goal revision this change is based on. Required to change a target
+    /// or date that is already set, so a newer change by the owner stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<GoalStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -332,6 +341,7 @@ pub struct GoalUpdate {
 impl GoalUpdate {
     pub(super) fn is_valid(&self) -> bool {
         !self.goal_id.0.is_nil()
+            && valid_aim(self.target.as_deref(), self.due.as_deref())
             && self
                 .title
                 .as_deref()

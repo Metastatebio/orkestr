@@ -139,6 +139,7 @@ async fn verify_evidence(
 
 pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Result<LedgerReceipt> {
     let conversation = agent_conversation(ctx)?;
+    ctx.enter(c, &conversation).await?;
     let stored = goal(c, &ctx.owner, &conversation, cmd.goal_id).await?;
     let old = match &stored {
         Some(stored) => stored.state()?,
@@ -182,6 +183,15 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
         state.evidence = canonical(evidence);
         verify_evidence(c, &ctx.owner, &conversation, &state.evidence).await?;
     }
+    // A new target or date is an agreement, not progress on the goal.
+    let updated = stored.is_none() || state != old;
+    state.aim(cmd.target.as_deref(), cmd.due.as_deref());
+    let retargeted = (&state.target, &state.due) != (&old.target, &old.due);
+    if let Some(stored) = &stored {
+        // Also for an empty field: the owner may just have cleared it. None is 0.
+        let base = cmd.expected_revision.or(retargeted.then_some(0));
+        super::command::check_revision(base, stored.revision)?;
+    }
     let mut receipt = ctx.receipt("goal.update");
     if membership_change {
         receipt.note = Some("Use task.set_goal with each task's current expected_revision to change membership. The linked_task_ids field is accepted for compatibility.".into());
@@ -222,15 +232,12 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
         }
         1
     };
-    append(
-        c,
-        ctx,
-        &conversation,
-        Some((cmd.goal_id, revision)),
-        "goal.updated",
-        None,
-    )
-    .await?;
+    for (happened, event) in [(updated, "goal.updated"), (retargeted, "goal.retargeted")] {
+        if happened {
+            let goal = Some((cmd.goal_id, revision));
+            append(c, ctx, &conversation, goal, event, None).await?;
+        }
+    }
     receipt.applied = true;
     Ok(receipt)
 }

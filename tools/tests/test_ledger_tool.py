@@ -224,6 +224,8 @@ class LedgerCli(unittest.TestCase):
         for argv, kind, expected in (
             (['goal-update', TASK, '--blockers', '[]', '--next-step', 'Verify the sample'],
              'goal.update', {'blockers': [], 'next_step': 'Verify the sample'}),
+            (['goal-update', TASK, '--target', '50 per week', '--due', '', '--expected-revision', '3'],
+             'goal.update', {'target': '50 per week', 'due': '', 'expected_revision': 3}),
             (['goal-propose', TASK, '--objective', 'Sample scope', '--next-recommendation', 'Review'],
              'goal.propose', {'objective': 'Sample scope', 'next_recommendation': 'Review'}),
             (['goal-event', TASK, '--event-kind', 'failed', '--run-id', MESSAGE,
