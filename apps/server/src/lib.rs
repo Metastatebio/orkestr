@@ -24,7 +24,6 @@ pub use whatsapp::automatic_reply_transport;
 #[cfg(unix)]
 pub use whatsapp::route as whatsapp_route;
 
-pub use capability::google_registry_metadata;
 pub use capability::mcp_oauth::import_v1 as import_v1_mcp_oauth;
 use capability::{
     app_links_http, capability_read_http, capability_registry_http, google_connect,
@@ -803,9 +802,6 @@ fn only_desk_lifecycle_routes_get_the_long_deadline() {
     }
 }
 
-pub fn router(state: AppState) -> Router {
-    router_with_google_catalog(state, google_registry_metadata::RegistryCatalog::empty())
-}
 /// Counts what keeps Core from carrying WhatsApp output after a hard switch,
 /// for offline hard-switch preparation: output kinds Core does not produce
 /// yet, and missing pieces of the egress runtime.
@@ -829,10 +825,7 @@ pub fn whatsapp_egress_blockers() -> Vec<&'static str> {
     blockers
 }
 
-pub fn router_with_google_catalog(
-    state: AppState,
-    catalog: google_registry_metadata::RegistryCatalog,
-) -> Router {
+pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_revisions_v1","message_retries_v1","thread_asks","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","local_file_writes_waiting_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity(),"cut_turns":state.cut_turns()})) }))
         .route("/api/v2/setup",get(auth::setup_status).post(auth::setup))
@@ -939,7 +932,6 @@ pub fn router_with_google_catalog(
         .merge(whatsapp::device_link::router())
         .merge(whatsapp::presentation_http::router())
         .merge(restricted_http::router())
-        .merge(google_registry_metadata::router(catalog))
         .merge(vault_http::router())
         .merge(credentials_http::router())
         .merge(google_connect::router())
