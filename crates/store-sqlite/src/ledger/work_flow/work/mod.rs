@@ -9,7 +9,7 @@ mod thread;
 pub(super) use evidence::receipt_event;
 pub(super) use evidence::record_evidence;
 pub(super) use progress::record_progress;
-pub(super) use reads::{effective_fields, load_fields, progress_on_subject, summary_fields};
+pub(super) use reads::{load_fields, progress_on_subject, summary_fields};
 
 #[derive(sqlx::FromRow)]
 pub(super) struct Target {

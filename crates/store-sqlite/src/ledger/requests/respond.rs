@@ -184,16 +184,14 @@ pub(super) async fn respond(
     receipt.note = note;
     match validation {
         ResponseValidation::Accepted => {
-            let declined = direction_answer
-                || matches!(
-                    answer.value,
-                    ResponseValue::Approval {
-                        decision: ApprovalDecision::Decline,
-                        ..
-                    }
-                )
-                || (goal_decision
-                    && matches!(answer.value, ResponseValue::Choice { option, .. } if option == "decline"));
+            let declined = matches!(
+                answer.value,
+                ResponseValue::Approval {
+                    decision: ApprovalDecision::Decline,
+                    ..
+                }
+            ) || (goal_decision
+                && matches!(answer.value, ResponseValue::Choice { option, .. } if option == "decline"));
             let state = if declined {
                 RequestState::Declined
             } else {
