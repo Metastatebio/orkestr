@@ -121,6 +121,7 @@ async fn a_chat_works_on_its_goals_once_a_day_in_turn() {
         &first.to_string(),
         "Date: by 2030-01-31",
         "First check whether it still makes sense",
+        "A goal or its target is not that yes",
         "ONE more session",
         "Reply NO_REPLY",
     ] {
