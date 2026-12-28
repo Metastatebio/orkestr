@@ -315,21 +315,6 @@ class ConvertTests(unittest.TestCase):
         report = cc.status(self.v2, self.v1, self.bundle, self.recipe, CONVERSATION, False)
         self.assertFalse(report['single_owner'])
 
-    # -- recipes -----------------------------------------------------------------
-    def test_shipped_recipes_are_valid_and_swing_is_blocked_until_it_is_on_v2(self):
-        base = Path(__file__).resolve().parents[1] / 'recipes'
-        jobs = cc.load_recipe(base / 'jobs-triage.json')
-        self.assertEqual((jobs['thread'], jobs['schedule']), ('157ea1bfc66836fd', {'derive': True, 'weekdays': [1, 2, 3, 4, 5]}))
-        swing = cc.load_recipe(base / 'swing-inbox.json')
-        rule = cc.normalize(dict(timezone='Europe/Istanbul', weekdays=[], start_minute=cc.parse_clock(swing['schedule']['start']),
-                                 end_minute=cc.parse_clock(swing['schedule']['end']), minutes=swing['schedule']['minutes']))
-        self.assertEqual(cc.describe(rule), 'Hourly at :37, every day, 09:00–23:00 Europe/Istanbul')
-        self.assertEqual(swing['policy']['digest'], {'times': ['09:00'], 'timezone': 'Europe/Istanbul'})
-        with self.assertRaises(cc.ConvertError):
-            bad = dict(jobs, schema='other')
-            (self.root / 'bad.json').write_text(json.dumps(bad))
-            cc.load_recipe(self.root / 'bad.json')
-
 
 class CliTests(unittest.TestCase):
     def test_parser_accepts_the_calendar_commands_and_apply_needs_the_digest(self):

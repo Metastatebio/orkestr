@@ -297,8 +297,8 @@ fn processes_are_attributed_to_conversations_workspaces_and_units() {
         None
     );
     assert_eq!(
-        consumers::workspace("/opt/orkestr/workspace/otcanclaw-pa-1234/src"),
-        Some("otcanclaw-pa-1234".into())
+        consumers::workspace("/opt/orkestr/workspace/chat-workspace-1234/src"),
+        Some("chat-workspace-1234".into())
     );
     assert_eq!(consumers::workspace("/home/orkestr"), None);
     let users = |uid: u32| {

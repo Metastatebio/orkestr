@@ -3,7 +3,7 @@ use orkestr_v2_contracts::whatsapp_transport::ingress::RefusalReason;
 
 fn settings() -> RelaySettings {
     RelaySettings {
-        reply_prefix: "otcanclaw:".into(),
+        reply_prefix: "assistant:".into(),
         limit: relay::DEFAULT_REPLY_CHARS,
         append_debug_footer: true,
         footer_suppressed: false,
@@ -155,7 +155,7 @@ fn refusal_is_a_prefixed_final_without_footer_or_quote() {
     .unwrap();
     assert_eq!(
         output.parts,
-        vec!["otcanclaw: The Rust runtime did not accept this message (member_not_permitted). It was not run.".to_owned()]
+        vec!["assistant: The Rust runtime did not accept this message (member_not_permitted). It was not run.".to_owned()]
     );
     assert_eq!(output.kind.id, "relay_input_refusal");
     assert!(output.quote.is_none());

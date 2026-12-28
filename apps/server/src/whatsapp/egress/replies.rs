@@ -110,7 +110,7 @@ mod tests {
 
     fn relay_settings() -> RelaySettings {
         RelaySettings {
-            reply_prefix: "otcanclaw:".into(),
+            reply_prefix: "assistant:".into(),
             limit: relay::DEFAULT_REPLY_CHARS,
             append_debug_footer: true,
             footer_suppressed: false,
@@ -156,7 +156,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             output.parts,
-            vec![format!("otcanclaw: All done.\n\n{expected_footer}")]
+            vec![format!("assistant: All done.\n\n{expected_footer}")]
         );
         assert_eq!(output.kind.id, "reply_final");
     }
@@ -177,7 +177,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(output.parts.len() > 1);
-        assert!(output.parts[0].starts_with("otcanclaw: (1/"));
+        assert!(output.parts[0].starts_with("assistant: (1/"));
         assert!(output.parts.last().unwrap().contains("help:/help"));
         let silent = reply_final(
             Uuid::nil(),
