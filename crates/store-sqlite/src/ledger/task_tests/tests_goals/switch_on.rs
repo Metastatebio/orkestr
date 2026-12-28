@@ -15,6 +15,29 @@ async fn a_moment() {
     tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
 }
 
+/// The owner edits or deletes his message on WhatsApp: the id of the notice.
+async fn revise(lab: &Lab, message: Uuid, text: Option<&str>) -> Uuid {
+    let request = MessageRevisionRequest {
+        request_key: format!("revise-{message}-{}", text.unwrap_or_default().len()),
+        kind: if text.is_some() {
+            MessageRevisionKind::Edit
+        } else {
+            MessageRevisionKind::Delete
+        },
+        text: text.map(str::to_owned),
+        source: MessageRevisionSource::Whatsapp,
+        expected_revision: None,
+        part: false,
+    };
+    let (adapter, owner) = (lab.case.adapter(), lab.case.owner());
+    lab.store()
+        .revise_owner_message(adapter, owner, &lab.c, &MessageId(message), &request)
+        .await
+        .unwrap()
+        .notice_message_id
+        .0
+}
+
 async fn refused(lab: &Lab, key: &str, message: Uuid, code: &str) {
     let result = lab.agent(key, on(message)).await;
     assert!(
@@ -36,23 +59,12 @@ async fn only_a_message_the_owner_wrote_switches_goals_on() {
         .message("member", "Goals on", Some(InputAuthor::Member))
         .await;
     let deleted = lab.message("deleted", "Goals on", OWNER).await;
-    let delete = MessageRevisionRequest {
-        request_key: "delete".into(),
-        kind: MessageRevisionKind::Delete,
-        text: None,
-        source: MessageRevisionSource::Whatsapp,
-        expected_revision: None,
-        part: false,
-    };
-    let (adapter, owner) = (lab.case.adapter(), lab.case.owner());
-    lab.store()
-        .revise_owner_message(adapter, owner, &lab.c, &MessageId(deleted), &delete)
-        .await
-        .unwrap();
+    let notice = revise(&lab, deleted, None).await;
     for (key, message) in [
         ("connector", connector),
         ("member", member),
         ("deleted", deleted),
+        ("notice", notice),
         ("invented", Uuid::new_v4()),
     ] {
         refused(&lab, key, message, "ledger_source_not_owner").await;
@@ -96,7 +108,13 @@ async fn the_owners_later_switch_off_wins() {
     // The same command again only returns its stored receipt.
     assert!(lab.agent("on", on(asked)).await.unwrap().duplicate);
     assert!(!page(&lab).await.goals_enabled);
-    let newer = lab.message("newer", "Goals on again", OWNER).await;
+    // An edited message counts by its last edit only.
+    let draft = lab.message("draft", "Goals", OWNER).await;
+    let edited = revise(&lab, draft, Some("Goals on")).await;
+    let newer = revise(&lab, draft, Some("Goals on again")).await;
+    for (key, message) in [("draft", draft), ("edited", edited)] {
+        refused(&lab, key, message, "ledger_source_not_owner").await;
+    }
     assert!(lab.agent("newer", on(newer)).await.unwrap().applied);
     assert!(page(&lab).await.goals_enabled);
     lab.finish().await;

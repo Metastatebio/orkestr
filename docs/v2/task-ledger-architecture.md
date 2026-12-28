@@ -49,6 +49,8 @@ until the owner switches goal tracking on. Switching off keeps all records. The 
 switch goals on for its own chat, never off, when it names the WhatsApp message in which
 the owner asked for it. Core checks that it took that message from the owner himself and
 that he did not switch goals off, edit or delete the message later, and records its id.
+Core does not judge what the message says: after a switch-off, any later message of the
+owner passes this check, and the agent must cite only one that asks for goals.
 
 The agent gives each task its goal. It cannot move a task that the owner linked.
 
