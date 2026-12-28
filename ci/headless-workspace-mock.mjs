@@ -171,27 +171,6 @@ async function api(state, req, res, url) {
       Object.assign(goal, { status: fields.status, revision: goal.revision + 1, pace: fields.status === 'paused' ? undefined : 'on_time' });
       return json(res, 201, { command_id: sent.command_id, kind: 'goal.set', applied: true, duplicate: false, event_sequence: 1 });
     }
-    if (sent.command.kind === 'goal.continuous_policy') {
-      const command = sent.command;
-      const thread = state.taskCenter?.threads?.find(thread => thread.goals?.some(goal => goal.id === command.goal_id));
-      const goal = thread?.goals.find(goal => goal.id === command.goal_id);
-      const prior = goal?.continuous;
-      if (!goal || command.expected_goal_revision !== goal.revision ||
-          command.expected_policy_revision !== (prior?.policy_revision ?? 0)) {
-        return json(res, 409, { code: 'ledger_revision_conflict', message: 'Continuous work changed' });
-      }
-      const valid = Number.isInteger(command.max_wakes) && command.max_wakes >= 0 && command.max_wakes <= 24 &&
-        (command.max_wakes === 0 ? prior?.task_id === command.task_id
-          : thread.goals_enabled && goal.owner_authored && goal.status === 'active' &&
-            goal.continuous_task_options.includes(command.task_id));
-      if (!valid) return json(res, 409, { code: 'ledger_scope_conflict', message: 'Continuous work is unavailable' });
-      goal.continuous = { ...prior, task_id: command.task_id, max_wakes: command.max_wakes,
-        policy_revision: (prior?.policy_revision ?? 0) + 1, wakes_used: prior?.wakes_used ?? 0,
-        hold: prior?.hold ?? null, latest: prior?.latest ?? null };
-      state.taskCenterSequence = (state.taskCenterSequence ?? 0) + 1;
-      return json(res, 201, { command_id: sent.command_id, kind: 'goal.continuous_policy',
-        applied: true, duplicate: false, event_sequence: state.taskCenterSequence });
-    }
     const whatsappAnswer = state.taskCenter?.whatsappAnswers?.[sent.command.request_id];
     if (whatsappAnswer !== undefined) {
       const validation = sent.command.response?.text === whatsappAnswer ? 'duplicate' : 'conflict';

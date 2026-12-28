@@ -33,19 +33,11 @@ pub(crate) const SUPERSEDED_SOURCE_KEY_PREFIX: &str = "source-superseded:";
 const AUTOMATIC_SOURCE: &str =
     "COALESCE(a.author,s.session_kind,'') NOT IN ('owner','v1_owner','browser')";
 
-// A continuous goal input is also system-authored and has a durable fence,
-// but its fence lives on its ledger iteration rather than a source session.
-const CONTINUOUS_INPUT: &str = "EXISTS(
-    SELECT 1 FROM ledger_system_continuations ls JOIN ledger_goal_iterations gi
-      ON gi.owner_id=ls.owner_id AND (gi.planning_id=ls.id OR gi.execution_id=ls.id)
-    WHERE ls.message_id=m.id AND ls.owner_id=m.owner_id
-      AND ls.conversation_id=m.conversation_id AND ls.state='admitted')";
-
-/// The inputs whose fence is not a source session: a continuous goal's, a session of the goals timer
+/// The inputs whose fence is not a source session: a session of the goals timer
 /// (`goal_sessions::outdated`) and a start for an alert (`alert_start::outdated`).
 fn own_fence() -> String {
     format!(
-        "({CONTINUOUS_INPUT} OR EXISTS(SELECT 1 FROM dormant_timer_inputs gt
+        "(EXISTS(SELECT 1 FROM dormant_timer_inputs gt
            JOIN dormant_timer_targets gn ON gn.owner_id=gt.owner_id AND gn.namespace=gt.namespace
            WHERE gt.message_id=m.id AND gn.source_thread_id='{}')
          OR EXISTS(SELECT 1 FROM ledger_system_continuations la
@@ -126,7 +118,6 @@ impl Store {
         if changed != 1 {
             return Err(RuntimeStoreError::Fenced);
         }
-        cancel_continuous_receipt(&mut tx, &c.owner, &claim.message_id).await?;
         self.commit_inbox(tx, &claim.conversation_id)
             .await
             .map_err(db)?;
@@ -247,28 +238,7 @@ pub(super) async fn keep_or_retire_fenced_queued_in(
     .execute(&mut *tx)
     .await
     .map_err(db)?;
-    cancel_continuous_receipt(tx, owner, &input.input_message_id).await?;
     Ok(false)
-}
-
-async fn cancel_continuous_receipt(
-    tx: &mut SqliteConnection,
-    owner: &OwnerId,
-    message: &MessageId,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE ledger_continuations SET state='cancelled',hold=NULL,updated_ms=?1
-         WHERE owner_id=?2 AND message_id=?3 AND state IN ('queued','pending')
-           AND EXISTS(SELECT 1 FROM ledger_goal_iterations i WHERE i.owner_id=ledger_continuations.owner_id
-             AND ledger_continuations.id IN (i.planning_id,i.execution_id))",
-    )
-    .bind(crate::conversation_resources::now_ms())
-    .bind(owner.to_string())
-    .bind(message.to_string())
-    .execute(tx)
-    .await
-    .map_err(db)?;
-    Ok(())
 }
 
 /// ORK-837: a result a standing provider policy supersedes before its switch

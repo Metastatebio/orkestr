@@ -1,8 +1,4 @@
 //! Byte-based conversion decision after attachment notes and reply context.
-pub fn needs_attachment(typed: &str, final_text: &str) -> bool {
-    needs_attachment_with_quote(typed, final_text, false)
-}
-
 pub fn needs_attachment_with_quote(typed: &str, text: &str, quoting: bool) -> bool {
     // Core can prepend up to 80 Unicode scalars plus the relay-style header
     // and message ID. The stored text may differ from the draft preview.
@@ -12,6 +8,9 @@ pub fn needs_attachment_with_quote(typed: &str, text: &str, quoting: bool) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn needs_attachment(typed: &str, text: &str) -> bool {
+        needs_attachment_with_quote(typed, text, false)
+    }
     #[test]
     fn exact_utf8_boundary_and_context_overhead() {
         let exact = "a".repeat(32768);
