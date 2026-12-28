@@ -11,7 +11,11 @@ work, Schedules, Execution details and the existing secondary destinations.
 The normal chat has no permanent goal panel, task editor or task count. Actual
 execution, unread messages, current questions and Stop remain available.
 
-Today is the one list of all threads that are neither archived nor restricted:
+Today is the one list of all threads that are neither archived nor restricted.
+Core takes each of them into the ledger by itself within seconds, without a
+footer and without automatic continuations; only the owner's opt-out in the
+chat's settings keeps one out, and then it is listed under Not in the list with
+the reason:
 Needs you (open required questions, and Inbox entries that ask for an action),
 Stuck (messages that never started, and the raised signals Core computes from
 its records) and Running (live

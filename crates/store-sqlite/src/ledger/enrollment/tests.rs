@@ -3,31 +3,6 @@ use crate::ledger::tests_fixture::{ask, env, Lab};
 use crate::production_runtime::ledger_fixture::LedgerCase;
 use orkestr_v2_contracts::{InputAuthor, SidebarKey};
 
-#[path = "tests/undo.rs"]
-mod undo;
-
-fn work(wave: u32) -> EnrollmentClassification {
-    EnrollmentClassification::Work { wave }
-}
-
-fn rollout_rules() -> EnrollmentRules {
-    EnrollmentRules {
-        reserved: Some((0..4).map(|_| Uuid::new_v4()).collect()),
-        ..EnrollmentRules::default()
-    }
-}
-
-async fn read_plan(
-    case: &LedgerCase,
-    request: &EnrollmentPlanRequest,
-    rules: &EnrollmentRules,
-) -> EnrollmentPlanResponse {
-    case.store()
-        .task_center_enrollment_plan(case.browser(), case.owner(), request, rules)
-        .await
-        .unwrap()
-}
-
 async fn update(
     case: &LedgerCase,
     conversation: &ConversationId,
@@ -46,302 +21,6 @@ async fn update(
         )
         .await
         .unwrap()
-}
-
-#[tokio::test]
-async fn exclusion_matrix_uses_owner_classifications_and_durable_visibility() {
-    let case = LedgerCase::new().await;
-    let eligible = case.conversation("Eligible").await;
-    let reserved = case.conversation("Reserved").await;
-    let personal = case.conversation("Personal").await;
-    let hidden = case.conversation("Hidden").await;
-    let restricted = case.conversation("Restricted").await;
-    let archive = case.conversation("Archived").await;
-    let inherited = case.conversation("Inherited").await;
-    let opted_out = case.conversation("Opted-out").await;
-    let unclassified = case.conversation("Unclassified").await;
-    let other_wave = case.conversation("Other-wave").await;
-    let pilot = case.conversation("Pilot").await;
-    let mut rules = rollout_rules();
-    rules.reserved.as_mut().unwrap().insert(reserved.0);
-    for id in [
-        &eligible,
-        &reserved,
-        case.home(),
-        &hidden,
-        &restricted,
-        &opted_out,
-        &archive,
-        &inherited,
-    ] {
-        rules.classifications.insert(id.0, work(1));
-    }
-    rules
-        .classifications
-        .insert(personal.0, EnrollmentClassification::Personal);
-    rules.classifications.insert(other_wave.0, work(2));
-    case.store()
-        .set_sidebar_hidden(
-            case.browser(),
-            case.owner(),
-            &SidebarKey::V2(hidden.clone()),
-            true,
-            None,
-        )
-        .await
-        .unwrap();
-    let archive_request = Uuid::new_v4().to_string();
-    case.store()
-        .begin_whatsapp_chat(
-            case.browser(),
-            case.owner(),
-            &crate::WhatsAppChatIdentity {
-                request_key: archive_request.clone(),
-                conversation_id: archive.clone(),
-                name: "Synthetic chat".into(),
-                v1_thread_id: "synthetic-archived".into(),
-                remote_thread_id: archive.to_string(),
-                workspace: None,
-            },
-        )
-        .await
-        .unwrap();
-    case.store()
-        .archive_whatsapp_chat(case.browser(), case.owner(), &archive_request)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO conversation_lineage
-        (owner_id,conversation_id,source_instance,source_thread_id,source_parent_thread_id,recorded_at_ms)
-        VALUES(?1,?2,'synthetic-instance','synthetic-child','synthetic-parent',1),
-              (?1,?3,'synthetic-instance','synthetic-parent',NULL,1)")
-        .bind(case.owner().to_string()).bind(inherited.to_string()).bind(hidden.to_string())
-        .execute(&case.store().pool).await.unwrap();
-    sqlx::query("INSERT INTO restricted_threads(conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
-        VALUES(?,?,1,1,'{}','synthetic-restricted',0)")
-        .bind(restricted.to_string()).bind(case.owner().to_string())
-        .execute(&case.store().pool).await.unwrap();
-    update(&case, &opted_out, Some(false), None).await;
-    case.store()
-        .ledger_enroll(case.browser(), case.owner(), &pilot, true)
-        .await
-        .unwrap();
-
-    let preview = read_plan(
-        &case,
-        &EnrollmentPlanRequest {
-            wave: Some(1),
-            ..Default::default()
-        },
-        &rules,
-    )
-    .await;
-    for (id, action, reason) in [
-        (
-            &eligible,
-            EnrollmentPlanAction::Enroll,
-            "eligible work chat",
-        ),
-        (&reserved, EnrollmentPlanAction::Skip, "reserved train pool"),
-        (
-            case.home(),
-            EnrollmentPlanAction::Skip,
-            "owner personal chat",
-        ),
-        (&personal, EnrollmentPlanAction::Skip, "owner personal chat"),
-        (&hidden, EnrollmentPlanAction::Skip, "hidden or archived"),
-        (&archive, EnrollmentPlanAction::Skip, "hidden or archived"),
-        (&inherited, EnrollmentPlanAction::Skip, "hidden or archived"),
-        (&restricted, EnrollmentPlanAction::Skip, "restricted"),
-        (&opted_out, EnrollmentPlanAction::Skip, "opted out"),
-        (&unclassified, EnrollmentPlanAction::Skip, "unclassified"),
-        (&other_wave, EnrollmentPlanAction::Skip, "different wave"),
-        (&pilot, EnrollmentPlanAction::Skip, "already enrolled"),
-    ] {
-        let item = preview
-            .items
-            .iter()
-            .find(|item| item.conversation.id == *id)
-            .unwrap();
-        assert_eq!((item.action, item.reason.as_str()), (action, reason));
-    }
-    assert_eq!(
-        preview.coverage,
-        EnrollmentCoverage {
-            enrolled: 1,
-            pending: 1,
-            excluded: 10
-        }
-    );
-    let reserved_item = preview
-        .items
-        .iter()
-        .find(|item| item.conversation.id == reserved)
-        .unwrap();
-    assert_eq!(reserved_item.conversation.title, None);
-    assert!(!case
-        .store()
-        .ledger_enrollment(case.browser(), case.owner(), &eligible)
-        .await
-        .unwrap());
-    rules.reserved = None;
-    let invalid = read_plan(&case, &EnrollmentPlanRequest::default(), &rules).await;
-    assert_eq!(invalid.coverage.pending, 0);
-    assert!(invalid.plan_token.is_none());
-    case.finish().await;
-}
-
-#[tokio::test]
-async fn apply_is_explicit_atomic_replay_safe_and_restores_settings_on_undo() {
-    let case = LedgerCase::new().await;
-    let a = case.conversation("Selected").await;
-    let b = case.conversation("Outside").await;
-    let excluded = case.conversation("Excluded").await;
-    let mut rules = rollout_rules();
-    rules.classifications.insert(a.0, work(2));
-    rules.classifications.insert(b.0, work(2));
-    let before = update(&case, &a, None, Some(FooterMode::Off)).await;
-    let previous_limits = LedgerSystemLimits {
-        per_hour: 1,
-        per_day: 2,
-        max_hops: 1,
-    };
-    case.store()
-        .set_ledger_system_limits(case.browser(), case.owner(), &a, Some(&previous_limits))
-        .await
-        .unwrap();
-    let plan = EnrollmentPlanRequest {
-        conversations: vec![a.clone(), excluded.clone()],
-        wave: Some(2),
-    };
-    let token = read_plan(&case, &plan, &rules).await.plan_token.unwrap();
-    let mut request = EnrollmentApplyRequest {
-        plan,
-        plan_token: token,
-        conversations: vec![a.clone()],
-    };
-    let (store, browser, owner) = (case.store(), case.browser(), case.owner());
-
-    assert!(matches!(
-        store
-            .apply_task_center_enrollment(browser, owner, &request, &rules, false)
-            .await,
-        Err(ResourceError::Conflict("enrollment_apply_disabled"))
-    ));
-    for skip in [b, excluded] {
-        request.conversations.push(skip);
-        assert!(matches!(
-            store
-                .apply_task_center_enrollment(browser, owner, &request, &rules, true)
-                .await,
-            Err(ResourceError::Conflict("enrollment_not_in_plan"))
-        ));
-        assert!(!store.ledger_enrollment(browser, owner, &a).await.unwrap());
-        request.conversations.pop();
-    }
-    let mut changed_rules = rollout_rules();
-    changed_rules
-        .classifications
-        .insert(a.0, EnrollmentClassification::Personal);
-    assert!(matches!(
-        store
-            .apply_task_center_enrollment(browser, owner, &request, &changed_rules, true)
-            .await,
-        Err(ResourceError::Conflict("enrollment_plan_invalid"))
-    ));
-
-    let applied = store
-        .apply_task_center_enrollment(browser, owner, &request, &rules, true)
-        .await
-        .unwrap();
-    assert_eq!(
-        store
-            .apply_task_center_enrollment(browser, owner, &request, &rules, true)
-            .await
-            .unwrap(),
-        applied
-    );
-    let active = store
-        .task_center_enrollment_policy(browser, owner, &a)
-        .await
-        .unwrap();
-    assert!(active.enrolled && active.system_caps_zero_at_enrollment);
-    assert_eq!(active.source.as_deref(), Some("wave:2"));
-    assert_eq!(active.footer_mode, FooterMode::Off);
-    let caps = store
-        .ledger_system_limits(browser, owner, &a)
-        .await
-        .unwrap();
-    assert_eq!(
-        caps.limits,
-        LedgerSystemLimits {
-            per_hour: 0,
-            per_day: 0,
-            max_hops: 0
-        }
-    );
-    case.running_turn(&a, "batch-fixture").await;
-    let grant = case.grant(&a).await;
-    store
-        .ledger_agent_command(
-            &grant,
-            &a,
-            &env(
-                "rollout-task",
-                LedgerCommand::TaskCreate(crate::ledger::tests_fixture::create("rollout-fixture")),
-            ),
-        )
-        .await
-        .unwrap();
-    let undo = store
-        .undo_task_center_enrollment(browser, owner, applied.batch_id)
-        .await
-        .unwrap();
-    assert!(undo.batch.undone);
-    assert_eq!(
-        undo.results,
-        [EnrollmentUndoItem {
-            conversation: a.clone(),
-            outcome: EnrollmentUndoOutcome::Restored,
-        }]
-    );
-    assert_eq!(
-        store
-            .undo_task_center_enrollment(browser, owner, applied.batch_id)
-            .await
-            .unwrap(),
-        undo
-    );
-    assert_eq!(
-        store
-            .task_center_enrollment_policy(browser, owner, &a)
-            .await
-            .unwrap(),
-        before
-    );
-    assert_eq!(
-        store
-            .ledger_system_limits(browser, owner, &a)
-            .await
-            .unwrap()
-            .limits,
-        previous_limits
-    );
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_tasks WHERE conversation_id=?")
-        .bind(a.to_string())
-        .fetch_one(&store.pool)
-        .await
-        .unwrap();
-    assert_eq!(rows, 1);
-    let guarded: i64 = sqlx::query_scalar(crate::ledger::ROLLBACK_0114_CHECK)
-        .fetch_one(&store.pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        guarded, 2,
-        "policy settings and the audit receipt prevent DDL rollback"
-    );
-    case.finish_turn(&a, "batch-fixture").await;
-    case.finish().await;
 }
 
 #[tokio::test]
@@ -405,4 +84,294 @@ async fn clearing_opt_out_does_not_bind_messages_received_while_opted_out() {
     pass(lab.store()).await;
     assert!(link(lab.store(), message).await.is_none());
     lab.finish().await;
+}
+
+#[tokio::test]
+async fn every_active_chat_is_taken_in_by_itself_and_only_an_opt_out_keeps_one_out() {
+    let case = LedgerCase::new().await;
+    let (store, owner) = (case.store(), case.owner());
+    let new = case.conversation("New").await;
+    let old = case.conversation("Old").await;
+    let hidden = case.conversation("Hidden").await;
+    let restricted = case.conversation("Restricted").await;
+    let opted_out = case.conversation("Opted-out").await;
+    for chat in [&new, &old] {
+        case.message(chat, "first", "Hello", Some(InputAuthor::Owner), true)
+            .await;
+    }
+    sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours') WHERE conversation_id=?")
+        .bind(old.to_string()).execute(&store.pool).await.unwrap();
+    let key = SidebarKey::V2(hidden.clone());
+    store
+        .set_sidebar_hidden(case.browser(), owner, &key, true, None)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO restricted_threads(conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms)
+        VALUES(?,?,1,1,'{}','synthetic-restricted',0)")
+        .bind(restricted.to_string()).bind(owner.to_string()).execute(&store.pool).await.unwrap();
+    // The settings and the older route are the same choice.
+    update(&case, &opted_out, Some(false), None).await;
+    let joined = case.conversation("Joined").await;
+    store
+        .ledger_enroll(case.browser(), owner, &joined, true)
+        .await
+        .unwrap();
+    let policy = store.task_center_enrollment_policy(case.browser(), owner, &joined);
+    assert_eq!(policy.await.unwrap().footer_mode, FooterMode::Off);
+    let left = case.conversation("Left").await;
+    store
+        .ledger_enroll(case.browser(), owner, &left, false)
+        .await
+        .unwrap();
+    let limits = LedgerSystemLimits {
+        per_hour: 2,
+        per_day: 5,
+        max_hops: 1,
+    };
+    store
+        .set_ledger_system_limits(case.browser(), owner, &old, Some(&limits))
+        .await
+        .unwrap();
+    let outside = async || {
+        let today = store.today(case.browser(), owner, &[]).await.unwrap();
+        let rows = today.not_in_list.unwrap().into_iter();
+        rows.map(|row| (row.conversation.title.unwrap(), row.opted_out))
+            .collect::<Vec<_>>()
+    };
+    assert!(outside().await.contains(&("New".into(), false)));
+
+    assert_eq!(
+        store.ledger_take_in_chats().await.unwrap(),
+        3,
+        "New, Old and the owner's own chat"
+    );
+    assert_eq!(store.ledger_take_in_chats().await.unwrap(), 0);
+    let mut out = outside().await;
+    out.sort();
+    assert_eq!(out, [("Left".into(), true), ("Opted-out".into(), true)]);
+    for (chat, kept) in [(&new, false), (&old, true)] {
+        let view = store.ledger_system_limits(case.browser(), owner, chat);
+        assert_eq!(view.await.unwrap().limits == limits, kept);
+    }
+    // The first message of a new chat counts; the history of an old one does not.
+    for (chat, floor) in [(&new, 0), (&old, 1)] {
+        let (found, since, first): (i64, i64, i64) = sqlx::query_as(
+            "SELECT p.binding_floor,n.enrolled_ms,CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER)
+             FROM ledger_enrollments n JOIN ledger_enrollment_policy p USING(owner_id,conversation_id)
+             JOIN events e ON e.conversation_id=n.conversation_id AND e.kind='message_accepted'
+             WHERE n.conversation_id=?",
+        )
+        .bind(chat.to_string())
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!((found, since < first), (floor, floor == 0));
+        let policy = store
+            .task_center_enrollment_policy(case.browser(), owner, chat)
+            .await
+            .unwrap();
+        assert!(policy.enrolled);
+        assert_eq!(policy.system_caps_zero_at_enrollment, chat == &new);
+        assert_eq!(
+            policy.footer_mode,
+            FooterMode::Off,
+            "the chat looks the same"
+        );
+    }
+    for chat in [&hidden, &restricted] {
+        assert!(!store
+            .ledger_enrollment(case.browser(), owner, chat)
+            .await
+            .unwrap());
+    }
+
+    update(&case, &opted_out, Some(true), None).await;
+    assert_eq!(store.ledger_take_in_chats().await.unwrap(), 1);
+    assert_eq!(outside().await, [("Left".into(), true)]);
+    let lifted = store.task_center_enrollment_policy(case.browser(), owner, &opted_out);
+    assert_eq!(lifted.await.unwrap().footer_mode, FooterMode::Off);
+    case.finish().await;
+}
+
+async fn joined(case: &LedgerCase, chat: &ConversationId) -> bool {
+    let joined = case
+        .store()
+        .ledger_enrollment(case.browser(), case.owner(), chat);
+    joined.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_whatsapp_chat_joins_with_its_owner_binding() {
+    let case = LedgerCase::new().await;
+    let (store, owner) = (case.store(), case.owner().to_string());
+    let chat = case.conversation("Group").await;
+    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,
+        remote_thread_id,stage,created_at_ms,updated_at_ms) VALUES(?,?,?,'Group','synthetic-thread',?,0,1,1)")
+        .bind(&owner).bind(Uuid::new_v4().to_string()).bind(chat.to_string()).bind(Uuid::new_v4().to_string())
+        .execute(&store.pool).await.unwrap();
+    store.ledger_take_in_chats().await.unwrap();
+    assert!(!joined(&case, &chat).await, "no binding yet");
+    for sql in [
+        "INSERT INTO whatsapp_transport_accounts(account_id,peer_id) VALUES('account','peer')",
+        "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,pending_limit)
+         SELECT 'binding','account','chat','group',owner_id,conversation_id,1 FROM whatsapp_chat_provisions",
+        "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label)
+         VALUES('binding','sender','participant','owner','Owner')",
+    ] {
+        sqlx::query(sql).execute(&store.pool).await.unwrap();
+    }
+    store.ledger_take_in_chats().await.unwrap();
+    assert!(!joined(&case, &chat).await, "the binding is paused");
+    sqlx::query("UPDATE whatsapp_ingress_bindings SET state='enabled'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(store.ledger_take_in_chats().await.unwrap(), 1);
+    assert!(joined(&case, &chat).await, "before its first message");
+    case.finish().await;
+}
+
+/// The owner decides between the scan and the write.
+#[tokio::test]
+async fn a_chat_that_stopped_qualifying_after_the_scan_is_not_taken_in() {
+    let case = LedgerCase::new().await;
+    let (store, owner) = (case.store(), case.owner());
+    let opted_out = case.conversation("Opted-out").await;
+    let hidden = case.conversation("Hidden").await;
+    update(&case, &opted_out, Some(false), None).await;
+    let key = SidebarKey::V2(hidden.clone());
+    store
+        .set_sidebar_hidden(case.browser(), owner, &key, true, None)
+        .await
+        .unwrap();
+    for chat in [&opted_out, &hidden] {
+        let (me, id) = (owner.to_string(), chat.to_string());
+        assert!(!store.take_in_chat(&me, &id).await.unwrap());
+        assert!(!joined(&case, chat).await);
+    }
+    let limits: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger_system_limits")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(limits, 0);
+    case.finish().await;
+}
+
+/// Zeros Core wrote carry no time, zeros the owner saved do.
+#[tokio::test]
+async fn limits_nobody_chose_are_told_apart_from_the_owners_own() {
+    let case = LedgerCase::new().await;
+    let (store, owner, browser) = (case.store(), case.owner(), case.browser());
+    let chat = case.conversation("New").await;
+    case.running_turn(&chat, "first").await;
+    store.ledger_take_in_chats().await.unwrap();
+    let saved = async || -> (i64, i64) {
+        sqlx::query_as(
+            "SELECT per_hour,updated_ms FROM ledger_system_limits WHERE conversation_id=?",
+        )
+        .bind(chat.to_string())
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(saved().await, (0, 0));
+    // The policy is rewritten, and the chat leaves and joins again.
+    update(&case, &chat, None, Some(FooterMode::Compact)).await;
+    for enrolled in [false, true] {
+        store
+            .ledger_enroll(browser, owner, &chat, enrolled)
+            .await
+            .unwrap();
+    }
+    store.ledger_take_in_chats().await.unwrap();
+    assert_eq!(saved().await, (0, 0));
+    let zeros = LedgerSystemLimits {
+        per_hour: 0,
+        per_day: 0,
+        max_hops: 0,
+    };
+    store
+        .set_ledger_system_limits(browser, owner, &chat, Some(&zeros))
+        .await
+        .unwrap();
+    let (_, chosen) = saved().await;
+    assert!(chosen > 0);
+    // Joining again leaves his choice alone.
+    sqlx::query("DELETE FROM ledger_enrollments")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    store.ledger_take_in_chats().await.unwrap();
+    assert_eq!(saved().await, (0, chosen));
+    case.finish().await;
+}
+
+/// Everything that reaches a chat or starts a turn is a row in one of these.
+async fn effects(case: &LedgerCase) -> Vec<(&'static str, i64)> {
+    let mut found = Vec::new();
+    for table in [
+        "messages",
+        "events",
+        "outbox",
+        "conversation_posts",
+        "execution_window_queue",
+        "production_runs",
+        "ledger_requests",
+        "ledger_continuations",
+        "ledger_system_continuations",
+    ] {
+        let sql = format!("SELECT count(*) FROM {table}");
+        let count = sqlx::query_scalar(&sql).fetch_one(&case.store().pool).await;
+        found.push((table, count.unwrap()));
+    }
+    found
+}
+
+/// Every pass of the ledger observer, more than once.
+async fn passes(case: &LedgerCase) {
+    let store = case.store();
+    for _ in 0..3 {
+        store.ledger_observe(50).await.unwrap();
+        store.ledger_take_in_chats().await.unwrap();
+        store.ledger_reconcile_turns(50).await.unwrap();
+        store.ledger_bind_owner_messages(50).await.unwrap();
+        store.ledger_rebind(50).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn joining_the_list_sends_nothing_and_starts_no_turn() {
+    let case = LedgerCase::new().await;
+    let store = case.store();
+    // A chat with a finished turn, one whose turn failed, one that works.
+    let done = case.conversation("Done").await;
+    let failed = case.conversation("Failed").await;
+    let works = case.conversation("Works").await;
+    for chat in [&done, &failed, &works] {
+        case.running_turn(chat, "before").await;
+    }
+    case.finish_turn(&done, "before").await;
+    case.fail_turn(&failed).await;
+    let before = effects(&case).await;
+    passes(&case).await;
+    for chat in [&done, &failed, &works] {
+        let joined = store.ledger_enrollment(case.browser(), case.owner(), chat);
+        assert!(joined.await.unwrap());
+    }
+    assert_eq!(effects(&case).await, before, "joining alone");
+
+    // The turn that was running when its chat joined, and the next one, end
+    // like in any chat: nothing follows them and no footer goes out.
+    case.finish_turn(&works, "before").await;
+    case.running_turn(&done, "after").await;
+    case.finish_turn(&done, "after").await;
+    let before = effects(&case).await;
+    passes(&case).await;
+    assert_eq!(effects(&case).await, before, "after a turn");
+    for chat in [&done, &failed, &works] {
+        let (adapter, owner) = (case.adapter(), case.owner());
+        let footer = store.ledger_whatsapp_footer(adapter, owner, chat, "Finished.");
+        assert!(footer.await.unwrap().is_none());
+    }
+    case.finish().await;
 }

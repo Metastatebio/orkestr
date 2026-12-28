@@ -46,9 +46,8 @@ const goals = (['GET', 'PUT'].includes(input.method) && /^\/api\/v2\/conversatio
     (['GET', 'POST', 'PUT'].includes(input.method) && /^\/api\/v2\/task-center\/goals\?conversation=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.path)) ||
     (input.method === 'PUT' && /^\/api\/v2\/task-center\/goals\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.path)) ||
     (input.method === 'GET' && /^\/api\/v2\/task-center\/goals\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/history(?:\?before=[1-9][0-9]{0,18})?$/.test(input.path));
-// Coverage sends a dry run and Chat Settings edits one conversation's policy.
-const enrollment = (input.method === "POST" && input.path === "/api/v2/task-center/enrollment-plan") ||
-    (["GET", "PUT"].includes(input.method) && /^\/api\/v2\/task-center\/enrollment-policy\?conversation=[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(input.path));
+// Chat Settings edits one conversation's policy.
+const enrollment = (["GET", "PUT"].includes(input.method) && /^\/api\/v2\/task-center\/enrollment-policy\?conversation=[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(input.path));
 const health = input.path === "/api/v2/health" && input.method === "GET";
 // Install-wide provider sign-in: one fixed read and closed per-provider actions.
 const signIn = (input.method === "GET" && input.path === "/api/v2/provider-sign-in") ||

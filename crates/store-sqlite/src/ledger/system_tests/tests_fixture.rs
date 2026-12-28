@@ -171,6 +171,21 @@ pub(super) fn satisfy(task: LedgerTaskId, key: &str) -> LedgerCommand {
     })
 }
 
+/// A chat from before Core took chats in by itself: as if it never joined.
+pub async fn not_in_list(store: &Store, c: &ConversationId) {
+    for table in [
+        "ledger_enrollments",
+        "ledger_enrollment_policy",
+        "ledger_system_limits",
+    ] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE conversation_id=?"))
+            .bind(c.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+}
+
 impl Lab {
     /// An enrolled conversation with a running Deep turn and its grant.
     pub async fn new() -> Self {
@@ -182,11 +197,16 @@ impl Lab {
         let grant = case.grant(&c).await;
         case.running_turn(&c, "turn-1").await;
         let (run, input) = case.running_run(&c).await;
-        assert!(case
-            .store()
-            .ledger_enroll(case.browser(), case.owner(), &c, true)
-            .await
-            .unwrap());
+        // As the chats that joined by hand: default limits, with the footer.
+        sqlx::query(
+            "INSERT INTO ledger_enrollments(owner_id,conversation_id,enrolled_ms) VALUES(?,?,?)",
+        )
+        .bind(case.owner().to_string())
+        .bind(c.to_string())
+        .bind(now_ms())
+        .execute(&case.store().pool)
+        .await
+        .unwrap();
         Self {
             case,
             c,

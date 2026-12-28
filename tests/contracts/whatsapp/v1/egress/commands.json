@@ -5974,7 +5974,7 @@
     "command": "goals_tasks",
     "id": "07ae677e-82c1-5210-9465-cd2cb63448ba",
     "scrub_text": false,
-    "text": "Goals (0)\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Goals (0)\nTo start one: /goal add <title>\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,

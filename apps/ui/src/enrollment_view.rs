@@ -56,13 +56,13 @@ pub fn Participation(
     };
     let value = policy.read();
     rsx! {
-        section { class: "settings-form", "aria-label": "Task Center enrollment",
-            h3 { "Task Center enrollment" }
+        section { class: "settings-form", "aria-label": "Today and tasks",
+            h3 { "Today and tasks" }
             if let Some(value) = value.as_ref() {
                 p { role: "status",
-                    if value.opted_out { "Opted out" }
-                    else if value.enrolled { "Enrolled" }
-                    else { "Pending enrollment" }
+                    if value.opted_out { "Left out" }
+                    else if value.enrolled { "In the list" }
+                    else { "Not in the list yet" }
                 }
                 label {
                     input {
@@ -77,7 +77,7 @@ pub fn Participation(
                             })
                         }
                     }
-                    "Opt out of Task Center"
+                    "Leave this chat out of the list"
                 }
                 label {
                     input {
@@ -95,7 +95,7 @@ pub fn Participation(
                     "Show compact WhatsApp footer"
                 }
             } else if status().is_empty() {
-                p { role: "status", "Loading enrollment…" }
+                p { role: "status", "Loading…" }
             }
             if !status().is_empty() {
                 p { role: "alert", class: "ledger-error", "{status}" }

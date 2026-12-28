@@ -22,6 +22,7 @@ const NOTICE_EXISTS: &str = "EXISTS(
        AND e.sequence>coalesce((SELECT max(a.sequence) FROM ledger_events a WHERE a.entity_id=k.id
          AND a.entity='continuation' AND a.event='continuation.queued'),0)))))";
 
+// A chat that joins later gets no notice about an answer from before.
 // The owner, state and age use the existing continuation index. The cut's
 // durable timestamp bounds suppression even if the server never accepts it.
 fn candidates_sql() -> String {
@@ -36,6 +37,7 @@ fn candidates_sql() -> String {
  WHERE k.owner_id=(SELECT id FROM owners WHERE singleton=1)
   AND {PARTICIPATING}
   AND k.state='held' AND k.hold='source_superseded' AND k.updated_ms<=?
+  AND k.updated_ms>=n.enrolled_ms
   AND (k.response_id IS NOT NULL OR l.response_id IS NOT NULL)
   AND substr(m.request_key,1,7)='ledger:'
   AND NOT {NOTICE_EXISTS}

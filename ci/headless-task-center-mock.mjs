@@ -102,17 +102,6 @@ async function agentGoalUpdate(state, req, res, url, json, body) {
 }
 
 export async function taskCenterApi(state, req, res, url, json, body) {
-  if (req.method === 'POST' && url.pathname === '/api/v2/task-center/enrollment-plan') {
-    const { wave } = JSON.parse(await body(req));
-    const reason = wave === null ? 'Eligible for preview' : `Eligible for wave ${wave}`;
-    json(res, 200, {
-      coverage: { enrolled: 0, pending: 1, excluded: 0 },
-      items: [{ conversation: { id: '00000000-0000-4000-8000-00000000000a', title: 'Assistant' },
-        wave: wave ?? 1, action: 'enroll', reason }],
-      total: 1, truncated: false,
-    });
-    return true;
-  }
   const settings = state.taskCenter?.iterationSettings;
   if (settings) {
     const thread = state.taskCenter.threads.find(row => row.conversation.id === settings.thread);
@@ -184,7 +173,8 @@ export async function taskCenterApi(state, req, res, url, json, body) {
       const rest = (rows = []) => rows.filter(({ conversation }) => !listed.has(conversation.id) && listed.add(conversation.id));
       const alerts = state.operatorAlerts.alerts.filter(alert => alert.state === 'firing' && alert.action_item)
         .map(({ id, title, action, first_seen }) => ({ id, title, action, since_ms: first_seen }));
-      const groups = { needs_you: { requests, remaining: center.remaining ?? 0, alerts }, not_started: rest(center.notStarted), stuck: rest(center.stuck), running: rest(center.running) };
+      const groups = { needs_you: { requests, remaining: center.remaining ?? 0, alerts }, not_started: rest(center.notStarted), stuck: rest(center.stuck), running: rest(center.running),
+        not_in_list: center.notInList ?? [] };
       for (const name of unread) groups[name] = null;
       json(res, 200, { read_ms: Date.now(), ...groups });
       return true;

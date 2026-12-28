@@ -7,7 +7,7 @@ pub(crate) const PARTICIPATING: &str = "NOT EXISTS(
     AND p.conversation_id=n.conversation_id AND p.opted_out=1)";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
-pub(super) struct Policy {
+pub(in crate::ledger) struct Policy {
     opted_out: bool,
     source: Option<String>,
     footer_mode: String,
@@ -17,21 +17,21 @@ pub(super) struct Policy {
     revision: String,
 }
 
-impl Default for Policy {
-    fn default() -> Self {
+impl Policy {
+    /// What holds without a stored policy: a chat that takes part has the
+    /// footer, one that does not never had it.
+    fn initial(enrolled: bool) -> Self {
         Self {
             opted_out: false,
             source: None,
-            footer_mode: "compact".into(),
+            footer_mode: if enrolled { "compact" } else { "off" }.into(),
             caps_zero: false,
             binding_floor: 0,
             updated_ms: 0,
             revision: String::new(),
         }
     }
-}
 
-impl Policy {
     pub(super) async fn read(
         c: &mut Conn,
         owner: &str,
@@ -52,21 +52,24 @@ impl Policy {
         Ok(())
     }
 
-    pub(super) async fn begin_enrollment(
-        previous: Option<Self>,
+    pub(super) async fn taken_in(
         c: &mut Conn,
         owner: &str,
         conversation: &str,
-        source: &str,
+        new: bool,
+        caps_zero: bool,
         now: i64,
-    ) -> Result<Self> {
-        let mut policy = previous.unwrap_or_default();
-        policy.source = Some(source.into());
-        policy.caps_zero = true;
-        policy.binding_floor = watermark(c, owner, conversation).await?;
+    ) -> Result<()> {
+        let mut policy = Self::read(c, owner, conversation)
+            .await?
+            .unwrap_or_else(|| Self::initial(false));
+        policy.source = Some("import".into());
+        policy.caps_zero = caps_zero;
+        if !new {
+            policy.binding_floor = watermark(c, owner, conversation).await?;
+        }
         policy.revise(now);
-        policy.write(c, owner, conversation).await?;
-        Ok(policy)
+        policy.write(c, owner, conversation).await
     }
 
     fn revise(&mut self, now: i64) {
@@ -81,7 +84,7 @@ impl Policy {
     ) -> EnrollmentPolicy {
         let enrolled = enrollment_ms.is_some();
         let updated_ms = policy.as_ref().map(|p| p.updated_ms).or(enrollment_ms);
-        let policy = policy.unwrap_or_default();
+        let policy = policy.unwrap_or_else(|| Self::initial(enrolled));
         EnrollmentPolicy {
             conversation,
             enrolled: enrolled && !policy.opted_out,
@@ -142,6 +145,42 @@ pub(in crate::ledger) async fn enrollment_time(
     .map_err(unavailable)
 }
 
+/// The owner's choice for one chat; both enrollment routes write it here.
+pub(in crate::ledger) async fn change(
+    c: &mut Conn,
+    owner: &str,
+    conversation: &str,
+    enrolled: Option<bool>,
+    footer: Option<FooterMode>,
+) -> Result<Option<Policy>> {
+    let stored = Policy::read(c, owner, conversation).await?;
+    let takes_part = enrollment_time(c, owner, conversation).await?.is_some();
+    let previous = stored
+        .clone()
+        .unwrap_or_else(|| Policy::initial(takes_part));
+    let mut policy = previous.clone();
+    let opted_out = enrolled.map_or(policy.opted_out, |on| !on);
+    if policy.opted_out != opted_out {
+        policy.opted_out = opted_out;
+        policy.binding_floor = watermark(c, owner, conversation).await?;
+    }
+    if let Some(mode) = footer {
+        policy.footer_mode = match mode {
+            FooterMode::Compact => "compact",
+            FooterMode::Off => "off",
+        }
+        .into();
+    }
+    // Without a stored policy a chat that joins now would get the footer.
+    let joins = enrolled == Some(true) && !takes_part && stored.is_none();
+    if policy == previous && !joins {
+        return Ok(stored);
+    }
+    policy.revise(now_ms());
+    policy.write(c, owner, conversation).await?;
+    Ok(Some(policy))
+}
+
 impl Store {
     pub async fn task_center_enrollment_policy(
         &self,
@@ -160,8 +199,8 @@ impl Store {
         Ok(Policy::view(policy, conversation.clone(), enrollment))
     }
 
-    /// The enrollment field on the policy route controls the opt-out. Only
-    /// apply can add a new enrollment through Task Center.
+    /// The enrollment field on the policy route controls the opt-out. Core
+    /// takes a chat in by itself once it is not opted out.
     pub async fn update_task_center_enrollment_policy(
         &self,
         credential: &str,
@@ -174,26 +213,8 @@ impl Store {
         crate::conversation_resources::owned(&mut tx, owner, &request.conversation).await?;
         let (owner, id) = (owner.to_string(), request.conversation.to_string());
         let enrollment = enrollment_time(&mut tx, &owner, &id).await?;
-        let previous = Policy::read(&mut tx, &owner, &id).await?;
-        let mut policy = previous.clone().unwrap_or_default();
-        let opted_out = request.enrolled.map_or(policy.opted_out, |on| !on);
-        if policy.opted_out != opted_out {
-            policy.opted_out = opted_out;
-            policy.binding_floor = watermark(&mut tx, &owner, &id).await?;
-        }
-        if let Some(mode) = request.footer_mode {
-            policy.footer_mode = match mode {
-                FooterMode::Compact => "compact",
-                FooterMode::Off => "off",
-            }
-            .into();
-        }
-        let mut view = previous.clone();
-        if policy != previous.unwrap_or_default() {
-            policy.revise(now_ms());
-            policy.write(&mut tx, &owner, &id).await?;
-            view = Some(policy);
-        }
+        let (enrolled, footer) = (request.enrolled, request.footer_mode);
+        let view = change(&mut tx, &owner, &id, enrolled, footer).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(Policy::view(view, request.conversation.clone(), enrollment))
     }

@@ -1,12 +1,12 @@
 //! The owner's one list. All groups come from one read snapshot; a group that
 //! fails is `None`, so the page never shows it as empty.
 use super::{now_ms, signals, sql, unavailable, Conn, Result, Store};
-use crate::ledger::{needs_you_chat, query};
+use crate::ledger::{enrollment, needs_you_chat, query};
 use crate::production_runtime::{cut_release::occurred_ms, not_started};
 use orkestr_v2_contracts::{
     ledger::LEDGER_PAGE_MAX,
     task_center::{
-        ActionAlert, NeedsOwner, NotStarted, OwnerQuestion, RunningChat, StuckChat,
+        ActionAlert, NeedsOwner, NotInList, NotStarted, OwnerQuestion, RunningChat, StuckChat,
         TaskCenterConversation, Today,
     },
     ConversationId, MessageId, OwnerId,
@@ -28,6 +28,7 @@ impl Store {
         let not_started = not_started(c, &me, now, &names).await.ok();
         let stuck = signals::stuck(c, &me, now, &cuts).await.ok();
         let running = running(c, &me, &names).await.ok();
+        let not_in_list = not_in_list(c, &me).await.ok();
         tx.commit().await.map_err(unavailable)?;
 
         // One line per chat: a question goes before a message that never started,
@@ -65,6 +66,7 @@ impl Store {
                 rows.retain(|row| !listed.contains(&row.conversation.id.0));
                 rows
             }),
+            not_in_list,
         })
     }
 }
@@ -144,6 +146,18 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, H
             .collect(),
     };
     Ok((needs, chats))
+}
+
+async fn not_in_list(c: &mut Conn, owner: &str) -> Result<Vec<NotInList>> {
+    let rows = enrollment::outside(c, owner, None).await?.into_iter();
+    rows.map(|(id, name, opted_out)| {
+        let id = Uuid::parse_str(&id).map_err(unavailable)?;
+        Ok(NotInList {
+            conversation: conversation(id, &name),
+            opted_out,
+        })
+    })
+    .collect()
 }
 
 /// The oldest message of each chat that never started, and how many more.
