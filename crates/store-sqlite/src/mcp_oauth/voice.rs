@@ -249,10 +249,15 @@ impl Store {
         now_ms: i64,
     ) -> ToolResult<(String, bool)> {
         let text = text.trim();
-        if !super::valid_bridge_id(request_id) || text.is_empty() || text.len() > 4000 {
+        if !super::valid_bridge_id(request_id) || text.is_empty() {
             return Err("bridge_message_invalid");
         }
+        let long = text.len() > 4000;
+        // Before the length: the app keeps the words of a question too long.
         let text = safe(text).ok_or("secret")?;
+        if long {
+            return Err("too_long");
+        }
         let asked = question_key(request_id);
         // Repeats and refusals never take the writer.
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;

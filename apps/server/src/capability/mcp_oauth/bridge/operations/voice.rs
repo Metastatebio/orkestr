@@ -99,6 +99,12 @@ fn say(status: StatusCode, state: &str, spoken: &str) -> Response {
     (status, Json(json!({"status":state,"spoken":spoken}))).into_response()
 }
 
+/// A refusal the app tells apart by its `code`.
+fn coded(status: StatusCode, code: &str, spoken: &str) -> Response {
+    let body = json!({"status":"invalid","code":code,"spoken":spoken});
+    (status, Json(body)).into_response()
+}
+
 fn refusal(code: &str) -> Response {
     match code {
         "not_configured" => crate::mcp_oauth::not_found(),
@@ -132,10 +138,15 @@ fn refusal(code: &str) -> Response {
             "too_many",
             "That were many questions. Please try again in a few minutes.",
         ),
-        "secret" => say(
+        "secret" => coded(
             StatusCode::BAD_REQUEST,
-            "invalid",
+            code,
             "I take no passwords or secrets by voice. Please use the app.",
+        ),
+        "too_long" => coded(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            code,
+            "That question is too long. Please ask a shorter one.",
         ),
         "bridge_message_invalid" => say(
             StatusCode::BAD_REQUEST,
