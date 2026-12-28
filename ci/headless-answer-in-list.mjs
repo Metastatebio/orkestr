@@ -83,3 +83,35 @@ export async function answerInList({ page, state, origin, phone, screenshot }) {
   await gone(elsewhere);
   await page.waitForFunction(() => document.querySelector('[aria-labelledby="today-needs-you"]').textContent.includes('Nothing needs you'));
 }
+
+// A message that never started is stuck until the owner starts or drops it.
+export async function startOrDrop({ page, state, origin, phone, screenshot }) {
+  const waiting = (id, name, n, can_start, more = 0) => ({ conversation: { id, title: name }, message_id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+    text: 'Send the sample list', since_ms: Date.now() - 90_000_000, can_start, can_drop: true, attempt: `withdrawn:synthetic-${n}`, more });
+  const lost = waiting(A, 'Assistant', 871, true, 2), held = waiting(B, 'Research notes', 872, false);
+  state.ledgerItems = [];
+  Object.assign(state.taskCenter, { notStarted: [lost, held], stuck: [], running: [] });
+  const line = row => `.ledger-today [data-message="${row.message_id}"]`;
+  const press = (row, label) => page.$eval(line(row), (node, label) =>
+    [...node.querySelectorAll('button')].find(button => button.textContent === label).click(), label);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(`${line(held)} button`, { visible: true });
+  const labels = row => page.$$eval(`${line(row)} button`, nodes => nodes.map(node => node.textContent));
+  assert.deepEqual([await labels(lost), await labels(held)], [['Start again', 'Drop'], ['Drop']]);
+  assert.match(await page.$eval(line(lost), node => node.textContent), /never started: “Send the sample list”.*2 more/s);
+  assert.equal(await page.$eval('.ledger-today', view => view.scrollWidth <= view.clientWidth + 1), true);
+  if (phone) assert.ok(await page.$$eval('.ledger-today .ledger-actions button', nodes => nodes.every(node => node.getBoundingClientRect().height >= 40)));
+  await screenshot('never-started');
+  await press(lost, 'Start again');
+  await page.waitForFunction(selector => !document.querySelector(selector), {}, line(lost));
+  // Started again on another device meanwhile: a Drop of the old line does nothing.
+  const seen = held.attempt;
+  state.taskCenter.notStarted[0].attempt = 'queued:synthetic';
+  await press(held, 'Drop');
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Not done.'), {}, line(held));
+  state.taskCenter.notStarted[0].attempt = seen;
+  await press(held, 'Drop');
+  await page.waitForFunction(selector => !document.querySelector(selector), {}, line(held));
+  assert.deepEqual(state.inputPosts.splice(0), [[lost.message_id, 'start'], [held.message_id, 'drop']]);
+  await page.waitForFunction(() => document.querySelector('[aria-labelledby="today-stuck"]').textContent.includes('Nothing is stuck'));
+}

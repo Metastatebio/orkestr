@@ -47,9 +47,17 @@ const WAITING: &str = "m.actor_kind='owner'
   OR (q.state='withdrawn' AND q.withdrawal='reconciliation_required'))
  AND (q.event_id IS NULL OR substr(q.request_key,1,14)!='ledger-window:'
   OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.message_id=i.message_id AND s.state='admitted'))";
+/// `WAITING` for the owner's own Start, which also takes a message that Core
+/// withdrew because it was not available (`requeue_unheld`).
+pub(crate) fn startable() -> String {
+    WAITING.replace(
+        "q.withdrawal='reconciliation_required'",
+        "q.withdrawal IN ('reconciliation_required','input_unavailable')",
+    )
+}
 /// No Deep turn of it began; a Fast run only presented it, and Core gives Fast no input twice. An input that opened a window in which turns ran is
 /// not proven either: the manager refuses it a second window.
-const NEVER_RAN: &str = "NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=i.event_id AND r.role='deep')
+pub(crate) const NEVER_RAN: &str = "NOT EXISTS(SELECT 1 FROM production_runs r WHERE r.event_id=i.event_id AND r.role='deep')
  AND NOT EXISTS(SELECT 1 FROM execution_window_released_inputs p JOIN execution_windows w ON w.id=p.window_id WHERE p.event_id=i.event_id AND w.input_event_id=p.event_id)";
 
 /// The request key of an input's next attempt after the one under `last`.

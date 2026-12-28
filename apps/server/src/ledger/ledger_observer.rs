@@ -58,6 +58,9 @@ pub fn start_waking(
     tokio::spawn(async move {
         while !*measuring.borrow() {
             crate::status::service_levels::measure(&levels).await;
+            if let Err(error) = levels.close_ended_alerts().await {
+                eprintln!("orkestr-v2-server operator_alerts close_failed error={error:?}");
+            }
             tokio::select! {
                 _ = measuring.changed() => return,
                 _ = tokio::time::sleep(SERVICE_LEVELS_PERIOD) => {}

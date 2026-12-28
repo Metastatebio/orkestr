@@ -134,6 +134,17 @@ async function api(state, req, res, url) {
       enrolled_conversations: 2, snapshot_sequence: 0, generated_ms: Date.now() });
   }
   if (path === '/api/v2/ledger/tasks' && req.method === 'GET') return json(res, 200, { tasks: [] });
+  const waitingInput = path.match(/^\/api\/v2\/conversations\/[^/]+\/inputs\/([^/]+)\/(start|drop)$/);
+  if (waitingInput && req.method === 'POST') {
+    if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { message: 'CSRF required' });
+    const row = state.taskCenter.notStarted.find(row => row.message_id === waitingInput[1]);
+    const drop = waitingInput[2] === 'drop' && JSON.parse(await body(req));
+    if (!row || (drop ? drop.attempt !== row.attempt : !row.can_start)) return json(res, 409, { message: 'Synthetic refusal' });
+    (state.inputPosts ??= []).push([row.message_id, waitingInput[2]]);
+    state.taskCenter.notStarted = state.taskCenter.notStarted.filter(other => other !== row);
+    res.writeHead(204);
+    return res.end();
+  }
   if (path === '/api/v2/ledger/commands' && req.method === 'POST') {
     if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { message: 'CSRF required' });
     const sent = JSON.parse(await body(req));

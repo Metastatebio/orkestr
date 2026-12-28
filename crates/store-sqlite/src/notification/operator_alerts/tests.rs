@@ -3,7 +3,7 @@ use crate::production_runtime::ledger_fixture::LedgerCase;
 
 const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-fn event(id: &str, severity: Severity) -> AlertEvent {
+pub(super) fn event(id: &str, severity: Severity) -> AlertEvent {
     AlertEvent {
         source: "synthetic:dev".into(),
         name: "capacity".into(),
@@ -21,7 +21,7 @@ fn event(id: &str, severity: Severity) -> AlertEvent {
     }
 }
 
-async fn issue(case: &LedgerCase) -> String {
+pub(super) async fn issue(case: &LedgerCase) -> String {
     case.store()
         .create_alerts_service_credential(case.browser(), "synthetic-hash", "alerts", TOKEN)
         .await
@@ -29,14 +29,14 @@ async fn issue(case: &LedgerCase) -> String {
         .unwrap()
 }
 
-async fn write(case: &LedgerCase, events: &[AlertEvent]) -> usize {
+pub(super) async fn write(case: &LedgerCase, events: &[AlertEvent]) -> usize {
     case.store()
         .write_operator_alerts(TOKEN, events)
         .await
         .unwrap()
 }
 
-async fn read(case: &LedgerCase) -> AlertSnapshot {
+pub(super) async fn read(case: &LedgerCase) -> AlertSnapshot {
     case.store().operator_alerts(case.browser()).await.unwrap()
 }
 

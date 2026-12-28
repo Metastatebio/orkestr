@@ -2,7 +2,7 @@ use crate::ledger::tests_fixture::*;
 use orkestr_v2_contracts::{
     ledger::RequestOpen,
     task_center::{SignalKind, Today},
-    ConversationId, InputAuthor,
+    ConversationId, InputAuthor, MessageId,
 };
 use uuid::Uuid;
 
@@ -131,5 +131,94 @@ async fn older_optional_and_expired_questions_never_hide_a_required_one() {
         .map(|row| (row.item.request.id, row.more))
         .collect();
     assert_eq!((shown, needs.remaining), (vec![(required.id, 1)], 0));
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_message_that_never_started_is_stuck_until_the_owner_starts_or_drops_it() {
+    let lab = Lab::named("Home").await;
+    let (store, browser) = (lab.store(), lab.case.browser());
+    let mut messages = Vec::new();
+    for (name, age) in [("Lost", 90_000), ("Dropped", 100_000), ("Recent", 600)] {
+        let chat = lab.case.conversation(name).await;
+        let message = lab
+            .case
+            .message(&chat, name, "Do it", Some(InputAuthor::Owner), true)
+            .await;
+        sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE message_id=?")
+            .bind(format!("-{age} seconds"))
+            .bind(message.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        messages.push((chat, MessageId(message)));
+    }
+    let listed = async || {
+        let rows = read(&lab).await.not_started.unwrap().into_iter();
+        rows.map(|row| (row.message_id, row.text, row.can_start && row.can_drop))
+            .collect::<Vec<_>>()
+    };
+    let (lost, dropped) = (&messages[0], &messages[1]);
+    assert_eq!(
+        listed().await,
+        [
+            (dropped.1.clone(), "Do it".into(), true),
+            (lost.1.clone(), "Do it".into(), true)
+        ],
+        "Core starts the recent one by itself"
+    );
+
+    let lost_attempt = read(&lab).await.not_started.unwrap()[1].attempt.clone();
+    assert!(store
+        .start_input_for_browser(browser, &lost.0, &lost.1)
+        .await
+        .unwrap());
+    let again = store.start_input_for_browser(browser, &lost.0, &lost.1);
+    assert!(!again.await.unwrap(), "it has its place already");
+    // A Drop of the line from before the Start does nothing.
+    let stale = store.drop_input_for_browser(browser, &lost.0, &lost.1, &lost_attempt);
+    assert!(!stale.await.unwrap());
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM execution_window_queue WHERE message_id=? AND state='queued'",
+    )
+    .bind(lost.1.to_string())
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, 1);
+    let drop = store.drop_input_for_browser(browser, &dropped.0, &dropped.1, "");
+    assert!(drop.await.unwrap());
+    assert!(!store
+        .start_input_for_browser(browser, &dropped.0, &dropped.1)
+        .await
+        .unwrap());
+    assert!(listed().await.is_empty());
+    assert_eq!(chats(&read(&lab).await)[2].last(), Some(&lost.0 .0));
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_message_the_owner_stop_holds_is_listed_at_once_and_can_only_be_dropped() {
+    let lab = Lab::named("Home").await;
+    let chat = lab.case.conversation("Stopped").await;
+    lab.case.running_turn(&chat, "first").await;
+    let author = Some(InputAuthor::Owner);
+    let held = lab.case.message(&chat, "next", "Next", author, true).await;
+    assert!(read(&lab).await.not_started.unwrap().is_empty());
+    lab.case.owner_stop(&chat).await;
+
+    let rows = read(&lab).await.not_started.unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(
+        (row.message_id.0, row.can_start, row.can_drop),
+        (held, false, true)
+    );
+    let (store, browser) = (lab.store(), lab.case.browser());
+    let start = store.start_input_for_browser(browser, &chat, &row.message_id);
+    assert!(!start.await.unwrap());
+    let drop = store.drop_input_for_browser(browser, &chat, &row.message_id, &row.attempt);
+    assert!(drop.await.unwrap());
+    assert!(read(&lab).await.not_started.unwrap().is_empty());
     lab.finish().await;
 }

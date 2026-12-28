@@ -6,7 +6,7 @@ use crate::{
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
     ledger::NeedsYouRequest,
-    task_center::{NeedsOwner, RunningChat, StuckChat, Today, TODAY_PATH},
+    task_center::{NeedsOwner, NotStarted, RunningChat, StuckChat, Today, TODAY_PATH},
 };
 use orkestr_v2_ui::{
     ledger, message_time,
@@ -14,6 +14,7 @@ use orkestr_v2_ui::{
     task_center::stuck_text,
     thread_answer::answer_in_list,
 };
+use serde_json::Value;
 
 /// Read again this long after the last answer, while the page is visible.
 const EVERY_MS: u32 = 5_000;
@@ -48,12 +49,13 @@ impl<T> Group<T> {
 #[derive(Clone, Default, PartialEq)]
 struct Groups {
     needs_you: Group<NeedsOwner>,
+    not_started: Group<Vec<NotStarted>>,
     stuck: Group<Vec<StuckChat>>,
     running: Group<Vec<RunningChat>>,
 }
 
 #[component]
-pub fn TodayList() -> Element {
+pub fn TodayList(csrf: String) -> Element {
     let access = use_context::<TaskCenterAccess>();
     let ledger = access.ledger;
     let mut groups = use_signal(Groups::default);
@@ -78,6 +80,7 @@ pub fn TodayList() -> Element {
             });
             groups.with_mut(|groups| {
                 groups.needs_you.update(read.read_ms, read.needs_you);
+                groups.not_started.update(read.read_ms, read.not_started);
                 groups.stuck.update(read.read_ms, read.stuck);
                 groups.running.update(read.read_ms, read.running);
             });
@@ -98,6 +101,7 @@ pub fn TodayList() -> Element {
     let requests = needs_you.map_or(&[][..], |rows| &rows.requests);
     let remaining = needs_you.map_or(0, |rows| rows.remaining);
     let alerts = needs_you.map_or(&[][..], |rows| &rows.alerts);
+    let not_started = groups.not_started.rows.as_deref().unwrap_or_default();
     let stuck = groups.stuck.rows.as_deref().unwrap_or_default();
     let running = groups.running.rows.as_deref().unwrap_or_default();
     rsx! {
@@ -122,9 +126,15 @@ pub fn TodayList() -> Element {
         }
         section { "aria-labelledby": "today-stuck",
             h3 { id: "today-stuck", "Stuck" }
-            GroupState { read_ms: groups.stuck.read_ms, failed: groups.stuck.failed, now,
-                empty: groups.stuck.rows.is_some() && stuck.is_empty(), nothing: "Nothing is stuck" }
+            GroupState { read_ms: groups.stuck.read_ms, now,
+                failed: groups.stuck.failed || groups.not_started.failed,
+                empty: groups.stuck.rows.is_some() && stuck.is_empty() && not_started.is_empty(),
+                nothing: "Nothing is stuck" }
             ul {
+                for row in not_started {
+                    NotStartedRow { key: "{row.message_id}", row: row.clone(), csrf: csrf.clone(), now,
+                        ondone: move |()| again += 1 }
+                }
                 for row in stuck {
                     li { key: "{row.conversation.id}", class: "today-row", "data-thread": "{row.conversation.id}",
                         a { href: chat(&row.conversation.id.to_string()), {chat_title(&row.conversation)} }
@@ -154,6 +164,59 @@ pub fn TodayList() -> Element {
                     }
                 }
             }
+        }
+    }
+}
+
+/// A message that never started: the owner starts or drops it here.
+#[component]
+fn NotStartedRow(row: NotStarted, csrf: String, now: i64, ondone: EventHandler<()>) -> Element {
+    let access = use_context::<TaskCenterAccess>();
+    let mut busy = use_signal(|| false);
+    let mut notice = use_signal(String::new);
+    let id = row.conversation.id.to_string();
+    let path = format!("/api/v2/conversations/{id}/inputs/{}", row.message_id);
+    let drop = serde_json::json!({"attempt": row.attempt});
+    let send = use_callback(move |(path, body): (String, Value)| {
+        if busy() {
+            return;
+        }
+        busy.set(true);
+        notice.set(String::new());
+        let (csrf, session) = (csrf.clone(), access.session());
+        spawn(async move {
+            let result = transport::request::<Value>("POST", &path, body, &csrf, "").await;
+            if !access.current(session) {
+                return;
+            }
+            busy.set(false);
+            match result {
+                Ok(_) => ondone.call(()),
+                Err(error) if error.status == 401 => access.onexpired.call(()),
+                Err(error) => notice.set(format!("Not done. {}", error.message)),
+            }
+        });
+    });
+    let start = format!("{path}/start");
+    rsx! {
+        li { class: "today-row", "data-thread": "{id}", "data-message": "{row.message_id}",
+            a { href: chat(&id), {chat_title(&row.conversation)} }
+            Since { at: row.since_ms, now }
+            p { "This message never started: “{row.text}”" More { count: row.more } }
+            p { class: "today-next",
+                if row.can_start { "Next: start it again, or drop it if you no longer need it" }
+                else if row.can_drop { "Next: it does not start by itself any more. Drop it, and send it again if you still need it" }
+                else { "Next: open the chat to see what holds it" }
+            }
+            div { class: "ledger-actions",
+                if row.can_start {
+                    button { r#type: "button", disabled: busy(), onclick: move |_| send.call((start.clone(), Value::Null)), "Start again" }
+                }
+                if row.can_drop {
+                    button { r#type: "button", disabled: busy(), onclick: move |_| send.call((format!("{path}/drop"), drop.clone())), "Drop" }
+                }
+            }
+            if !notice().is_empty() { p { class: "ledger-error", role: "alert", "{notice}" } }
         }
     }
 }

@@ -145,6 +145,8 @@ pub(crate) use held_inputs::UNHELD_INPUT;
 mod input_state;
 #[path = "production_runtime/stopping/native_attach_note.rs"]
 mod native_attach_note;
+#[path = "production_runtime/inputs/not_started.rs"]
+pub(crate) mod not_started;
 pub use input_state::InputState;
 #[path = "production_runtime/inputs/retired_inputs.rs"]
 pub(crate) mod retired_inputs;

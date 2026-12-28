@@ -207,8 +207,40 @@ pub(super) async fn inbox_row(
         .fetch_optional(&mut *tx).await.map_err(db)
 }
 
+/// Whether this exact row can be retired now: nothing took it.
+pub(super) async fn retirable(
+    tx: &mut sqlx::SqliteConnection,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+    message: &MessageId,
+    input: &sqlx::sqlite::SqliteRow,
+    allow_terminal_fast: bool,
+) -> Result<bool> {
+    if input.get::<String, _>("state") != "queued"
+        || input.get::<Option<String>, _>("admitted_run_id").is_some()
+        || input
+            .get::<Option<String>, _>("admitted_fixture_run_id")
+            .is_some()
+    {
+        return Ok(false);
+    }
+    // The writer transaction serializes this decision against claim/admission.
+    let event: String = input.get("event_id");
+    let effects: i64 = sqlx::query_scalar(&format!("SELECT (SELECT count(*) FROM production_runs WHERE event_id=?1 OR message_id=?2)+(SELECT count(*) FROM fixture_runs WHERE event_id=?1 OR message_id=?2)+(SELECT count(*) FROM execution_window_inputs i JOIN execution_windows w ON w.id=i.window_id WHERE i.event_id=?1 AND w.state!='closed')+(SELECT count(*) FROM execution_window_queue q WHERE q.event_id=?1 AND q.state NOT IN ('dispatched','withdrawn') AND NOT ({NEXT_ATTEMPT}))"))
+        .bind(&event).bind(message.to_string()).fetch_one(&mut *tx).await.map_err(db)?;
+    Ok(effects == 0
+        || (allow_terminal_fast
+            && input
+                .get::<Option<String>, _>("claimant_session_id")
+                .is_none()
+            && super::failed_fast_setup::terminal_fast_input(tx, message, &event).await?)
+        || (effects == 1
+            && super::failed_fast_setup::retirable_input(tx, owner, conversation, message, &event)
+                .await?))
+}
+
 /// The receipt when this exact row was retired, or `None` when ineligible.
-async fn retire_row(
+pub(super) async fn retire_row(
     tx: &mut sqlx::SqliteConnection,
     owner: &OwnerId,
     conversation: &ConversationId,
@@ -217,28 +249,7 @@ async fn retire_row(
     request: &OwnerInputRetirementRequest,
     allow_terminal_fast: bool,
 ) -> Result<Option<OwnerInputRetirementReceipt>> {
-    if input.get::<String, _>("state") != "queued"
-        || input.get::<Option<String>, _>("admitted_run_id").is_some()
-        || input
-            .get::<Option<String>, _>("admitted_fixture_run_id")
-            .is_some()
-    {
-        return Ok(None);
-    }
-    // The writer transaction serializes this decision against claim/admission.
-    let event: String = input.get("event_id");
-    let effects: i64 = sqlx::query_scalar(&format!("SELECT (SELECT count(*) FROM production_runs WHERE event_id=?1 OR message_id=?2)+(SELECT count(*) FROM fixture_runs WHERE event_id=?1 OR message_id=?2)+(SELECT count(*) FROM execution_window_inputs i JOIN execution_windows w ON w.id=i.window_id WHERE i.event_id=?1 AND w.state!='closed')+(SELECT count(*) FROM execution_window_queue q WHERE q.event_id=?1 AND q.state NOT IN ('dispatched','withdrawn') AND NOT ({NEXT_ATTEMPT}))"))
-        .bind(&event).bind(message.to_string()).fetch_one(&mut *tx).await.map_err(db)?;
-    let eligible = effects == 0
-        || (allow_terminal_fast
-            && input
-                .get::<Option<String>, _>("claimant_session_id")
-                .is_none()
-            && super::failed_fast_setup::terminal_fast_input(tx, message, &event).await?)
-        || (effects == 1
-            && super::failed_fast_setup::retirable_input(tx, owner, conversation, message, &event)
-                .await?);
-    if !eligible {
+    if !retirable(tx, owner, conversation, message, input, allow_terminal_fast).await? {
         return Ok(None);
     }
     retire_inbox_row(tx, owner, conversation, message, input, request)
