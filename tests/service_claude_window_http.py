@@ -216,6 +216,13 @@ def fast_lost(case):
     return {"runs": runs, "texts": [text, text2]}
 
 
+def running(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] not in "ZX"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
 def signed_out(case, real):
     """An empty Claude account ends in one truthful failure and no reply."""
     select_claude(case, real)
@@ -235,9 +242,11 @@ def signed_out(case, real):
     assert not case.rows("SELECT * FROM production_payloads"), "the notice must not become a reply"
     runs = case.rows("SELECT role,state FROM production_runs ORDER BY rowid")
     assert [run["state"] for run in runs if run["role"] == "deep"] == ["failed"], runs
-    # Core shows the failure before its processes are gone. A stop right now would
-    # have to kill them itself, and that is no clean stop.
-    wait_for(lambda: descendants(case.process.pid) <= idle, "end of the failed run's processes", 15)
+    # Core shows the failure before its processes have ended. A stop right now would
+    # have to kill them itself, and that is no clean stop. An ended process may stay
+    # listed until the manager stops.
+    wait_for(lambda: not any(running(pid) for pid in descendants(case.process.pid) - idle),
+             "end of the failed run's processes", 15)
     return {"runs": runs, "failure": status["failure"]}
 
 
