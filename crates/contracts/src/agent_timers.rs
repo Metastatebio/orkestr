@@ -70,7 +70,21 @@ pub struct AgentTimerGrantDirectory {
     pub conversations: Vec<AgentTimerGrantEntry>,
 }
 
-/// What an agent may schedule: one run at an instant, or a calendar rule.
+/// What starts a mail timer, in words. Shared by the app and the agent tool.
+pub fn mail_start_words(account: &str, from: Option<&str>, subject: &[String]) -> String {
+    let mut text = format!("on mail in {account}");
+    if let Some(from) = from {
+        text.push_str(&format!(" from {from}"));
+    }
+    if !subject.is_empty() {
+        let words: Vec<String> = subject.iter().map(|word| format!("\"{word}\"")).collect();
+        text.push_str(&format!(" with {} in the subject", words.join(" and ")));
+    }
+    text
+}
+
+/// What an agent may schedule: one run at an instant, a calendar rule, or a
+/// run whenever a fitting mail comes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentTimerSchedule {
@@ -87,6 +101,17 @@ pub enum AgentTimerSchedule {
         every_hours: u8,
         minutes: Vec<u8>,
     },
+    /// At least one of `from` and `subject`.
+    Mail {
+        /// One of `AgentTimerList::mail_accounts`.
+        account: String,
+        /// An address, or a domain with its subdomains.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        /// All of these are in the subject.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        subject: Vec<String>,
+    },
 }
 fn one() -> u8 {
     1
@@ -94,7 +119,7 @@ fn one() -> u8 {
 impl AgentTimerSchedule {
     pub fn calendar_rule(&self) -> Option<CalendarRule> {
         match self {
-            Self::Once { .. } => None,
+            Self::Once { .. } | Self::Mail { .. } => None,
             Self::Calendar {
                 timezone,
                 weekdays,
@@ -298,6 +323,9 @@ pub struct AgentTimerView {
 pub struct AgentTimerList {
     pub conversation_id: ConversationId,
     pub timers: Vec<AgentTimerView>,
+    /// The mailboxes whose new mail can start a timer.
+    #[serde(default)]
+    pub mail_accounts: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentTimerReceipt {

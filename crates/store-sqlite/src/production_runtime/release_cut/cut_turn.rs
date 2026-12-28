@@ -153,7 +153,7 @@ pub(in crate::production_runtime) async fn run_held(
 
 /// SQL: message `{message}` is a timer's firing that was cancelled, or whose timer the owner
 /// turned off or changed since (the rule of `ordinary_input_holds`), other than by its own turn.
-fn revoked_firing(message: &str) -> String {
+pub(super) fn revoked_firing(message: &str) -> String {
     format!(
         "EXISTS(SELECT 1 FROM dormant_timer_inputs i JOIN dormant_timer_claims c ON c.claim_id=i.claim_id
     JOIN dormant_timers t ON t.owner_id=i.owner_id AND t.namespace=i.namespace
@@ -277,6 +277,18 @@ impl Store {
                 CutTurn::NotYet
             });
         }
+        self.admit_continuation(tx, &row, grant, NOTE).await
+    }
+
+    /// Admit the continuation of the ended turn in `row` under `note`, with its window intent.
+    pub(super) async fn admit_continuation(
+        &self,
+        mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
+        row: &sqlx::sqlite::SqliteRow,
+        grant: &crate::source_context::ReleasedContinuation,
+        note: &str,
+    ) -> Result<CutTurn> {
+        let run = &grant.source_run_id;
         let owner = OwnerId(row.get::<String, _>("owner_id").parse().map_err(db)?);
         let conversation = ConversationId(
             row.get::<String, _>("conversation_id")
@@ -290,7 +302,7 @@ impl Store {
             .map_or_else(|| row.get("message_id"), str::to_owned);
         let input = MessageInput {
             client_message_id: format!("{CONTINUATION_PREFIX}{first}:{run}"),
-            text: under_note(&request_of(&mut tx, run).await?),
+            text: under_note(note, &request_of(&mut tx, run).await?),
         };
         let admitted = crate::intake::admit_with_request_source_in(
             &mut tx,
@@ -422,21 +434,24 @@ async fn request_of(
 }
 
 /// `request` under one note, also when it is a continuation itself.
-fn under_note(request: &str) -> String {
-    let request = request.strip_prefix(NOTE).unwrap_or(request);
-    if NOTE.len() + request.len() <= MAX_BYTES {
-        return format!("{NOTE}{request}");
+fn under_note(note: &str, request: &str) -> String {
+    let request = [NOTE, super::broken_turn::NOTE]
+        .iter()
+        .find_map(|earlier| request.strip_prefix(earlier))
+        .unwrap_or(request);
+    if note.len() + request.len() <= MAX_BYTES {
+        return format!("{note}{request}");
     }
-    let mut end = MAX_BYTES - NOTE.len() - CUT_SHORT.len();
+    let mut end = MAX_BYTES - note.len() - CUT_SHORT.len();
     while !request.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{NOTE}{}{CUT_SHORT}", &request[..end])
+    format!("{note}{}{CUT_SHORT}", &request[..end])
 }
 
 /// Whether an input admitted after the cut already continues `run`, or a later turn that neither
 /// answers its question nor was held by its cut has the session.
-async fn over(tx: &mut SqliteConnection, run: &str) -> Result<bool> {
+pub(super) async fn over(tx: &mut SqliteConnection, run: &str) -> Result<bool> {
     let answer = crate::ledger::fence::answer("f.message_id");
     sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM source_admission_fences f JOIN messages m ON m.id=f.message_id WHERE f.source_run_id=?1 AND NOT {answer}
    AND m.sequence>COALESCE((SELECT max(e.sequence) FROM production_terminal_evidence t JOIN events e ON e.id=t.event_id WHERE t.run_id=?1),9223372036854775807))

@@ -6,6 +6,7 @@ use crate::whatsapp::egress::{
 };
 use orkestr_v2_contracts::CONVERSATION_POST_PAGE_MAX;
 use orkestr_v2_store_sqlite::{
+    ledger::WEEKLY_OVERVIEW_KEY,
     whatsapp_egress::{parse_effect, SendMetadata, HOST_RESULT_ANSWER, STATUS_LINES},
     PostListing,
 };
@@ -20,7 +21,7 @@ impl ReplyTransport<'_> {
         let Some((kind, identity)) = parse_effect(&metadata.effect).filter(|(kind, _)| {
             matches!(
                 *kind,
-                "work_notice" | "post_work_status" | HOST_RESULT_ANSWER
+                "work_notice" | "post_work_status" | "post_weekly_overview" | HOST_RESULT_ANSWER
             ) || STATUS_LINES.contains(kind)
         }) else {
             return Ok(());
@@ -29,6 +30,8 @@ impl ReplyTransport<'_> {
             if let Ok(export) = Uuid::parse_str(identity.split('#').next().unwrap_or(identity)) {
                 if kind == HOST_RESULT_ANSWER {
                     self.check_host_result(&metadata, export, id).await?
+                } else if kind == "post_weekly_overview" {
+                    self.check_weekly_overview(&metadata, export).await?
                 } else if STATUS_LINES.contains(&kind) {
                     self.check_status_line(&metadata, export, kind).await?
                 } else {
@@ -44,6 +47,28 @@ impl ReplyTransport<'_> {
             .refuse_whatsapp_work_send(self.credential, self.producer, &self.peer, id)
             .await?;
         Err(RuntimeStoreError::Fenced)
+    }
+
+    /// The post key ends with the time until which the overview is news. One
+    /// that waited longer for WhatsApp stays in the app.
+    async fn check_weekly_overview(&self, meta: &SendMetadata, export: Uuid) -> Result<bool> {
+        let now = crate::deploy_drain::now_ms();
+        let posts = self
+            .store
+            .conversation_posts(
+                self.credential,
+                &meta.owner,
+                &meta.conversation,
+                PostListing::Keyed(WEEKLY_OVERVIEW_KEY),
+                2,
+            )
+            .await
+            .map_err(|_| RuntimeStoreError::Unavailable)?;
+        Ok(posts.iter().any(|post| {
+            let until = post.request_key.rsplit(':').next().map(str::parse::<i64>);
+            uuid5(POST, &format!("reply:{}", post.id)) == export
+                && until.is_some_and(|until| until.is_ok_and(|until| until > now))
+        }))
     }
 
     /// Whether the line is still true: it says that a task works, or that

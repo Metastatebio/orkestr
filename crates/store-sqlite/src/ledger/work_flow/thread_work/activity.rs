@@ -54,9 +54,6 @@ impl Store {
         task_center::visible_conversation(&mut tx, &owner, conversation).await?;
         let now = now_ms();
         let page = goals::list(&mut tx, &owner, &here, now).await?;
-        if !page.goals_enabled && !page.goals.is_empty() {
-            return Ok(None);
-        }
         let mut out = Vec::new();
         for row in load(&mut tx, &owner, &here, now).await? {
             let Some(work) = project(&row, &page.goals, now) else {

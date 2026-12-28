@@ -70,13 +70,12 @@ One result transaction repeats source, recipe, Stop, generation, session and
 lease checks, records structured evidence and cursor, claims the canonical
 occurrence, advances its schedule and writes an immutable result receipt. An
 informative structured change adds one native UI digest; no-news adds none.
-These use `tracker_action_digests`, separate from the adapter's chat-delivery
-`timer_digests` queue. There is no fabricated reasoning input, provider run,
+These use `tracker_action_digests`, shown in the app only. There is no fabricated reasoning input, provider run,
 window, WhatsApp parent or delivery claim. Failure rolls everything back and
 leaves the same occurrence eligible, subject to actual reader custody.
 Every action failure, including Invalid/Unauthorized, holds that occurrence with
 bounded backoff and an alert. Every five-second controller pass timeout, including
-after a committed scan while processing triggers/digests, alerts and backs off the
+after a committed scan while processing triggers, alerts and backs off the
 next pass for five seconds. It preserves already committed receipts and does not
 withdraw an uncommitted occurrence or replay a completed one. It cannot
 terminate the shared timer controller. Failed cleanup is logged separately and

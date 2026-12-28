@@ -154,20 +154,14 @@ async fn goal_projection_matches_task_assignments_without_mutating_authored_stat
     let first = lab.task("first").await;
     let second = lab.task("second").await;
     let third = lab.task("third").await;
-    let agent_assignment = LedgerCommand::TaskSetGoal(TaskSetGoal {
-        task_id: first,
-        expected_revision: lab.detail(first).await.task.revision,
-        goal_id: Some(goal.id),
-    });
-    for cmd in [
-        agent_assignment,
-        update(goal.id, json!({"linked_task_ids": [first]})),
-    ] {
-        assert!(matches!(
-            lab.agent("agent-cannot-link-owner-goal", cmd).await,
-            Err(ResourceError::Conflict("ledger_goal_owner_authored"))
-        ));
-    }
+    assert!(matches!(
+        lab.agent(
+            "agent-cannot-list-owner-goal-tasks",
+            update(goal.id, json!({"linked_task_ids": [first]})),
+        )
+        .await,
+        Err(ResourceError::Conflict("ledger_goal_owner_authored"))
+    ));
     for (key, task) in [
         ("link-third", third),
         ("link-first", first),
@@ -225,6 +219,167 @@ async fn goal_projection_matches_task_assignments_without_mutating_authored_stat
     assert_eq!(projected.recorded.unwrap().status, GoalStatus::Active);
     assert_eq!(projected.revision, goal.revision);
     assert_views(&lab, goal.id, &[first, second, third]).await;
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn the_agent_links_its_tasks_to_a_goal_of_the_owner() {
+    let lab = Lab::new().await;
+    let goal = authored(&lab, "agreed").await;
+    let task = lab.task("step").await;
+    let link = |revision, id| {
+        LedgerCommand::TaskSetGoal(TaskSetGoal {
+            task_id: task,
+            expected_revision: revision,
+            goal_id: Some(id),
+        })
+    };
+    let revision = lab.detail(task).await.task.revision;
+    assert!(matches!(
+        lab.agent("unknown-goal", link(revision, LedgerGoalId(Uuid::new_v4())))
+            .await,
+        Err(ResourceError::NotFound)
+    ));
+    lab.agent("link", link(revision, goal.id)).await.unwrap();
+    assert_views(&lab, goal.id, &[task]).await;
+    // An instruction of the owner that Core checked keeps the link in place.
+    sqlx::query(
+        "INSERT INTO ledger_work_authority_sources(owner_id,conversation_id,task_id,goal_id,message_id)
+         VALUES(?,?,?,?,?)",
+    )
+    .bind(lab.case.owner().to_string())
+    .bind(lab.c.to_string())
+    .bind(task.to_string())
+    .bind(goal.id.to_string())
+    .bind(lab.input.to_string())
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
+    let revision = lab.detail(task).await.task.revision;
+    let detach = LedgerCommand::TaskSetGoal(TaskSetGoal {
+        task_id: task,
+        expected_revision: revision,
+        goal_id: None,
+    });
+    assert!(matches!(
+        lab.agent("detach-mandate", detach).await,
+        Err(ResourceError::Unauthorized)
+    ));
+    sqlx::query("DELETE FROM ledger_work_authority_sources")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    // Pausing a task that the owner did not link does not pause the goal.
+    lab.owner("pause-step", control(task, TaskControlOp::Pause, None))
+        .await
+        .unwrap();
+    assert_eq!(page(&lab).await.goals[0].state.status, GoalStatus::Active);
+    // The owner confirms the link: now it is his, and the agent cannot move it.
+    assign(&lab, "owner-confirms", task, Some(goal.id)).await;
+    let revision = lab.detail(task).await.task.revision;
+    assert!(matches!(
+        lab.agent(
+            "agent-unlinks",
+            LedgerCommand::TaskSetGoal(TaskSetGoal {
+                task_id: task,
+                expected_revision: revision,
+                goal_id: None,
+            })
+        )
+        .await,
+        Err(ResourceError::Unauthorized)
+    ));
+    assert_no_work(&lab).await;
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn the_agent_sets_target_and_date_without_goal_tracking() {
+    let lab = Lab::new().await;
+    let id = LedgerGoalId(Uuid::new_v4());
+    lab.agent(
+        "own-goal",
+        update(
+            id,
+            json!({"title":"Synthetic goal","status":"active","target":"50 per week","due":"2027-01-31"}),
+        ),
+    )
+    .await
+    .unwrap();
+    let agreed = authored(&lab, "agreed").await;
+    lab.agent(
+        "aim-agreed",
+        update(
+            agreed.id,
+            json!({"target":"One report","due":"2027-02-28","expected_revision":1}),
+        ),
+    )
+    .await
+    .unwrap();
+    // A date changes only from the revision it was read at.
+    for (key, revision) in [("no-revision", None), ("old-revision", Some(9))] {
+        let stale = update(id, json!({"due":"", "expected_revision": revision}));
+        assert!(matches!(
+            lab.agent(key, stale).await,
+            Err(ResourceError::Conflict("ledger_revision_conflict"))
+        ));
+    }
+    let cleared = lab
+        .agent(
+            "clear-date",
+            update(id, json!({"due":"","expected_revision":1})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.goal_event_sequence, None);
+    // A command that was under way does not bring the cleared date back.
+    for (key, revision) in [("late-no-revision", None), ("late-revision", Some(1))] {
+        let late = update(
+            id,
+            json!({"due":"2027-01-31", "expected_revision": revision}),
+        );
+        assert!(matches!(
+            lab.agent(key, late).await,
+            Err(ResourceError::Conflict("ledger_revision_conflict"))
+        ));
+    }
+    // Progress together with a date: the receipt names the progress event.
+    let both = lab
+        .agent(
+            "progress-and-date",
+            update(
+                id,
+                json!({"due":"2027-03-31","progress":"Half done","expected_revision":2}),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        lab.count(&format!(
+            "SELECT count(*) FROM ledger_goal_events WHERE event='goal.updated' AND sequence={}",
+            both.goal_event_sequence.unwrap()
+        ))
+        .await,
+        1
+    );
+    let goals = page(&lab).await.goals;
+    let find = |id| goals.iter().find(|goal| goal.id == id).unwrap();
+    assert_eq!(find(id).state.target.as_deref(), Some("50 per week"));
+    assert_eq!(find(id).state.due.as_deref(), Some("2027-03-31"));
+    assert_eq!(find(agreed.id).state.target.as_deref(), Some("One report"));
+    assert_eq!(find(agreed.id).state.due.as_deref(), Some("2027-02-28"));
+    assert!(matches!(
+        lab.agent("bad-date", update(id, json!({"due":"tomorrow"})))
+            .await,
+        Err(ResourceError::Invalid)
+    ));
+    // Creation reports once; each new target or date is its own kind of event.
+    for (event, count) in [("goal.updated", 2), ("goal.retargeted", 4)] {
+        let events = format!("SELECT count(*) FROM ledger_goal_events WHERE event='{event}'");
+        assert_eq!(lab.count(&events).await, count, "{event}");
+    }
+    assert_eq!(lab.count("SELECT count(*) FROM ledger_requests").await, 0);
+    assert_no_work(&lab).await;
     lab.finish().await;
 }
 

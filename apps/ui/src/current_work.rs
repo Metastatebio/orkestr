@@ -4,7 +4,8 @@ use crate::{
 };
 use dioxus::prelude::*;
 use orkestr_v2_contracts::ledger::{
-    GoalPage, GoalReview, NeedsYouRequest, RequestState, ThreadBrief,
+    GoalPace, GoalPage, GoalReview, LedgerGoal, NeedsYouRequest, RequestState, ThreadBrief,
+    OPEN_GOALS_MAX,
 };
 use orkestr_v2_ui::{
     ledger,
@@ -68,6 +69,7 @@ pub fn CurrentWork(conversation: String) -> Element {
                 None => rsx! { p { role: "status", "Loading current work…" } },
                 Some(Err(message)) => rsx! { p { class: "ledger-error", role: "alert", "{message}" } },
                 Some(Ok(page)) => rsx! {
+                    Goals { goals: page.goals.clone() }
                     if let Some(brief) = &page.brief {
                         BriefContent { brief: brief.clone() }
                     } else {
@@ -88,13 +90,37 @@ pub fn CurrentWork(conversation: String) -> Element {
     }
 }
 
+/// The open goals in priority order, at most three.
+#[component]
+fn Goals(goals: Vec<LedgerGoal>) -> Element {
+    let open = goals
+        .iter()
+        .filter(|goal| goal.pace.is_some_and(|pace| pace != GoalPace::Done));
+    let hidden = open.clone().count().saturating_sub(OPEN_GOALS_MAX);
+    rsx! {
+        dl { class: "current-work-facts",
+            dt { "Goals" }
+            for goal in open.clone().take(OPEN_GOALS_MAX) {
+                dd { key: "{goal.id}", "data-goal": "{goal.id}",
+                    "{goal.state.title}"
+                    p { class: "ledger-meta",
+                        if let Some(target) = &goal.state.target { "{target} · " }
+                        if let Some(due) = &goal.state.due { "by {due} · " }
+                        {goal.pace.map(|pace| pace.label())}
+                    }
+                }
+            }
+            if open.clone().next().is_none() { dd { "No goal recorded yet." } }
+            if hidden > 0 { dd { "+{hidden} more" } }
+        }
+    }
+}
+
 #[component]
 fn BriefContent(brief: ThreadBrief) -> Element {
     let now = (use_context::<LedgerState>().clock)();
     rsx! {
         dl { class: "current-work-facts",
-            dt { "Purpose" }
-            dd { {brief.goal.as_deref().unwrap_or("No purpose recorded yet.")} }
             if let Some(reason) = brief.reason {
                 dt { "Current situation" } dd { "{reason}" }
             }

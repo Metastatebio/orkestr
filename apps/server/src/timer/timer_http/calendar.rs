@@ -1,13 +1,12 @@
 //! Calendar and event timers: create, edit the rule, policy (silent mode,
-//! pause, skip dates, digest, trigger), conversation pause, run outcomes,
-//! digests and trigger events. Owner API only; the delivery adapter uses the
+//! pause, skip dates, trigger), conversation pause, run outcomes
+//! and trigger events. Owner API only; the delivery adapter uses the
 //! same credential as for `timer-inputs`. No clock, generation or claim is ever
 //! taken from a request except the claim id of a run the adapter relays.
 use super::*;
 use orkestr_v2_contracts::{CalendarRule, ConversationId};
 use orkestr_v2_store_sqlite::timers::{
     calendar_timer::{preview_schedule, CalendarTimerCreate},
-    digest::TimerDigest,
     local_time_label,
     policy::{PolicyUpdate, TimerPolicy, TriggerSource},
 };
@@ -65,11 +64,17 @@ pub struct Create {
     pub conversation_id: ConversationId,
     pub label: String,
     pub schedule: NativeSchedule,
-    #[serde(default = "default_policy")]
+    #[serde(default = "default_policy", deserialize_with = "policy")]
     pub policy: PolicyUpdate,
     /// The instruction every run receives. When present the timer is enabled
     /// (a durable owner grant); without it the timer is created paused.
     pub text: Option<String>,
+}
+/// A page that was open during an update still sends the removed `digest`.
+fn policy<'de, D: serde::Deserializer<'de>>(input: D) -> Result<PolicyUpdate, D::Error> {
+    let mut fields = serde_json::Map::deserialize(input)?;
+    fields.remove("digest");
+    PolicyUpdate::deserialize(serde_json::Value::Object(fields)).map_err(serde::de::Error::custom)
 }
 fn default_policy() -> PolicyUpdate {
     PolicyUpdate {
@@ -77,7 +82,6 @@ fn default_policy() -> PolicyUpdate {
         pause_until_ms: None,
         skip_dates: Vec::new(),
         skip_timezone: None,
-        digest: None,
         trigger: None,
     }
 }
@@ -88,11 +92,15 @@ pub struct Edit {
     pub schedule: NativeSchedule,
     #[serde(default)]
     pub text: Option<String>,
+    /// Saved in the same step, so a refused filter leaves the old text.
+    #[serde(default)]
+    pub policy: Option<PolicyPut>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyPut {
     pub expected_revision: i64,
+    #[serde(deserialize_with = "policy")]
     pub policy: PolicyUpdate,
 }
 #[derive(Deserialize)]
@@ -119,35 +127,6 @@ pub struct OutcomeBody {
     pub claim_id: Uuid,
     pub text: String,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DigestQuery {
-    pub state: Option<String>,
-    pub limit: Option<u16>,
-}
-
-#[derive(Serialize)]
-pub struct Digest {
-    pub id: Uuid,
-    pub namespace: Uuid,
-    pub slot_ms: i64,
-    pub text: String,
-    pub item_count: i64,
-    pub created_ms: i64,
-    pub delivered_ms: Option<i64>,
-}
-pub fn digest(value: TimerDigest) -> Digest {
-    Digest {
-        id: value.id,
-        namespace: value.namespace,
-        slot_ms: value.slot_ms,
-        text: value.text,
-        item_count: value.item_count,
-        created_ms: value.created_ms,
-        delivered_ms: value.delivered_ms,
-    }
-}
-
 pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -228,6 +207,9 @@ pub(super) async fn edit(
             body.expected_revision,
             &body.schedule.into_schedule()?,
             body.text.as_deref(),
+            body.policy
+                .as_ref()
+                .map(|put| (put.expected_revision, &put.policy)),
         )
         .await
         .map_err(error)?;
@@ -412,54 +394,4 @@ pub(super) async fn outcome(
         summary: recorded.summary,
         replay: recorded.replay,
     }))
-}
-
-#[derive(Serialize)]
-pub struct Digests {
-    pub digests: Vec<Digest>,
-}
-pub(super) async fn digests(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    query: Result<Query<DigestQuery>, QueryRejection>,
-) -> Result<Json<Digests>, Error> {
-    let query = query.map_err(|_| error(HistoryError::Invalid))?.0;
-    let (owner, credential) = owner_credential(&s, &headers).await?;
-    let conversation = conversation_id(&id)?;
-    let limit = query.limit.unwrap_or(20);
-    let rows = match query.state.as_deref() {
-        None | Some("pending") => {
-            s.store
-                .pending_timer_digests(&credential, &owner, &conversation, limit)
-                .await
-        }
-        Some("recent") => {
-            s.store
-                .recent_timer_digests(&credential, &owner, &conversation, limit)
-                .await
-        }
-        Some(_) => return Err(error(HistoryError::Invalid)),
-    }
-    .map_err(error)?;
-    Ok(Json(Digests {
-        digests: rows.into_iter().map(digest).collect(),
-    }))
-}
-#[derive(Serialize)]
-pub struct Delivered {
-    pub delivered: bool,
-}
-pub(super) async fn digest_delivered(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    Path((id, digest)): Path<(String, String)>,
-) -> Result<Json<Delivered>, Error> {
-    let (owner, credential) = owner_credential(&s, &headers).await?;
-    let conversation = conversation_id(&id)?;
-    s.store
-        .acknowledge_timer_digest(&credential, &owner, &conversation, namespace(digest)?)
-        .await
-        .map_err(error)?;
-    Ok(Json(Delivered { delivered: true }))
 }

@@ -94,7 +94,7 @@ impl AdvisoryCheck {
     }
 }
 
-fn valid_date(value: &str) -> bool {
+pub fn valid_date(value: &str) -> bool {
     let parts: Vec<_> = value.split('-').collect();
     let [year, month, day] = parts.as_slice() else {
         return false;

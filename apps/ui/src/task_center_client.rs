@@ -98,20 +98,6 @@ fn page_path(route: &str, filters: String, cursor: Option<&str>, limit: Option<u
     path
 }
 
-pub async fn threads(
-    client: &impl TaskCenterRead,
-    query: ThreadListQuery,
-) -> Result<Page<orkestr_v2_contracts::task_center::ThreadSummary>, Failure> {
-    let page = client.threads(query).await?;
-    Ok(Page {
-        goal_counts: page.goal_counts,
-        rows: page.rows,
-        next_cursor: page.next_cursor,
-        total: page.total,
-        truncated: page.truncated,
-    })
-}
-
 pub async fn tasks(
     client: &impl TaskCenterRead,
     conversation: orkestr_v2_contracts::ConversationId,
@@ -137,64 +123,9 @@ pub async fn tasks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orkestr_v2_contracts::task_center::GoalThreadFilter;
-    use std::{
-        future::Future,
-        task::{Context, Poll, Waker},
-    };
-
-    struct Fixture;
-
-    impl TaskCenterRead for Fixture {
-        async fn tasks(&self, _: TaskListQuery) -> Result<TaskListPage, Failure> {
-            Ok(TaskListPage {
-                rows: vec![],
-                next_cursor: None,
-                total: 0,
-                truncated: false,
-            })
-        }
-        async fn counters(&self) -> Result<TaskCenterSnapshot, Failure> {
-            Ok(TaskCenterSnapshot {
-                counters: Default::default(),
-                snapshot_revision: "fixture".into(),
-            })
-        }
-        async fn threads(&self, query: ThreadListQuery) -> Result<ThreadListPage, Failure> {
-            assert_eq!(query.goals, Some(GoalThreadFilter::All));
-            assert_eq!(query.search.as_deref(), Some("sample + α&"));
-            assert_eq!(query.cursor.as_deref(), Some("old+cursor&value"));
-            assert_eq!(query.limit, Some(100));
-            Ok(ThreadListPage {
-                goal_counts: None,
-                rows: vec![],
-                next_cursor: None,
-                total: 0,
-                truncated: false,
-            })
-        }
-    }
 
     #[test]
-    fn typed_thread_scope_and_opaque_cursor_reach_the_client() {
-        let fixture = Fixture;
-        let mut future = std::pin::pin!(threads(
-            &fixture,
-            ThreadListQuery {
-                goals: Some(GoalThreadFilter::All),
-                search: Some("sample + α&".into()),
-                cursor: Some("old+cursor&value".into()),
-                limit: Some(100),
-                ..Default::default()
-            }
-        ));
-        let Poll::Ready(Ok(page)) = future
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        else {
-            panic!("fixture should return the thread page immediately");
-        };
-        assert_eq!(page.total, 0);
+    fn search_text_and_opaque_cursors_are_escaped() {
         assert_eq!(page_path("threads", format!("goals=all&search={}", escaped("sample + α&")),
             Some("old+cursor&value"), Some(100)),
             "/api/v2/task-center/threads?goals=all&search=sample%20%2B%20%CE%B1%26&cursor=old%2Bcursor%26value&limit=100");

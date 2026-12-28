@@ -21,7 +21,7 @@ fn filled() -> RuleForm {
     }
 }
 fn listed(schedule: Value, policy: Value) -> Value {
-    json!({"conversation_id": CONVERSATION, "pause_until_ms": null, "digests": [], "timers": [{
+    json!({"conversation_id": CONVERSATION, "pause_until_ms": null, "timers": [{
         "namespace": ID, "source_digest": "d", "schedule": schedule, "conversation_id": CONVERSATION,
         "state": "enabled", "dormant_reason": null, "revision": 3, "generation": 1, "next_due_ms": 1792652400000_i64,
         "controller_armed": true, "controller_hold": null, "label": "Jobs triage", "source_thread_id": "orkestr:calendar",
@@ -35,7 +35,7 @@ fn calendar_schedule() -> Value {
 }
 fn policy(extra: Value) -> Value {
     let mut base = json!({"revision":2,"silent_mode":"unless_changed","pause_until_ms":null,"skip_dates":["2026-12-25"],
-                          "skip_timezone":null,"digest":null,"digest_since_ms":null,"trigger":null,"updated_ms":1});
+                          "skip_timezone":null,"trigger":null,"updated_ms":1});
     base.as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
@@ -71,12 +71,6 @@ fn the_form_reads_the_rule_in_plain_words_before_anything_is_sent() {
         istanbul.build().unwrap().summary,
         "Hourly at :37, every day, 09:00–23:00 Europe/Istanbul"
     );
-    istanbul.digest_on = true;
-    istanbul.digest_times = "09:00, 18:30".into();
-    assert_eq!(
-        istanbul.build().unwrap().policy["digest"],
-        json!({"timezone":"Europe/Istanbul","minutes":[540,1110]})
-    );
 }
 
 #[test]
@@ -91,28 +85,18 @@ fn bad_input_is_explained_not_sent() {
         (|f| f.every_hours = "30".into(), "Schedule"),
         (|f| f.start = "21:00".into(), "Schedule"),
         (|f| f.timezone = " ".into(), "time zone"),
-        (|f| f.digest_on = true, ""),
     ];
     for (mutate, expected) in cases {
         let mut form = filled();
         mutate(&mut form);
-        if expected.is_empty() {
-            // Digest on with the default time is fine.
-            assert!(form.build().is_ok());
-            continue;
-        }
         let message = form.build().unwrap_err();
         assert!(
             message.contains(expected),
             "{message} should mention {expected}"
         );
     }
-    let mut digest = filled();
-    digest.digest_on = true;
-    digest.digest_times = "soon".into();
-    assert!(digest.build().is_err());
     let mut gap = filled();
-    gap.on_message = true;
+    gap.on_other = true;
     gap.min_interval_s = "-5".into();
     assert!(gap.build().is_err());
 }
@@ -151,20 +135,23 @@ fn create_body_carries_only_owner_fields() {
 fn event_timers_need_something_that_starts_them() {
     let mut form = filled();
     form.kind = Kind::Event;
-    assert!(form.build().unwrap_err().contains("Choose what starts"));
+    assert!(form.build().unwrap_err().contains("Choose which new mail"));
     form.on_email = true;
     form.min_interval_s = "300".into();
+    assert!(form.build().unwrap_err().contains("mailbox"));
+    form.mail_account = " Work ".into();
+    assert!(form.build().unwrap_err().contains("every mail"));
+    form.mail_subject = "loan, offer\n\n this loan \n".into();
     let built = form.build().unwrap();
     assert_eq!(built.schedule, json!({"kind":"event"}));
     assert_eq!(
         built.policy["trigger"],
-        json!({"sources":["email"],"min_interval_s":300})
+        json!({"sources":["email"],"min_interval_s":300,
+            "mail":{"account":"Work","from":null,"subject":["loan, offer","this loan"]}})
     );
-    assert_eq!(built.summary, "When a new email arrives");
-    form.on_message = true;
     assert_eq!(
-        form.build().unwrap().summary,
-        "When a new message or email arrives"
+        built.summary,
+        "Runs on mail in Work with \"loan, offer\" and \"this loan\" in the subject"
     );
 }
 
@@ -173,8 +160,7 @@ fn editing_round_trips_and_only_changed_parts_are_sent() {
     let value = listed(
         calendar_schedule(),
         policy(
-            json!({"digest": {"timezone":"Europe/Berlin","minutes":[540]},
-        "trigger": {"sources":["message"],"min_interval_s":120}}),
+            json!({"trigger": {"sources":["other","email"],"min_interval_s":120,"mail":{"account":"Work","from":"bank.example","subject":["loan, offer"],"since_ms":5}}}),
         ),
     );
     let row = full_listing(&value, CONVERSATION).unwrap().rows.remove(0);
@@ -188,28 +174,30 @@ fn editing_round_trips_and_only_changed_parts_are_sent() {
         ("09:00", "20:00", "0")
     );
     assert_eq!(form.weekdays, [true, true, true, true, true, false, false]);
-    assert!(form.silent && form.digest_on && form.on_message && !form.on_email);
+    assert!(form.silent && form.on_other && form.on_email);
     assert_eq!(
-        (
-            form.digest_times.as_str(),
-            form.skip_dates.as_str(),
-            form.min_interval_s.as_str()
-        ),
-        ("09:00", "2026-12-25", "120")
+        (form.skip_dates.as_str(), form.min_interval_s.as_str()),
+        ("2026-12-25", "120")
     );
     // Untouched: the policy is saved, the schedule is not re-sent.
-    let (schedule, policy) = form.edit_bodies().unwrap();
-    assert!(schedule.is_none());
+    let (method, action, policy) = form.edit_request().unwrap();
+    assert_eq!((method, action), ("PUT", "policy"));
     assert_eq!(policy["expected_revision"], 2);
     assert_eq!(policy["policy"]["skip_dates"], json!(["2026-12-25"]));
     assert_eq!(policy["policy"]["pause_until_ms"], Value::Null);
-    // A changed window is sent with the timer's revision.
+    assert_eq!(
+        policy["policy"]["trigger"],
+        json!({"sources":["other","email"],"min_interval_s":120,
+            "mail":{"account":"Work","from":"bank.example","subject":["loan, offer"]}})
+    );
+    // A changed window is sent with the timer's revision, and the policy with it.
     form.end = "19:00".into();
-    let (schedule, _) = form.edit_bodies().unwrap();
-    let schedule = schedule.unwrap();
+    let (method, action, schedule) = form.edit_request().unwrap();
+    assert_eq!((method, action), ("POST", "schedule"));
+    assert_eq!(schedule["policy"], policy);
     assert_eq!(schedule["expected_revision"], 3);
     assert_eq!(schedule["schedule"]["end_minute"], 1140);
-    assert!(RuleForm::default().edit_bodies().is_err());
+    assert!(RuleForm::default().edit_request().is_err());
 }
 
 #[test]
@@ -219,14 +207,14 @@ fn instruction_edits_reuse_the_timer_revision_without_another_timer() {
     row.detail.instruction = Some("Check the recorded result.".into());
     let mut form = RuleForm::from_listed(&row);
     assert_eq!(form.instruction, "Check the recorded result.");
-    assert!(form.edit_bodies().unwrap().0.is_none());
+    assert_eq!(form.edit_request().unwrap().1, "policy");
     form.instruction = "Check once for the revised result.".into();
-    let edit = form.edit_bodies().unwrap().0.unwrap();
+    let edit = form.edit_request().unwrap().2;
     assert_eq!(edit["expected_revision"], row.detail.revision);
     assert_eq!(edit["text"], form.instruction);
     assert!(edit.get("namespace").is_none());
     form.instruction.clear();
-    assert!(form.edit_bodies().is_err());
+    assert!(form.edit_request().is_err());
 }
 
 #[test]
@@ -240,9 +228,9 @@ fn full_week_edits_normalise_to_every_day() {
         .remove(0);
     let form = RuleForm::from_listed(&row);
     assert_eq!(form.weekdays, [true; 7]);
-    let (changed, _) = form.edit_bodies().unwrap();
-    assert!(
-        changed.is_none(),
+    assert_eq!(
+        form.edit_request().unwrap().1,
+        "policy",
         "an unchanged every-day rule is not re-sent"
     );
 }
@@ -261,6 +249,6 @@ fn an_edit_keeps_an_active_pause() {
         policy(json!({"pause_until_ms": 1792700000000_i64})),
     );
     let row = full_listing(&value, CONVERSATION).unwrap().rows.remove(0);
-    let (_, policy) = RuleForm::from_listed(&row).edit_bodies().unwrap();
+    let (_, _, policy) = RuleForm::from_listed(&row).edit_request().unwrap();
     assert_eq!(policy["policy"]["pause_until_ms"], 1792700000000_i64);
 }

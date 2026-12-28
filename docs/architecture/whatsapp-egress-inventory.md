@@ -100,7 +100,6 @@ footer (quota and queue lines).
 | `reply_long_document` | Reply text over the 40,000 unit budget or 16 parts | The final text | First part + `… (full reply attached)` + footer, then `reply-<sha256[:10]>.md` | `send-document`, `text/markdown` | Journal hash over the document envelope |
 | `timer_final` | Acceptance of a timer occurrence's Deep run | `/timer-inputs`, `/timer-outcomes` (deliver false = silent), payload | As `reply_final`; silent runs export `NO_REPLY` | Timer, header `⏰ <label>` | Pseudo parent `v2timer-<uuid5(TIMER)>`; `no_reply` ack |
 | `ledger_continuation_final` | Acceptance of a task-ledger system continuation (`origin: ledger`) | `/timer-inputs?include=ledger` | As `timer_final` | Timer, no header (`source_timer_id` `ledger`) | As `timer_final` |
-| `digest` | A Core timer digest is pending | Core `pending_timer_digests` | Reply settings, scrub, goals line | Timer, no header (`digest`), parent text `Scheduled digest` | Export `uuid5(DIGEST, id)`; digest acknowledged once queued |
 
 ### Pseudo timer outputs
 
@@ -110,6 +109,7 @@ footer (quota and queue lines).
 | `post_operator` | A pending operator post | Same | Post text, scrub | Timer `router_update`, compact footer | Same |
 | `post_agent` | A pending agent post (label `question` maps to an assistant question) | Same | Post text, scrub, goals line | Timer `timer_reply` | Same |
 | `post_work_status` | A coordinator background post (`codex-coordinator-background-<ts>-<hex>`) | Same, plus work admission | Post text, no goals | Timer `progress` (`work-status`), sent only if admitted within 300 s | Same; withdrawn when the deadline passes |
+| `post_weekly_overview` | Core's weekly goals overview (`weekly-overview:<week>:<deadline>`) | Same | As `post_operator` | As `post_operator`; Core only, checked again before the send | Same; withdrawn after the deadline in its key |
 | `web_mirror` | An owner web or API message the adapter did not admit | Conversation snapshot rows with `origin` web/api | App file notes → `📎 You shared…`, 3,500 characters, scrub | Timer, parent `🖥️ (web)`, export is a notice | `uuid5(WEB, mirror:<id>)` |
 | `web_answer` | Acceptance of that message's Deep run | Matched runs, `/accepted-results`, payload | Reply settings, reply files, Needs you, goals line | Timer, parent `🖥️ (web) ↩ <excerpt>` | `uuid5(WEB, answer:<id>)`; after 5 h kept only while the message waits, its run works, or its answer was accepted in the last 5 h; dropped after a failed run |
 | `web_answer_noted` | That answer is silent and the message was an operator note | Same | `Noted.` | Timer | Same ID as `web_answer` |
@@ -257,7 +257,7 @@ sooner than 30 minutes and a heartbeat's "N min so far" can restart; no output
 is duplicated. While Core owns the account, the egress runtime's producer
 (`whatsapp::egress::runtime`) drives a bound binding when its work
 fingerprint changes or it is due: the slices above, then the binding's
-conversation posts and timer digests. The standalone
+conversation posts. The standalone
 `observer::run_binding` loop still starts only with
 `ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER=1` (default off). Per-binding settings
 come in as a `BindingPolicy`, enrolled from the manifest's `egress_policy`
@@ -325,11 +325,11 @@ keeps this table equal to the registry.
 | `reply_long_document` | reply | core |
 | `timer_final` | reply | core |
 | `ledger_continuation_final` | reply | core |
-| `digest` | reply | core |
 | `post_coordinator` | mirror | core |
 | `post_operator` | mirror | core |
 | `post_agent` | mirror | core |
 | `post_work_status` | mirror | core |
+| `post_weekly_overview` | mirror | core |
 | `web_mirror` | mirror | core |
 | `web_answer` | mirror | core |
 | `web_answer_noted` | mirror | core |

@@ -88,6 +88,27 @@ fn sql(root: &Temporary, statement: &str) {
     );
 }
 #[tokio::test]
+async fn start_again_reaches_its_route_only_in_the_owners_browser() {
+    use tower::ServiceExt;
+    let (root, state, conversation, _) = fixture().await;
+    // The path the button posts to and `request.js` lets through.
+    let press = || async {
+        let mut request = axum::http::Request::post(format!(
+            "/api/v2/conversations/{conversation}/runs/{}/start-again",
+            Uuid::new_v4()
+        ));
+        *request.headers_mut().unwrap() = authorized();
+        let request = request.body(axum::body::Body::empty()).unwrap();
+        let router = crate::router(state.clone());
+        router.oneshot(request).await.unwrap().status()
+    };
+    assert_eq!(press().await, StatusCode::CONFLICT, "no such broken turn");
+    sql(&root, "UPDATE auth_sessions SET kind='service_browser'");
+    assert_eq!(press().await, StatusCode::UNAUTHORIZED);
+    state.store.close().await;
+}
+
+#[tokio::test]
 async fn settle_stale_http_keeps_owner_guards_and_refuses_ordinary_input_without_writes() {
     let (root, state, conversation, message) = fixture().await;
     let mut variants = vec![(headers(None, AUTHORITY), StatusCode::UNAUTHORIZED)];

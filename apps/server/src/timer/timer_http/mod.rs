@@ -5,6 +5,7 @@ pub(crate) use conversation::inputs_document as timer_inputs_document;
 pub mod durable;
 mod ledger_inputs;
 mod owner_controller;
+pub(crate) mod weekly_overview;
 pub use owner_controller::DurableOwnerController;
 pub mod dto;
 use crate::{AppState, Error};
@@ -66,6 +67,11 @@ fn error(e: HistoryError) -> Error {
             StatusCode::CONFLICT,
             "conversation_archived",
             "This chat is archived. Its timers stay stopped.",
+        ),
+        HistoryError::UnknownMailbox => Error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "timer_mailbox_unknown",
+            "No mail was copied from a mailbox with this name yet. Use the name that the Inbox shows. A new mailbox works after its first copied mail.",
         ),
         HistoryError::Unavailable => Error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -260,14 +266,6 @@ pub fn routes(controller: DurableOwnerController) -> Router<AppState> {
         .route(
             "/api/v2/conversations/{id}/timer-outcomes",
             post(calendar::outcome),
-        )
-        .route(
-            "/api/v2/conversations/{id}/timer-digests",
-            get(calendar::digests),
-        )
-        .route(
-            "/api/v2/conversations/{id}/timer-digests/{digest}/delivered",
-            post(calendar::digest_delivered),
         )
         .layer(Extension(controller))
 }

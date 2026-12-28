@@ -19,6 +19,7 @@
 
 use super::*;
 use crate::ledger::system_admit::{self, Facts, Gate, SYSTEM_WINDOW_KEY};
+use crate::ledger::system_deadline;
 use crate::ResourceError;
 use orkestr_v2_contracts::{ConversationId, EventId, MessageId, MAX_QUEUED_WINDOW_REQUESTS};
 
@@ -106,6 +107,21 @@ impl Store {
                 );
             }
         }
+        match self.schedule_deadline_starts(&owner, now).await {
+            Ok(()) => {}
+            Err(
+                error @ (RuntimeStoreError::Unauthorized
+                | RuntimeStoreError::Fenced
+                | RuntimeStoreError::Expired),
+            ) => return Err(error),
+            Err(error) => {
+                tick.skipped += 1;
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"ledger_deadline_sweep_failed","reason":format!("{error:?}")})
+                );
+            }
+        }
         let mut tx = self.pool.begin().await.map_err(db)?;
         context.validate(&mut tx).await?;
         let due = system_admit::due(&mut tx, &owner, now, PASS_LIMIT)
@@ -144,6 +160,26 @@ impl Store {
             }
         }
         Ok(tick)
+    }
+
+    async fn schedule_deadline_starts(&self, owner: &OwnerId, now: i64) -> Result<()> {
+        let owner = owner.to_string();
+        let context = self.context()?;
+        let mut read = self.pool.begin().await.map_err(db)?;
+        context.validate(&mut read).await?;
+        let needed = system_deadline::needed(&mut read, &owner, now)
+            .await
+            .map_err(runtime)?;
+        read.commit().await.map_err(db)?;
+        if !needed {
+            return Ok(());
+        }
+        let mut tx = self.begin_writer().await?;
+        context.validate(&mut tx).await?;
+        system_deadline::schedule_near(&mut tx, &owner, now)
+            .await
+            .map_err(runtime)?;
+        tx.commit().await.map_err(db)
     }
 
     async fn recover_continuous_goals(&self, owner: &OwnerId, now: i64) -> Result<u32> {

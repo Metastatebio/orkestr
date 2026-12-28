@@ -1,16 +1,23 @@
 use super::*;
-use crate::production_runtime::tests::{setup, Case};
+use crate::production_runtime::{
+    observation_tests::input,
+    tests::{setup, Case},
+    thread_asks::tests::next_turn,
+};
 use crate::timers::{
     authority::DurableTimerEnable,
     calendar_timer::CalendarTimerCreate,
     outcome::OutcomeKind,
-    policy::{DigestConfig, PolicyUpdate, SilentMode, TriggerConfig, TriggerSource},
+    policy::{PolicyUpdate, SilentMode, TriggerConfig, TriggerSource},
     *,
 };
-use orkestr_v2_contracts::{CalendarRule, ConversationId};
+use orkestr_v2_application::runtime::ProviderEvent;
+use orkestr_v2_contracts::CalendarRule;
 
 #[path = "timer_schedule_event_edit_tests.rs"]
 mod event_edits;
+#[path = "timer_schedule_mail_tests.rs"]
+mod mail_starts;
 
 fn every_hour_utc() -> CalendarRule {
     CalendarRule {
@@ -30,7 +37,6 @@ fn quiet() -> PolicyUpdate {
         pause_until_ms: None,
         skip_dates: vec![],
         skip_timezone: None,
-        digest: None,
         trigger: None,
     }
 }
@@ -517,12 +523,113 @@ mod event_triggers {
     use super::*;
 
     #[tokio::test]
+    async fn a_timer_with_an_event_field_of_a_later_release_loads_and_keeps_it() {
+        let f = setup().await;
+        let plain = || TriggerConfig {
+            sources: vec![TriggerSource::Other],
+            min_interval_s: 0,
+            other: Default::default(),
+            mail: None,
+        };
+        let mut policy = quiet();
+        policy.trigger = Some(plain());
+        let namespace = create(&f, TimerSchedule::Event, policy, "later").await;
+        sqlx::query("UPDATE timer_policies SET trigger_json=json_set(trigger_json,'$.later',json('{\"a\":1}'))")
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        let paused = f
+            .store
+            .pause_timer(&f.token, &f.owner, namespace, Some(1))
+            .await
+            .unwrap();
+        // A whole policy from a page that does not know the field.
+        let mut whole = quiet();
+        whole.trigger = Some(plain());
+        f.store
+            .set_timer_policy(&f.token, &f.owner, namespace, paused.revision, &whole)
+            .await
+            .unwrap();
+        let kept: String =
+            sqlx::query_scalar("SELECT json_extract(trigger_json,'$.later') FROM timer_policies")
+                .fetch_one(&f.store.pool)
+                .await
+                .unwrap();
+        assert_eq!(kept, r#"{"a":1}"#);
+        finish(f).await;
+    }
+
+    /// One mail waits for 1000 minutes; it is late only while its timer may start.
+    #[tokio::test]
+    async fn events_of_a_resting_timer_are_not_late() {
+        let f = setup().await;
+        let mut policy = quiet();
+        policy.trigger = Some(TriggerConfig {
+            sources: vec![TriggerSource::Other],
+            min_interval_s: 0,
+            other: Default::default(),
+            mail: None,
+        });
+        let namespace = create(&f, TimerSchedule::Event, policy, "resting").await;
+        let now = clock(&f).await;
+        let came = now - 1000 * 60_000;
+        sqlx::query("INSERT INTO timer_trigger_events(owner_id,namespace,event_key,source,received_ms,state) VALUES(?,?,'mail','email',?,'pending')")
+            .bind(f.owner.to_string())
+            .bind(namespace.to_string())
+            .bind(came)
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        let levels = |change: String| {
+            let store = &f.store;
+            async move {
+                sqlx::raw_sql(&change).execute(&store.pool).await.unwrap();
+                let read = store.check_service_levels().await.unwrap().unwrap();
+                let value = |name| read.levels.iter().find(|l| l.name == name).unwrap().value;
+                (value("events_waiting"), value("mail_started"))
+            }
+        };
+        let late = (Some(1.0), Some(0.0));
+        let set = |change: &str| format!("UPDATE timer_policies SET {change}");
+        assert_eq!(levels(String::new()).await, late);
+        for until in [now + 60_000, now - 60_000] {
+            let paused = set(&format!("pause_until_ms={until}"));
+            assert_eq!(levels(paused).await, (Some(0.0), None));
+        }
+        // Long after the pause it should have started; the mail is still no miss.
+        let ended = set(&format!("pause_until_ms={}", now - 30 * 60_000));
+        assert_eq!(levels(ended).await, (Some(1.0), None));
+        assert_eq!(levels(set("pause_until_ms=NULL")).await, late);
+
+        let skipped =
+            "skip_timezone='UTC',skip_dates_json=json_array(date('now','-1 day'),date('now'))";
+        assert_eq!(levels(set(skipped)).await, (Some(0.0), None));
+        assert_eq!(levels(set("skip_dates_json='[]'")).await, late);
+
+        let starts = format!("INSERT INTO dormant_timer_claims(owner_id,namespace,request_key,generation,due_ms,claim_id,conversation_id,source_digest)
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<24)
+            SELECT owner_id,namespace,'event:'||i,generation,{came}-i,'claim-'||i,conversation_id,source_digest FROM dormant_timers,n");
+        assert_eq!(
+            levels(starts).await,
+            late,
+            "only mail starts have this limit"
+        );
+        let mail = set("trigger_json=json_set(trigger_json,'$.mail',json_object('account','one'))");
+        assert_eq!(levels(mail).await, (Some(0.0), None));
+        let fewer = "UPDATE dormant_timer_claims SET due_ms=1 WHERE request_key='event:1'";
+        assert_eq!(levels(fewer.into()).await, late);
+        finish(f).await;
+    }
+
+    #[tokio::test]
     async fn event_triggers_run_on_inbound_events_and_coalesce_bursts() {
         let f = setup().await;
         let mut policy = quiet();
         policy.trigger = Some(TriggerConfig {
-            sources: vec![TriggerSource::Message, TriggerSource::Email],
+            sources: vec![TriggerSource::Other],
             min_interval_s: 3600,
+            mail: None,
+            other: Default::default(),
         });
         let namespace = create(&f, TimerSchedule::Event, policy, "events").await;
         // Never due by the clock.
@@ -543,18 +650,13 @@ mod event_triggers {
                     .unwrap()
             }
         };
-        assert_eq!(record(TriggerSource::Message, "wa-1").await, 1);
+        assert_eq!(record(TriggerSource::Other, "wa-1").await, 1);
         assert_eq!(
-            record(TriggerSource::Message, "wa-1").await,
+            record(TriggerSource::Other, "wa-1").await,
             0,
             "replay is idempotent"
         );
-        assert_eq!(record(TriggerSource::Email, "mail-9").await, 1);
-        assert_eq!(
-            record(TriggerSource::Other, "x").await,
-            0,
-            "not a listened source"
-        );
+        assert_eq!(record(TriggerSource::Other, "hook-9").await, 1);
         assert_eq!(
             f.handle.pending_timer_trigger_namespaces(10).await.unwrap(),
             vec![namespace]
@@ -599,7 +701,7 @@ mod event_triggers {
             1
         );
         // Inside the minimum interval a new event waits instead of running.
-        assert_eq!(record(TriggerSource::Message, "wa-2").await, 1);
+        assert_eq!(record(TriggerSource::Other, "wa-2").await, 1);
         assert!(f
             .handle
             .admit_authorized_trigger_turn(&issuer, namespace, true)
@@ -612,28 +714,59 @@ mod event_triggers {
         );
         // The clock cadence is untouched by event runs.
         assert!(next_due(&f, namespace).await >= policy::FOREVER_MS);
-        // A pause drops what arrives during it.
-        f.store
-            .pause_timer(
-                &f.token,
-                &f.owner,
-                namespace,
-                Some(clock(&f).await + 3_600_000),
-            )
-            .await
-            .unwrap();
+        // A pause of the timer or of the chat keeps what arrives during it.
+        let until = Some(clock(&f).await + 3_600_000);
+        let pause = |until| f.store.pause_timer(&f.token, &f.owner, namespace, until);
+        let pause_chat = |until| {
+            f.store
+                .pause_conversation_timers(&f.token, &f.owner, &f.conversation, until)
+        };
+        pause(until).await.unwrap();
+        pause_chat(until).await.unwrap();
+        assert_eq!(record(TriggerSource::Other, "wa-3").await, 1);
         assert!(f
             .handle
             .admit_authorized_trigger_turn(&issuer, namespace, true)
             .await
             .unwrap()
             .is_none());
-        assert!(f
-            .handle
-            .pending_timer_trigger_namespaces(10)
+        let pending = || async { f.handle.pending_timer_trigger_namespaces(10).await.unwrap() };
+        let listed = || async {
+            let timers = f
+                .store
+                .conversation_timers(&f.token, &f.owner, &f.conversation);
+            timers.await.unwrap().remove(0).stats.waiting_since_ms
+        };
+        assert!(pending().await.is_empty());
+        assert!(listed().await.is_some());
+        pause(None).await.unwrap();
+        assert!(pending().await.is_empty(), "the chat is still paused");
+        pause_chat(None).await.unwrap();
+        assert_eq!(pending().await, vec![namespace]);
+        // The end of the pause gives one start for both, once the last run is long ago.
+        sqlx::query(
+            "UPDATE timer_policies SET trigger_json=json_set(trigger_json,'$.min_interval_s',0)",
+        )
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+        let admit = || {
+            f.handle
+                .admit_authorized_trigger_turn(&issuer, namespace, true)
+        };
+        assert!(admit().await.unwrap().is_some());
+        assert!(admit().await.unwrap().is_none());
+        assert!(pending().await.is_empty() && listed().await.is_none());
+        // Switched off during a pause: its events end and start nothing later.
+        pause(until).await.unwrap();
+        assert_eq!(record(TriggerSource::Other, "wa-4").await, 1);
+        sqlx::query("UPDATE dormant_timers SET state='disabled'")
+            .execute(&f.store.pool)
             .await
-            .unwrap()
-            .is_empty());
+            .unwrap();
+        assert_eq!(pending().await, vec![namespace]);
+        assert!(admit().await.unwrap().is_none());
+        assert!(pending().await.is_empty());
         finish(f).await;
     }
 }
@@ -737,117 +870,71 @@ mod quiet_delivery {
     }
 
     #[tokio::test]
-    async fn digest_collects_quiet_runs_once_per_slot() {
+    async fn an_event_counts_as_started_when_its_deep_run_started() {
         let f = setup().await;
         let mut policy = quiet();
-        // Every hour is a digest slot, so one is always due.
-        policy.digest = Some(DigestConfig {
-            timezone: "Europe/Istanbul".into(),
-            minutes: (0..24).map(|h| h * 60).collect(),
+        policy.trigger = Some(TriggerConfig {
+            sources: vec![TriggerSource::Other],
+            min_interval_s: 0,
+            mail: None,
+            other: Default::default(),
         });
-        let namespace = create(
-            &f,
-            TimerSchedule::Calendar(every_hour_utc()),
-            policy,
-            "digest",
-        )
-        .await;
-        let mut claims = Vec::new();
-        for _ in 0..4 {
-            make_overdue(&f, namespace).await;
-            claims.push(fire(&f, namespace).await.claim.claim_id);
-        }
-        let marker = "[orkestr-attachment manifest=6a0e0c1a-0000-4000-8000-000000000001 reference=6a0e0c1a-0000-4000-8000-000000000002 name=\"list.pdf\"]";
-        let with_file = format!("LOW_SIGNAL: two promo mails\n{marker}");
-        for (claim, text) in claims.iter().zip([
-            "NO_NEWS",
-            "NO_NEWS",
-            with_file.as_str(),
-            "NO_NEWS: nothing from recruiters",
-        ]) {
-            let outcome = f
-                .store
-                .record_timer_outcome(&f.token, &f.owner, &f.conversation, *claim, text)
+        let namespace = create(&f, TimerSchedule::Event, policy, "started").await;
+        for key in ["one", "two"] {
+            f.store
+                .record_timer_trigger(
+                    &f.token,
+                    &f.owner,
+                    &f.conversation,
+                    TriggerSource::Other,
+                    key,
+                )
                 .await
                 .unwrap();
-            assert!(!outcome.kind.deliver());
-            assert!(!outcome.summary.contains("orkestr-attachment"));
         }
-        // A result stored before file names were kept: its marker is cut.
-        sqlx::query("UPDATE timer_outcomes SET summary=summary || ' [orkestr-attachment manifest=6a0e' WHERE summary LIKE 'nothing from%'")
-            .execute(&f.store.pool)
-            .await
-            .unwrap();
-        // The digest only covers runs after it was configured: nothing due yet.
-        assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 0);
-        sqlx::query("UPDATE timer_policies SET digest_since_ms=digest_since_ms-172800000")
-            .execute(&f.store.pool)
-            .await
-            .unwrap();
-        assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 1);
-        // Same slot: no second digest.
-        assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 0);
-        let pending = f
-            .store
-            .pending_timer_digests(&f.token, &f.owner, &f.conversation, 10)
-            .await
-            .unwrap();
-        assert_eq!(pending.len(), 1);
-        let text = &pending[0].text;
-        assert_eq!(pending[0].item_count, 4);
-        assert!(
-            text.contains("Digest: Synthetic digest - 4 quiet runs"),
-            "{text}"
-        );
-        assert!(text.contains("Nothing new in 2 runs."), "{text}");
-        assert!(
-            text.contains("two promo mails") && text.contains("nothing from recruiters"),
-            "{text}"
-        );
-        // The file goes with the digest; the timer screen only names it.
-        assert!(text.ends_with(&format!("\n{marker}")), "{text}");
-        assert_eq!(text.matches("orkestr-attachment").count(), 1, "{text}");
-        let screen = f
-            .store
-            .recent_timer_digests(&f.token, &f.owner, &f.conversation, 10)
-            .await
-            .unwrap();
-        assert!(screen[0].text.contains("list.pdf"));
-        assert!(!screen[0].text.contains("orkestr-attachment"));
-        assert!(f
-            .store
-            .acknowledge_timer_digest(
-                &f.token,
-                &f.owner,
-                &ConversationId(Uuid::new_v4()),
-                pending[0].id
-            )
-            .await
-            .is_err());
-        f.store
-            .acknowledge_timer_digest(&f.token, &f.owner, &f.conversation, pending[0].id)
-            .await
-            .unwrap();
-        assert!(f
-            .store
-            .pending_timer_digests(&f.token, &f.owner, &f.conversation, 10)
+        let issuer = f.handle.authorize_timer_scheduler(namespace).await.unwrap();
+        f.handle
+            .admit_authorized_trigger_turn(&issuer, namespace, true)
             .await
             .unwrap()
-            .is_empty());
-        assert_eq!(
-            f.store
-                .recent_timer_digests(&f.token, &f.owner, &f.conversation, 10)
-                .await
-                .unwrap()
-                .len(),
-            1
-        );
-        // The held runs were consumed by that digest and are not repeated.
-        sqlx::query("DELETE FROM timer_digests")
+            .unwrap();
+        let read = f.store.check_service_levels().await.unwrap().unwrap();
+        for outcome in ["admitted", "coalesced"] {
+            let counted = read.counts.iter();
+            let mut counted = counted.filter(|c| c.what == "events" && c.outcome == outcome);
+            assert_eq!(counted.next().map(|c| c.value), Some(1), "{outcome}");
+        }
+        assert!(read.levels.iter().all(|level| level.met() != Some(false)));
+        // Only the copy records mail; one of these stands in for it.
+        sqlx::query("UPDATE timer_trigger_events SET source='email' WHERE event_key='two'")
             .execute(&f.store.pool)
             .await
             .unwrap();
-        assert_eq!(f.handle.generate_timer_digests().await.unwrap(), 0);
+        // A claim is no start: both events stay late until the Deep run starts.
+        let levels = |minutes: i64| {
+            let store = &f.store;
+            async move {
+                sqlx::query("UPDATE timer_trigger_events SET received_ms=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)-60000*?")
+                    .bind(minutes)
+                    .execute(&store.pool)
+                    .await
+                    .unwrap();
+                let read = store.check_service_levels().await.unwrap().unwrap();
+                let value = |name| read.levels.iter().find(|l| l.name == name).unwrap().value;
+                (value("events_waiting"), value("mail_started"))
+            }
+        };
+        assert_eq!(levels(1).await, (Some(0.0), None));
+        assert_eq!(levels(1000).await, (Some(2.0), Some(0.0)));
+        let turn = next_turn(&f, &f.conversation, "mail").await;
+        assert_eq!(levels(1000).await, (Some(2.0), Some(0.0)));
+        let started = input(&turn, 1, ProviderEvent::Started);
+        f.handle
+            .append_provider_event(&f.owner, &turn, &started)
+            .await
+            .unwrap();
+        assert_eq!(levels(1000).await, (Some(0.0), Some(0.0)));
+        assert_eq!(levels(1).await, (Some(0.0), Some(100.0)));
         finish(f).await;
     }
 }

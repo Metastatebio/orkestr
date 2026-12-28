@@ -3,50 +3,53 @@ use crate::{
     ledger_controller::{LedgerFeedback, LedgerState},
     task_center_client::{BrowserTaskCenter, TaskCenterRead},
     task_center_controller::{use_task_center, TaskCenterAccess},
-    task_center_rows::conversation_title,
-    thread_overview::verified_outcome,
+    task_center_rows::chat_title,
 };
 use dioxus::prelude::*;
 use orkestr_v2_contracts::{
-    ledger::{WorkEvidenceKind, VERIFIED_OUTCOME_WINDOW_MS},
-    task_center::{GoalThreadFilter, ThreadListQuery},
+    ledger::{
+        ProgressKind, ProgressMark, Verification, WorkEvidenceKind, VERIFIED_OUTCOME_WINDOW_MS,
+    },
+    task_center::{GoalThreadFilter, ThreadListQuery, ThreadSummary},
 };
 use orkestr_v2_ui::{
-    ledger, message_time,
+    message_time,
     route::{InputBookmark, Route, Tab},
-    task_center::{requires_owner, TaskFilters},
+    task_center::TaskFilters,
 };
 use std::{cmp::Reverse, collections::BTreeMap};
 
 #[component]
 pub fn Ledger(route: Route, csrf: String) -> Element {
     let ledger = use_context::<LedgerState>();
-    if route == Route::Ledger {
-        return rsx! { Today {} };
+    // Links to the former second overview open Today.
+    if matches!(
+        &route,
+        Route::Ledger
+            | Route::LedgerAll(TaskFilters {
+                conversation: None,
+                ..
+            })
+    ) {
+        return rsx! { Today { csrf } };
     }
-    let all = Route::LedgerAll(TaskFilters::default()).hash();
     rsx! {
         section { class: "ledger-page task-center",
             LedgerFeedback { thread: None }
-            if route == Route::LedgerAlerts {
-                a { href: all, "Back to All threads" }
-                crate::operator_alerts_view::Alerts { now_ms: (ledger.clock)(), csrf }
-            } else if let Route::LedgerAll(filters) = &route {
-                a { href: Route::Ledger.hash(), "Back to Today" }
-                if let Some(conversation) = &filters.conversation {
-                    div { key: "current-work-{conversation}",
-                        crate::current_work::CurrentWork { conversation: conversation.to_string() }
-                    }
-                } else {
-                    crate::thread_overview::ThreadOverview {}
+            a { href: Route::Ledger.hash(), "Back to Today" }
+            if let Route::LedgerAll(TaskFilters { conversation: Some(conversation), .. }) = &route {
+                div { key: "current-work-{conversation}",
+                    crate::current_work::CurrentWork { conversation: conversation.to_string() }
                 }
+            } else {
+                crate::operator_alerts_view::Alerts { now_ms: (ledger.clock)(), csrf }
             }
         }
     }
 }
 
 #[component]
-fn Today() -> Element {
+fn Today(csrf: String) -> Element {
     use_task_center();
     let access = use_context::<TaskCenterAccess>();
     let ledger = access.ledger;
@@ -75,21 +78,6 @@ fn Today() -> Element {
     let outcomes = outcomes.read();
     let loaded = outcomes.as_ref().and_then(Option::as_ref);
     let now = (ledger.clock)().max(loaded.map_or(0, |(checked_at, _)| *checked_at));
-    let snapshot = ledger.requests.snapshot.read();
-    let questions = snapshot
-        .as_ref()
-        .filter(|_| ledger.requests.read_error.read().is_empty());
-    let decisions: Vec<_> = questions
-        .into_iter()
-        .flat_map(ledger::NeedsYou::threads)
-        .flat_map(|(id, items)| {
-            let title = ledger::conversation_label(items, id);
-            items
-                .iter()
-                .filter(move |item| requires_owner(item, now))
-                .map(move |item| (id, title.clone(), &item.request))
-        })
-        .collect();
     let changed: Vec<_> = loaded
         .into_iter()
         .flat_map(|(_, rows)| rows)
@@ -97,24 +85,7 @@ fn Today() -> Element {
         .collect();
     rsx! {
         div { class: "ledger-page task-center ledger-today",
-            section { "aria-labelledby": "today-needs-you",
-                h3 { id: "today-needs-you", "Needs you" }
-                if !decisions.is_empty() {
-                    ul {
-                        for (id, title, request) in decisions {
-                            li { key: "{request.id}", "data-request": "{request.short_ref}",
-                                a { href: Route::Conversation { id: id.into(), tab: Tab::Chat }.hash(), "{title}" }
-                                " · {request.question} · "
-                                a { class: "today-answer", href: Route::ConversationRequest {
-                                    id: id.into(), request: request.id.to_string(),
-                                }.hash(), "Answer" }
-                            }
-                        }
-                    }
-                } else if questions.is_some_and(|snapshot| snapshot.omitted() == 0) {
-                    p { "Nothing needs you" }
-                }
-            }
+            crate::today_view::TodayList { csrf: csrf.clone() }
             if !changed.is_empty() {
                 section { "aria-labelledby": "today-changed",
                     h3 { id: "today-changed", "What changed" }
@@ -136,7 +107,6 @@ fn Today() -> Element {
                     }
                 }
             }
-            a { class: "today-all", href: Route::LedgerAll(TaskFilters::default()).hash(), "All threads" }
             a { class: "today-inbox", href: Route::LedgerAlerts.hash(), "Inbox" }
         }
     }
@@ -148,6 +118,21 @@ struct Outcome {
     summary: String,
     at: i64,
     original: Option<InputBookmark>,
+}
+
+fn verified_outcome(row: &ThreadSummary) -> Option<&ProgressMark> {
+    row.outcome_before_checkpoint
+        .as_ref()
+        .or(row.last_verified_progress.as_ref())
+        .filter(|mark| {
+            matches!(
+                mark.progress_kind,
+                ProgressKind::Deliverable | ProgressKind::BlockerResolution
+            ) && matches!(
+                mark.evidence.evidence.verification,
+                Verification::Verified { .. }
+            ) && !mark.summary.trim().is_empty()
+        })
 }
 
 fn in_window(at: i64, now: i64) -> bool {
@@ -181,7 +166,7 @@ async fn read_outcomes(since: i64) -> Result<Vec<Outcome>, crate::transport::Fai
                 id.clone(),
                 Outcome {
                     id,
-                    title: conversation_title(&row.conversation).into(),
+                    title: chat_title(&row.conversation).into(),
                     summary: mark.summary.trim().into(),
                     at: mark.occurred_ms,
                     original,

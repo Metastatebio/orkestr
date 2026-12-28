@@ -3,6 +3,8 @@
 use super::*;
 
 pub const GOALS_PER_CONVERSATION: usize = 32;
+/// Goals a chat may have open (neither paused nor done) at once.
+pub const OPEN_GOALS_MAX: usize = 3;
 pub const GOAL_CHANGE_NOTE: &str = "[The owner changed your goals. Re-read your ledger snapshot.]";
 pub const GOAL_OBJECTIVE_MAX: usize = 2_000;
 pub const GOAL_BLOCKERS_MAX: usize = 8;
@@ -18,6 +20,33 @@ pub enum GoalStatus {
     Failed,
     #[default]
     Unknown,
+}
+
+impl GoalStatus {
+    pub fn is_open(self) -> bool {
+        !matches!(self, Self::Paused | Self::Done)
+    }
+}
+
+/// Where an unpaused goal stands against its date. Derived on read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalPace {
+    NoDate,
+    OnTime,
+    Late,
+    Done,
+}
+
+impl GoalPace {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NoDate => "no date",
+            Self::OnTime => "on time",
+            Self::Late => "late",
+            Self::Done => "done",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +108,15 @@ impl GoalEvidence {
 pub struct GoalState {
     pub title: String,
     pub objective: Option<String>,
+    /// What is reached by `due`, for example "50 per week".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// The last day of the goal, as YYYY-MM-DD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    /// When the goal became done. Core sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_ms: Option<i64>,
     pub status: GoalStatus,
     pub owner: GoalOwner,
     /// Durable provenance of an explicit owner edit, independent of last actor.
@@ -97,11 +135,40 @@ pub struct GoalState {
     pub next_recommendation: Option<String>,
 }
 
+impl GoalState {
+    /// Set what the change names. An empty text clears the field.
+    pub fn aim(&mut self, target: Option<&str>, due: Option<&str>) {
+        for (field, value) in [(&mut self.target, target), (&mut self.due, due)] {
+            if let Some(value) = value {
+                *field = (!value.is_empty()).then(|| value.to_owned());
+            }
+        }
+    }
+
+    /// `today` is the owner's date as YYYY-MM-DD, so text order is date order.
+    pub fn pace(&self, today: &str) -> Option<GoalPace> {
+        match (self.status, &self.due) {
+            (GoalStatus::Paused, _) => None,
+            (GoalStatus::Done, _) => Some(GoalPace::Done),
+            (_, None) => Some(GoalPace::NoDate),
+            (_, Some(due)) if due.as_str() < today => Some(GoalPace::Late),
+            _ => Some(GoalPace::OnTime),
+        }
+    }
+}
+
+pub(super) fn valid_aim(target: Option<&str>, due: Option<&str>) -> bool {
+    target.is_none_or(|v| v.is_empty() || valid_ledger_text(v, LEDGER_TITLE_MAX))
+        && due.is_none_or(|v| v.is_empty() || valid_date(v))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerGoal {
     pub id: LedgerGoalId,
     #[serde(flatten)]
     pub state: GoalState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<GoalPace>,
     #[serde(default)]
     pub kind: IterationKind,
     pub revision: i64,
@@ -247,6 +314,15 @@ pub struct GoalUpdate {
     /// Required for the first update only. Identity stays stable thereafter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// An empty target or date clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    /// The goal revision this change is based on. Required to change a target
+    /// or date that is already set, so a newer change by the owner stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<GoalStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -268,6 +344,7 @@ pub struct GoalUpdate {
 impl GoalUpdate {
     pub(super) fn is_valid(&self) -> bool {
         !self.goal_id.0.is_nil()
+            && valid_aim(self.target.as_deref(), self.due.as_deref())
             && self
                 .title
                 .as_deref()
@@ -335,5 +412,27 @@ impl GoalEvent {
                 .reason_code
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_goal_is_late_only_after_its_last_day() {
+        let mut goal = GoalState {
+            status: GoalStatus::Active,
+            ..Default::default()
+        };
+        assert_eq!(goal.pace("2027-01-31"), Some(GoalPace::NoDate));
+        goal.aim(Some("50 per week"), Some("2027-01-31"));
+        assert_eq!(goal.pace("2027-01-31"), Some(GoalPace::OnTime));
+        assert_eq!(goal.pace("2027-02-01"), Some(GoalPace::Late));
+        goal.status = GoalStatus::Done;
+        assert_eq!(goal.pace("2027-02-01"), Some(GoalPace::Done));
+        goal.status = GoalStatus::Paused;
+        assert_eq!(goal.pace("2027-02-01"), None);
+        assert!(!valid_aim(None, Some("31.01.2027")));
     }
 }

@@ -138,7 +138,6 @@ impl<C: CoreView> Pass<'_, C> {
             reason: &reason,
             timer: data.timer(),
             post: truthy(data.post.as_ref()),
-            digest: truthy(data.digest.as_ref()),
             timer_label: label.as_deref(),
             retry_withheld: data
                 .retry_withheld

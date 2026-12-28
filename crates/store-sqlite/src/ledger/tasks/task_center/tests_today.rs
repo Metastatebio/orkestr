@@ -1,0 +1,256 @@
+use crate::ledger::tests_fixture::*;
+use crate::production_runtime::ledger_fixture::Cut;
+use orkestr_v2_contracts::{
+    ledger::RequestOpen,
+    task_center::{SignalKind, Today},
+    ConversationId, InputAuthor, MessageId,
+};
+use uuid::Uuid;
+
+async fn read(lab: &Lab) -> Today {
+    lab.store()
+        .today(lab.case.browser(), lab.case.owner(), &[])
+        .await
+        .unwrap()
+}
+
+fn chats(today: &Today) -> [Vec<Uuid>; 3] {
+    let needs = today.needs_you.iter().flat_map(|group| &group.requests);
+    [
+        needs.map(|row| row.item.request.conversation_id).collect(),
+        (today.stuck.iter().flatten())
+            .map(|row| row.conversation.id.0)
+            .collect(),
+        (today.running.iter().flatten())
+            .map(|row| row.conversation.id.0)
+            .collect(),
+    ]
+}
+
+async fn enrolled(lab: &Lab, name: &str) -> ConversationId {
+    let chat = lab.case.conversation(name).await;
+    lab.store()
+        .ledger_enroll(lab.case.browser(), lab.case.owner(), &chat, true)
+        .await
+        .unwrap();
+    chat
+}
+
+#[tokio::test]
+async fn a_question_a_failed_job_and_a_running_job_are_each_listed_once() {
+    // The asking chat also has a running turn: it is listed as a question only.
+    let lab = Lab::named("Asks").await;
+    let asks = lab.c.0;
+    let failed = enrolled(&lab, "Fails").await;
+    lab.case.running_turn(&failed, "fails").await;
+    let runs = enrolled(&lab, "Runs").await;
+    lab.case.running_turn(&runs, "runs").await;
+    let queued = enrolled(&lab, "Waits").await;
+    lab.case
+        .message(&queued, "waits", "Later", Some(InputAuthor::Owner), true)
+        .await;
+    sqlx::query(
+        "INSERT INTO execution_window_queue(owner_id,conversation_id,request_key,semantic_digest,
+           message_id,event_id,input_request_key,state,queued_at_ms)
+         SELECT i.owner_id,e.conversation_id,'waits','synthetic',e.message_id,e.id,'waits','queued',?2
+         FROM events e JOIN messages i ON i.id=e.message_id
+         WHERE e.conversation_id=?1 AND e.kind='message_accepted'",
+    )
+    .bind(queued.to_string())
+    .bind(lab_now())
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        chats(&read(&lab).await)[2].len(),
+        4,
+        "all four chats have work"
+    );
+
+    lab.open("ask-1", ask("first", None)).await;
+    lab.open("ask-2", ask("second", None)).await;
+    lab.case.fail_turn(&failed).await;
+    let today = read(&lab).await;
+    assert_eq!(
+        chats(&today),
+        [vec![asks], vec![failed.0], vec![runs.0, queued.0]]
+    );
+    let stuck = &today.stuck.as_ref().unwrap()[0];
+    assert_eq!(stuck.kind, SignalKind::ExecutionFailed);
+    assert_eq!(stuck.conversation.title.as_deref(), Some("Fails"));
+    let running = today.running.as_ref().unwrap();
+    assert_eq!(
+        running
+            .iter()
+            .map(|row| row.waiting_for_room)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+
+    // Only the group that cannot be read is unknown.
+    sqlx::query("DROP INDEX execution_window_queue_pending")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let today = read(&lab).await;
+    assert!(today.running.is_none());
+    assert_eq!(chats(&today), [vec![asks], vec![failed.0], Vec::new()]);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_broken_timer_turn_is_the_line_of_its_chat_with_its_run() {
+    let lab = Lab::named("Home").await;
+    let chat = enrolled(&lab, "Breaks").await;
+    // Another failed turn before it stays counted.
+    lab.case.running_turn(&chat, "turn-0").await;
+    lab.case.fail_turn(&chat).await;
+    lab.case.timer_input(&chat, "daily").await;
+    lab.case.start_turn(&chat, "turn-1").await;
+    let run = lab.case.running_run(&chat).await.0;
+    let key = "isolated-runtime-shutdown";
+    lab.case.stop_turn(&chat, key, Cut::Platform).await;
+    sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hours') WHERE id=(SELECT event_id FROM production_cancellations)")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    let stuck = read(&lab).await.stuck.unwrap();
+    assert_eq!(stuck.len(), 1);
+    let broken = stuck[0].broken.as_ref().unwrap();
+    assert_eq!((broken.run_id.0, broken.can_start), (run, true));
+    assert_eq!((stuck[0].conversation.id.0, stuck[0].more), (chat.0, 1));
+
+    // A chat the owner left out of the list has no line here.
+    lab.store()
+        .ledger_enroll(lab.case.browser(), lab.case.owner(), &chat, false)
+        .await
+        .unwrap();
+    assert!(read(&lab).await.stuck.unwrap().is_empty());
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn older_optional_and_expired_questions_never_hide_a_required_one() {
+    let lab = Lab::named("Asks").await;
+    let optional = RequestOpen {
+        blocking: false,
+        ..ask("optional", None)
+    };
+    let optional = lab.open("optional", optional).await;
+    // 300 older optional questions, then 300 older required ones that expired.
+    let columns: String = sqlx::query_scalar(
+        "SELECT group_concat(name) FROM pragma_table_info('ledger_requests')
+         WHERE name NOT IN ('id','number','request_key','created_ms','blocking','expires_ms')",
+    )
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    sqlx::query(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600)
+         INSERT INTO ledger_requests(id,number,request_key,created_ms,blocking,expires_ms,{columns})
+         SELECT printf('90000000-0000-4000-8000-%012d',i),1000+i,'old-'||i,i,i>300,
+           CASE WHEN i>300 THEN 1000 END,{columns} FROM ledger_requests CROSS JOIN n WHERE id=?"
+    ))
+    .bind(optional.id.to_string())
+    .execute(&lab.store().pool)
+    .await
+    .unwrap();
+    let required = lab.open("required", ask("required", None)).await;
+    lab.open("second", ask("second", None)).await;
+
+    let needs = read(&lab).await.needs_you.unwrap();
+    let shown: Vec<_> = (needs.requests.iter())
+        .map(|row| (row.item.request.id, row.more))
+        .collect();
+    assert_eq!((shown, needs.remaining), (vec![(required.id, 1)], 0));
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_message_that_never_started_is_stuck_until_the_owner_starts_or_drops_it() {
+    let lab = Lab::named("Home").await;
+    let (store, browser) = (lab.store(), lab.case.browser());
+    let mut messages = Vec::new();
+    for (name, age) in [("Lost", 90_000), ("Dropped", 100_000), ("Recent", 600)] {
+        let chat = lab.case.conversation(name).await;
+        let message = lab
+            .case
+            .message(&chat, name, "Do it", Some(InputAuthor::Owner), true)
+            .await;
+        sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE message_id=?")
+            .bind(format!("-{age} seconds"))
+            .bind(message.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        messages.push((chat, MessageId(message)));
+    }
+    let listed = async || {
+        let rows = read(&lab).await.not_started.unwrap().into_iter();
+        rows.map(|row| (row.message_id, row.text, row.can_start && row.can_drop))
+            .collect::<Vec<_>>()
+    };
+    let (lost, dropped) = (&messages[0], &messages[1]);
+    assert_eq!(
+        listed().await,
+        [
+            (dropped.1.clone(), "Do it".into(), true),
+            (lost.1.clone(), "Do it".into(), true)
+        ],
+        "Core starts the recent one by itself"
+    );
+
+    let lost_attempt = read(&lab).await.not_started.unwrap()[1].attempt.clone();
+    assert!(store
+        .start_input_for_browser(browser, &lost.0, &lost.1)
+        .await
+        .unwrap());
+    let again = store.start_input_for_browser(browser, &lost.0, &lost.1);
+    assert!(!again.await.unwrap(), "it has its place already");
+    // A Drop of the line from before the Start does nothing.
+    let stale = store.drop_input_for_browser(browser, &lost.0, &lost.1, &lost_attempt);
+    assert!(!stale.await.unwrap());
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM execution_window_queue WHERE message_id=? AND state='queued'",
+    )
+    .bind(lost.1.to_string())
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, 1);
+    let drop = store.drop_input_for_browser(browser, &dropped.0, &dropped.1, "");
+    assert!(drop.await.unwrap());
+    assert!(!store
+        .start_input_for_browser(browser, &dropped.0, &dropped.1)
+        .await
+        .unwrap());
+    assert!(listed().await.is_empty());
+    assert_eq!(chats(&read(&lab).await)[2].last(), Some(&lost.0 .0));
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_message_the_owner_stop_holds_is_listed_at_once_and_can_only_be_dropped() {
+    let lab = Lab::named("Home").await;
+    let chat = lab.case.conversation("Stopped").await;
+    lab.case.running_turn(&chat, "first").await;
+    let author = Some(InputAuthor::Owner);
+    let held = lab.case.message(&chat, "next", "Next", author, true).await;
+    assert!(read(&lab).await.not_started.unwrap().is_empty());
+    lab.case.owner_stop(&chat).await;
+
+    let rows = read(&lab).await.not_started.unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(
+        (row.message_id.0, row.can_start, row.can_drop),
+        (held, false, true)
+    );
+    let (store, browser) = (lab.store(), lab.case.browser());
+    let start = store.start_input_for_browser(browser, &chat, &row.message_id);
+    assert!(!start.await.unwrap());
+    let drop = store.drop_input_for_browser(browser, &chat, &row.message_id, &row.attempt);
+    assert!(drop.await.unwrap());
+    assert!(read(&lab).await.not_started.unwrap().is_empty());
+    lab.finish().await;
+}

@@ -367,6 +367,7 @@ impl Metrics {
         }
         self.live.prometheus(&mut out);
         crate::mcp_oauth::bridge::prometheus(&mut out);
+        crate::status::service_levels::prometheus(&mut out);
         out
     }
 }

@@ -79,6 +79,7 @@ pub(super) async fn create(
         },
     )
     .await?;
+    super::system_deadline::plan(c, ctx, &task).await?;
     assign_goal(c, ctx, &task, cmd.goal_id).await?;
     for message in &cmd.source_message_ids {
         change_message(c, ctx, &task, *message, Some(cmd.origin)).await?;
@@ -253,8 +254,8 @@ pub(super) async fn edit(
     let title = cmd.title.as_deref().unwrap_or(&task.title);
     let acceptance = cmd.done_when.as_deref().unwrap_or(&task.acceptance);
     let deadline = cmd.due_ms.unwrap_or(task.deadline_ms);
-    let fields_changed =
-        title != task.title || acceptance != task.acceptance || deadline != task.deadline_ms;
+    let moved = deadline != task.deadline_ms;
+    let fields_changed = title != task.title || acceptance != task.acceptance || moved;
     if fields_changed {
         sqlx::query(
             "UPDATE ledger_tasks SET title=?,acceptance=?,deadline_ms=?,
@@ -271,6 +272,9 @@ pub(super) async fn edit(
         task = record_change(c, ctx, &task, "task.owner_edited").await?;
     } else if task.revision != cmd.expected_revision {
         log_change(c, ctx, &task, task.revision, "task.owner_edited").await?;
+    }
+    if moved {
+        super::system_deadline::plan(c, ctx, &task).await?;
     }
     receipt.applied = task.revision != cmd.expected_revision;
     receipt.task = Some(ref_of_task(&task));

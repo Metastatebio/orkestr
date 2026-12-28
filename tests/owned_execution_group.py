@@ -31,6 +31,7 @@ class GroupCase(Case):
             "client_request_id": "second-conversation", "name": "Synthetic second project"})
         assert code == 201
         self.conversations = [self.conversation, project["conversation_id"]]
+        self.leave_the_list(project["conversation_id"])
         self.paths = [f"/api/v2/conversations/{item}" for item in self.conversations]
 
     def configure(self):

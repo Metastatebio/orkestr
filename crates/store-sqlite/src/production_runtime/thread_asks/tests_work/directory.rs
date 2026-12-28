@@ -18,7 +18,12 @@ async fn thread_work_reads_are_bounded_scoped_and_do_not_send_or_dispatch() {
                         fields: GoalFields {
                             title: format!("Purpose {n}"),
                             objective: "Read the relevant synthetic evidence".into(),
-                            status: GoalStatus::Active,
+                            // Three open goals are the most a chat can have.
+                            status: if n < 3 {
+                                GoalStatus::Active
+                            } else {
+                                GoalStatus::Paused
+                            },
                             progress: None,
                             next_step: None,
                         },
@@ -78,7 +83,7 @@ async fn thread_work_reads_are_bounded_scoped_and_do_not_send_or_dispatch() {
         .await
         .unwrap();
     assert_eq!((brief.tasks.len(), brief.goals.len()), (3, 3));
-    assert!(brief.more_tasks && brief.more_goals);
+    assert!(brief.more_tasks && !brief.more_goals);
     assert!(!serde_json::to_string(&brief)
         .unwrap()
         .contains("raw chat history"));

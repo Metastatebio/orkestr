@@ -33,7 +33,7 @@ pub(crate) fn body<T>(request: Result<Json<T>, JsonRejection>) -> Result<T, Erro
 pub(crate) fn history(error: HistoryError) -> Error {
     match error {
         HistoryError::Unauthorized => unauthorized(),
-        HistoryError::Invalid => invalid(),
+        HistoryError::Invalid | HistoryError::UnknownMailbox => invalid(),
         HistoryError::NotFound => Error(
             StatusCode::NOT_FOUND,
             "tracker_action_not_found",

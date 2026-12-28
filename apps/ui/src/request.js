@@ -38,7 +38,7 @@ const ledger = (input.method === "PUT" && input.path === "/api/v2/operator-alert
         /^\/api\/v2\/ledger\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/tasks-for-messages$/.test(input.path)));
 // Task Center reads use bounded query fields in the order the UI emits them.
 const taskCenter = input.method === "GET" && (
-    input.path === "/api/v2/task-center/counters" ||
+    ["/api/v2/task-center/counters", "/api/v2/task-center/service-levels", "/api/v2/task-center/today"].includes(input.path) ||
     /^\/api\/v2\/task-center\/tasks(?:\?(?:status=(?:needs_you|working|waiting|ready_for_review|stalled|completed|unknown)&)?(?:conversation=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}&)?(?:cursor=[A-Za-z0-9%._~-]{1,2048}&)?limit=[0-9]{1,3})?$/.test(input.path) ||
     /^\/api\/v2\/task-center\/threads(?!.*[?&]$)(?:\?(?:without_goals=true(?:&|$))?(?:goals=(?:all|with_goals|decision_needed|no_goal_yet)(?:&|$))?(?:search=[A-Za-z0-9%._~-]{0,600}(?:&|$))?(?:cursor=[A-Za-z0-9%._~-]{1,2048}(?:&|$))?(?:limit=[0-9]{1,3})?)?$/.test(input.path)
 );
@@ -46,9 +46,8 @@ const goals = (['GET', 'PUT'].includes(input.method) && /^\/api\/v2\/conversatio
     (['GET', 'POST', 'PUT'].includes(input.method) && /^\/api\/v2\/task-center\/goals\?conversation=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.path)) ||
     (input.method === 'PUT' && /^\/api\/v2\/task-center\/goals\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.path)) ||
     (input.method === 'GET' && /^\/api\/v2\/task-center\/goals\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/history(?:\?before=[1-9][0-9]{0,18})?$/.test(input.path));
-// Coverage sends a dry run and Chat Settings edits one conversation's policy.
-const enrollment = (input.method === "POST" && input.path === "/api/v2/task-center/enrollment-plan") ||
-    (["GET", "PUT"].includes(input.method) && /^\/api\/v2\/task-center\/enrollment-policy\?conversation=[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(input.path));
+// Chat Settings edits one conversation's policy.
+const enrollment = (["GET", "PUT"].includes(input.method) && /^\/api\/v2\/task-center\/enrollment-policy\?conversation=[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(input.path));
 const health = input.path === "/api/v2/health" && input.method === "GET";
 // Install-wide provider sign-in: one fixed read and closed per-provider actions.
 const signIn = (input.method === "GET" && input.path === "/api/v2/provider-sign-in") ||
@@ -68,8 +67,10 @@ const updates = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-fA-F
 const modelSettings = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\?include_default_model=true(?:&include_coordinator=true)?$/.test(input.path);
 const chatSettings = (["GET", "PUT"].includes(input.method) && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\?include_goal_footer=true$/.test(input.path)) ||
     (input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\/settings\/models$/.test(input.path));
+// The owner starts or drops one message that never ran, or starts a broken turn again.
+const waitingInput = input.method === "POST" && /^\/api\/v2\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:inputs\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:start|drop)|runs\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/start-again)$/.test(input.path);
 const intelligence = input.method === "GET" && /^\/api\/v2\/conversations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/intelligence$/.test(input.path);
-if (!ledger && !taskCenter && !goals && !sidebarGoals && !enrollment && !modelSettings && !chatSettings && !intelligence && !deskRequest && !health && !signIn && !localAccount && !sites && !appLinks && !capabilityView && !workspace && !updates && !timerDetail && !security.test(input.path) && !vault.test(input.path) && !credentials.test(input.path) && !route.test(input.path) && !(manage.test(input.path) && !input.path.includes("..")) && !(sidebar.test(input.path) && !input.path.includes(".."))) throw new Error("Invalid API path");
+if (!ledger && !taskCenter && !goals && !sidebarGoals && !enrollment && !modelSettings && !chatSettings && !intelligence && !waitingInput && !deskRequest && !health && !signIn && !localAccount && !sites && !appLinks && !capabilityView && !workspace && !updates && !timerDetail && !security.test(input.path) && !vault.test(input.path) && !credentials.test(input.path) && !route.test(input.path) && !(manage.test(input.path) && !input.path.includes("..")) && !(sidebar.test(input.path) && !input.path.includes(".."))) throw new Error("Invalid API path");
 const headers = {"Content-Type": "application/json"};
 if (localAccount) headers["x-orkestr-local-setup"] = "1";
 if (input.csrf && !["GET", "HEAD"].includes(input.method)) headers["x-orkestr-csrf"] = input.csrf;

@@ -62,6 +62,8 @@ pub enum LedgerCommand {
     TaskOwnerEdit(TaskOwnerEdit),
     #[serde(rename = "task.set_goal")]
     TaskSetGoal(TaskSetGoal),
+    #[serde(rename = "task.set_deadline")]
+    TaskSetDeadline(TaskSetDeadline),
     #[serde(rename = "task.link_message")]
     TaskLinkMessage(TaskMessageLink),
     #[serde(rename = "task.unlink_message")]
@@ -116,6 +118,7 @@ impl LedgerCommand {
             Self::TaskOwnerCreate(_) => "task.owner_create",
             Self::TaskOwnerEdit(_) => "task.owner_edit",
             Self::TaskSetGoal(_) => "task.set_goal",
+            Self::TaskSetDeadline(_) => "task.set_deadline",
             Self::TaskLinkMessage(_) => "task.link_message",
             Self::TaskUnlinkMessage(_) => "task.unlink_message",
             Self::TaskNotATask(_) => "task.not_a_task",
@@ -178,6 +181,7 @@ impl LedgerCommand {
             Self::TaskOwnerCreate(c) => c.is_valid(),
             Self::TaskOwnerEdit(c) => c.is_valid(),
             Self::TaskSetGoal(c) => c.is_valid(),
+            Self::TaskSetDeadline(c) => c.is_valid(),
             Self::TaskLinkMessage(c) => c.is_valid(),
             Self::TaskUnlinkMessage(c) => c.is_valid(),
             Self::TaskNotATask(c) => c.is_valid(),
@@ -263,6 +267,9 @@ pub struct TaskCreate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registration: Option<TaskAutoRegistration>,
 }
+pub(super) fn valid_zone(zone: &str) -> bool {
+    (1..=64).contains(&zone.len()) && zone.bytes().all(|b| b.is_ascii_graphic())
+}
 impl TaskCreate {
     pub fn is_valid(&self) -> bool {
         valid_ledger_key(&self.task_key)
@@ -275,9 +282,7 @@ impl TaskCreate {
                 .as_ref()
                 .is_none_or(TaskAutoRegistration::is_valid)
             && self.deadline_ms.is_none_or(|d| d > 0)
-            && self.deadline_timezone.as_deref().is_none_or(|z| {
-                (1..=64).contains(&z.len()) && z.bytes().all(|b| b.is_ascii_graphic())
-            })
+            && self.deadline_timezone.as_deref().is_none_or(valid_zone)
             && self
                 .lifecycle
                 .is_none_or(|l| matches!(l, TaskLifecycle::Planned | TaskLifecycle::Active))
