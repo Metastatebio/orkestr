@@ -126,7 +126,31 @@ impl Store {
         Ok(true)
     }
 
-    /// The writer transaction, the owner of this browser and his input.
+    /// The writer transaction and the owner of this browser (never a service session), who has this conversation.
+    pub(super) async fn browser_writer(
+        &self,
+        credential: &str,
+        conversation: &ConversationId,
+    ) -> Result<(sqlx::Transaction<'_, sqlx::Sqlite>, OwnerId)> {
+        if self.authority.is_some() || credential.is_empty() || credential.len() > 1024 {
+            return Err(RuntimeStoreError::Unauthorized);
+        }
+        let mut tx = self.begin_writer().await?;
+        let owner: String = sqlx::query_scalar(
+            "SELECT owner_id FROM auth_sessions WHERE token_hash=? AND expires_at>unixepoch()
+             AND kind='browser' AND service_credential_id IS NULL",
+        )
+        .bind(crate::digest(credential))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+        .ok_or(RuntimeStoreError::Unauthorized)?;
+        let owner = OwnerId(owner.parse().map_err(db)?);
+        crate::runtime::scope(&mut tx, &owner, conversation).await?;
+        Ok((tx, owner))
+    }
+
+    /// The same, and his input.
     async fn own_input(
         &self,
         credential: &str,
@@ -137,20 +161,7 @@ impl Store {
         OwnerId,
         sqlx::sqlite::SqliteRow,
     )> {
-        if self.authority.is_some() || credential.is_empty() || credential.len() > 1024 {
-            return Err(RuntimeStoreError::Unauthorized);
-        }
-        let mut tx = self.begin_writer().await?;
-        let owner: String = sqlx::query_scalar(
-            "SELECT owner_id FROM auth_sessions WHERE token_hash=? AND expires_at>unixepoch()",
-        )
-        .bind(crate::digest(credential))
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?
-        .ok_or(RuntimeStoreError::Unauthorized)?;
-        let owner = OwnerId(owner.parse().map_err(db)?);
-        crate::runtime::scope(&mut tx, &owner, conversation).await?;
+        let (mut tx, owner) = self.browser_writer(credential, conversation).await?;
         let input = retired_inputs::inbox_row(&mut tx, &owner, conversation, message)
             .await?
             .ok_or(RuntimeStoreError::NotFound)?;

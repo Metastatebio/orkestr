@@ -135,3 +135,10 @@ from the owner's input.
 - Rollback: the new tables are additive. An older binary must not open a schema
   63 database (same rule as every migration); disable calendar timers and
   restore the pre-deploy rollback directory instead.
+- Going back to a release before mail filters (same schema): that release cannot
+  read a stored filter. The timer list of such a chat fails and its timers never
+  start. With Core stopped, copy the rows below and clear their event setting:
+  `UPDATE timer_policies SET trigger_json=NULL WHERE json_extract(trigger_json,'$.mail') IS NOT NULL`.
+  These timers then start at their own times only. That release also drops the
+  events that wait for the end of a pause, and a goal it saves loses its target
+  and date.

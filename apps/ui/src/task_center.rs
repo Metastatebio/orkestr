@@ -1,7 +1,7 @@
 //! Task Center read models shared by navigation and rendering.
 use orkestr_v2_contracts::{
     ledger::NeedsYouRequest,
-    task_center::{SignalKind, TaskCenterState},
+    task_center::{BrokenCause, BrokenRun, SignalKind, TaskCenterState},
     ConversationId,
 };
 use std::collections::HashSet;
@@ -49,6 +49,23 @@ pub fn stuck_text(kind: SignalKind) -> (&'static str, &'static str) {
         ),
         StateUnverifiable => ("The state is not known", "ask the chat for a status"),
     }
+}
+
+/// The same for a turn that broke.
+pub fn broken_text(broken: &BrokenRun) -> (&'static str, &'static str) {
+    let what = match broken.cause {
+        BrokenCause::TimeLimit => "The last job ran out of time before it was done",
+        BrokenCause::Provider => "The last job stopped because the AI service was not available",
+        BrokenCause::Interrupted => "The last job was interrupted before it was done",
+    };
+    let next = if broken.paused {
+        "nothing now, it is paused. Resume it to start it again"
+    } else if broken.can_start {
+        "start it again. The chat first checks what is already done"
+    } else {
+        stuck_text(SignalKind::ExecutionFailed).1
+    };
+    (what, next)
 }
 
 pub const STATES: [TaskCenterState; 8] = [

@@ -153,6 +153,31 @@ async fn start_or_drop(
                 .await
         }
     };
+    started_or_dropped(&state, done)
+}
+
+/// The owner starts a turn again that broke. It goes on once, in its own session.
+pub(crate) async fn start_turn_again(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, run)): Path<(String, String)>,
+) -> Result<StatusCode, Error> {
+    browser::owner(&state, &headers).await?;
+    let post = axum::http::Method::POST;
+    browser::guard(&state, &post, "start_turn_again", &headers).await?;
+    let conversation = ConversationId(Uuid::parse_str(&id).map_err(|_| invalid())?);
+    let run = RunId(Uuid::parse_str(&run).map_err(|_| invalid())?);
+    let credential = browser::credential(&headers)?;
+    let now = jiff::Timestamp::now().as_millisecond();
+    let store = &state.store;
+    let done = store.start_turn_again_for_browser(&credential, &conversation, &run, now);
+    started_or_dropped(&state, done.await)
+}
+
+fn started_or_dropped(
+    state: &AppState,
+    done: Result<bool, RuntimeStoreError>,
+) -> Result<StatusCode, Error> {
     match done {
         Ok(true) => {
             if let Some(wake) = state.ledger_dispatch_wake() {
@@ -163,7 +188,7 @@ async fn start_or_drop(
         Ok(false) => Err(Error(
             StatusCode::CONFLICT,
             "input_changed",
-            "This message changed meanwhile. Look at the list again.",
+            "This changed meanwhile. Look at the list again.",
         )),
         Err(RuntimeStoreError::Unauthorized) => Err(unauthorized()),
         Err(RuntimeStoreError::NotFound) => Err(Error(

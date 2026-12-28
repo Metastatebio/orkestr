@@ -2,12 +2,12 @@
 //! fails is `None`, so the page never shows it as empty.
 use super::{now_ms, signals, sql, unavailable, Conn, Result, Store};
 use crate::ledger::{enrollment, needs_you_chat, query};
-use crate::production_runtime::{cut_release::occurred_ms, not_started};
+use crate::production_runtime::{broken_turn, cut_release::occurred_ms, not_started};
 use orkestr_v2_contracts::{
     ledger::LEDGER_PAGE_MAX,
     task_center::{
-        ActionAlert, NeedsOwner, NotInList, NotStarted, OwnerQuestion, RunningChat, StuckChat,
-        TaskCenterConversation, Today,
+        ActionAlert, BrokenRun, NeedsOwner, NotInList, NotStarted, OwnerQuestion, RunningChat,
+        SignalKind, StuckChat, TaskCenterConversation, Today,
     },
     ConversationId, MessageId, OwnerId,
 };
@@ -26,7 +26,7 @@ impl Store {
         let names = names(c, &me).await?;
         let needs_you = needs_you(c, &me, now).await.ok();
         let not_started = not_started(c, &me, now, &names).await.ok();
-        let stuck = signals::stuck(c, &me, now, &cuts).await.ok();
+        let stuck = stuck(c, &me, now, &cuts, &names).await.ok();
         let running = running(c, &me, &names).await.ok();
         let not_in_list = not_in_list(c, &me).await.ok();
         tx.commit().await.map_err(unavailable)?;
@@ -40,19 +40,8 @@ impl Store {
             rows
         });
         listed.extend((not_started.iter().flatten()).map(|row| row.conversation.id.0));
-        let stuck = stuck.map(|chats| {
-            let mut rows: Vec<_> = chats
-                .into_iter()
-                .filter(|(id, _)| !listed.contains(id))
-                .filter_map(|(id, (kind, since_ms, more))| {
-                    Some(StuckChat {
-                        conversation: conversation(id, names.get(&id)?),
-                        kind,
-                        since_ms,
-                        more,
-                    })
-                })
-                .collect();
+        let stuck = stuck.map(|mut rows| {
+            rows.retain(|row| !listed.contains(&row.conversation.id.0));
             rows.sort_by_key(|row| (row.since_ms, row.conversation.id.0));
             rows
         });
@@ -158,6 +147,57 @@ async fn not_in_list(c: &mut Conn, owner: &str) -> Result<Vec<NotInList>> {
         })
     })
     .collect()
+}
+
+/// The first fault of each chat. A turn that broke goes first: the owner can start it again.
+async fn stuck(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+    cuts: &str,
+    names: &HashMap<Uuid, String>,
+) -> Result<Vec<StuckChat>> {
+    let left_out: HashSet<String> = (enrollment::outside(c, owner, None).await?.into_iter())
+        .map(|(id, _, _)| id)
+        .collect();
+    let turns = broken_turn::broken_turns(c, owner, now, None)
+        .await
+        .map_err(unavailable)?;
+    let runs = turns.iter().map(|turn| turn.run_id.to_string()).collect();
+    let signals = signals::stuck(c, owner, now, cuts, &runs).await?;
+    let mut rows: Vec<StuckChat> = (signals.into_iter())
+        .filter_map(|(id, (kind, since_ms, more))| {
+            Some(StuckChat {
+                conversation: conversation(id, names.get(&id)?),
+                kind,
+                since_ms,
+                more,
+                broken: None,
+            })
+        })
+        .collect();
+    for turn in turns {
+        let id = Uuid::parse_str(&turn.conversation_id).map_err(unavailable)?;
+        let Some(name) = names.get(&id) else { continue };
+        if left_out.contains(&turn.conversation_id) {
+            continue;
+        }
+        let other = rows.iter().position(|row| row.conversation.id.0 == id);
+        let more = other.map_or(0, |at| rows.swap_remove(at).more + 1);
+        rows.push(StuckChat {
+            conversation: conversation(id, name),
+            kind: SignalKind::ExecutionFailed,
+            since_ms: turn.at_ms,
+            more,
+            broken: Some(BrokenRun {
+                run_id: turn.run_id,
+                cause: turn.cause,
+                paused: turn.paused,
+                can_start: turn.can_start,
+            }),
+        });
+    }
+    Ok(rows)
 }
 
 /// The oldest message of each chat that never started, and how many more.

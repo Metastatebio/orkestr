@@ -873,6 +873,7 @@ pub fn router_with_google_catalog(
         .route("/api/v2/conversations/{id}/held-inputs",get(held_inputs::read))
         .route("/api/v2/conversations/{id}/inputs/{input}",get(retired_inputs::state))
         .route("/api/v2/conversations/{id}/inputs/{input}/start",post(retired_inputs::start))
+        .route("/api/v2/conversations/{id}/runs/{run}/start-again",post(retired_inputs::start_turn_again))
         .route("/api/v2/conversations/{id}/inputs/{input}/drop",post(retired_inputs::drop))
         .route("/api/v2/conversations/{id}/inputs/{input}/retire",post(retired_inputs::retire))
         .route("/api/v2/conversations/{id}/inputs/{input}/settle-stale",post(retired_inputs::settle_stale))
