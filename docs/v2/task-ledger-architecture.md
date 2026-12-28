@@ -45,7 +45,10 @@ A wait for another system is a dependency, not a request to a person.
 - **WhatsApp service.** Commands that the verified owner sent in that chat.
 
 A chat takes part only after it is enrolled. Goal proposals and continuous work are off
-until the owner switches goal tracking on. Switching off keeps all records.
+until the owner switches goal tracking on. Switching off keeps all records. The agent can
+switch goals on for its own chat, never off, when it names the WhatsApp message in which
+the owner asked for it. Core checks that it took that message from the owner himself and
+that he did not switch goals off, edit or delete the message later, and records its id.
 
 The agent gives each task its goal. It cannot move a task that the owner linked.
 

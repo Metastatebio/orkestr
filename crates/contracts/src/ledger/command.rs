@@ -84,6 +84,8 @@ pub enum LedgerCommand {
     GoalPropose(GoalPropose),
     #[serde(rename = "goal.event")]
     GoalEvent(GoalEvent),
+    #[serde(rename = "goals.on")]
+    GoalsOn(GoalsOn),
     #[serde(rename = "work.fields.update")]
     WorkFieldsUpdate(WorkFieldsUpdate),
     #[serde(rename = "work.evidence.record")]
@@ -129,6 +131,7 @@ impl LedgerCommand {
             Self::GoalUpdate(_) => "goal.update",
             Self::GoalPropose(_) => "goal.propose",
             Self::GoalEvent(_) => "goal.event",
+            Self::GoalsOn(_) => "goals.on",
             Self::WorkProgressRecord(_) => "work.progress.record",
             Self::WorkEvidenceRecord(_) => "work.evidence.record",
             Self::WorkFieldsUpdate(_) => "work.fields.update",
@@ -192,6 +195,7 @@ impl LedgerCommand {
             Self::GoalUpdate(c) => c.is_valid(),
             Self::GoalPropose(c) => c.is_valid(),
             Self::GoalEvent(c) => c.is_valid(),
+            Self::GoalsOn(c) => !c.source_message_id.is_nil(),
             Self::WorkProgressRecord(c) => c.is_valid(),
             Self::WorkEvidenceRecord(c) => c.is_valid(),
             Self::WorkFieldsUpdate(c) => c.is_valid(),

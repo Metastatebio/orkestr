@@ -175,7 +175,8 @@ fn permitted(caller: &Caller, command: &LedgerCommand) -> Result<()> {
             | C::DependencySatisfy(_)
             | C::GoalUpdate(_)
             | C::GoalPropose(_)
-            | C::GoalEvent(_),
+            | C::GoalEvent(_)
+            | C::GoalsOn(_),
         ) => Err(ResourceError::Invalid),
         _ => Ok(()),
     }
@@ -361,6 +362,7 @@ async fn apply_validated(
         C::GoalUpdate(command) => super::goals::update(c, &ctx, command).await,
         C::GoalPropose(command) => super::goals::propose(c, &ctx, command).await,
         C::GoalEvent(command) => super::goals::record_event(c, &ctx, command).await,
+        C::GoalsOn(command) => super::goals::switch_on(c, &ctx, command).await,
         C::WorkFieldsUpdate(command) => super::work::update_fields(c, &ctx, command).await,
         C::WorkEvidenceRecord(command) => super::work::record_evidence(c, &ctx, command).await,
         C::WorkProgressRecord(command) => super::work::record_progress(c, &ctx, command).await,

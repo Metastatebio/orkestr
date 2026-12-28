@@ -247,6 +247,12 @@ class LedgerCli(unittest.TestCase):
                 self.assertEqual(self.sent(), {'command_id': 'stable-goal-command',
                                                'command': {'kind': kind, 'goal_id': TASK, **expected}})
 
+    def test_goals_on_sends_only_the_owners_message(self):
+        FakeV2.answer = (201, receipt(kind='goals.on', applied=True))
+        self.assertEqual(self.run_cli('goals-on', MESSAGE, '--command-id', 'goals-on-1')[0], 0)
+        self.assertEqual(self.sent(), {'command_id': 'goals-on-1',
+                                       'command': {'kind': 'goals.on', 'source_message_id': MESSAGE}})
+
     def test_goal_snapshot_has_explicit_unknown_state(self):
         value = snapshot()
         value.update(goals_enabled=True, goals_total=1, goals=[
