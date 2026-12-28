@@ -64,7 +64,7 @@ still shows the table.
   browser. Letters and emoji come from a prebuilt set
   (`apps/server/src/whatsapp/tables/glyphs`).
 - **Excel.** A clear number is a number. "1.234" is one only when other cells
-  show how the table writes numbers. Dates, long digit strings and leading zeros
+  of its column show how it writes numbers. Dates, long digit strings and leading zeros
   stay text, and nothing becomes a formula.
 - **Limits.** At most six pictures per reply, inside the limit of eight files.
   A table that needs more, or whose script has no glyphs, goes only into the

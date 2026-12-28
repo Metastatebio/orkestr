@@ -1048,7 +1048,9 @@ pub(super) async fn answered(
     };
     let (answer, text) = (inner(answer), inner(text));
     let request = |text: &str| inner(&format!("\"text\":\"{text}"));
-    let ledger = EgressLedger::default();
+    // What a restarted observer reads about earlier sends.
+    let mut ledger = EgressLedger::default();
+    ledger.refresh(driver).await.unwrap();
     let mut state = answers::State::default();
     let mut queued = Vec::new();
     for step in case["steps"].as_array().unwrap() {

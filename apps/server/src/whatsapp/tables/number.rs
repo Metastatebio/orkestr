@@ -2,8 +2,7 @@
 //!
 //! A cell becomes a number only when its value is clear. "1.234" is 1234 in
 //! German and 1.234 in English: it is read the way the other cells of its
-//! column write numbers. Cells of other columns can only show that it is 1234.
-//! Without such evidence it stays text. Dates, times, phone numbers, leading zeros and more than 15 digits stay
+//! column write numbers, and stays text without such evidence. Dates, times, phone numbers, leading zeros and more than 15 digits stay
 //! text, and so does everything that begins with a plus sign.
 
 const UNITS: [&str; 13] = [
@@ -273,11 +272,10 @@ pub fn columns<'a>(
                 .collect()
         })
         .collect();
-    let table = evidence(shapes.iter().flatten().flatten()).unwrap_or(None);
     let mut numbers = vec![vec![None; width]; rows];
     let mut numeric = Vec::with_capacity(width);
     for (column, shapes) in shapes.iter().enumerate() {
-        let own = evidence(shapes.iter().flatten());
+        let decimal = evidence(shapes.iter().flatten()).unwrap_or(None);
         let mut filled = 0;
         let mut all = true;
         for (row, shape) in shapes.iter().enumerate() {
@@ -287,13 +285,7 @@ pub fn columns<'a>(
             }
             filled += 1;
             all &= shape.is_some();
-            numbers[row][column] = shape.as_ref().and_then(|shape| {
-                let decimal = match own {
-                    Ok(None) => table.filter(|decimal| shape.places != Err(*decimal)),
-                    own => own.unwrap_or(None),
-                };
-                shape.number(decimal)
-            });
+            numbers[row][column] = shape.as_ref().and_then(|shape| shape.number(decimal));
         }
         numeric.push(all && filled > 0);
     }
@@ -362,17 +354,15 @@ mod tests {
         );
         // Two styles in one column prove nothing.
         assert_eq!(column("Value", &["1.234", "2.5", "2,5"])[0], None);
-        // Another column of the table can prove it.
-        let cells = [["1.234", "2,5"]];
-        let read = columns(&["a", "b"], 1, 2, |row, column| cells[row][column]);
-        assert_eq!(read.numbers[0][0].as_ref().unwrap().value, "1234");
-        assert_eq!(read.numeric, vec![true, true]);
-        // It never makes a small number of what may be a large one.
-        let cells = [["1.234", "2.5"]];
-        let read = columns(&["DE total", "US total"], 1, 2, |row, column| {
-            cells[row][column]
-        });
-        assert_eq!(read.numbers[0][0], None);
+        // Another column proves nothing, but the column still aligns right.
+        for neighbour in ["2,5", "2.5"] {
+            let cells = [["1.234", neighbour]];
+            let read = columns(&["US total", "DE total"], 1, 2, |row, column| {
+                cells[row][column]
+            });
+            assert_eq!(read.numbers[0][0], None);
+            assert_eq!(read.numeric, vec![true, true]);
+        }
     }
 
     #[test]

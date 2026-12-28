@@ -83,8 +83,8 @@ fn a_table_becomes_a_picture_a_workbook_and_one_line() {
 fn the_workbook_holds_numbers_texts_and_links() {
     let out = converted(ORDERS);
     let sheet = part(&out, "xl/worksheets/sheet1.xml");
-    // "1.200" is read as German because the amounts prove it.
-    assert!(sheet.contains("<v>1200</v>"), "{sheet}");
+    // Nothing in its own column shows whether "1.200" is 1200 or 1.2.
+    assert!(sheet.contains(">1.200</t>") && sheet.contains("<v>410</v>"));
     assert!(sheet.contains("<v>3450.5</v>") && sheet.contains("<v>-12</v>"));
     assert!(sheet.contains(">12.11.2026</t>"), "dates stay text");
     assert!(sheet.contains("<hyperlink ref=\"A5\" r:id=\"rId1\"/>"));

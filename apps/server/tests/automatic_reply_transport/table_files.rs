@@ -5,8 +5,15 @@ use super::*;
 use orkestr_v2_contracts::ConversationPostAuthor::Coordinator;
 use orkestr_v2_server::message_attachments::ExportDir;
 use orkestr_v2_server::whatsapp_egress::observer::{
-    self, replay::ReplayView, BindingPolicy, ObserverState,
+    self,
+    answers::{
+        self,
+        inputs::{drive_all, InputWatch, Origin},
+    },
+    replay::ReplayView,
+    Action, BindingPolicy, EgressLedger, ObserverState, Pass,
 };
+use orkestr_v2_store_sqlite::whatsapp_egress::LocalInput;
 use sha2::{Digest, Sha256};
 use sqlx::Connection;
 use std::io::Read;
@@ -330,6 +337,125 @@ async fn every_kind_of_answer_sends_its_table_as_files() {
         assert!(!content.contains("/home/"), "{name}");
         c.cleanup().await;
     }
+}
+
+/// A version without table files sent the answers as text. The first start with
+/// them reads the answers again: it sends nothing and stores nothing.
+#[tokio::test]
+async fn answers_sent_before_get_no_files_after_a_restart() {
+    for (name, answer) in [
+        (
+            "reply final",
+            "Here is the answer about /home/orkestr/notes.md.",
+        ),
+        ("timer delivers", "Daily check done."),
+        (
+            "ledger continuation",
+            "Continued the task. See /srv/out.txt",
+        ),
+        ("thread ask answer", "The research desk says yes."),
+    ] {
+        let c = Case::new(true).await;
+        let scope = c.provision_whatsapp().await;
+        let export = exports(&c);
+        let mut driver = observed(
+            &c,
+            send_scope(&scope),
+            BindingPolicy::new(relay(), 10),
+            None,
+        );
+        driver.sources.attachment_export = Some(&export);
+        driver.export_root = Some(&c.root);
+        driver.policy.attachments = false;
+        let outputs = answered(&driver, name, answer, TABLE).await;
+        for (output, files) in &outputs {
+            assert!(files.is_empty(), "{name}");
+            observer::action::enqueue_with_files(&driver, driver.export_root, output, files)
+                .await
+                .unwrap();
+        }
+        let rows = queued(&c).await;
+        assert!(rows.iter().any(|row| row.2.contains("| Çay | 12 |")));
+
+        driver.policy.attachments = true;
+        let again = answered(&driver, name, answer, TABLE).await;
+        assert!(again.is_empty(), "{name}: {again:?}");
+        let mut db = database(&c).await;
+        let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM attachment_objects")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+        assert_eq!(stored, 0, "{name}");
+        assert_eq!(queued(&c).await, rows);
+        c.cleanup().await;
+    }
+}
+
+/// The same for the group copy of an answer to a local input, and a local
+/// input without a group copy never gets files.
+#[tokio::test]
+async fn a_local_copy_sent_before_gets_no_files_after_a_restart() {
+    let c = Case::new(true).await;
+    let scope = c.provision_whatsapp().await;
+    let export = exports(&c);
+    let mut driver = observed(&c, send_scope(&scope), BindingPolicy::new(relay(), 0), None);
+    driver.sources.attachment_export = Some(&export);
+    driver.export_root = Some(&c.root);
+    let view = ReplayView::default();
+    let message = "6a0e0c1a-0000-4000-8000-000000000001";
+    accepted_input(&view, message, TABLE, TABLE);
+    // Whether the chat takes files and the input has a group copy, and the
+    // outputs and stored files after the pass.
+    for (attachments, group_mirror, outputs, stored) in
+        [(true, false, 0, 0), (false, true, 1, 0), (true, true, 0, 0)]
+    {
+        driver.policy.attachments = attachments;
+        let event = "e0e0e0e0-0000-4000-8000-000000000011";
+        let input = LocalInput {
+            message_id: message.into(),
+            event_id: event.into(),
+            sequence: 11,
+            admitted_ms: NOW,
+            text: "Question".into(),
+            role: "v1_owner".into(),
+            label: "Owner".into(),
+            source: "codex_desktop".into(),
+            group_mirror,
+            connected_assistant_label: None,
+        };
+        let origin = Origin::Local(Box::new(input));
+        let mut watches = vec![InputWatch::new(message, event, 11, NOW, origin)];
+        let mut ledger = EgressLedger::default();
+        ledger.refresh(&driver).await.unwrap();
+        let pass = Pass {
+            binding: &driver,
+            view: &view,
+            ledger: &ledger,
+            now_ms: NOW,
+            monotonic_ms: NOW,
+        };
+        let emits = drive_all(&pass, &mut watches).await.unwrap();
+        assert!(watches.is_empty(), "the answer was found");
+        let mut sent = 0;
+        for emit in emits {
+            if let Some(Action::Queue { output, files }) = answers::action(&pass, emit).unwrap() {
+                observer::action::enqueue_with_files(&driver, driver.export_root, &output, &files)
+                    .await
+                    .unwrap();
+                sent += 1;
+            }
+        }
+        assert_eq!(sent, outputs, "{attachments} {group_mirror}");
+        let mut db = database(&c).await;
+        let objects: i64 = sqlx::query_scalar("SELECT count(*) FROM attachment_objects")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+        assert_eq!(objects, stored, "{attachments} {group_mirror}");
+    }
+    c.cleanup().await;
 }
 
 /// The picture of a post shows exactly what the hidden-path text would show.
