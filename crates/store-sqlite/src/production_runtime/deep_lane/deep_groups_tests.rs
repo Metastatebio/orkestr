@@ -690,3 +690,85 @@ async fn a_burst_that_straddles_the_end_of_a_busy_turn_stays_one_group() {
         "{text}"
     );
 }
+
+/// WhatsApp admitted `receipts` on one chat of this conversation.
+async fn from_whatsapp(f: &Case, receipts: &[&Receipt]) {
+    sqlx::query(
+        "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,session_epoch,enabled,session_active)
+         VALUES('fixture-account','fixture-peer','0000000000000000001',1,1)",
+    )
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,state,pending_limit)
+         VALUES('fixture-binding','fixture-account','123@g.us','group',?,?,'enabled',8)",
+    )
+    .bind(f.owner.to_string())
+    .bind(f.conversation.to_string())
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label)
+         VALUES('fixture-binding','sender','participant','owner','Owner')",
+    )
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
+    for (n, receipt) in receipts.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,metadata_sha256,content_sha256,receipt_json,message_id,accepted_event_id)
+             VALUES('fixture-binding',?1,?1,printf('%019d',?2),'message','sender','participant','owner','Owner',0,0,'0000000000000000001',1,printf('%019d',?2),'admitted',?3,?3,'{}',?4,?5)",
+        )
+        .bind(format!("fixture-{n}"))
+        .bind(n as i64 + 1)
+        .bind("0".repeat(64))
+        .bind(receipt.message_id.to_string())
+        .bind(receipt.event_id.to_string())
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn whatsapp_recovery_knows_which_messages_one_turn_took_in() {
+    let f = setup().await;
+    let first = busy(&f).await;
+    let a = owner(&f, "a").await;
+    let b = owner(&f, "b").await;
+    finish(&f, &first, "accept-first").await;
+    admit(&f, "grouped").await.unwrap();
+    // Arrives while that turn works: nobody took it in yet.
+    let later = owner(&f, "later").await;
+    from_whatsapp(&f, &[&a, &b, &later]).await;
+    let (owner_id, conversation) = (f.owner.to_string(), f.conversation.to_string());
+    let evidence = async |receipt: &Receipt| {
+        f.store
+            .whatsapp_recovery_evidence(
+                &f.token,
+                (&owner_id, &conversation),
+                "fixture-binding",
+                &receipt.message_id.to_string(),
+            )
+            .await
+            .unwrap()
+    };
+    let head = evidence(&a).await;
+    assert!(!head.joined && head.runs.len() == 1);
+    assert_eq!(head.joining, [b.message_id.to_string()]);
+    let member = evidence(&b).await;
+    assert!(member.joined && member.runs.is_empty() && member.joining.is_empty());
+    let waiting = evidence(&later).await;
+    assert!(!waiting.joined && waiting.runs.is_empty());
+
+    // The chat does not show the answer to a message that is not its own:
+    // then the second message is not answered there either.
+    sqlx::query("DELETE FROM whatsapp_ingress_events WHERE message_id=?")
+        .bind(a.message_id.to_string())
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    assert!(!evidence(&b).await.joined);
+}
