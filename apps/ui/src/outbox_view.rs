@@ -42,25 +42,10 @@ pub fn submit(
         })
         .unwrap_or_default();
     let files = attached.peek().clone();
-    let (text, attachment_ids) = match target {
-        Target::Native(_) => (
-            composer_attachments::native_text(&typed, &files),
-            Vec::new(),
-        ),
-        Target::V1(_) => (
-            composer_attachments::v1_text(&typed, &files),
-            composer_attachments::ids(&files),
-        ),
-    };
+    let text = composer_attachments::native_text(&typed, &files);
     if text.trim().is_empty() {
         return false;
     }
-    // Core writes the native reply line from the stored original. The V1
-    // composer still carries its quote as text on the older surface.
-    let text = match (&target, &quote) {
-        (Target::V1(_), Some(quote)) => chat_timeline::with_reply_line(&text, quote),
-        _ => text,
-    };
     let legacy = legacy.filter(|_| quote.is_none());
     let local = format!(
         "local-{}",
@@ -69,7 +54,7 @@ pub fn submit(
             n.get()
         })
     );
-    let item = match Item::new(local.clone(), target, text, quote, attachment_ids) {
+    let item = match Item::new(local.clone(), target, text, quote) {
         Ok(item) => item,
         Err(message) => {
             status.set(message.into());
@@ -174,12 +159,9 @@ pub fn OutboxBubbles(
                     article {
                         strong { "You" }
                         if let Some(quote) = &item.reply_to {
-                            match &target {
-                                Target::Native(_) => rsx! { crate::reply_quote_view::TranscriptQuote {
-                                    quote: quote.clone(),
-                                    target: chat_timeline::loaded_quote_target(quote, &quote_targets).map(str::to_owned),
-                                } },
-                                Target::V1(_) => rsx! { Quote { label: chat_timeline::quote_label(quote).to_string(), text: quote.text.clone() } },
+                            crate::reply_quote_view::TranscriptQuote {
+                                quote: quote.clone(),
+                                target: chat_timeline::loaded_quote_target(quote, &quote_targets).map(str::to_owned),
                             }
                         }
                         crate::rich_text_view::RichText { text: item.display_text() }

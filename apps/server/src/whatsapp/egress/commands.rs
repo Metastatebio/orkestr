@@ -9,8 +9,8 @@
 //! file and the local clock come in as values or through the small traits
 //! below. A reply text includes the command's footer and is the export text
 //! before the export stage (path scrubbing when [`Kind::scrub_text`], and the
-//! goal footer on routine-footer chats). `gen_commands.py` pins every case in
-//! the `egress/commands.json` contract fixture.
+//! goal footer on routine-footer chats). The `egress/commands.json` contract
+//! fixture pins every case.
 //!
 //! A row found `started` after a restart is answered again: goals, tasks,
 //! caps, lanes and `/status` simply re-run (goal and task changes keep their

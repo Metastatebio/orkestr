@@ -4,8 +4,8 @@
 //! German), its deterministic language detection and chat language memory,
 //! and the text composition of `Ledger.refuse` and `Ledger.continue_notice`.
 //! Everything here is pure: callers hold the chat language memory and the
-//! input facts. The `egress/notices.json` contract fixture, generated from
-//! the pinned Python by `gen_notices.py`, pins every text byte for byte.
+//! input facts. The `egress/notices.json` contract fixture pins every text
+//! byte for byte.
 
 use fancy_regex::Regex;
 use std::sync::LazyLock;

@@ -233,26 +233,6 @@ pub fn quote(message_id: &str, author: QuoteAuthor, text: &str) -> ReplyTo {
     }
 }
 
-/// The visible line the model reads, in the WhatsApp relay's format.
-pub fn reply_line(quote: &ReplyTo) -> String {
-    if quote.unavailable {
-        return "[Replying to an unavailable message]".into();
-    }
-    let who = if quote.is_own_reply {
-        "Orkestr message"
-    } else if quote.author.as_deref() == Some(OWNER_AUTHOR) {
-        "your message"
-    } else {
-        "earlier message"
-    };
-    format!("[Replying to {who}: \"{}\"]", quote.header_snippet())
-}
-
-/// Message text for a reply: the reply line, a blank line, then the text.
-pub fn with_reply_line(text: &str, quote: &ReplyTo) -> String {
-    format!("{}\n\n{text}", reply_line(quote))
-}
-
 fn reply_header_content(line: &str) -> Option<&str> {
     let inner = line
         .trim()
@@ -275,24 +255,6 @@ fn reply_header_content(line: &str) -> Option<&str> {
     }
 }
 
-/// A leading `[Replying to …]` line of a message that has no structured
-/// quote (V1 history): `(label, quoted snippet, remaining text)`.
-pub fn split_reply_line(text: &str) -> Option<(String, String, String)> {
-    let (first, rest) = text.split_once("\n\n")?;
-    let inner = reply_header_content(first)?;
-    let (who, snippet) = match inner.split_once(": \"") {
-        Some((who, snippet)) => (who, snippet.strip_suffix('"').unwrap_or(snippet)),
-        None => (inner, ""),
-    };
-    let who = who.split(" from ").next().unwrap_or(who);
-    let label = match who {
-        "Orkestr message" => "Replying to Orkestr",
-        "your message" => "Replying to you",
-        "an unavailable message" => "Replying to an unavailable message",
-        _ => "Replying to an earlier message",
-    };
-    Some((label.into(), snippet.into(), rest.to_string()))
-}
 impl From<&Message> for Input {
     fn from(value: &Message) -> Self {
         let state = value.revisions.as_ref();

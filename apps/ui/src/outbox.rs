@@ -31,25 +31,21 @@ pub enum Phase {
     Failed,
 }
 
-/// Where an item goes: a native V2 conversation or a linked V1 thread.
+/// Where an item goes. Unsent items are stored in the browser, so this form stays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum Target {
     Native(String),
-    V1(String),
 }
 impl Target {
-    /// The composer draft key of this target (`v1:<thread>` for V1).
+    /// The composer draft key of this target.
     pub fn draft_key(&self) -> String {
-        match self {
-            Self::Native(id) => id.clone(),
-            Self::V1(thread) => crate::v1_input::draft_key(thread),
-        }
+        let Self::Native(id) = self;
+        id.clone()
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Item {
     /// Idempotency key: the `client_message_id` of every attempt.
     pub key: String,
@@ -58,9 +54,6 @@ pub struct Item {
     pub text: String,
     #[serde(default)]
     pub reply_to: Option<ReplyTo>,
-    /// V1 upload ids frozen with the input.
-    #[serde(default)]
-    pub attachment_ids: Vec<String>,
     pub created_at_ms: f64,
     pub phase: Phase,
     /// Failed attempts since the last success or manual retry.
@@ -82,7 +75,7 @@ pub struct Item {
     pub window: Option<ExecutionWindowRequest>,
     #[serde(default)]
     pub window_refusals: u32,
-    /// Server message id (V2 message UUID or V1 message id) once known.
+    /// Server message id once known.
     #[serde(default)]
     pub message_id: Option<String>,
     #[serde(default)]
@@ -106,17 +99,9 @@ impl Item {
         target: Target,
         text: String,
         reply_to: Option<ReplyTo>,
-        attachment_ids: Vec<String>,
     ) -> Result<Self, &'static str> {
-        let max = match target {
-            Target::Native(_) => TEXT_MAX,
-            Target::V1(_) => orkestr_v2_contracts::V1_INPUT_TEXT_MAX,
-        };
-        if text.trim().is_empty() || text.len() > max || text.contains('\0') {
-            return Err(match target {
-                Target::Native(_) => "Message must contain 1–32768 UTF-8 bytes.",
-                Target::V1(_) => "A V1 message must contain at most 16384 UTF-8 bytes.",
-            });
+        if text.trim().is_empty() || text.len() > TEXT_MAX || text.contains('\0') {
+            return Err("Message must contain 1–32768 UTF-8 bytes.");
         }
         Ok(Self {
             local: local_key.clone(),
@@ -124,7 +109,6 @@ impl Item {
             target,
             text,
             reply_to,
-            attachment_ids,
             created_at_ms: 0.0,
             phase: Phase::Sending,
             attempts: 0,
@@ -187,7 +171,7 @@ pub enum Outcome {
     Saved(Receipt),
     /// A work request was frozen for the saved message.
     Prepared(ExecutionWindowRequest),
-    /// Done: work started or queued (V2), or V1 admitted it.
+    /// Done: work started or queued.
     Sent {
         message_id: Option<String>,
         notice: String,

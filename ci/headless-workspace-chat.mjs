@@ -211,7 +211,7 @@ export function chatScenarios({ page, state, text, waitText, clickText, openDraw
       assert.deepEqual(await native(), { text: '1 Jul 2025, 16:42', title: 'Tue 1 Jul 2025, 16:42:05 CEST', details: null });
       await page.evaluate(() => [...document.querySelectorAll('.chat-messages .user-message')].find(l => l.textContent.includes('Native synthetic message')).querySelector('.message-time').click());
       await page.waitForFunction(() => document.querySelector('.message-time-details'));
-      assert.equal((await native()).details, 'Tue 1 Jul 2025, 16:42:05 CEST', 'no receipts are invented for owner input');
+      assert.equal((await native()).details, 'Tue 1 Jul 2025, 16:42:05 CEST');
       await screenshot(label, 'message-times');
     }],
     ['scroll-pin', async () => {
@@ -309,13 +309,6 @@ export function chatScenarios({ page, state, text, waitText, clickText, openDraw
       await waitText('Codex');
       await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => /^(Stop|Stop unavailable)$/.test(b.textContent.trim())));
       await waitText('Steer running work');
-      // The linked V1 thread's workers: retired ones only on request.
-      await waitText('Synthetic V1 worker progress');
-      assert.ok(!(await page.evaluate(() => document.body.textContent)).includes('Synthetic V1 worker 3'), 'Retired V1 workers start hidden');
-      assert.equal(await page.$eval('.v1-workers a', a => a.getAttribute('href')), '#v1/worker-synthetic-group-0001');
-      await clickText('Show retired (1)');
-      await waitText('Synthetic V1 worker 3 · retired');
-      await clickText('Hide retired (1)');
       await clickText('Projects');
       await waitText('Git: not_configured');
       await clickText('Errand project');

@@ -298,12 +298,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         state = state.with_attachment_ingest_home(&home)?;
     }
-    if let Some(dir) = std::env::var_os(orkestr_v2_server::thread_icons::V1_ICONS_ENV)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-    {
-        state = state.with_v1_chat_icons(dir);
-    }
     if let Ok(sources) = std::env::var(orkestr_v2_server::provider_quota_http::SOURCES_ENV) {
         state = state.with_provider_quota_sources(&sources)?;
         if let Some((owner, account)) = state.codex_quota_identity() {
@@ -311,7 +305,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if let Some(path) = std::env::var_os("ORKESTR_V2_DESKTOP_BROKER_CONFIG") {
-        state = state.with_desktop_broker_file(&PathBuf::from(path))?;
+        state = state.with_saved_v1_threads(&PathBuf::from(path));
     }
     if let Some(path) = std::env::var_os(orkestr_v2_server::whatsapp_chats::CONFIG_ENV) {
         state = state.with_whatsapp_chats_file(&PathBuf::from(path))?;

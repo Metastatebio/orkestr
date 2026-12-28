@@ -64,8 +64,8 @@ fn statuses_explain_the_stage() {
         created_at_ms: 1,
         updated_at_ms: 1,
     };
-    assert!(whatsapp_chat::status(&provision).contains("registers the group"));
+    assert!(whatsapp_chat::status(&provision).contains("connected to this chat"));
     provision.stage = WhatsAppChatStage::Group;
-    provision.error = Some("adapter_binding_conflict".into());
+    provision.error = Some("chat_rules_failed".into());
     assert!(whatsapp_chat::status(&provision).contains("Retry continues"));
 }

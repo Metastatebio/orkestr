@@ -3,7 +3,6 @@
 
 pub(crate) mod browser;
 pub(crate) mod browser_devices;
-pub(crate) mod desktop_broker;
 pub(crate) mod desktop_host;
 pub(crate) mod desktop_http;
 pub(crate) mod desktop_inventory_http;

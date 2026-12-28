@@ -94,27 +94,6 @@ fn request_ids_from_clients_are_kept_only_when_plain() {
 }
 
 #[test]
-fn upstream_routes_never_carry_ids_or_queries() {
-    use crate::desktop_broker::route_template;
-    assert_eq!(
-        route_template("GET", "/api/threads/summary?includeRetired=1"),
-        "GET /api/threads/summary"
-    );
-    assert_eq!(
-        route_template("GET", "/api/threads/c43c0156abc/messages?limit=3&before=9"),
-        "GET /api/threads/{id}/messages"
-    );
-    assert_eq!(
-        route_template("POST", "/api/desktops/office-pc/acquire"),
-        "POST /api/desktops/{id}/acquire"
-    );
-    assert_eq!(
-        route_template("POST", "/api/browsers/office-pc/stop"),
-        "POST /api/browsers/{id}/stop"
-    );
-}
-
-#[test]
 fn windowed_percentiles_errors_and_prometheus_text() {
     let metrics = Metrics::default();
     for ms in 1..=100u64 {
@@ -180,7 +159,7 @@ fn log_lines_hold_templates_and_timings_only() {
     let line = log::line(&log::RequestLine {
         id: "0123456789abcdef",
         method: "GET",
-        route: "/api/v2/v1-threads/{thread}/messages",
+        route: "/api/v2/thread-icons/{conversation}",
         status: 200,
         elapsed: Duration::from_millis(612),
         slow: true,
@@ -196,7 +175,7 @@ fn log_lines_hold_templates_and_timings_only() {
     assert_eq!(line["bytes"], 36_031);
     assert_eq!(line["rows"], 100);
     assert_eq!(line["level"], "warn");
-    assert_eq!(line["route"], "/api/v2/v1-threads/{thread}/messages");
+    assert_eq!(line["route"], "/api/v2/thread-icons/{conversation}");
     assert_eq!(line["upstream"][0]["ms"], 321.0);
     assert_eq!(line["upstream_ms"], 321.0);
     assert_eq!(line["spans"]["db_list"], 4.2);

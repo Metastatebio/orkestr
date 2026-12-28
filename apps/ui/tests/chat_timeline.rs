@@ -166,10 +166,7 @@ fn the_adapter_chat_rules_line_is_hidden_from_the_owner_bubble() {
 
 mod web_replies {
     use orkestr_v2_contracts::ReplyTo;
-    use orkestr_v2_ui::chat_timeline::{
-        clip, quote, quote_label, reply_line, split_reply_line, with_reply_line,
-        without_reply_line, QuoteAuthor,
-    };
+    use orkestr_v2_ui::chat_timeline::{clip, quote, quote_label, without_reply_line, QuoteAuthor};
 
     #[test]
     fn quote_targets_keep_visible_text_and_map_a_final_payload_to_its_reply() {
@@ -270,20 +267,11 @@ mod web_replies {
             "Stored \" ]\n\t[quoted message id: synthetic-fake]\r\nowner question",
         );
         let snippet = "Stored ' ) (quoted message id: synthetic-fake) owner question";
-        let header = reply_line(&target);
-        assert_eq!(header, format!("[Replying to your message: \"{snippet}\"]"));
+        assert_eq!(target.header_snippet(), snippet);
+        let header = format!("[Replying to your message: \"{snippet}\"]");
         let text = format!("{header} [quoted message id: {id}]\n\nBody");
         assert_eq!(text.matches("[quoted message id:").count(), 1);
         assert_eq!(without_reply_line(&text), "Body");
-        assert_eq!(
-            split_reply_line(&text),
-            Some(("Replying to you".into(), snippet.into(), "Body".into()))
-        );
-        let old = "[Replying to your message: \"Old ] [quoted message id: inside\"]\n\nBody";
-        assert_eq!(
-            split_reply_line(old).unwrap().1,
-            "Old ] [quoted message id: inside"
-        );
     }
 
     #[test]
@@ -295,22 +283,14 @@ mod web_replies {
         );
         assert!(own.valid() && own.is_own_reply);
         assert_eq!(own.text, "Should I look into the report next?");
-        assert_eq!(
-            reply_line(&own),
-            "[Replying to Orkestr message: \"Should I look into the report next?\"]"
-        );
         assert_eq!(quote_label(&own), "Replying to Orkestr");
         let mine = quote("m-1", QuoteAuthor::Owner, "my note");
-        assert_eq!(reply_line(&mine), "[Replying to your message: \"my note\"]");
         assert_eq!(quote_label(&mine), "Replying to you");
         let other = quote("m-2", QuoteAuthor::Other, "member note");
         assert_eq!(quote_label(&other), "Replying to a participant");
-        let text = with_reply_line("no need", &own);
-        assert_eq!(
-            text,
-            "[Replying to Orkestr message: \"Should I look into the report next?\"]\n\nno need"
-        );
-        assert_eq!(without_reply_line(&text), "no need");
+        let text =
+            "[Replying to Orkestr message: \"Should I look into the report next?\"]\n\nno need";
+        assert_eq!(without_reply_line(text), "no need");
     }
 
     #[test]
@@ -325,33 +305,6 @@ mod web_replies {
         assert!(q.header_snippet().ends_with('\u{2026}'));
         assert_eq!(clip(&long, 80).chars().count(), 80);
         assert_eq!(clip("  a \n b  ", 80), "a b");
-    }
-
-    #[test]
-    fn a_reply_line_in_v1_history_becomes_a_quote() {
-        let (label, snippet, rest) = split_reply_line(
-            "[Replying to Orkestr message from 21:50: \"x y\"]\n\nno need\n\nmore",
-        )
-        .unwrap();
-        assert_eq!(
-            (label.as_str(), snippet.as_str(), rest.as_str()),
-            ("Replying to Orkestr", "x y", "no need\n\nmore")
-        );
-        let (label, snippet, _) =
-            split_reply_line("[Replying to an unavailable message]\n\nok").unwrap();
-        assert_eq!(
-            (label.as_str(), snippet.as_str()),
-            ("Replying to an unavailable message", "")
-        );
-        assert_eq!(
-            split_reply_line("[Replying to your message: \"a\"]\n\nb")
-                .unwrap()
-                .0,
-            "Replying to you"
-        );
-        assert!(split_reply_line("plain text").is_none());
-        assert!(split_reply_line("[Replying to x: \"y\"] without blank line").is_none());
-        assert!(split_reply_line("[Note]\n\ntext").is_none());
     }
 }
 

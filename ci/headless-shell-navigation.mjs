@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer from 'puppeteer';
-import { A, V1_GROUP, createState, startMock } from './headless-workspace-mock.mjs';
+import { A, createState, startMock } from './headless-workspace-mock.mjs';
 import { needsYou, needsYouTablet } from './headless-needs-you.mjs';
 import { ledgerToday } from './headless-ledger-today.mjs';
 import { taskCenter } from './headless-task-center.mjs';
@@ -332,25 +332,6 @@ async function orkestrSettings(label) {
   await page.waitForSelector('#composer');
 }
 
-// From a linked read-only V1 chat, Settings opens Orkestr settings; back returns to that chat.
-async function settingsFromLinkedChat(phone) {
-  if (phone) {
-    await page.click('.threads-toggle');
-    await page.waitForFunction(() => document.querySelector('.workspace')?.dataset.sidebarOpen === 'true');
-  }
-  await page.evaluate(() => [...document.querySelectorAll('.conversation-choice')].find(b => b.querySelector('.conversation-name')?.textContent === 'Synthetic group').click());
-  await waitHash(`#v1/${V1_GROUP}`);
-  await page.waitForFunction(() => document.querySelector('.heading-meta')?.textContent === 'On V1 · coordinator attached', { timeout: 15000 });
-  await page.$eval('.global-settings', b => b.click());
-  await waitHash('#settings');
-  await page.waitForFunction(() => document.querySelector('.conversation-heading[data-scope=global] h2')?.textContent === 'Orkestr settings', { timeout: 15000 });
-  await page.waitForSelector('.orkestr-settings .owner-password');
-  assert.equal(await page.$('.v1-thread'), null, 'the linked chat is closed');
-  await page.goBack();
-  await waitHash(`#v1/${V1_GROUP}`);
-  await page.waitForFunction(() => document.querySelector('.heading-meta')?.textContent === 'On V1 · coordinator attached', { timeout: 15000 });
-}
-
 async function compactLayout(label, phone) {
   await page.goto(`${origin}/#conversation/${A}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#composer');
@@ -449,12 +430,6 @@ try {
     if (label === '1280' || label === '390') { stage = `${label}:quotas`; await quotasAndHost(label); }
     if (!phone) { stage = `${label}:resize`; await sidebarDesktop({ page, label, screenshot, noHorizontalScroll }); }
     if (label === '1280' || label === '390') { stage = `${label}:routes`; await everyRouteBookmarkable(); }
-    if (label === '1280' || label === '390') {
-      stage = `${label}:linked-settings`;
-      await page.goto(`${origin}/#conversation/${A}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('#composer');
-      await settingsFromLinkedChat(phone);
-    }
     stage = `${label}:dark`;
     await page.goto(`${origin}/#conversation/${A}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#composer');

@@ -11,8 +11,8 @@
 //! mutations a decision depends on (input retirement, the model switch) go
 //! through it as well, so every call happens in the adapter's order. The
 //! notices it exports carry the adapter's export identity and the texts of
-//! [`super::notices`]. The `egress/recovery.json` contract fixture, generated
-//! from the pinned Python by `gen_recovery.py`, replays every timeline.
+//! [`super::notices`]. The `egress/recovery.json` contract fixture replays
+//! every timeline.
 
 mod carry;
 pub mod expiry;

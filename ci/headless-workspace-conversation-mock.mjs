@@ -2,7 +2,7 @@
 import { liveAnswerApi } from './headless-live-answer.mjs';
 import { agentAttachmentApi, markedPayload } from './headless-agent-attachments.mjs';
 import { workspaceFilesApi } from './headless-workspace-files-mock.mjs';
-import { A, B, C, LIMITS, V1_GROUP, body, json, missing, names, uuid } from './headless-workspace-fixtures.mjs';
+import { A, B, C, LIMITS, FORMATTED, WORKER, body, json, missing, names, uuid } from './headless-workspace-fixtures.mjs';
 
 async function intake(state, req, res, id) {
   if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf', message: 'CSRF required' });
@@ -109,7 +109,8 @@ export async function conversationApi(state, req, res, url) {
   if (rest === '/accepted-results' && req.method === 'GET') {
     const after = Number(q.get('after_sequence') ?? 0), limit = Number(q.get('limit') ?? 20);
     const all = id === C ? Array.from({ length: state.silentReplies ? 28 : 25 }, (_, i) => ({ run_id: uuid(7001 + i), completion_event_id: uuid(7101 + i),
-      acceptance_event_id: uuid(7201 + i), acceptance_sequence: i + 1, payload_id: uuid(7301 + i), payload_removed: false, auto_accepted: true })) : [];
+      acceptance_event_id: uuid(7201 + i), acceptance_sequence: i + 1, payload_id: uuid(7301 + i), payload_removed: false, auto_accepted: true })) : id === WORKER ? [{ run_id: uuid(7501), completion_event_id: uuid(7502), acceptance_event_id: uuid(7503),
+      acceptance_sequence: 3, payload_id: uuid(7504), payload_removed: false, auto_accepted: true }] : [];
     const rows = all.filter(r => r.acceptance_sequence > after).slice(0, limit);
     const more = all.some(r => r.acceptance_sequence > (rows.at(-1)?.acceptance_sequence ?? after));
     return json(res, 200, { conversation_id: id, results: rows, next_after_sequence: more ? rows.at(-1).acceptance_sequence : null });
@@ -120,6 +121,8 @@ export async function conversationApi(state, req, res, url) {
     state.payloadBusy -= 1;
     return json(res, 503, { code: 'store_unavailable', message: 'Payload unavailable', request_id: 'synthetic', retryable: true });
   }
+  if (answer?.[1] === uuid(7504) && req.method === 'GET' && id === WORKER)
+    return json(res, 200, { payload_id: uuid(7504), conversation_id: id, run_id: uuid(7501), text: FORMATTED.markdown });
   if (answer && req.method === 'GET' && id === C) {
     const payload = answerPayload(state, answer[1]);
     if (payload) return json(res, 200, payload);
@@ -128,7 +131,7 @@ export async function conversationApi(state, req, res, url) {
     const ids = (q.get('ids') ?? '').split(',');
     if (ids.length < 1 || ids.length > 50 || ids.some(p => !/^[0-9a-f-]{36}$/.test(p)) || new Set(ids).size !== ids.length)
       return json(res, 400, { code: 'invalid_id', message: 'Invalid payload identity', request_id: 'synthetic', retryable: false });
-    const payloads = id === C ? ids.map(p => markedPayload(state, id, p) ?? answerPayload(state, p)).filter(Boolean) : [];
+    const payloads = id === WORKER ? [{ payload_id: uuid(7504), conversation_id: id, run_id: uuid(7501), text: FORMATTED.markdown }] : id === C ? ids.map(p => markedPayload(state, id, p) ?? answerPayload(state, p)).filter(Boolean) : [];
     return json(res, 200, { conversation_id: id, payloads });
   }
   if (rest === '/events') {
@@ -147,26 +150,13 @@ export async function conversationApi(state, req, res, url) {
   if (rest === '/message-times' && req.method === 'GET') {
     const after = Number(q.get('after') ?? 0);
     const times = state.messages[id].filter(m => m.sequence > after).map(m => ({ sequence: m.sequence, kind: 'input',
-      at_ms: m.sequence === 1 ? Date.parse('2025-07-01T14:42:05Z') : Date.now(), receipts: [] }));
+      at_ms: m.sequence === 1 ? Date.parse('2025-07-01T14:42:05Z') : Date.now() }));
     return json(res, 200, { conversation_id: id, times, next_after: null });
   }
   // Conversation posts: none in the synthetic workspace.
   if (rest === '/posts' && req.method === 'GET') return json(res, 200, { conversation_id: id, posts: id === C && state.silentReplies ? [
     { id: uuid(7401), conversation_id: id, request_key: 'synthetic-post', author: 'coordinator', label: 'Coordinator', provider: null, model: null,
       text: 'Synthetic post after a suppressed reply', after_sequence: 26, created_ms: 1000, delivered_ms: 2000 }] : [] });
-  // V1 workers of the linked V1 thread (Research notes only): one working
-  // worker, one nested idle worker and one retired worker.
-  if (rest === '/v1-workers' && req.method === 'GET') {
-    const now = Date.now();
-    const worker = (n, parent, depth, state, extra = {}) => ({ thread_id: `worker-${V1_GROUP}-000${n}`, name: `Synthetic V1 worker ${n}`,
-      parent_thread_id: parent, depth, state, last_activity_ms: now - n * 60000, preview: null, openable: state !== 'retired', conversation_id: null, ...extra });
-    return json(res, 200, { schema_version: 1, observed_at_ms: now, conversation_id: id, v1_thread_id: id === B ? V1_GROUP : null,
-      v1_status: 'ready', retired: id === B ? 1 : 0, truncated: false, workers: id !== B ? [] : [
-        worker(1, V1_GROUP, 1, 'working', { preview: { author: 'assistant', text: 'Synthetic V1 worker progress' } }),
-        worker(2, `worker-${V1_GROUP}-0001`, 2, 'idle'),
-        worker(3, V1_GROUP, 1, 'retired'),
-      ] });
-  }
   if (rest === '/execution' && req.method === 'GET') {
     const set = state.execution?.[id];
     if (set === 'unavailable') return json(res, 503, { code: 'synthetic_unavailable', message: 'Synthetic status unavailable.' });

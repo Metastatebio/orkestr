@@ -12,7 +12,7 @@
  --task-active-soft: #e6f2ea; --task-active-text: #1f6f43;
  --task-waiting-soft: #e8eefb; --task-waiting-text: #1a3f91;
  --task-stalled-soft: #fbeedd; --task-stalled-text: #8a4200;
- --avatar: #3f7a6a; --avatar-v1: #687c89; --scrim: #0f1b2266; --shadow: 0 1px 2px #10202a14, 0 6px 20px #10202a0f;
+ --avatar: #3f7a6a; --scrim: #0f1b2266; --shadow: 0 1px 2px #10202a14, 0 6px 20px #10202a0f;
  --radius: .9rem; --radius-sm: .55rem;
  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
  font-size: 15px; line-height: 1.5; color: var(--text); background: var(--bg);
@@ -31,7 +31,7 @@
   --task-active-soft: var(--accent-soft); --task-active-text: var(--accent-text);
   --task-waiting-soft: var(--info-soft); --task-waiting-text: var(--info-text);
   --task-stalled-soft: var(--warn-soft); --task-stalled-text: var(--warn-text);
-  --avatar: #2f7c68; --avatar-v1: #4f626e; --scrim: #00000099; --shadow: 0 1px 2px #0006, 0 8px 24px #0005;
+  --avatar: #2f7c68; --scrim: #00000099; --shadow: 0 1px 2px #0006, 0 8px 24px #0005;
  }
 }
 * { box-sizing: border-box; }
@@ -111,11 +111,6 @@ details[open] > summary { margin-bottom: .4rem; }
 .lease-list li { display: flex; flex-wrap: wrap; gap: .4rem; align-items: baseline; font-size: .85rem; }
 .timer-row { width: 100%; display: flex; flex-wrap: wrap; gap: .25rem .6rem; align-items: baseline; text-align: left; }
 .timer-row[aria-current=true] { border-color: var(--accent); background: var(--accent-soft); }
-.v1-tabs { flex: none; display: flex; gap: .2rem; padding: .35rem 1.1rem; border-bottom: 1px solid var(--border); background: var(--surface); overflow-x: auto; }
-.v1-tabs button { flex: none; font-size: .8rem; padding-inline: .8rem; min-height: 2.2rem; border-color: transparent; background: transparent; border-radius: 1.2rem; color: var(--muted); }
-.v1-tabs button[aria-current=page] { background: var(--accent-soft); color: var(--accent-text); }
-.v1-manage { padding: 1rem max(1.1rem, calc((100% - 46rem) / 2)); }
-.v1-timer { display: grid; gap: .3rem; padding: .5rem 0; border-bottom: 1px solid var(--border); }
 .timer-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
 .timer-actions button { min-height: 2.1rem; font-size: .78rem; border-radius: 1.1rem; }
 .timer-actions .danger { color: var(--danger-text); border-color: var(--danger-border); }
@@ -135,7 +130,6 @@ details[open] > summary { margin-bottom: .4rem; }
 .conversation-choice { flex: 1; min-width: 0; display: flex; align-items: center; gap: .7rem; text-align: left; padding: .55rem .65rem; border: 0; border-radius: .8rem; background: transparent; min-height: 3.6rem; }
 .conversation-choice:hover:not(:disabled) { background: var(--surface-2); }
 .avatar { flex: none; width: 2.75rem; height: 2.75rem; border-radius: 50%; display: grid; place-items: center; font-weight: 650; font-size: 1.05rem; color: #fff; background: var(--avatar); }
-.conversation-row[data-source=v1] .avatar { background: var(--avatar-v1); }
 .avatar-icon { object-fit: cover; background: #061006; }
 .conversation-heading > .avatar { width: 2.4rem; height: 2.4rem; font-size: .9rem; }
 .conversation-row:not([data-depth="0"]) .avatar { width: 2.1rem; height: 2.1rem; font-size: .8rem; }
@@ -259,7 +253,7 @@ details[open] > summary { margin-bottom: .4rem; }
 .messages { max-height: 28rem; overflow: auto; padding-left: 1.5rem; overflow-wrap: anywhere; }
 .messages p { white-space: pre-wrap; }
 
-/* Imported and linked V1 history */
+/* Imported history */
 .archived-history { margin-bottom: 1.2rem; padding: .6rem .85rem; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--muted); }
 .archived-history > summary { font-size: .82rem; }
 .archived-note { font-size: .74rem; color: var(--faint); margin-bottom: .5rem; }
@@ -271,15 +265,7 @@ details[open] > summary { margin-bottom: .4rem; }
 .archived-user { align-self: flex-end; max-width: min(80%, 40rem); background: var(--surface-3); }
 .archived-badge { font-size: .6rem; text-transform: uppercase; letter-spacing: .06em; padding: 0 .35rem; border: 1px solid var(--border-strong); border-radius: .3rem; color: var(--faint); }
 .archived-attachments { font-size: .75rem; margin: .3rem 0 0; padding-left: 1.1rem; }
-.v1-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .6rem; margin: 0 auto 1.1rem; max-width: 40rem; padding: .7rem .95rem; border-radius: var(--radius); background: var(--info-soft); color: var(--info-text); font-size: .8rem; text-align: left; }
-.v1-banner .source-badge { border-color: var(--info-border); color: var(--info-text); }
-.v1-thread .chat-messages li[data-phase=commentary] { opacity: .75; font-size: .92em; }
-.load-older { display: block; margin: 0 auto .9rem; font-size: .78rem; min-height: 2.2rem; border-radius: 1.1rem; }
-.v1-notice { font-size: .78rem; color: var(--danger-text); text-align: center; }
-.v1-notice:empty { display: none; }
 .link-notice { flex: none; font-size: .82rem; padding: .5rem 1.1rem; background: var(--warn-soft); color: var(--warn-text); border-bottom: 1px solid var(--warn-border); }
-.v1-typing { max-width: 52rem; margin: .2rem auto; padding: 0 .4rem; font-size: .8rem; font-style: italic; color: var(--accent-text); }
-.v1-typing::before { content: ""; display: inline-block; width: .45rem; height: .45rem; margin-right: .4rem; border-radius: 50%; background: var(--accent); vertical-align: .05rem; animation: pulse 1.4s ease-in-out infinite; }
 
 /* Pages */
 .work-view > section, .projects-view > * { margin-bottom: 1rem; }
@@ -343,12 +329,11 @@ details[open] > summary { margin-bottom: .4rem; }
  .live-view { padding: .3rem .45rem; }
  .jump-latest { right: .8rem; }
 }
-/* Message times: short Berlin time; full date and receipts on hover or tap. */
+/* Message times: short Berlin time; full date on hover or tap. */
 .message-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: .1rem .5rem; margin-top: .15rem; }
 .chat-messages .message-time, .archived-message .message-time { min-height: 0; min-width: 0; padding: 0 .1rem; border: 0; background: transparent; font-size: .68rem; line-height: 1.4; color: var(--faint); font-variant-numeric: tabular-nums; cursor: pointer; }
 .user-message .message-time { color: inherit; opacity: .7; }
 .chat-messages .message-time:hover:not(:disabled) { background: transparent; color: var(--muted); }
-.receipt-mark { color: var(--accent-text); }
 .message-time-details { display: flex; flex-direction: column; align-items: flex-end; flex-basis: 100%; font-size: .68rem; color: var(--muted); }
 .user-message .message-time-details { color: inherit; opacity: .8; }
 .archived-message header .message-meta { margin: 0; }

@@ -60,7 +60,7 @@ export async function sidebarRows({ page, label, phone, screenshot }) {
     assert.ok(row.states <= 1 && row.previews <= 1 && row.badges === 0, `${row.name}: one state, one preview, no badge pills`);
     assert.ok(row.height >= 44, `${row.name}: row is a full touch target (${row.height}px)`);
   }
-  assert.equal(rows.find(r => r.name === 'Synthetic group').channel, 'On V1 · coordinator attached');
+  assert.equal(rows.find(r => r.name === 'Synthetic group').channel, 'WhatsApp group · coordinator attached');
   const selected = rows.filter(r => r.selected);
   assert.deepEqual(selected.map(r => r.name), ['Assistant']);
   assert.ok(rows.filter(r => !r.selected).every(r => r.background !== selected[0].background), 'the selected row stands out');

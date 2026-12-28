@@ -1,7 +1,5 @@
-//! "New WhatsApp chat" from the Rust UI: a native conversation plus a WhatsApp group thread
-//! whose runtime is delegated to it through the compatibility adapter. The request carries owner
-//! preferences only; participants, accounts and credentials come from private server configuration.
-//! Retires: W3-06/W3-08 (older-runtime group thread)
+//! "New WhatsApp chat" from the Rust UI: a native conversation plus a WhatsApp group. The
+//! request carries owner preferences only; participants come from private server configuration.
 use crate::{ConversationId, ConversationProvider, ConversationSettingsUpdate};
 use serde::{Deserialize, Serialize};
 
@@ -23,8 +21,8 @@ pub struct WhatsAppChatRequest {
     /// When omitted, the provider chooses its default effort.
     #[serde(default)]
     pub reasoning_effort: Option<String>,
-    /// Absolute host directory for the chat's work. Recorded as the V1 thread
-    /// directory; command execution in it stays operator configuration.
+    /// Absolute host directory for the chat's work. Recorded with the
+    /// chat; command execution in it stays operator configuration.
     #[serde(default)]
     pub workspace: Option<String>,
 }
@@ -83,16 +81,15 @@ pub enum WhatsAppChatStage {
     Conversation,
     /// Provider, model and effort are set.
     Settings,
-    /// The V1 thread exists.
+    /// Nothing happens here; the stored numbers keep their order.
     V1Thread,
-    /// The WhatsApp group exists and is bound to the V1 thread.
+    /// The WhatsApp group exists.
     Group,
-    /// The adapter routes the V1 thread to the conversation.
+    /// Core connects the group to the conversation.
     AdapterBinding,
-    /// V1 delegates the thread's runtime to V2. Inbound group messages start
-    /// once the operator registers the group with the scoped relay.
+    /// Passed over; only chats made before Core owned WhatsApp stop here.
     RelayPending,
-    /// The relay routes the group: the chat is live.
+    /// The chat is live.
     Ready,
 }
 impl WhatsAppChatStage {

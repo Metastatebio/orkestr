@@ -1,7 +1,7 @@
-// Exercise both real chat renderers; suppression must leave retained API data intact.
+// Exercise the real chat renderer; suppression must leave retained API data intact.
 import assert from 'node:assert/strict';
 
-export async function silentReplies({ page, state, origin, conversation, returnConversation, worker, screenshot, label }) {
+export async function silentReplies({ page, state, origin, conversation, returnConversation, screenshot, label }) {
   const messages = state.messages[conversation];
   state.silentReplies = true;
   state.messages[conversation] = [...messages, {
@@ -33,17 +33,7 @@ export async function silentReplies({ page, state, origin, conversation, returnC
     assert.deepEqual(retained, { rows: 3, removed: false, text: '  NO_REPLY\n' }, 'audit payload and acceptance are retained');
     await screenshot(label, 'silent-native-reply');
 
-    await page.goto(`${origin}/#v1/${worker}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => document.querySelectorAll('.v1-thread .chat-messages > li').length === 5, { timeout: 20000 });
-    const linked = await page.evaluate(() => ({
-      assistant: [...document.querySelectorAll('.v1-thread .assistant-message .rich-text')].map(n => n.textContent.trim()),
-      owner: [...document.querySelectorAll('.v1-thread .user-message .rich-text')].map(n => n.textContent.trim()),
-    }));
-    assert.equal(linked.assistant.includes('NO_REPLY'), false);
-    assert.equal(linked.assistant.includes('Why does NO_REPLY appear?'), true);
-    assert.equal(linked.owner.includes('NO_REPLY'), true);
     assert.equal(state.requests.some(r => r.startsWith('DELETE ') && r.includes('/payloads/')), false);
-    await screenshot(label, 'silent-v1-reply');
   } finally {
     state.silentReplies = false;
     state.messages[conversation] = messages;

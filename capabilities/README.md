@@ -119,9 +119,7 @@ package map, with source and product SHA-256 per file, is
 `identity` is byte-identical to its Host source. `label-scrub` means only
 customer and chat labels, owner names and chat identifiers were replaced.
 `synthetic-fixture` is a fixture written for this tree. Node tools live under `desk/browser-desk/`, the one JavaScript leaf that [ADR 0002](../docs/architecture/0002-language-policy.md) allows here. Host keeps its
-wrappers, unit wiring, grants, descriptors and customer overlays. Check with
-`python3 -I -S -B tests/capabilities/test_w1_07_rows.py` and add `--payload`
-to run each package's own suite.
+wrappers, unit wiring, grants, descriptors and customer overlays.
 
 ## Platform capabilities
 
