@@ -45,6 +45,28 @@ async fn delivery_current(
     }
     Ok(())
 }
+/// The holder of this one delivery reports its answer. It grants no write, so
+/// the turn may have ended since: an answer can cross the end of its turn.
+async fn answered(
+    store: &Store,
+    conn: &mut SqliteConnection,
+    delivery: &ConsumedSteering,
+) -> Result<()> {
+    let context = store.context()?;
+    let authority = &delivery.reservation.authority;
+    let open: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM production_steering WHERE id=? AND run_id=? AND state='delivery_unknown' AND delivery_hash=? AND written_bytes=?)")
+        .bind(delivery.reservation.id.to_string())
+        .bind(authority.provider.run.run_id.to_string())
+        .bind(hash("steering-delivery-v1", &[&delivery.nonce]))
+        .bind(delivery.offset as i64)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+    if !open || context.id != authority.context || context.incarnation != authority.incarnation {
+        return Err(RuntimeStoreError::Fenced);
+    }
+    Ok(())
+}
 impl Store {
     /// Irreversible delivery_unknown COMMIT precedes returning any write grant.
     pub async fn consume_codex_steering(
@@ -172,8 +194,9 @@ impl Store {
         frame_len: usize,
         accepted: bool,
     ) -> Result<()> {
+        // Nothing written: only a refusal can be true of it.
         if delivery.poisoned
-            || frame_len == 0
+            || (frame_len == 0 && accepted)
             || frame_len > frame_limit(&delivery)
             || frame_len != delivery.offset
         {
@@ -188,7 +211,7 @@ impl Store {
         #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
         let store = self;
         let mut tx = store.begin_writer().await?;
-        delivery_current(store, &mut tx, &delivery).await?;
+        answered(store, &mut tx, &delivery).await?;
         sqlx::query(
             "UPDATE production_steering SET state=? WHERE id=? AND state='delivery_unknown'",
         )

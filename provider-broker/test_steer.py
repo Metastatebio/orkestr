@@ -39,7 +39,7 @@ class SteerTests(unittest.TestCase):
             with self.assertRaises(Refused):request(self.active(),frame,'SteerExecution',7)
         for method in ('BrokerMetadata','CommitExecution'):
             with self.assertRaises(Refused):request(self.active(),steer(),method,7)
-        for state in ('terminal','cancelled','worker','tool'):
+        for state in ('cancelled','worker','tool'):
             channel=self.active()
             if state=='worker':channel.role='worker'
             elif state=='tool':channel.tool_enabled=True
@@ -58,6 +58,13 @@ class SteerTests(unittest.TestCase):
         reply=channel.provider({'id':steer()['id'],'result':{'turnId':'synthetic-turn'}})
         self.assertEqual(reply['id'],7)
         self.assertIsNone(channel.provider({'id':steer()['id'],'result':{'turnId':'synthetic-turn'}}))
+
+    def test_a_steer_after_the_end_of_the_turn_is_refused_and_not_forwarded(self):
+        channel=self.active();channel.terminal=True
+        forwarded,reply=request(channel,steer(),'SteerExecution',7)
+        self.assertIsNone(forwarded)
+        self.assertEqual((reply['id'],reply['result']['frame']),(7,{'id':steer()['id'],'error':{'code':0}}))
+        with self.assertRaises(Refused):request(channel,steer(),'SteerExecution',8)
 
     def test_refusal_is_closed_and_an_outstanding_reply_holds_nothing_up(self):
         channel=self.active();request(channel,steer(),'SteerExecution',7)

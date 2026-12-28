@@ -385,7 +385,9 @@ impl BrokerChannel {
             || self.steering.is_some())
             && self.active_turn.is_some()
             && value.get("method").and_then(Value::as_str) == Some("BrokerOutput");
-        let steer_reply = self.steer_reply_id(&value);
+        let steer_reply = self
+            .steer_reply_id(&value)
+            .or_else(|| self.steer_not_forwarded(&value));
         if self.pending.is_some()
             && self.preparation.is_some()
             && self.preparation != Some(Preparation::Written)

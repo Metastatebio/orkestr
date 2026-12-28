@@ -156,6 +156,7 @@ impl ConfiguredExecution {
                 if let Some(managed) = managed.as_mut() {
                     Box::pin(managed.cancel()).await?;
                 }
+                steering.settle(&self.store, &mut pump).await;
                 steering.retire();
                 drop(schedule);
                 // The previous parent's scheduler cannot survive into a new
@@ -224,6 +225,7 @@ impl ConfiguredExecution {
                 if let Some(managed) = managed.as_mut() {
                     Box::pin(managed.cancel()).await?;
                 }
+                steering.settle(&self.store, &mut pump).await;
                 steering.retire();
                 pump.check_broker_liveness()
                     .map_err(|_| "execution proposal broker exited; reconciliation required")?;
@@ -283,6 +285,7 @@ impl ConfiguredExecution {
                 if let Some(desk) = desk.as_mut() {
                     desk.cancel().await?;
                 }
+                steering.settle(&self.store, &mut pump).await;
                 // Drop only this owned child. CancelRequested remains unknown;
                 // killing a local helper is never reported as provider Stopped.
                 break status.failure.is_some_and(|failure| {

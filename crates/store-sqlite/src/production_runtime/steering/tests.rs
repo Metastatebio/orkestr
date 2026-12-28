@@ -521,5 +521,58 @@ async fn explicit_native_rejection_is_not_completion_and_returns_the_input_to_th
         .is_none());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_that_crosses_the_end_of_the_turn_is_still_recorded() {
+    for (written, accepted, inbox, state) in [
+        (1, true, "consumed", "acknowledged"),
+        (1, false, "queued", "rejected"),
+        (0, false, "queued", "rejected"),
+    ] {
+        let (f, a) = running().await;
+        let req = request(&f, &a, "late").await;
+        let (_, r) = f
+            .handle
+            .steer_execution_authenticated(&f.token, &f.conversation, &req, Some(&a))
+            .await
+            .unwrap();
+        let SteeringConsumption::Deliver(mut d) =
+            f.handle.consume_codex_steering(r.unwrap()).await.unwrap()
+        else {
+            panic!()
+        };
+        if written > 0 {
+            f.handle
+                .with_codex_steering_fence(&mut d, 0, written, || Ok::<_, ()>(written))
+                .unwrap()
+                .unwrap();
+        }
+        let end = crate::production_runtime::observation_tests::input(
+            &a.provider,
+            2,
+            ProviderEvent::CompletedProposal { synthetic: false },
+        );
+        f.handle
+            .append_provider_event(&f.owner, &a.provider, &end)
+            .await
+            .unwrap();
+        // The ended turn takes no more bytes, only the answer to those it had.
+        assert!(f
+            .handle
+            .with_codex_steering_fence(&mut d, written, 1, || Ok::<_, ()>(1))
+            .is_err());
+        assert_eq!(d.written_bytes(), written);
+        d.poisoned = false;
+        f.handle
+            .acknowledge_codex_steering(*d, written, accepted)
+            .await
+            .unwrap();
+        let recorded: (String, String) = sqlx::query_as("SELECT i.state,s.state FROM production_steering s JOIN reasoning_inbox i ON i.event_id=s.event_id")
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+        assert_eq!(recorded, (inbox.to_owned(), state.to_owned()));
+    }
+}
+
 mod refresh_tests;
 mod work_context_tests;

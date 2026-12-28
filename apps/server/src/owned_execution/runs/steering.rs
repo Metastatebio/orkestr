@@ -70,6 +70,40 @@ impl RunningSteering {
             None => Renewal::Kept(pump),
         })
     }
+    /// The turn ended. A steer still on its way was taken in or was not, and
+    /// only its answer tells: read it before the pipe serves another turn.
+    pub(super) async fn settle(&mut self, store: &Store, pump: &mut CodexPump) {
+        if let Ok(Some(delivery)) = self.handle.take() {
+            // Never handed to the native.
+            if store
+                .acknowledge_codex_steering(*delivery, 0, false)
+                .await
+                .is_err()
+            {
+                eprintln!("owned execution steer not returned to its queue");
+            }
+        }
+        let Some(deadline) = self.pending_until.take() else {
+            return;
+        };
+        loop {
+            match pump.settle_steering(store).await {
+                Ok(SteeringProgress::Pending) if Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Ok(SteeringProgress::Pending) => {
+                    let _ = pump.abandon_steering();
+                    eprintln!("owned execution steer unconfirmed at the end of its turn");
+                    return;
+                }
+                Ok(_) => return,
+                Err(_) => {
+                    eprintln!("owned execution steer uncertain at the end of its turn");
+                    return;
+                }
+            }
+        }
+    }
     pub(super) async fn tick(
         &mut self,
         store: &Store,

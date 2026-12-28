@@ -93,6 +93,37 @@ impl BrokerChannel {
             .is_some_and(|s| s.outer == id && self.pending.map(|p| p.0) != Some(id));
         (written || self.forgotten_steers.contains(&id)).then_some(id)
     }
+    /// The broker saw the turn end first: it refused the steer before any
+    /// preparation, so no byte of it may follow.
+    pub(super) fn steer_not_forwarded(&mut self, value: &Value) -> Option<u64> {
+        let id = value.get("id").and_then(Value::as_u64)?;
+        if self.preparation != Some(Preparation::Awaiting)
+            || self.pending.map(|p| p.0) != Some(id)
+            || self.steering.as_ref().map(|s| s.outer) != Some(id)
+            || !value
+                .pointer("/result/frame/error")
+                .is_some_and(Value::is_object)
+        {
+            return None;
+        }
+        self.pending = None;
+        self.preparation = Some(Preparation::Written);
+        Some(id)
+    }
+    /// The turn ended before the first byte of a prepared steer was written.
+    pub(crate) fn withdraw_steering(&mut self, proof: PreparedRequest) -> Result<(), Blocker> {
+        if self.preparation != Some(Preparation::Writing)
+            || self.pending.map(|p| p.0) != Some(proof.outer)
+            || self.steering.as_ref().map(|s| s.outer) != Some(proof.outer)
+        {
+            self.poisoned = true;
+            return Err(Blocker::Protocol);
+        }
+        self.pending = None;
+        self.preparation = Some(Preparation::Written);
+        self.steering = None;
+        Ok(())
+    }
     /// Stop waiting for the outstanding reply. A late one is dropped.
     pub(crate) fn forget_steering(&mut self) {
         if let Some(steer) = self.steering.take() {
@@ -210,6 +241,30 @@ mod tests {
         assert_eq!(c.take_steering_ack(), Some(false));
         assert!(c.receive(&delta("turn:1")).unwrap().is_some());
         assert_eq!(c.steering_capacity(), (1, true));
+    }
+    #[test]
+    fn a_steer_the_turn_outran_is_refused_or_withdrawn() {
+        let refusal = json!({"id":3,"result":{"owned_handle":"synthetic_owned","frame":{"id":ID,"error":{"code":0}}}}).to_string();
+        let mut c = running();
+        begin(&mut c);
+        c.receive(&completed()).unwrap();
+        assert!(c.receive(refusal.as_bytes()).unwrap().is_none());
+        assert_eq!(c.take_steering_ack(), Some(false));
+        c.reserve_continuation(8).unwrap();
+
+        let mut c = running();
+        begin(&mut c);
+        c.receive(&prepared()).unwrap();
+        let proof = c.take_prepared().unwrap();
+        c.receive(&completed()).unwrap();
+        c.withdraw_steering(proof).unwrap();
+        c.reserve_continuation(8).unwrap();
+
+        // Once it is prepared, the broker has no refusal of its own left.
+        let mut c = running();
+        begin(&mut c);
+        c.receive(&prepared()).unwrap();
+        assert!(c.receive(refusal.as_bytes()).is_err());
     }
     #[test]
     fn an_outstanding_steer_holds_neither_the_interrupt_nor_the_next_turn() {

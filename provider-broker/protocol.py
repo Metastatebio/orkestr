@@ -625,8 +625,7 @@ class Channel:
             # A read-only parallel Deep turn is never steered (only the writer).
             require(self.steer is None)
             require(self.role in ("fast", "deep") and not self.parallel_deep and not self.tool_enabled
-                    and self.committed and self.turn is not None
-                    and not self.terminal and not self.cancelled)
+                    and self.committed and self.turn is not None and not self.cancelled)
             exact(frame, ("id", "method", "params"))
             request_id = frame["id"]
             require(isinstance(request_id, str))
@@ -649,6 +648,10 @@ class Channel:
             else:
                 context_and_input(params["input"], codex=True)
             self.steer_ids.add(request_id)  # burn before preparation/partial write
+            if self.terminal:
+                # The turn ended while this was on its way: nothing is forwarded.
+                return None, {"id": outer, "result": {"owned_handle": self.handle, "frame": {
+                    "id": request_id, "error": {"code": 0}}}}
             # Its reply holds nothing up: the turn's other requests go on.
             self.steer = (outer, request_id, self.turn)
             return frame, None

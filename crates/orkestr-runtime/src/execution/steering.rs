@@ -170,6 +170,37 @@ impl CodexPump {
         }
         result
     }
+    /// The turn ended with a steer on its way: read on until the native, or the
+    /// broker, says what became of it. Nothing more is written.
+    pub async fn settle_steering(&mut self, store: &Store) -> Result<SteeringProgress, Blocker> {
+        if self.step(store).await.is_err() {
+            return Err(Blocker::Protocol);
+        }
+        let unwritten = self.source.steering.as_ref().is_some_and(|steer| {
+            steer.proof.is_some()
+                && steer
+                    .delivery
+                    .as_ref()
+                    .is_some_and(|d| d.written_bytes() == 0)
+        });
+        if !unwritten {
+            return self.poll_steering(store).await;
+        }
+        let write = self.source.steering.take().ok_or(Blocker::Protocol)?;
+        let (Some(proof), Some(delivery)) = (write.proof, write.delivery) else {
+            return Err(Blocker::Protocol);
+        };
+        self.source
+            .broker
+            .as_mut()
+            .ok_or(Blocker::Protocol)?
+            .withdraw_steering(proof)?;
+        recorded(
+            store.acknowledge_codex_steering(*delivery, 0, false).await,
+            false,
+        )
+    }
+
     /// One bounded nonblocking native suffix. Preparation/ACK waits occur
     /// outside SQLite. Any uncertainty about the written bytes burns the
     /// writer and quarantines the child; a missing answer does not.
@@ -184,8 +215,17 @@ impl CodexPump {
     async fn poll_steering_inner(&mut self, store: &Store) -> Result<SteeringProgress, Blocker> {
         let write = self.source.steering.as_mut().ok_or(Blocker::Protocol)?;
         let channel = self.source.broker.as_mut().ok_or(Blocker::Protocol)?;
-        if write.proof.is_none() && !write.written {
-            return Ok(SteeringProgress::Pending);
+        if write.unprepared() {
+            // Only the broker's own refusal can answer a steer this early.
+            if channel.take_steering_ack().is_none() {
+                return Ok(SteeringProgress::Pending);
+            }
+            let delivery = write.delivery.take().ok_or(Blocker::Protocol)?;
+            self.source.steering = None;
+            return recorded(
+                store.acknowledge_codex_steering(*delivery, 0, false).await,
+                false,
+            );
         }
         let delivery = write.delivery.as_mut().ok_or(Blocker::Protocol)?;
         if !write.written {
@@ -215,18 +255,24 @@ impl CodexPump {
             return Ok(SteeringProgress::Pending);
         };
         let delivery = write.delivery.take().ok_or(Blocker::Protocol)?;
-        let recorded = store
+        let result = store
             .acknowledge_codex_steering(*delivery, write.bytes.len(), accepted)
             .await;
         self.source.steering = None;
-        match recorded {
-            Ok(()) if accepted => Ok(SteeringProgress::Acknowledged),
-            Ok(()) => Ok(SteeringProgress::Refused),
-            Err(RuntimeStoreError::Busy | RuntimeStoreError::Unavailable) => {
-                Ok(SteeringProgress::Unresolved)
-            }
-            Err(_) => Err(Blocker::Protocol),
+        recorded(result, accepted)
+    }
+}
+fn recorded(
+    result: Result<(), RuntimeStoreError>,
+    accepted: bool,
+) -> Result<SteeringProgress, Blocker> {
+    match result {
+        Ok(()) if accepted => Ok(SteeringProgress::Acknowledged),
+        Ok(()) => Ok(SteeringProgress::Refused),
+        Err(RuntimeStoreError::Busy | RuntimeStoreError::Unavailable) => {
+            Ok(SteeringProgress::Unresolved)
         }
+        Err(_) => Err(Blocker::Protocol),
     }
 }
 fn frame(delivery: &ConsumedSteering) -> serde_json::Value {
