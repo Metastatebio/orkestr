@@ -305,9 +305,6 @@ mod source_receipt_tests;
 #[cfg(test)]
 #[path = "production_runtime/stopping/stop_tests.rs"]
 mod stop_tests;
-#[cfg(feature = "fixture-test-controls")]
-#[path = "production_runtime/fixtures/test_controls.rs"]
-pub(crate) mod test_controls;
 #[cfg(test)]
 mod tests;
 
@@ -416,8 +413,6 @@ impl Store {
             .execute(&mut *tx).await.map_err(db)?;
         tx.commit().await.map_err(db)?;
         Ok(Store {
-            #[cfg(feature = "fixture-test-controls")]
-            production_checkpoint: None,
             deep_burst_quiet_ms: self.deep_burst_quiet_ms,
             agent_timer_daily: self.agent_timer_daily,
             goal_completion_pilot: self.goal_completion_pilot.clone(),
@@ -448,8 +443,6 @@ impl Store {
     }
     pub async fn reattach_supervisor(&self, store: &Store) -> Result<ProductionSupervisorStore> {
         let result = Store {
-            #[cfg(feature = "fixture-test-controls")]
-            production_checkpoint: None,
             deep_burst_quiet_ms: self.deep_burst_quiet_ms,
             agent_timer_daily: self.agent_timer_daily,
             goal_completion_pilot: store.goal_completion_pilot.clone(),

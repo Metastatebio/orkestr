@@ -238,15 +238,7 @@ impl Store {
             tx.commit().await.map_err(db)?;
             return Ok(receipt);
         }
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("attachment-import-before-commit")
-            .await
-            .map_err(db)?;
         tx.commit().await.map_err(db)?;
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("attachment-import-after-commit")
-            .await
-            .map_err(db)?;
         Ok(receipt)
     }
 }
@@ -296,15 +288,7 @@ impl Store {
         };
         sqlx::query("INSERT INTO attachment_removals(owner_id,conversation_id,request_key,manifest_id,reference_id,receipt_json) VALUES(?,?,?,?,?,?)")
             .bind(owner.to_string()).bind(conversation.to_string()).bind(request_key).bind(manifest.to_string()).bind(reference.to_string()).bind(serde_json::to_string(&receipt).map_err(db)?).execute(&mut *tx).await.map_err(db)?;
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("attachment-remove-before-commit")
-            .await
-            .map_err(db)?;
         tx.commit().await.map_err(db)?;
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("attachment-remove-after-commit")
-            .await
-            .map_err(db)?;
         Ok(receipt)
     }
 }

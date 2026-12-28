@@ -34,9 +34,6 @@ impl Store {
             .await
             .map_err(|_| RuntimeStoreError::Unavailable)?
             .ok_or(RuntimeStoreError::Unauthorized)?;
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("acceptance-after-authentication")
-            .await?;
         self.accept_execution_guarded(&owner, conversation, input, Some(credential))
             .await
     }
@@ -187,16 +184,10 @@ impl Store {
             .map_err(db)?;
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("acceptance-before-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("acceptance-before-commit")
-            .await?;
         tx.commit().await.map_err(db)?;
         self.changes.wake_acceptance();
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("acceptance-after-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("acceptance-after-commit")
-            .await?;
         Ok(receipt(conversation, input, event, revision))
     }
 }

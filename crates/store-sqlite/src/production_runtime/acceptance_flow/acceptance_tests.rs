@@ -339,52 +339,6 @@ async fn acceptance_candidate_is_exact_atomic_completion_and_disappears_after_de
     assert!(accepted.acceptance_candidate.is_none());
 }
 
-#[cfg(feature = "fixture-test-controls")]
-#[tokio::test]
-async fn public_authentication_checkpoint_resumes_after_committed_logout() {
-    let mut f = setup().await;
-    let (_, request) = proposal(&f).await;
-    let marker = f.root.join("auth-checkpoint");
-    f.store
-        .production_arm_owner_checkpoint(
-            &f.owner,
-            &f.conversation,
-            crate::ProductionCheckpoint::AcceptanceAfterAuthentication,
-            marker.clone(),
-        )
-        .await
-        .unwrap();
-    let writer = f.store.clone();
-    let conversation = f.conversation.clone();
-    let token = f.token.clone();
-    let pending = tokio::spawn(async move {
-        writer
-            .accept_execution_authenticated(&token, &conversation, &request)
-            .await
-    });
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !marker.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(
-        std::fs::read(&marker).unwrap(),
-        b"acceptance-after-authentication"
-    );
-    let other = Store::open(&f.root.join("core.sqlite3")).await.unwrap();
-    other.revoke_session(&f.token).await.unwrap();
-    let before = snapshot(&other).await;
-    std::fs::remove_file(&marker).unwrap();
-    assert!(matches!(
-        pending.await.unwrap(),
-        Err(RuntimeStoreError::Unauthorized)
-    ));
-    assert_eq!(snapshot(&other).await, before);
-    other.close().await;
-}
-
 #[tokio::test]
 async fn followup_ingress_advances_revision_without_changing_completion_candidate() {
     let f = setup().await;

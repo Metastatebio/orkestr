@@ -107,11 +107,7 @@ impl Store {
             disposition: AdmissionDisposition::FreshCandidate,
             candidate_key: Some(candidate),
         };
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("admit-before-commit").await?;
         tx.commit().await.map_err(db)?;
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("admit-after-commit").await?;
         Ok(result)
     }
     pub(in crate::production_runtime) async fn worker_lineage_in(
