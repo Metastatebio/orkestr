@@ -49,7 +49,8 @@ impl DocumentStore<'_> {
             return Ok(None);
         };
         let key = format!("{REQUEST_PREFIX}{}:{}", output.kind.id, output.export_id);
-        let request = import_request(self.owner, self.conversation, &key, document)?;
+        let file = generated(document);
+        let request = import_request(self.owner, self.conversation, &key, &[file])?;
         let (reference, bytes) = match self
             .store
             .import_attachment_bundle_authenticated(
@@ -111,37 +112,59 @@ impl DocumentStore<'_> {
     }
 }
 
-/// The import of one document into `conversation`, with IDs derived from `key`.
-fn import_request(
+fn generated(document: &Document) -> Generated<'_> {
+    Generated {
+        filename: &document.filename,
+        media_type: super::relay::DOCUMENT_MIMETYPE,
+        bytes: document.text.as_bytes(),
+    }
+}
+
+/// One generated file to store.
+pub struct Generated<'a> {
+    pub filename: &'a str,
+    pub media_type: &'a str,
+    pub bytes: &'a [u8],
+}
+
+/// The import of `files` into `conversation`, with IDs derived from `key`.
+pub(super) fn import_request(
     owner: &OwnerId,
     conversation: &ConversationId,
     key: &str,
-    document: &Document,
+    files: &[Generated<'_>],
 ) -> Result<AttachmentImportRequest> {
-    let bytes = document.text.as_bytes();
-    if bytes.is_empty() {
+    if files.is_empty() || files.iter().any(|file| file.bytes.is_empty()) {
         return Err(RuntimeStoreError::InvalidInput);
     }
-    let source = AttachmentReference {
-        reference_id: derived(key, "source-0"),
-        message_id: None,
-        filename: document.filename.clone(),
-        media_type: super::relay::DOCUMENT_MIMETYPE.to_owned(),
-        byte_length: bytes.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(bytes)),
-        state: AttachmentState::Available,
-    };
-    let target = AttachmentReference {
-        reference_id: derived(key, "target-0"),
-        ..source.clone()
-    };
-    let manifest = |id: &str, conversation: ConversationId, reference: &AttachmentReference| {
+    let source: Vec<AttachmentReference> = files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| AttachmentReference {
+            reference_id: derived(key, &format!("source-{index}")),
+            message_id: None,
+            filename: file.filename.to_owned(),
+            media_type: file.media_type.to_owned(),
+            byte_length: file.bytes.len() as u64,
+            sha256: format!("{:x}", Sha256::digest(file.bytes)),
+            state: AttachmentState::Available,
+        })
+        .collect();
+    let target: Vec<AttachmentReference> = source
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| AttachmentReference {
+            reference_id: derived(key, &format!("target-{index}")),
+            ..reference.clone()
+        })
+        .collect();
+    let manifest = |id: &str, conversation: ConversationId, references: &[AttachmentReference]| {
         AttachmentManifest {
             schema_version: 1,
             manifest_id: derived(key, id),
             owner_id: owner.clone(),
             conversation_id: conversation,
-            references: vec![reference.clone()],
+            references: references.to_vec(),
         }
     };
     Ok(AttachmentImportRequest {
@@ -152,20 +175,28 @@ fn import_request(
                 ConversationId(derived(key, "source-conversation")),
                 &source,
             ),
-            contents: vec![AttachmentContent {
-                reference_id: source.reference_id,
-                bytes: bytes.to_vec(),
-            }],
+            contents: source
+                .iter()
+                .zip(files)
+                .map(|(reference, file)| AttachmentContent {
+                    reference_id: reference.reference_id,
+                    bytes: file.bytes.to_vec(),
+                })
+                .collect(),
         },
         target_manifest: manifest("target-manifest", conversation.clone(), &target),
-        mapping: vec![AttachmentReferenceMapping {
-            source_reference_id: source.reference_id,
-            target_reference_id: target.reference_id,
-        }],
+        mapping: source
+            .iter()
+            .zip(&target)
+            .map(|(source, target)| AttachmentReferenceMapping {
+                source_reference_id: source.reference_id,
+                target_reference_id: target.reference_id,
+            })
+            .collect(),
     })
 }
 
-fn store_error(error: AttachmentError) -> RuntimeStoreError {
+pub(super) fn store_error(error: AttachmentError) -> RuntimeStoreError {
     match error {
         AttachmentError::Invalid => RuntimeStoreError::InvalidInput,
         AttachmentError::Conflict => RuntimeStoreError::Conflict,
@@ -196,14 +227,14 @@ mod tests {
             &owner,
             &conversation,
             "whatsapp-reply-document:k",
-            &document,
+            &[generated(&document)],
         )
         .unwrap();
         let again = import_request(
             &owner,
             &conversation,
             "whatsapp-reply-document:k",
-            &document,
+            &[generated(&document)],
         )
         .unwrap();
         assert_eq!(
@@ -224,7 +255,7 @@ mod tests {
             text: String::new(),
         };
         assert!(matches!(
-            import_request(&owner, &conversation, "k", &empty),
+            import_request(&owner, &conversation, "k", &[generated(&empty)]),
             Err(RuntimeStoreError::InvalidInput)
         ));
     }

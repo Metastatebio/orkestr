@@ -194,6 +194,8 @@ pub struct FilePolicy {
     pub enabled: bool,
     /// The binding takes files (`attachments`).
     pub attachments: bool,
+    /// Markdown tables go as pictures and an Excel file.
+    pub tables: bool,
 }
 
 /// One file that goes with the reply.

@@ -13,6 +13,7 @@ use super::kinds::{self, Kind};
 use super::producer::{Document, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
 use super::reply_files::{self, CoreStaging, FilePolicy, Prepared};
+use super::table_files;
 use crate::message_attachments::ExportDir;
 use crate::whatsapp::rendering::{DebugFooter, FooterDelivery, ObservedAgent};
 use orkestr_v2_application::runtime::RuntimeStoreError;
@@ -324,7 +325,8 @@ impl Binding<'_> {
     }
 
     /// The reply-file step for `text`: its marker lines leave, the files
-    /// that go are returned and every other one is named after the text.
+    /// that go are returned and every other one is named after the text. Its
+    /// Markdown tables leave too and go as pictures and an Excel file.
     pub async fn reply_files(
         &self,
         export_root: Option<&Path>,
@@ -338,7 +340,8 @@ impl Binding<'_> {
             conversation: &self.conversation,
             export_root,
         };
-        reply_files::prepare(text, &self.conversation, policy, &mut staging).await
+        let prepared = reply_files::prepare(text, &self.conversation, policy, &mut staging).await?;
+        Ok(table_files::attach(self, policy, prepared).await)
     }
 
     fn files_root(&self) -> Option<&Path> {
@@ -353,6 +356,7 @@ impl Binding<'_> {
         let policy = FilePolicy {
             enabled: true,
             attachments: true,
+            tables: table_files::enabled(),
         };
         let prepared = self.reply_files(self.files_root(), policy, text).await?;
         Ok(prepared.into_parts())
