@@ -96,6 +96,13 @@ there and start no run.
   keeps the app's push address. `sandbox` is true for an app installed from Xcode,
   `watch` for the Watch app (`com.orkestr.hush.watchkitapp`, else
   `com.orkestr.hush`). The app sends it at every start.
+- `GET /mcp/voice/today` gives what waits for the owner: `questions`, `blockers`
+  (those of the owner first) and `inbox`, the entries that need an action. Each is
+  null if it could not be read, else has up to 20 `rows` with `title`, `text`,
+  `since_ms` and a `link` into the web app, and `more`, the number left out. Questions
+  and blockers come only from the chats a voice key may read; a question in a
+  restricted chat is only counted in `more`. Inbox entries are not
+  tied to a chat, so all of them count; an entry can name a restricted chat.
 
 Core asks a Claude process without tools, memory, settings or a session
 (`voice_ask` in `provider-broker`). A question has at most 3 rounds and 50 seconds,

@@ -66,6 +66,19 @@ impl Store {
     }
 }
 
+/// What needs the owner and what blocks the goals, for a caller that checked
+/// the owner in this transaction.
+pub(crate) async fn waiting(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+) -> Result<(Option<NeedsOwner>, Option<Vec<Blocked>>)> {
+    let names = names(c, owner).await?;
+    let needs_you = needs_you(c, owner, now).await.ok();
+    let blocked = blocked(c, owner, now, &names).await.ok();
+    Ok((needs_you.map(|(needs, _)| needs), blocked))
+}
+
 fn conversation(id: Uuid, name: &str) -> TaskCenterConversation {
     TaskCenterConversation {
         id: ConversationId(id),

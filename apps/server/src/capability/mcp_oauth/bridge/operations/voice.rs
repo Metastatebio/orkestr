@@ -37,6 +37,7 @@ pub(crate) const TURN: &str = "/mcp/voice/turn";
 pub(crate) const ANSWER: &str = "/mcp/voice/turn/{id}";
 pub(crate) const LATEST: &str = "/mcp/voice/latest";
 pub(crate) const PUSH: &str = "/mcp/voice/push";
+pub(crate) const TODAY: &str = "/mcp/voice/today";
 /// Siri gives a request about 30 seconds.
 const WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
 /// The guard's limit for these routes: the wait and the work around it.
@@ -82,6 +83,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route(ANSWER, get(answer))
         .route(LATEST, get(latest))
         .route(PUSH, put(address))
+        .route(TODAY, get(today))
 }
 
 #[derive(Deserialize)]
@@ -375,6 +377,20 @@ async fn latest(State(state): State<AppState>, headers: HeaderMap) -> Response {
         Ok(None) => {
             Json(json!({"status":"none","spoken":"There is no answer yet."})).into_response()
         }
+        Err(code) => refusal(code),
+    }
+}
+
+/// What waits for the owner, for the app's Today screen.
+async fn today(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let (voice, _place) = match open(state, &headers).await {
+        Ok(opened) => opened,
+        Err(code) => return refusal(code),
+    };
+    let store = &voice.state.store;
+    let today = store.mcp_voice_today(&voice.token, &voice.resource, now_ms());
+    match voice.store(today).await {
+        Ok(today) => Json(today).into_response(),
         Err(code) => refusal(code),
     }
 }
