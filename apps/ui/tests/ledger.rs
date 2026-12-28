@@ -1,6 +1,6 @@
 //! Task Ledger page logic (ORK-889): receipts, counts and command bodies.
 use orkestr_v2_contracts::ledger::{
-    ApprovalDecision, LedgerReceipt, LedgerRequest, LedgerTask, NeedsYouItem, NeedsYouRequest,
+    ApprovalDecision, LedgerReceipt, LedgerRequest, NeedsYouItem, NeedsYouRequest,
     NeedsYouSnapshot, QuestionAnchor,
 };
 use orkestr_v2_ui::ledger::*;
@@ -49,19 +49,6 @@ fn card(task: Option<&str>) -> NeedsYouRequest {
         source: None,
         question_anchor: None,
     }
-}
-
-#[path = "ledger/anchored_reviews.rs"]
-mod anchored_reviews;
-
-fn task(id: &str, conversation: &str) -> LedgerTask {
-    serde_json::from_value(json!({
-        "id": id, "short_ref": "T-1", "conversation_id": conversation, "task_key": "t",
-        "title": "File", "outcome": "o", "acceptance": "a", "lifecycle": "active",
-        "control": "enabled", "priority": 1, "revision": 5, "created_by": "agent",
-        "created_ms": 1, "updated_ms": 2, "display": "working", "open_requests": 0
-    }))
-    .expect("task")
 }
 
 fn receipt(v: Value) -> LedgerReceipt {
