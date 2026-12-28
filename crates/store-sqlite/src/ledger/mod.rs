@@ -43,8 +43,6 @@ mod thread_work;
 pub use disposition_rollback::*;
 #[path = "work_flow/continue_web.rs"]
 mod continue_web;
-#[path = "work_flow/continuous.rs"]
-pub(crate) mod continuous;
 mod control;
 mod coordinator;
 #[path = "work_flow/current_work.rs"]
@@ -661,7 +659,3 @@ impl Store {
         Ok(receipt)
     }
 }
-
-#[cfg(test)]
-#[path = "work_tests/tests_continuous.rs"]
-mod tests_continuous;
