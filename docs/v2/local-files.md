@@ -285,13 +285,10 @@ private overlay has a one-off update for them.
 - Store: `production_runtime::local_files::tests` (grant, running-turn and
   browser-only authority, round trips bound to their request, deadlines,
   disconnects and takeover settled before any read, path and size caps, a
-  batch of writes queued and handed out 8 at a time in order) and
-  `production_runtime::local_files::waiting::tests` (only open, unexpired
-  writes with a live tab; read-only; capped at 8 for older UIs).
+  batch of writes queued and handed out 8 at a time in order).
 - Server: `local_files_http::tests` (grant header only, CSRF and browser
-  session, 1 MiB write route limit, unprepared uploads refused),
-  `local_files_waiting_http::tests` and
-  `note_sha256_reads_the_materialized_receipt_format`.
+  session, 1 MiB write route limit, unprepared uploads refused)
+  and `note_sha256_reads_the_materialized_receipt_format`.
 - Browser worker: `apps/ui/src/local_files/*.test.mjs` with the synthetic
   directory handle `ci/local-files-fake-directory.mjs`.
 - Headless: `ci/headless-local-files.mjs` runs the real UI bundle against

@@ -96,7 +96,6 @@ pub struct Completed<T> {
     result: Result<T, ReadFailure>,
     _custody: ScanReservation,
 }
-pub type CompletedScan = Completed<ScanOutput>;
 impl<T> Completed<T> {
     pub fn result(&self) -> Result<&T, ReadFailure> {
         self.result.as_ref().map_err(|e| *e)

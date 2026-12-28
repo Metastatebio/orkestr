@@ -1,10 +1,8 @@
 //! Web-safe runtime metadata. Native identities and execution authority live in application.
-use crate::{EventId, PayloadId, RunId, SessionId};
+use crate::{PayloadId, RunId, SessionId};
 use serde::{Deserialize, Serialize};
 
-pub const RUNTIME_PORT_VERSION: u32 = 5;
 pub const MAX_SOURCE_EVENT_KEY_BYTES: usize = 128;
-pub const MAX_RECOVERY_PAGE_SIZE: u32 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,13 +70,6 @@ impl ProviderObservation {
             && self.lease_generation > 0
             && self.dispatch_fence > 0
     }
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ObservationReceipt {
-    pub event_id: EventId,
-    pub scope_sequence: i64,
-    pub state: RunState,
-    pub duplicate: bool,
 }
 #[cfg(test)]
 mod tests {
