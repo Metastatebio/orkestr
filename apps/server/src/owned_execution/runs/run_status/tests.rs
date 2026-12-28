@@ -204,9 +204,9 @@ async fn older_owned_input_is_not_replaced_by_newer_terminal_history() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        browser.run_id.unwrap().to_string(),
-        historical,
-        "conversation history retains its existing ordering"
+        browser.run_id,
+        Some(c.current.clone()),
+        "the conversation shows the run at work, not a newer finished one"
     );
     let owned = c.status().await.unwrap();
     assert_eq!(
