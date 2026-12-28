@@ -42,9 +42,9 @@ const TIMER_PAGE: u16 = 50;
 const OBSERVE_PAGES: usize = 20;
 /// Stored chat messages the chat's language is read from.
 const LANGUAGE_MESSAGES: u16 = 16;
-/// How long a person's dead input is passed over before the slice forgets it.
-/// It ends with its final or refusal notice; until then a recovery, which works
-/// on one input at a time, may take it on again.
+/// The age at which a person's dead input is forgotten: recovery's own limit.
+/// It ends earlier with its final or refusal notice; until then a recovery,
+/// which works on one input at a time, may take it on again.
 const OVER_KEPT_S: f64 = super::super::recovery::MAX_AGE_S;
 /// Decisions of this slice that the operator must see.
 pub const OPERATOR_ALERTS: [&str; 2] = ["no_running_task", "run_match_lagging"];
@@ -62,8 +62,6 @@ struct Tracked {
     /// It was there when the slice started and Core has not called it open
     /// since.
     old: bool,
-    /// When Core first said that nothing works on it and nothing was accepted.
-    over_since: Option<f64>,
 }
 
 /// The slice's rebuildable state for one binding.
@@ -291,7 +289,6 @@ impl State {
                 final_effect: None,
                 settled: false,
                 old: !self.started,
-                over_since: None,
             },
         );
     }
@@ -456,7 +453,7 @@ impl Tracked {
             return Ok(Standing::Open);
         };
         if answer.waiting || answer.live || answer.cut {
-            (self.old, self.over_since) = (false, None);
+            self.old = false;
             return Ok(Standing::Open);
         }
         if answer.accepted {
@@ -469,8 +466,8 @@ impl Tracked {
             });
         }
         // Core takes a timer's turn on again under `cut` only.
-        let since = *self.over_since.get_or_insert(now);
-        Ok(if self.state.timer || now - since >= OVER_KEPT_S {
+        let arrived = self.state.arrived_at.unwrap_or(f64::NEG_INFINITY);
+        Ok(if self.state.timer || now - arrived >= OVER_KEPT_S {
             Standing::Finished
         } else {
             Standing::Over
@@ -1737,14 +1734,20 @@ mod tests {
         view.says(PAYLOAD, "waiting");
         drive(&view, &mut state, &mut records, 2400..2430).await;
         assert_eq!(state.inputs[0].state.phase.as_deref(), Some("running"));
-        assert_eq!(state.inputs[0].over_since, None);
         // Nothing takes it on for a day, the age recovery stops at.
         view.says(PAYLOAD, "over");
         drive(&view, &mut state, &mut records, 2430..2460).await;
         assert!(!state.inputs[0].state.completed());
-        let day = 2430 + 24 * 3600;
+        let day = 24 * 3600;
+        drive(&view, &mut state, &mut records, day - 30..day).await;
+        assert!(!state.inputs[0].state.completed());
         drive(&view, &mut state, &mut records, day..day + 30).await;
         assert!(state.inputs[0].state.completed());
+        // A restart does not count the day again.
+        let mut state = State::default();
+        drive(&view, &mut state, &mut records, day..day + 30).await;
+        assert!(state.inputs[0].state.completed());
+        assert_eq!(state.inputs[1].state.matched_runs, [RUN]);
     }
 
     /// Core restarts while a turn works; the turn asks and is accepted between
