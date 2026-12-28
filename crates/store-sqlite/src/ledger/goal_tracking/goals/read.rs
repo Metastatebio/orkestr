@@ -220,20 +220,28 @@ impl Store {
             command_id: "goals.setting",
             now: now_ms(),
         };
-        let changed =
-            write_setting(&mut tx, &ctx, &conversation.to_string(), goals_enabled).await?;
+        let changed = write_setting(
+            &mut tx,
+            &ctx,
+            &conversation.to_string(),
+            goals_enabled,
+            None,
+        )
+        .await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(changed)
     }
 }
 
+/// `asked`: the checked message of the owner that lets an agent switch the goals on.
 pub(in crate::ledger) async fn write_setting(
     c: &mut Conn,
     ctx: &Ctx<'_>,
     here: &str,
     enabled: bool,
+    asked: Option<Uuid>,
 ) -> Result<bool> {
-    if !ctx.caller.is_owner() {
+    if !ctx.caller.is_owner() && !(enabled && asked.is_some()) {
         return Err(ResourceError::Unauthorized);
     }
     let statement = if enabled {
@@ -258,7 +266,10 @@ pub(in crate::ledger) async fn write_setting(
         } else {
             "goals.disabled"
         };
-        append(c, ctx, here, None, event, None).await?;
+        let fact =
+            asked.map(|message| serde_json::json!({ "source_message_id": message }).to_string());
+        let source = fact.as_deref().map(|fact| ("owner_message", fact));
+        append(c, ctx, here, None, event, source).await?;
     }
     Ok(changed)
 }

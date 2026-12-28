@@ -427,6 +427,14 @@ impl GoalEvent {
     }
 }
 
+/// Switches the goals of the agent's own chat on. There is no agent command for off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalsOn {
+    /// The owner's own message that asks for it, in any of his chats.
+    pub source_message_id: uuid::Uuid,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,7 +2,7 @@
 import argparse
 import json
 
-ACTIONS = ('goal-update', 'goal-propose', 'goal-event')
+ACTIONS = ('goals-on', 'goal-update', 'goal-propose', 'goal-event')
 
 INSTRUCTIONS = """
 Goals
@@ -11,6 +11,7 @@ Goals
 - Give every new task its goal with task-set-goal, and link or close every open task without one.
 - Core works on the active goals of a chat with its timer "Work on goals", once a day. When the owner wants another rhythm, change that timer with agent_timer.py upsert and the same label. A goal whose --next-check date (work-fields) has not come is passed over; clear the date when the wait ends earlier.
 - Blockers of all goals are in the owner's list. In each session record the whole list again with goal-update --blockers '[{{"text": "Offer is missing", "owner": "person:Supplier"}}]'; that is the check, and a list nobody checks for a week leaves the owner's view. The owner is who must act: owner, chat:NAME, person:NAME or machine:NAME. Core keeps since when. Turn an old plain text into this form or drop it. If one is on the owner, ask him once with a question; his answer clears it.
+- Use goals-on only when the owner asked for goals, for this chat or for all chats, and give it the Core message id of that request. If he switched goals off in this chat, only a new request from him about goals counts; any other later message does not, even though Core accepts its id. Without such a request goals stay off.
 - Reuse relevant recorded goals. Preserve the owner's accepted objective and done condition. Use goal-update for changed progress, specific blockers and next recommendation, and goal-propose for a proposed objective change. Reuse an existing pending decision.
 - goal-event records a verified run or tool outcome; it does not prove the goal is complete. Keep routine checks internal and distinguish useful output or learning from a measured goal outcome.
 - Record a gate only for a specific action. With work-fields --gates, give blocked_action and the specific failed_action or owner_policy. Keep the rest of the goal moving.
@@ -18,6 +19,7 @@ Goals
 
 HINTS = {
     'ledger_goals_disabled': 'Goals are off for this conversation.',
+    'ledger_goals_off_by_owner': 'The owner switched goals off after that message. They stay off until he asks again.',
     'ledger_goal_owner_authored': 'The owner sets the title, objective and status. Update the target, date, progress, blockers or the next step.',
     'ledger_goal_paused': 'The goal is paused. Record progress without changing its status.',
     'ledger_goal_invalid_as_of': 'Use a current observation time for changed facts.',
@@ -52,6 +54,8 @@ def goal_blockers(raw):
 
 
 def add_parsers(mutation):
+    switch = mutation('goals-on', 'Switch the goals of this chat on because the owner asked for it.')
+    switch.add_argument('source_message_id', help='Core message id of what the owner wrote on WhatsApp, in any of his chats')
     update = mutation('goal-update', 'Create a goal or record changed goal facts.')
     update.add_argument('goal_id')
     update.add_argument('--title', help='required on the first update, then fixed')
@@ -81,6 +85,8 @@ def add_parsers(mutation):
 
 
 def build(args, uuid_arg, error):
+    if args.action == 'goals-on':
+        return {'kind': 'goals.on', 'source_message_id': uuid_arg(args.source_message_id, 'invalid_message_id')}
     command = {'kind': args.action.replace('-', '.'), 'goal_id': uuid_arg(args.goal_id, 'invalid_goal_id')}
     fields = {
         'goal-update': ('title', 'target', 'due', 'expected_revision', 'status', 'owner', 'as_of_ms', 'progress', 'next_step', 'evidence', 'blockers', 'linked_task_ids'),
