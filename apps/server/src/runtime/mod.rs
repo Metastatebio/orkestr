@@ -1,6 +1,5 @@
 //! Execution control, admission, source receipts and updates.
 
-pub(crate) mod automatic_reply_control;
 pub mod control_dispatch;
 pub mod control_registry;
 pub(crate) mod execution;

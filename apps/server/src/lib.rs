@@ -65,12 +65,12 @@ use native::{delegated_process, native_attach, native_attach_http, workspace_exe
 pub use provider::provider_quota_http;
 use provider::{fast_role_settings_http, provider_payload, provider_policy, provider_sign_in_http};
 pub use push::{push_http, push_notify, push_send, push_vapid};
-use runtime::{
-    automatic_reply_control, execution, execution_accept, execution_registry,
-    fast_run_receipt_http, held_inputs, retired_inputs, run_updates_http, source_intake_http,
-    source_receipts_http, steering_http, steering_registry, window_http,
-};
 pub use runtime::{control_dispatch, control_registry, fast_execution, stop_execution};
+use runtime::{
+    execution, execution_accept, execution_registry, fast_run_receipt_http, held_inputs,
+    retired_inputs, run_updates_http, source_intake_http, source_receipts_http, steering_http,
+    steering_registry, window_http,
+};
 pub use status::{host_metrics, live_map, observability};
 use status::{live, resource_health};
 use task::{
@@ -891,7 +891,6 @@ pub fn router_with_google_catalog(
         .route("/api/v2/conversations/{id}/events",get(routes::events))
         .merge(timer_http::routes(state.timers.clone()))
         .nest("/api/v2",attachment_transfer::router())
-        .nest("/api/v2",automatic_reply_control::router())
         .merge(memory_service::router(state.clone()))
         .merge(archived_history_http::router())
         .merge(source_receipts_http::router())
