@@ -3,8 +3,6 @@ use serde_json::{json, Value};
 
 const ADAPTER: &str =
     include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/reply_files.json");
-const RELAY: &str =
-    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/relay_reply_files.json");
 
 /// The fixture's scripted Core: manifests by ID and the delivery copies.
 struct Scripted<'a> {
@@ -87,113 +85,6 @@ async fn matches_the_pinned_adapter_reply_file_step() {
     }
 }
 
-/// The relay loop over Core evidence: each file is sent until confirmed or
-/// [`relay_skip`] names it; a missing copy is named at once. Like the relay,
-/// a failed attempt ends the poll and the line is attempted once.
-fn relay_polls(case: &Value) -> Vec<Value> {
-    let attachments = case["attachments"].as_array().unwrap();
-    let snapshots: Vec<&str> = case["snapshots"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|id| id.as_str().unwrap())
-        .collect();
-    let mut scripts: std::collections::HashMap<String, Vec<String>> = case["sends"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(role, steps)| {
-            let steps = steps.as_array().unwrap().iter().rev();
-            (
-                role.clone(),
-                steps.map(|s| s.as_str().unwrap().to_owned()).collect(),
-            )
-        })
-        .collect();
-    let mut step = |role: &str| {
-        scripts
-            .get_mut(role)
-            .and_then(Vec::pop)
-            .unwrap_or_else(|| "ok".into())
-    };
-    let line = |attachment: &Value, reason: &str| {
-        let id = attachment["id"].as_str().unwrap();
-        let output = not_sent_output(
-            &format!("send-{id}"),
-            attachment["filename"].as_str(),
-            reason,
-        );
-        json!({"role": format!("not-sent:{id}"), "text": output.parts[0]})
-    };
-    let mut done = vec![false; attachments.len()];
-    let mut attempts = vec![0u32; attachments.len()];
-    let mut polls = Vec::new();
-    for _ in 0..case["polls"].as_u64().unwrap() {
-        let mut sends = Vec::new();
-        let mut error = Value::Null;
-        for (index, attachment) in attachments.iter().enumerate() {
-            if case["mediaRoot"] == false || done[index] {
-                continue;
-            }
-            let id = attachment["id"].as_str().unwrap();
-            if !snapshots.contains(&id) {
-                let size = attachment["size"].as_u64().unwrap_or(0);
-                done[index] = true;
-                step(&format!("not-sent:{id}"));
-                sends.push(line(
-                    attachment,
-                    relay_skip(FileEvidence::Missing { size }).unwrap(),
-                ));
-                continue;
-            }
-            sends.push(json!({"role": format!("file:{id}"), "file": format!("{id}.bin")}));
-            let outcome = step(&format!("file:{id}"));
-            if outcome == "ok" {
-                assert_eq!(relay_skip(FileEvidence::Sent), None);
-                done[index] = true;
-                continue;
-            }
-            attempts[index] += 1;
-            if let Some(reason) = relay_skip(FileEvidence::Failed {
-                attempts: attempts[index],
-            }) {
-                done[index] = true;
-                step(&format!("not-sent:{id}"));
-                sends.push(line(attachment, reason));
-                continue;
-            }
-            error = json!(if outcome == "throw" {
-                "transport failed"
-            } else {
-                "group_reply_unconfirmed"
-            });
-            break;
-        }
-        polls.push(json!({"sends": sends, "error": error}));
-    }
-    polls
-}
-
-#[test]
-fn matches_the_pinned_relay_reply_file_ladder() {
-    let fixture: Value = serde_json::from_str(RELAY).unwrap();
-    assert_eq!(fixture["maxBytes"], MAX_BYTES);
-    assert_eq!(
-        fixture["notSentExample"],
-        not_sent_line("file", UNAVAILABLE)
-    );
-    let cases = fixture["cases"].as_array().unwrap();
-    assert!(cases.len() >= 18);
-    for case in cases {
-        assert_eq!(
-            relay_polls(case),
-            case["expect"].as_array().unwrap().clone(),
-            "{}",
-            case["name"]
-        );
-    }
-}
-
 #[test]
 fn the_size_limit_counts_the_svg_archive() {
     let file = |filename: &str, byte_length| AttachmentReference {
@@ -216,22 +107,6 @@ fn the_size_limit_counts_the_svg_archive() {
 }
 
 #[test]
-fn not_sent_output_is_plain_and_keyed_by_the_file_send() {
-    let output = not_sent_output("send-1", Some("a\r\nb.pdf"), SEND_FAILED);
-    assert_eq!(output.kind.id, "reply_files_not_sent");
-    assert_eq!(
-        output.parts,
-        vec!["Not sent on WhatsApp: a b.pdf (could not be sent). It is in the Orkestr app."]
-    );
-    assert_eq!(output.export_id, not_sent_identity("send-1"));
-    assert_ne!(output.export_id, not_sent_identity("send-2"));
-    assert!(output.document.is_none() && output.quote.is_none());
-    assert_eq!(relay_skip(FileEvidence::Uncertain), None);
-    assert_eq!(relay_skip(FileEvidence::Refused), Some(SEND_FAILED));
-    assert_eq!(relay_skip(FileEvidence::Failed { attempts: 2 }), None);
-}
-
-#[test]
 fn a_document_counts_into_the_size_and_the_places() {
     let file = |name: &str, byte_length| AttachmentReference {
         reference_id: Uuid::from_u128(1),
@@ -244,8 +119,13 @@ fn a_document_counts_into_the_size_and_the_places() {
     };
     let quarter = MAX_BYTES / 4;
     let files: Vec<_> = ["a", "b", "c", "d"].map(|name| file(name, quarter)).into();
-    let mut output = not_sent_output("send", None, SEND_FAILED);
-    output.parts = vec!["text".into()];
+    let mut output = Output {
+        kind: crate::whatsapp::egress::kinds::kind("reply_files_not_sent").unwrap(),
+        export_id: Uuid::from_u128(1),
+        parts: vec!["text".into()],
+        quote: None,
+        document: None,
+    };
     assert_eq!(fit(&output, &files), (output.clone(), files.clone()));
     output.document = Some(crate::whatsapp::egress::producer::Document {
         filename: "reply.md".into(),

@@ -1,5 +1,5 @@
 use orkestr_v2_contracts::*;
-use orkestr_v2_ui::{acceptance::Acceptances, decode_stream, execution::Execution, is_replay_item};
+use orkestr_v2_ui::{acceptance::Acceptances, execution::Execution};
 fn proposal() -> ConversationEvent {
     let mut value: serde_json::Value = serde_json::from_str(include_str!(
         "../../../checks/fixtures/provider-observed-progress.json"
@@ -122,30 +122,6 @@ fn navigation_preserves_owner_decision_but_logout_clears_it_without_touching_dra
     );
     model.authorization_lost();
     assert!(!model.acceptances.available(&status));
-}
-#[test]
-fn production_variants_reach_conversation_reconciliation_not_fixture_only_filter() {
-    for (name, body) in [
-        (
-            "provider_observed",
-            serde_json::to_value(proposal()).unwrap(),
-        ),
-        (
-            "execution_accepted",
-            serde_json::from_str(include_str!(
-                "../../../checks/fixtures/execution-accepted.json"
-            ))
-            .unwrap(),
-        ),
-    ] {
-        let item =
-            decode_stream(serde_json::json!({"status":200,"event":name,"id":"7","body":body}));
-        assert!(is_replay_item(&item));
-        let wrong = decode_stream(
-            serde_json::json!({"status":200,"event":"message_accepted","id":"7","body":item.body}),
-        );
-        assert!(!is_replay_item(&wrong));
-    }
 }
 #[test]
 fn conflict_requires_explicit_review_before_new_revision_or_key() {

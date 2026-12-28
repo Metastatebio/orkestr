@@ -348,9 +348,6 @@ impl GoalWrite {
     }
 }
 
-/// Response for `GET /api/v2/task-center/counters`.
-pub type CountersResponse = Counters;
-
 /// The live channel watches the counters URL. Its revision includes the
 /// visible directory and task projection even if the numeric counts agree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,5 +391,3 @@ pub struct EnrollmentPolicyUpdate {
     pub enrolled: Option<bool>,
     pub footer_mode: Option<FooterMode>,
 }
-
-pub type EnrollmentPolicyResponse = EnrollmentPolicy;

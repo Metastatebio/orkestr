@@ -1,7 +1,7 @@
 //! Task Ledger page logic (ORK-889): receipts, counts and command bodies.
 use orkestr_v2_contracts::ledger::{
-    ApprovalDecision, LedgerReceipt, LedgerRequest, LedgerTask, NeedsYouItem, NeedsYouRequest,
-    NeedsYouSnapshot, QuestionAnchor, RequestDelivery, RequestState, TaskControlOp,
+    ApprovalDecision, LedgerReceipt, LedgerRequest, NeedsYouItem, NeedsYouRequest,
+    NeedsYouSnapshot, QuestionAnchor,
 };
 use orkestr_v2_ui::ledger::*;
 use serde_json::{json, Value};
@@ -49,19 +49,6 @@ fn card(task: Option<&str>) -> NeedsYouRequest {
         source: None,
         question_anchor: None,
     }
-}
-
-#[path = "ledger/anchored_reviews.rs"]
-mod anchored_reviews;
-
-fn task(id: &str, conversation: &str) -> LedgerTask {
-    serde_json::from_value(json!({
-        "id": id, "short_ref": "T-1", "conversation_id": conversation, "task_key": "t",
-        "title": "File", "outcome": "o", "acceptance": "a", "lifecycle": "active",
-        "control": "enabled", "priority": 1, "revision": 5, "created_by": "agent",
-        "created_ms": 1, "updated_ms": 2, "display": "working", "open_requests": 0
-    }))
-    .expect("task")
 }
 
 fn receipt(v: Value) -> LedgerReceipt {
@@ -181,53 +168,6 @@ fn control_receipts_report_the_task_state() {
 }
 
 #[test]
-fn counts_state_their_units() {
-    assert_eq!(
-        needs_you_summary(&[item(Some(T1))], 1),
-        "1 request across 1 task"
-    );
-    assert_eq!(
-        needs_you_summary(&[item(Some(T1)), item(Some(T1)), item(Some(T2))], 3),
-        "3 requests across 2 tasks"
-    );
-    assert_eq!(
-        needs_you_summary(&[item(Some(T1)), item(None)], 2),
-        "2 requests across 1 task, 1 not tied to a task"
-    );
-    assert_eq!(
-        needs_you_summary(&[item(None)], 1),
-        "1 request, none tied to a task"
-    );
-    assert_eq!(
-        needs_you_summary(&[item(Some(T1))], 4),
-        "1 request across 1 task (4 open requests in all)"
-    );
-    assert_eq!(tasks_summary(4, 4, 2), "4 open tasks in 2 conversations");
-    assert_eq!(tasks_summary(1, 1, 1), "1 open task in 1 conversation");
-    assert_eq!(
-        tasks_summary(9, 4, 2),
-        "9 open tasks; 4 shown in 2 conversations"
-    );
-    use orkestr_v2_contracts::ledger::DisplayState as D;
-    assert_eq!(
-        open_task_total(&[
-            (D::Working, 2),
-            (D::NeedsYou, 1),
-            (D::Completed, 7),
-            (D::Cancelled, 1)
-        ]),
-        3
-    );
-    assert_eq!(open_requests_text(0), "no open requests");
-    assert_eq!(open_requests_text(2), "2 open requests");
-    assert_eq!(
-        empty_text(3),
-        "Nothing needs you right now. 3 conversations are enrolled in the ledger."
-    );
-    assert!(empty_text(1).contains("1 conversation is enrolled"));
-}
-
-#[test]
 fn ages_are_short_and_never_negative() {
     assert_eq!(age_label(-5), "just now");
     assert_eq!(age_label(59_999), "just now");
@@ -236,31 +176,6 @@ fn ages_are_short_and_never_negative() {
     assert_eq!(age_label(2 * 86_400_000), "2 d");
     assert_eq!(ago(10_000, 10_000), "just now");
     assert_eq!(ago(600_000, 0), "10 min ago");
-}
-
-#[test]
-fn tasks_group_by_conversation_in_order() {
-    let tasks = [
-        task(T1, C1),
-        task(T2, "dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
-        task(R1, C1),
-    ];
-    let groups = group_by_conversation(&tasks);
-    assert_eq!(groups.len(), 2);
-    assert_eq!(groups[0].0, C1);
-    assert_eq!(groups[0].1.len(), 2);
-    let mut titled = card(Some(T1));
-    titled.request = serde_json::from_value(
-        serde_json::to_value(&titled.request)
-            .map(|mut v| {
-                v["conversation_id"] = json!(C1);
-                v
-            })
-            .expect("value"),
-    )
-    .expect("request");
-    assert_eq!(conversation_label(&[titled], C1), "Taxes");
-    assert_eq!(conversation_label(&[], C1), "Conversation cccccccc");
 }
 
 #[test]
@@ -404,31 +319,6 @@ fn text_and_choice_answers_are_validated() {
 }
 
 #[test]
-fn control_commands_and_buttons() {
-    let t = task(T1, C1);
-    let body = envelope("web-2", control_command(&t, TaskControlOp::Pause));
-    assert_eq!(body["command"]["kind"], "task.control");
-    assert_eq!(body["command"]["operation"], "pause");
-    assert_eq!(body["command"]["expected_revision"], 5);
-    assert_eq!(
-        control_options(&t),
-        [
-            (TaskControlOp::Pause, "Pause"),
-            (TaskControlOp::Cancel, "Cancel task")
-        ]
-    );
-    let mut paused = t.clone();
-    paused.control = orkestr_v2_contracts::ledger::TaskControl::Paused;
-    assert_eq!(
-        control_options(&paused)[0],
-        (TaskControlOp::Resume, "Resume")
-    );
-    let mut done = t;
-    done.lifecycle = orkestr_v2_contracts::ledger::TaskLifecycle::Completed;
-    assert!(control_options(&done).is_empty());
-}
-
-#[test]
 fn a_retry_keeps_its_command_id_and_a_new_command_gets_a_new_one() {
     let r = request(None, "information");
     let first = command_value(&respond_command(
@@ -469,9 +359,7 @@ fn cancelled_stale_receipts_do_not_point_to_a_current_request() {
 }
 
 #[test]
-fn waiting_never_reads_just_now_and_failures_explain_retry_safety() {
-    assert_eq!(waiting_text(0), "waiting less than a minute");
-    assert_eq!(waiting_text(5 * 60_000), "waiting 5 min");
+fn failures_explain_retry_safety() {
     let lost = failure_text("R-7", 0, "Connection interrupted.");
     assert!(lost.starts_with("R-7: Connection interrupted."));
     assert!(lost.contains("exactly the same answer again is safe"));

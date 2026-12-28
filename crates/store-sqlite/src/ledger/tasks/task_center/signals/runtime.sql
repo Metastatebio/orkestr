@@ -1,5 +1,5 @@
 , run_failures AS (
- SELECT v.conversation_id,r.id,r.scope_sequence,r.rowid AS run_order,r.role,
+ SELECT v.conversation_id,r.id,r.rowid AS run_order,r.role,
    (SELECT d.parent_run_id FROM worker_provider_delegations d
       WHERE d.id=r.worker_delegation_id AND d.owner_id=?1 AND d.conversation_id=v.conversation_id) AS parent_run_id,
    coalesce(f.cause,l.cause,CASE WHEN w.run_id IS NOT NULL THEN 'worker_lost' END,'run_failed') AS cause,
@@ -101,7 +101,7 @@ failure_signals AS (
    AND (l.task_id IS NOT NULL OR f.role='worker' OR NOT EXISTS(
       SELECT 1 FROM production_runs n JOIN production_acceptances a ON a.run_id=n.id
       WHERE n.owner_id=?1 AND n.conversation_id=f.conversation_id AND n.state='succeeded'
-        AND n.scope_sequence>f.scope_sequence AND n.role=f.role))
+        AND n.rowid>f.run_order AND n.role=f.role))
    AND (l.task_id IS NOT NULL OR f.role<>'worker' OR NOT EXISTS(
       SELECT 1 FROM production_acceptances a JOIN production_runs n ON n.id=a.run_id
       LEFT JOIN events accepted ON accepted.id=a.event_id AND accepted.owner_id=?1
@@ -109,8 +109,7 @@ failure_signals AS (
       WHERE a.owner_id=?1 AND a.conversation_id=f.conversation_id
         AND n.owner_id=?1 AND n.conversation_id=f.conversation_id
         AND {recovery_ms}>=f.occurred_ms AND (
-          (n.role='worker' AND n.rowid>f.run_order)
-          OR (n.role='deep' AND n.scope_sequence>f.scope_sequence)
+          (n.role IN ('worker','deep') AND n.rowid>f.run_order)
           OR n.id=f.parent_run_id)))
  UNION ALL
  SELECT CASE WHEN f.refusal IS NOT NULL THEN 'retry_refused' WHEN f.is_retry

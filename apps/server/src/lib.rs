@@ -24,12 +24,11 @@ pub use whatsapp::automatic_reply_transport;
 #[cfg(unix)]
 pub use whatsapp::route as whatsapp_route;
 
-pub use capability::google_registry_metadata;
 pub use capability::mcp_oauth::import_v1 as import_v1_mcp_oauth;
 use capability::{
     app_links_http, capability_read_http, capability_registry_http, google_connect,
-    intelligence_http, local_files_http, local_files_waiting_http, mcp_oauth, memory_service,
-    sites_http, workspace_files_http,
+    intelligence_http, local_files_http, mcp_oauth, memory_service, sites_http,
+    workspace_files_http,
 };
 pub use conversation::thread_icons;
 use conversation::{
@@ -65,12 +64,12 @@ use native::{delegated_process, native_attach, native_attach_http, workspace_exe
 pub use provider::provider_quota_http;
 use provider::{fast_role_settings_http, provider_payload, provider_policy, provider_sign_in_http};
 pub use push::{push_http, push_notify, push_send, push_vapid};
-use runtime::{
-    automatic_reply_control, execution, execution_accept, execution_registry,
-    fast_run_receipt_http, held_inputs, retired_inputs, run_updates_http, source_intake_http,
-    source_receipts_http, steering_http, steering_registry, window_http,
-};
 pub use runtime::{control_dispatch, control_registry, fast_execution, stop_execution};
+use runtime::{
+    execution, execution_accept, execution_registry, fast_run_receipt_http, held_inputs,
+    retired_inputs, run_updates_http, source_intake_http, source_receipts_http, steering_http,
+    steering_registry, window_http,
+};
 pub use status::{host_metrics, live_map, observability};
 use status::{live, resource_health};
 use task::{
@@ -803,9 +802,6 @@ fn only_desk_lifecycle_routes_get_the_long_deadline() {
     }
 }
 
-pub fn router(state: AppState) -> Router {
-    router_with_google_catalog(state, google_registry_metadata::RegistryCatalog::empty())
-}
 /// Counts what keeps Core from carrying WhatsApp output after a hard switch,
 /// for offline hard-switch preparation: output kinds Core does not produce
 /// yet, and missing pieces of the egress runtime.
@@ -829,12 +825,9 @@ pub fn whatsapp_egress_blockers() -> Vec<&'static str> {
     blockers
 }
 
-pub fn router_with_google_catalog(
-    state: AppState,
-    catalog: google_registry_metadata::RegistryCatalog,
-) -> Router {
+pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_revisions_v1","message_retries_v1","thread_asks","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","local_file_writes_waiting_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity(),"cut_turns":state.cut_turns()})) }))
+        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_revisions_v1","message_retries_v1","thread_asks","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity(),"cut_turns":state.cut_turns()})) }))
         .route("/api/v2/setup",get(auth::setup_status).post(auth::setup))
         .route("/api/v2/session",post(auth::session))
         .route("/api/v2/machine/session",post(auth::session))
@@ -891,7 +884,6 @@ pub fn router_with_google_catalog(
         .route("/api/v2/conversations/{id}/events",get(routes::events))
         .merge(timer_http::routes(state.timers.clone()))
         .nest("/api/v2",attachment_transfer::router())
-        .nest("/api/v2",automatic_reply_control::router())
         .merge(memory_service::router(state.clone()))
         .merge(archived_history_http::router())
         .merge(source_receipts_http::router())
@@ -925,7 +917,6 @@ pub fn router_with_google_catalog(
         .merge(thread_icons::router())
         .merge(thread_asks_http::router())
         .merge(local_files_http::router())
-        .merge(local_files_waiting_http::router())
         .merge(agent_timers_http::router())
         .merge(capability_registry_http::router())
         .merge(capability_read_http::router())
@@ -939,7 +930,6 @@ pub fn router_with_google_catalog(
         .merge(whatsapp::device_link::router())
         .merge(whatsapp::presentation_http::router())
         .merge(restricted_http::router())
-        .merge(google_registry_metadata::router(catalog))
         .merge(vault_http::router())
         .merge(credentials_http::router())
         .merge(google_connect::router())

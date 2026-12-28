@@ -2,8 +2,6 @@
 use super::observation_tests::{consumed, input};
 use super::tests::setup_at;
 use super::*;
-#[cfg(feature = "fixture-test-controls")]
-use crate::ProductionCheckpoint;
 use orkestr_v2_contracts::{ConversationId, ExecutionAcceptanceRequest};
 use std::{
     path::PathBuf,
@@ -43,7 +41,7 @@ fn child(root: &std::path::Path, mode: &str, stage: &str) -> Owned {
 async fn acceptance_child() {
     let root = PathBuf::from(std::env::var_os("CORE_PRODUCTION_CHILD_ROOT").unwrap());
     if std::env::var("ACCEPTANCE_MODE").unwrap() == "write" {
-        let mut f = setup_at(root.clone()).await;
+        let f = setup_at(root.clone()).await;
         let p = consumed(&f).await;
         f.handle
             .append_provider_event(&f.owner, &p, &input(&p, 1, ProviderEvent::Started))
@@ -81,27 +79,6 @@ async fn acceptance_child() {
             serde_json::to_vec(&super::process_tests::rows(&root).await).unwrap(),
         )
         .unwrap();
-        #[cfg(feature = "fixture-test-controls")]
-        {
-            let stage = if std::env::var("CORE_PRODUCTION_CHECKPOINT").unwrap()
-                == "acceptance-before-commit"
-            {
-                ProductionCheckpoint::AcceptanceBeforeCommit
-            } else {
-                ProductionCheckpoint::AcceptanceAfterCommit
-            };
-            f.store
-                .production_arm_owner_checkpoint(
-                    &f.owner,
-                    &f.conversation,
-                    stage,
-                    root.join("marker"),
-                )
-                .await
-                .unwrap();
-        }
-        #[cfg(not(feature = "fixture-test-controls"))]
-        let _ = &mut f;
         let _ = f
             .store
             .accept_execution(&f.owner, &f.conversation, &request)

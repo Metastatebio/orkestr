@@ -183,7 +183,6 @@ try {
   assert.equal(await page.title(), '● Orkestr', 'no "Approve write" mark');
   assert.equal(await other.title(), 'Orkestr');
   assert.equal(await other.$('.write-waiting, .conversation-row[data-write-waiting]'), null, 'no waiting-write notice or row state');
-  assert.equal(lf.waitingReads, 0, 'no tab reads the waiting-writes list');
   await other.close();
   await page.bringToFront();
   await setHidden(false);

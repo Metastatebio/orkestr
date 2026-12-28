@@ -11,10 +11,10 @@ The authoritative SQLite adapter for Core state: conversations, posts, attachmen
 
 | Source directory | Responsibility |
 |---|---|
-| `src/conversation/`, `src/message/` | Conversations, historical exports, sidebar, messages and attachments |
+| `src/conversation/`, `src/message/` | Conversations, sidebar, messages and attachments |
 | `src/source/` | Durable source intake, receipts and continuations |
 | `src/ledger/`, `src/tracker/` | Work ledger and tracker persistence |
-| `src/runtime/`, `src/production_runtime/`, `src/runtime_support/` | Execution state, production authority, fixtures and rollback |
+| `src/runtime/`, `src/production_runtime/`, `src/runtime_support/` | Execution state, production authority and rollback |
 | `src/access/` | Owner and service credentials, restricted approvals and vault |
 | `src/capability/` | Capability registry and memory |
 | `src/notification/`, `src/whatsapp/` | Alerts, push subscriptions and WhatsApp conversation identity |

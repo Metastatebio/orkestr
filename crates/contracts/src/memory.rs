@@ -134,13 +134,6 @@ pub struct MemoryQuery {
     pub query: String,
     pub limit: u16,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MemoryContext {
-    pub text: String,
-    pub included_ids: Vec<Uuid>,
-    pub omitted_count: usize,
-}
 
 /// Current owner-scoped service selection; not execution/readiness authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

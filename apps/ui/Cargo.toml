@@ -11,7 +11,6 @@ default = []
 execution-controls = []
 # Native dialogs and focus callbacks use mounted element handles.
 web = ["dioxus/web", "dioxus/mounted", "dep:web-sys"]
-mobile = ["dioxus/mobile"]
 
 [dependencies]
 orkestr-v2-contracts = { path = "../../crates/contracts" }

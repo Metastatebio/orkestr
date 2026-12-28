@@ -19,6 +19,7 @@ mod timeline;
 mod voice;
 mod voice_context;
 mod voice_push;
+mod voice_today;
 
 use crate::{db, sidebar_visibility::UNLISTED_CONVERSATIONS, Store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -51,9 +52,8 @@ const NO_END_MS: i64 = 253_402_300_799_000;
 pub const CONSENT_TTL_MS: i64 = 10 * 60 * 1000;
 /// Registered clients beyond this count are evicted oldest first.
 pub const MAX_CLIENTS: i64 = 200;
-/// Issuer and auth method every delegated-agent grant carries, as in V1.
+/// Issuer every delegated-agent grant carries, as in V1.
 pub const ISSUER: &str = "orkestr";
-pub const AUTH_METHOD: &str = "orkestr-oauth";
 
 /// Lowercase SHA-256 hex, the only stored form of a secret value.
 pub fn secret_hash(value: &str) -> String {

@@ -27,9 +27,6 @@ impl<T> RenewalRefusal<T> {
             Self::Lost(error) => *error,
         }
     }
-    pub fn is_retry(&self) -> bool {
-        matches!(self, Self::Retry { .. })
-    }
 }
 
 impl<T: QuarantineOwned> RenewalRefusal<T> {

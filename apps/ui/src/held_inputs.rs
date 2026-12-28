@@ -1,11 +1,6 @@
 //! Read-only Stop holds. Neither discovery nor fresh input authorizes release.
 use orkestr_v2_contracts::{ConversationId, HeldInputReason, HeldOwnerInput, HeldOwnerInputPage};
 
-pub const RESUME_UNAVAILABLE: &str =
-    "Resume unavailable: releasing held input is not supported yet.";
-pub const CANCEL_UNAVAILABLE: &str =
-    "Cancel unavailable: cancelling held input is not supported yet. The input remains saved.";
-
 #[derive(Clone)]
 pub struct HeldRead {
     generation: u64,

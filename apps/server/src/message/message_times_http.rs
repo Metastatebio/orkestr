@@ -88,13 +88,7 @@ pub(crate) async fn read(
                     MessageTimeKind::Input
                 },
                 at_ms: crate::live_map::timestamp_ms(&r.occurred_at).filter(|t| *t > 0)?,
-                whatsapp: sent.map(|sent| {
-                    if *sent {
-                        WhatsappMark::Sent
-                    } else {
-                        WhatsappMark::NotSent
-                    }
-                }),
+                whatsapp: sent.copied(),
             })
         })
         .collect();

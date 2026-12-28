@@ -108,12 +108,8 @@ owner's tab ── poll every 2 s ─► POST /local-files/poll ────┘ 
   nothing. Before 2026-11-26 these messages only went to the collapsed Files
   section, so a refused Connect looked like a button that did nothing.
 - **No approval step (ORK-810).** Before ORK-810 each write waited for the
-  owner's **Allow write** in the tab serving the folder, and every tab read
-  `GET /api/v2/local-files/waiting` to say so (ORK-804). Writes now apply on
-  their own. The route and its health feature stay for UI releases before
-  ORK-810 (a tab still open on one shows Allow cards); the current UI never
-  reads it, and it reports at most 8 writes per chat, the bound those
-  releases accept.
+  owner's **Allow write** in the tab serving the folder. Writes now apply on
+  their own.
 - **Logged.** Every request stays in `local_file_requests` (operation,
   paths, run, grant generation, times, outcome, result). Write content is
   cleared once the request is finished; its size and SHA-256 stay. The tab
@@ -140,7 +136,6 @@ owner's tab ── poll every 2 s ─► POST /local-files/poll ────┘ 
 | `POST .../local-files/requests/{request}/result` | owner's tab | `{"connection_id","outcome":"done"\|"failed","error"?, "listing"\|"hashes"\|"written"\|"upload_id"\|"empty"}` |
 | `POST .../local-files/disconnect` | owner's tab | this tab stops serving the folder |
 | `GET .../local-files?limit=N` | owner's tab | grant state, connection, newest requests |
-| `GET /api/v2/local-files/waiting` | owner (browser, machine bearer, or the owner's live service credential) | kept for UI releases before ORK-810: conversations with an unfinished, unexpired write while its folder tab is connected, `writes` capped at 8: `{"conversations":[{"conversation_id","conversation_name","folder_name","writes","deadline_ms"}]}` |
 
 Operations: `list` (one directory, not recursive, at most 1000 entries),
 `read` (one file), `hash` (1 to 64 files, SHA-256 computed in the browser),
@@ -149,9 +144,7 @@ uncompressed ustar archive `selection-<id>.tar` of 1 to 64 files).
 Tab error codes: `not_found`, `not_a_file`, `not_a_directory`, `too_large`,
 `refused_by_owner` (only from UI releases before ORK-810),
 `permission_denied`, `invalid_path`, `changed`, `browser_error`. The server
-advertises `local_files_v1` and `local_file_writes_waiting_v1` in
-`/api/v2/health`. The UI release requires `local_files_v1`; since ORK-810 it
-no longer requires the waiting list, which stays for older UI releases.
+advertises `local_files_v1` in `/api/v2/health`, which the UI release requires.
 
 ## Limits
 
@@ -292,13 +285,10 @@ private overlay has a one-off update for them.
 - Store: `production_runtime::local_files::tests` (grant, running-turn and
   browser-only authority, round trips bound to their request, deadlines,
   disconnects and takeover settled before any read, path and size caps, a
-  batch of writes queued and handed out 8 at a time in order) and
-  `production_runtime::local_files::waiting::tests` (only open, unexpired
-  writes with a live tab; read-only; capped at 8 for older UIs).
+  batch of writes queued and handed out 8 at a time in order).
 - Server: `local_files_http::tests` (grant header only, CSRF and browser
-  session, 1 MiB write route limit, unprepared uploads refused),
-  `local_files_waiting_http::tests` and
-  `note_sha256_reads_the_materialized_receipt_format`.
+  session, 1 MiB write route limit, unprepared uploads refused)
+  and `note_sha256_reads_the_materialized_receipt_format`.
 - Browser worker: `apps/ui/src/local_files/*.test.mjs` with the synthetic
   directory handle `ci/local-files-fake-directory.mjs`.
 - Headless: `ci/headless-local-files.mjs` runs the real UI bundle against

@@ -1,7 +1,7 @@
 use orkestr_v2_server::{
     build_identity,
     owned_execution::{ConfiguredExecution, ConfiguredExecutions},
-    router_with_google_catalog, AppState,
+    router, AppState,
 };
 use orkestr_v2_store_sqlite::{store_diagnostics::Operation as StoreOperation, Store};
 use std::io::Read;
@@ -413,14 +413,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    let catalog = match std::env::var_os("ORKESTR_V2_GOOGLE_CATALOG") {
-        Some(path) => {
-            orkestr_v2_server::google_registry_metadata::catalog_config::load_private_catalog(
-                &PathBuf::from(path),
-            )?
-        }
-        None => orkestr_v2_server::google_registry_metadata::RegistryCatalog::empty(),
-    };
     let execution = match (execution_config, execution_set) {
         (None, None) => None,
         (Some(file), None) => {
@@ -491,7 +483,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         },
     )
     .await;
-    let mut app = router_with_google_catalog(state, catalog);
+    let mut app = router(state);
     if let Some(dist) = std::env::var_os("ORKESTR_V2_UI_DIST") {
         app = orkestr_v2_server::with_static_ui(app, &PathBuf::from(dist))?;
     }

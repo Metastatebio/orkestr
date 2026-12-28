@@ -131,15 +131,13 @@ impl CodexPump {
         let (authority, child) = self
             .source
             .child
-            .reattach_turn(&self.source.scope, turn, fence.clone())
+            .reattach_turn(&self.source.scope, turn, fence)
             .map_err(|failure| SubmissionFailure::Transport(failure.cause))?;
         let pump = Self::new(child, scope, provider, stream)
             .with_native_model(self.source.native_model.clone(), requested_model.as_deref())
             .with_broker(channel)
             .with_provider_write(Some(writing))
             .with_capacity_retry(&frame);
-        #[cfg(all(test, feature = "fixture-test-controls"))]
-        let pump = pump.with_test_fence(fence);
         Ok((authority, pump))
     }
 }

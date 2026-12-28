@@ -79,25 +79,10 @@ impl GoalRead {
         let subject = WorkSubject::Goal { id };
         let work_fields = work::summary_fields(c, owner, subject).await?;
         let last_verified_progress = work::progress_on_subject(c, owner, subject, true).await?;
-        let continuous_task_options = if state.owner_authored
-            && state.status == GoalStatus::Active
-            && source_failure.is_none()
-        {
-            super::super::continuous::standing_tasks(c, owner, id).await?
-        } else {
-            Vec::new()
-        };
-        let continuous = super::super::continuous::read(c, owner, id, now).await?;
-        let kind = continuous
-            .as_ref()
-            .filter(|status| status.hold.as_deref() != Some("continuous_execution_result_missing"))
-            .and_then(|status| status.latest.as_ref())
-            .map_or(IterationKind::Unknown, |pass| pass.kind);
         Ok(LedgerGoal {
             id,
             pace,
             state,
-            kind,
             revision: row.revision,
             updated_ms: self.updated_ms,
             source_failure,
@@ -114,8 +99,6 @@ impl GoalRead {
             work_fields,
             last_verified_progress,
             completion_check: None,
-            continuous_task_options,
-            continuous,
         })
     }
 }
@@ -237,20 +220,28 @@ impl Store {
             command_id: "goals.setting",
             now: now_ms(),
         };
-        let changed =
-            write_setting(&mut tx, &ctx, &conversation.to_string(), goals_enabled).await?;
+        let changed = write_setting(
+            &mut tx,
+            &ctx,
+            &conversation.to_string(),
+            goals_enabled,
+            None,
+        )
+        .await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(changed)
     }
 }
 
+/// `asked`: the checked message of the owner that lets an agent switch the goals on.
 pub(in crate::ledger) async fn write_setting(
     c: &mut Conn,
     ctx: &Ctx<'_>,
     here: &str,
     enabled: bool,
+    asked: Option<Uuid>,
 ) -> Result<bool> {
-    if !ctx.caller.is_owner() {
+    if !ctx.caller.is_owner() && !(enabled && asked.is_some()) {
         return Err(ResourceError::Unauthorized);
     }
     let statement = if enabled {
@@ -275,7 +266,10 @@ pub(in crate::ledger) async fn write_setting(
         } else {
             "goals.disabled"
         };
-        append(c, ctx, here, None, event, None).await?;
+        let fact =
+            asked.map(|message| serde_json::json!({ "source_message_id": message }).to_string());
+        let source = fact.as_deref().map(|fact| ("owner_message", fact));
+        append(c, ctx, here, None, event, source).await?;
     }
     Ok(changed)
 }

@@ -34,8 +34,6 @@ async fn actual_store_upgrade_holds_unverifiable_old_claims_and_preserves_histor
         workspace_handles: Default::default(),
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         workspace_check: None,
-        #[cfg(feature = "fixture-test-controls")]
-        production_checkpoint: None,
         deep_burst_quiet_ms: 0,
         agent_timer_daily: Default::default(),
         goal_completion_pilot: None,

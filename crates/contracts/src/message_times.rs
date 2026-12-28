@@ -18,6 +18,8 @@ pub enum MessageTimeKind {
 #[serde(rename_all = "snake_case")]
 pub enum WhatsappMark {
     Sent,
+    /// WhatsApp took the text, but not every part or file.
+    Partly,
     NotSent,
 }
 

@@ -46,7 +46,6 @@ mod grant;
 #[cfg(test)]
 mod tests;
 mod view;
-mod waiting;
 use view::{result_json, view};
 
 type R<T> = std::result::Result<T, ResourceError>;

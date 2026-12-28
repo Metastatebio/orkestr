@@ -88,11 +88,6 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
     } else {
         limits_in(c, &me, &conversation).await?.0
     };
-    let iteration = super::continuous::admission(c, &me, &due.id, now).await?;
-    if iteration == super::continuous::Admission::Stale {
-        close(c, &me, due, SystemClosed::Replaced, now).await?;
-        return Ok(Gate::Closed);
-    }
     let goal_completion =
         super::goal_completion::admission(c, &me, due, facts.goal_completion_enabled).await?;
     if matches!(goal_completion, super::goal_completion::Admission::Stale) {
@@ -111,12 +106,6 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
         Some((
             SystemDeferral::ConversationUnavailable,
             now + 5 * MINUTE_MS,
-            DEFERRED,
-        ))
-    } else if iteration == super::continuous::Admission::Held {
-        Some((
-            SystemDeferral::ConversationUnavailable,
-            now + MINUTE_MS,
             DEFERRED,
         ))
     } else if facts.held_by_cut {
@@ -143,10 +132,6 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
         defer(c, &me, due, (deferral, event), retry.max(now + 1), now).await?;
         return Ok(Gate::Deferred);
     }
-    // Both kinds of continuation share the owner's conversation limits.
-    // Continuous work records a hold at the hop limit. Ordinary waits use
-    // the existing direction request path.
-    let continuous = iteration == super::continuous::Admission::Ready;
     let asked = if deadline.is_some() {
         sqlx::query_scalar(&format!("SELECT {}", waits_for_owner("?1", "?2", "?3")))
             .bind(&me)
@@ -159,13 +144,6 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
         needs_direction(c, &me, task.id).await?
     };
     if asked || chain(c, &me, &conversation).await? >= i64::from(limits.max_hops) {
-        if continuous {
-            sqlx::query("UPDATE ledger_goal_iterations SET recovery_hold='continuous_conversation_hop_limit'
-                WHERE owner_id=?1 AND (execution_id=?2 OR planning_id=?2)")
-                .bind(&me).bind(&due.id).execute(&mut *c).await.map_err(unavailable)?;
-            close(c, &me, due, SystemClosed::Replaced, now).await?;
-            return Ok(Gate::Closed);
-        }
         // A deadline asks nothing: the task shows that its start is held back.
         if deadline.is_some() {
             let held = (SystemDeferral::NeedsDirection, DEFERRED);
@@ -193,10 +171,6 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
         Some(retry)
     } else if facts.queue_full {
         Some((SystemDeferral::QueueFull, now + 30_000))
-    } else if continuous
-        && super::continuous::fuse::held(c, &me, &conversation, &due.id, now).await?
-    {
-        Some((SystemDeferral::NeedsDirection, now + 5_000))
     } else {
         None
     };

@@ -14,6 +14,9 @@ mod links;
 #[path = "tests_goals/sessions.rs"]
 mod sessions;
 
+#[path = "tests_goals/switch_on.rs"]
+mod switch_on;
+
 #[path = "tests_goals/whatsapp_sources.rs"]
 mod whatsapp_sources;
 

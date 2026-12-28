@@ -178,8 +178,6 @@ pub struct LedgerGoal {
     pub state: GoalState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<GoalPace>,
-    #[serde(default)]
-    pub kind: IterationKind,
     pub revision: i64,
     #[serde(default)]
     pub updated_ms: Option<i64>,
@@ -195,10 +193,6 @@ pub struct LedgerGoal {
     /// What Core found when it checked the latest recorded completion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_check: Option<GoalCompletionCheck>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub continuous: Option<ContinuousGoalStatus>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub continuous_task_options: Vec<LedgerTaskId>,
     /// Original fields when the read model overlays a proposal or task pause.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded: Option<GoalRecordedFields>,
@@ -431,6 +425,14 @@ impl GoalEvent {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     }
+}
+
+/// Switches the goals of the agent's own chat on. There is no agent command for off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalsOn {
+    /// The owner's own message that asks for it, in any of his chats.
+    pub source_message_id: uuid::Uuid,
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@ pub mod rollback;
 mod seen;
 mod validation;
 
+pub(crate) use named::chats as named_chats;
+
 const RECEIPT_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const RETENTION_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 /// A warning that nobody repeats for this long closes; see `close_quiet`.

@@ -488,25 +488,13 @@ async fn numbered_text_parts_queue_in_order_before_files() {
 }
 
 #[tokio::test]
-async fn binding_generation_and_competing_legacy_reservation_are_fenced() {
+async fn a_changed_binding_generation_is_fenced() {
     let f = Case::new().await;
     let send = f
         .queue("stable-effect", "fixture body")
         .await
         .unwrap()
         .remove(0);
-    assert!(matches!(
-        f.handle
-            .reserve_automatic_reply(
-                &f.credential,
-                &f.producer,
-                f.input,
-                "legacy",
-                b"fixture body"
-            )
-            .await,
-        Err(RuntimeStoreError::Fenced)
-    ));
     let pending = f.begin(&send, None).await.unwrap();
     sqlx::query("UPDATE whatsapp_ingress_bindings SET grant_generation=grant_generation+1")
         .execute(&f.store.pool)

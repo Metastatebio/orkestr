@@ -92,6 +92,7 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
                         | bridge::VOICE_ANSWER
                         | bridge::VOICE_LATEST
                         | bridge::VOICE_PUSH
+                        | bridge::VOICE_TODAY
                 )
             })
 }
@@ -103,8 +104,8 @@ const VOICE_CLIENTS: [(&str, &str); 2] = [
 /// The app's own address. Another app that takes it lacks the PKCE verifier.
 const VOICE_RETURN: &str = "com.orkestr.hush:/signed-in";
 const TOO_MANY_KEYS: &str = "You have 16 voice keys. Disconnect one first.";
-const VOICE_RIGHTS: &str = "It reads your chats, except restricted and archived ones, and can \
-leave notes in them for you. It approves nothing.";
+const VOICE_RIGHTS: &str = "It reads your chats, except restricted and archived ones, and the \
+Inbox entries that need you, and can leave notes in the chats for you. It approves nothing.";
 
 fn voice_device(client_id: &str) -> Option<&'static str> {
     let mut clients = VOICE_CLIENTS.iter();

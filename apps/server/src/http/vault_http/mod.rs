@@ -77,6 +77,9 @@ fn message(code: &str) -> &'static str {
             "Nothing can open this login yet: reload the app to enrol this browser"
         }
         "vault_item_single_use" => "A single-use login cannot be replaced",
+        "vault_read_only" => {
+            "Logins are managed on the Credentials page; the built-in vault is read-only here"
+        }
         "vault_full" => "The vault is full",
         "vault_import_format_invalid" | "vault_import_size_invalid" => {
             "The import file is not an Orkestr vault import"
@@ -103,6 +106,15 @@ fn json<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Error> {
 async fn browser_credential(state: &AppState, headers: &HeaderMap) -> Result<String, Error> {
     browser::owner(state, headers).await?;
     browser::credential(headers)
+}
+/// A change to the built-in vault. Refused while the Credentials page manages another store:
+/// it would write a login that nothing shows or uses.
+async fn writer_credential(state: &AppState, headers: &HeaderMap) -> Result<String, Error> {
+    let credential = browser_credential(state, headers).await?;
+    match state.credentials {
+        credentials_http::Backend::V2Vault { .. } => Ok(credential),
+        _ => Err(failure(VaultError::Conflict("vault_read_only"))),
+    }
 }
 fn reader_recipient(state: &AppState) -> Option<&str> {
     state.vault_reader.ready().map(|r| r.recipient.as_str())
@@ -136,7 +148,7 @@ async fn create(
     headers: HeaderMap,
     body: Result<Json<ItemCreate>, JsonRejection>,
 ) -> Result<Response, Error> {
-    let credential = browser_credential(&state, &headers).await?;
+    let credential = writer_credential(&state, &headers).await?;
     let input = json(body)?;
     let item = state
         .store
@@ -153,7 +165,7 @@ async fn update(
     Path(id): Path<String>,
     body: Result<Json<ItemUpdate>, JsonRejection>,
 ) -> Result<Response, Error> {
-    let credential = browser_credential(&state, &headers).await?;
+    let credential = writer_credential(&state, &headers).await?;
     let input = json(body)?;
     let item = state
         .store
@@ -168,7 +180,7 @@ async fn replace_login(
     Path(id): Path<String>,
     body: Result<Json<LoginReplace>, JsonRejection>,
 ) -> Result<Response, Error> {
-    let credential = browser_credential(&state, &headers).await?;
+    let credential = writer_credential(&state, &headers).await?;
     let input = json(body)?;
     let item = state
         .store
@@ -183,7 +195,7 @@ async fn set_grants(
     Path(id): Path<String>,
     body: Result<Json<GrantsReplace>, JsonRejection>,
 ) -> Result<Response, Error> {
-    let credential = browser_credential(&state, &headers).await?;
+    let credential = writer_credential(&state, &headers).await?;
     let input = json(body)?;
     let item = state
         .store
@@ -197,7 +209,7 @@ async fn remove(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, Error> {
-    let credential = browser_credential(&state, &headers).await?;
+    let credential = writer_credential(&state, &headers).await?;
     state
         .store
         .vault_delete(&credential, &id)
@@ -223,7 +235,7 @@ async fn import(
     headers: HeaderMap,
     body: Result<Json<ImportRequest>, JsonRejection>,
 ) -> Result<Response, Error> {
-    let credential = browser_credential(&state, &headers).await?;
+    let credential = writer_credential(&state, &headers).await?;
     let request = json(body)?;
     let report = state
         .store

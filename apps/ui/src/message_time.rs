@@ -115,12 +115,6 @@ pub fn full(at_ms: i64) -> String {
     )
 }
 
-/// Calendar date for date inputs, in the same timezone as the transcript.
-pub fn date_input(at_ms: i64) -> String {
-    let at = local(at_ms);
-    format!("{:04}-{:02}-{:02}", at.year, at.month, at.day)
-}
-
 /// RFC 3339 (`2026-10-21T14:42:05.123Z`, `+02:00`) to Unix ms.
 pub fn parse(value: &str) -> Option<i64> {
     let b = value.as_bytes();
@@ -169,6 +163,7 @@ pub fn parse(value: &str) -> Option<i64> {
 pub fn whatsapp_label(mark: WhatsappMark) -> (&'static str, &'static str) {
     match mark {
         WhatsappMark::Sent => ("✓", "Sent to WhatsApp"),
+        WhatsappMark::Partly => ("!", "Partly sent to WhatsApp"),
         WhatsappMark::NotSent => ("!", "Not sent to WhatsApp"),
     }
 }

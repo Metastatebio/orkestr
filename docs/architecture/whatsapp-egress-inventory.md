@@ -214,7 +214,6 @@ are gone. They are fixed now: Core tests load them and compare bytes.
 | `tests/contracts/whatsapp/v1/egress/ingress.json` | store `whatsapp::ingress`, `egress::refusals`, `egress::command_answers` |
 | `tests/contracts/whatsapp/v1/rendering-baseline.json` | `rendering` |
 | `tests/contracts/whatsapp/v1/egress/reply_files.json` | `egress::reply_files` |
-| `tests/contracts/whatsapp/v1/egress/relay_reply_files.json` | `egress::reply_files` |
 | `tests/contracts/whatsapp/v1/egress/local_reply_mirror.json` | `egress::local_reply_mirror` |
 | `tests/contracts/whatsapp/v1/egress/work_notices.json` | `egress::work_notices` |
 | `tests/contracts/whatsapp/v1/egress/acknowledgement.json` | `egress::acknowledgement` |
@@ -257,9 +256,7 @@ sooner than 30 minutes and a heartbeat's "N min so far" can restart; no output
 is duplicated. While Core owns the account, the egress runtime's producer
 (`whatsapp::egress::runtime`) drives a bound binding when its work
 fingerprint changes or it is due: the slices above, then the binding's
-conversation posts. The standalone
-`observer::run_binding` loop still starts only with
-`ORKESTR_V2_WHATSAPP_EGRESS_OBSERVER=1` (default off). Per-binding settings
+conversation posts. Per-binding settings
 come in as a `BindingPolicy`, enrolled from the manifest's `egress_policy`
 when Core takes the binding over (see the
 [route switch](whatsapp-route-switch.md#egress-policies)).

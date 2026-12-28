@@ -210,13 +210,6 @@ async fn ordinary_store_to_actual_sandbox_returns_bound_output_without_accepting
         panic!("receipt replay only");
     };
     assert_eq!(receipt, replay);
-    let status = f
-        .handle
-        .inspect_production_attempt(&f.conversation, "parent")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!status.blocked);
     f.cleanup().await;
 }
 

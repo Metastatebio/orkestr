@@ -1,4 +1,5 @@
 use super::*;
+use orkestr_v2_contracts::InputAuthor;
 use sqlx::Connection;
 
 #[tokio::test]
@@ -417,9 +418,8 @@ async fn unlinked_worker_failures_expire_and_clear_on_worker_or_parent_acceptanc
     }
 }
 
-#[tokio::test]
-async fn goal_finished_grace_starts_at_acceptance() {
-    let lab = Lab::new().await;
+/// An approved open objective whose last agent run is `run`.
+async fn open_goal(lab: &Lab, run: Uuid) -> LedgerGoalId {
     let goal = LedgerGoalId(Uuid::new_v4());
     let owner = lab.case.owner().to_string();
     let conversation = lab.c.to_string();
@@ -433,12 +433,20 @@ async fn goal_finished_grace_starts_at_acceptance() {
         .unwrap();
     sqlx::query("INSERT INTO ledger_goals(id,owner_id,conversation_id,state,revision,last_actor,last_agent_run_id)
         VALUES(?,?,?,json_object('status','active','objective','Synthetic long-running objective'),1,'agent',?)")
-        .bind(goal.to_string()).bind(&owner).bind(&conversation).bind(lab.run.to_string())
+        .bind(goal.to_string()).bind(&owner).bind(&conversation).bind(run.to_string())
         .execute(pool).await.unwrap();
     sqlx::query("INSERT INTO ledger_goal_events(owner_id,conversation_id,goal_id,goal_revision,event,actor,occurred_ms)
         VALUES(?,?,?,1,'goal.approved','owner',?)")
         .bind(&owner).bind(&conversation).bind(goal.to_string()).bind(approved)
         .execute(pool).await.unwrap();
+    goal
+}
+
+#[tokio::test]
+async fn goal_finished_grace_starts_at_acceptance() {
+    let lab = Lab::new().await;
+    let goal = open_goal(&lab, lab.run).await;
+    let pool = &lab.store().pool;
     lab.case.finish_turn(&lab.c, "goal-finished").await;
     let accepted: i64 = sqlx::query_scalar(&format!(
         "SELECT {} FROM production_acceptances a JOIN events e ON e.id=a.event_id
@@ -460,5 +468,54 @@ async fn goal_finished_grace_starts_at_acceptance() {
         .any(|row| row.kind == AgentFinishedObjectiveOpen
             && row.scope == SignalScope::Goal { id: goal }
             && row.state == Raised));
+    lab.finish().await;
+}
+
+/// The owner's message ran before a timer occurrence that had arrived first.
+/// Its success is older than the occurrence's failure and does not clear it.
+#[tokio::test]
+async fn a_failed_turn_that_a_newer_message_had_passed_is_shown() {
+    let mut lab = Lab::new().await;
+    lab.case.timer_input(&lab.c, "daily").await;
+    let author = Some(InputAuthor::Owner);
+    let asked = lab.message("asked", "First this", author).await;
+    lab.next_turn("turn-1").await;
+    assert_eq!(lab.input, asked);
+    lab.next_turn("turn-2").await;
+    sqlx::query("UPDATE ledger_enrollments SET enrolled_ms=1 WHERE conversation_id=?")
+        .bind(lab.c.to_string())
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    lab.case.fail_turn(&lab.c).await;
+    let failed = |rows: Vec<NeglectSignal>| {
+        let rows = rows.into_iter().filter(|row| row.kind == ExecutionFailed);
+        rows.map(|row| row.scope).collect::<Vec<_>>()
+    };
+    let shown = failed(at(&lab, lab_now(), &[]).await);
+    assert_eq!(shown, [SignalScope::Conversation { id: lab.c.clone() }]);
+    lab.case.running_turn(&lab.c, "later").await;
+    lab.case.finish_turn(&lab.c, "later").await;
+    assert!(failed(at(&lab, lab_now(), &[]).await).is_empty());
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_finished_goal_turn_that_a_newer_message_had_passed_is_shown() {
+    let mut lab = Lab::new().await;
+    lab.case.timer_input(&lab.c, "daily").await;
+    let author = Some(InputAuthor::Owner);
+    let asked = lab.message("asked", "First this", author).await;
+    lab.next_turn("turn-1").await;
+    assert_eq!(lab.input, asked);
+    lab.next_turn("turn-2").await;
+    let goal = open_goal(&lab, lab.run).await;
+    lab.case.finish_turn(&lab.c, "turn-2").await;
+    let due = lab_now() + OCCURRENCE_GRACE_MS;
+    assert!(at(&lab, due, &[])
+        .await
+        .iter()
+        .any(|row| row.kind == AgentFinishedObjectiveOpen
+            && row.scope == SignalScope::Goal { id: goal }));
     lab.finish().await;
 }
