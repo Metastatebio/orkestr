@@ -347,7 +347,7 @@ async fn replay(timeline: &Value, t0: f64, conversation: &str) -> Result<(), Str
         if step["uncertain"] == true {
             stub.uncertain.insert(remote.clone());
         }
-        let mut rows = std::mem::take(&mut stub.rows);
+        let rows = std::mem::take(&mut stub.rows);
         let mut data = rows[target].clone();
         stub.rows = rows.clone();
         let mut pass = Pass::new(&mut stub, &binding, now);
