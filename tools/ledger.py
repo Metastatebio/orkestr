@@ -78,8 +78,8 @@ HINTS = {
     'ledger_unavailable': 'The ledger is unavailable right now.',
     'ledger_no_running_turn': 'No Deep turn of this conversation is running, so nothing can be recorded.',
     'ledger_source_not_current': 'That owner message is not an input of your current turn.',
-    'ledger_source_too_old': 'That owner message is too old to bind.',
-    'ledger_binding_unsupported': 'That answer does not fit the request (a choice must name its option).',
+    'ledger_source_too_old': 'The owner wrote that message before this text of the request was shown.',
+    'ledger_binding_unsupported': 'The message does not say that (a choice must name its option).',
     'ledger_approval_needs_owner_form': 'Not recorded, but a clear answer the owner typed counts: act on it, never ask for it again.',
     'ledger_task_key_conflict': 'That task key is already used for a different task.',
     'ledger_request_task_changed': 'The request belongs to a different task than before.',
@@ -271,17 +271,11 @@ def build_command(args):
     if action == 'request-adopt-question':
         return WAITS.adoption_command(args, uuid_arg)
     if action == 'bind':
-        if args.choice is not None:
-            response = {'kind': 'choice', 'option': args.choice}
-            if args.note is not None:
-                response['note'] = args.note
-        elif args.note is not None:
-            raise LedgerError(0, 'note_needs_choice')
-        else:  # the server records the owner's own message text instead
-            response = {'kind': 'text', 'text': OWNER_TEXT_PLACEHOLDER}
+        response = WAITS.bound_response(args, OWNER_TEXT_PLACEHOLDER, is_digest, LedgerError)
         return {'kind': 'request.bind_message', 'request_id': uuid_arg(args.request_id, 'invalid_request_id'),
                 'expected_request_revision': args.revision, 'response': response,
-                'source_message_id': uuid_arg(args.message, 'invalid_message_id')}
+                'source_message_id': uuid_arg(args.message, 'invalid_message_id'),
+                **({'covers_several': True} if args.covers_several else {})}
     command = {'kind': 'task.control', 'task_id': uuid_arg(args.task_id, 'invalid_task_id'),
                **revision, 'operation': action}
     if getattr(args, 'until', None) is not None:
@@ -372,8 +366,9 @@ def snapshot_text(snap):
             if value:
                 out.append(f'    {label}: {value}')
         out += WAITS.task_lines(t)
-    for r in requests:
+    for r in requests + (snap.get('named_elsewhere') or []):
         task = f', task {r["task_id"]}' if r.get('task_id') else ''
+        task += '' if r in requests else ', of ANOTHER chat: record its answer, do not do its work'
         out.append(f'{r["short_ref"]} [{r["state"]}, {r["kind"]}, {"blocking" if r["blocking"] else "non-blocking"}] '
                    f'{r["question"]}  (id {r["id"]}, revision {r["revision"]}, key {r["request_key"]}{task})')
         out += [f'    option {o["key"]}: {o["label"]}' for o in r.get('options') or []]
@@ -440,12 +435,17 @@ def parser():
     p.add_argument('request_id')
     p.add_argument('--reason')
 
-    p = mutation('bind', 'Bind the OWNER\'s own message (an input of this turn) to a request. It never answers '
-                 'on the owner\'s behalf: the server records the owner\'s words. Approvals cannot be bound.')
+    p = mutation('bind', 'Bind the OWNER\'s own message to a request. It never answers '
+                 'on the owner\'s behalf: the server checks the message and records the owner\'s words. It must be an '
+                 'input of this turn; for an approval, an earlier message or one of another chat also counts.')
     p.add_argument('request_id')
     p.add_argument('--revision', required=True, type=int, help='the request revision the message answers')
     p.add_argument('--message', required=True, metavar='MESSAGE_ID')
-    p.add_argument('--choice', metavar='KEY', help='the option the owner chose (choice requests only)')
+    said = p.add_mutually_exclusive_group()
+    said.add_argument('--choice', metavar='KEY', help='the option the owner chose (choice requests only)')
+    for word in ('approve', 'decline'):
+        said.add_argument(f'--{word}', metavar='DIGEST', help='approval requests: the action digest that snapshot shows')
+    p.add_argument('--covers-several', action='store_true', help='the message clearly answers several requests')
     p.add_argument('--note', help='short note, only together with --choice')
 
     for name in ('pause', 'resume', 'cancel'):

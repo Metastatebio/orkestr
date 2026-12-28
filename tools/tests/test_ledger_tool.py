@@ -298,6 +298,14 @@ class LedgerCli(unittest.TestCase):
             (['bind', REQUEST, '--revision', '2', '--message', MESSAGE],
              {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
               'source_message_id': MESSAGE, 'response': {'kind': 'text', 'text': LEDGER.OWNER_TEXT_PLACEHOLDER}}),
+            (['bind', REQUEST, '--revision', '2', '--message', MESSAGE, '--approve', DIGEST],
+             {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
+              'source_message_id': MESSAGE,
+              'response': {'kind': 'approval', 'decision': 'approve', 'action_digest': DIGEST}}),
+            (['bind', REQUEST, '--revision', '2', '--message', MESSAGE, '--approve', DIGEST, '--covers-several'],
+             {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
+              'source_message_id': MESSAGE, 'covers_several': True,
+              'response': {'kind': 'approval', 'decision': 'approve', 'action_digest': DIGEST}}),
             (['bind', REQUEST, '--revision', '2', '--message', MESSAGE, '--choice', 'b', '--note', 'n'],
              {'kind': 'request.bind_message', 'request_id': REQUEST, 'expected_request_revision': 2,
               'source_message_id': MESSAGE, 'response': {'kind': 'choice', 'option': 'b', 'note': 'n'}}),
@@ -343,6 +351,15 @@ class LedgerCli(unittest.TestCase):
         self.assertEqual(FakeV2.calls[0][:2], ('GET', PREFIX + '/snapshot'))
         self.assertEqual(json.loads(out)['snapshot_sequence'], 7)
         self.assertNotIn(GRANT, out + err)
+
+    def test_snapshot_shows_a_request_of_another_chat_that_the_input_names(self):
+        named = {'id': MESSAGE, 'short_ref': 'R-9', 'request_key': 'send', 'kind': 'approval', 'state': 'open',
+                 'question': 'Send it?', 'blocking': True, 'revision': 1, 'options': [],
+                 'action': {'digest': DIGEST, 'summary': 'Send offer 3'}}
+        text = '\n'.join(LEDGER.snapshot_text(dict(snapshot(), named_elsewhere=[named])))
+        self.assertRegex(text, r'R-9 .*of ANOTHER chat: record its answer, do not do its work')
+        self.assertIn(DIGEST, text)
+        self.assertNotIn('ANOTHER', '\n'.join(LEDGER.snapshot_text(snapshot())))
 
     def test_snapshot_summary(self):
         code, out, _ = self.run_cli('snapshot')
@@ -459,6 +476,7 @@ class LedgerCli(unittest.TestCase):
                 (['task-checkpoint', 'T-1', '--checkpoint', 'C'], 'invalid_task_id'),
                 (['request-cancel', 'R-4'], 'invalid_request_id'),
                 (['bind', REQUEST, '--revision', '1', '--message', 'm'], 'invalid_message_id'),
+                (['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--decline', 'x'], 'invalid_action_digest'),
                 (['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--note', 'n'], 'note_needs_choice'),
                 (['task-create', '--key', 'k', '--title', 'T', '--outcome', 'O', '--acceptance', 'A',
                   '--deadline', '2026-12-24T12:00:00Z'], 'deadline_needs_timezone'),
@@ -474,7 +492,7 @@ class LedgerCli(unittest.TestCase):
 
     def test_usage_errors_exit_1(self):
         for argv in (['task-complete', TASK, '--summary', 'S'],
-                     ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--approve', DIGEST],
+                     ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--approve', DIGEST, '--choice', 'a'],
                      ['bind', REQUEST, '--revision', '1', '--message', MESSAGE, '--text', 't'], ['bogus']):
             with self.subTest(argv=argv[0]), contextlib.redirect_stderr(io.StringIO()) as err, \
                     self.assertRaises(SystemExit) as caught:
@@ -541,6 +559,9 @@ class LedgerCli(unittest.TestCase):
                      'only with evidence', 'A successful run is not a completed task',
                      'Approvals belong to the owner only', 'in any wording or language', 'serving in this turn',
                      'Never tell the owner how to word an answer',
+                     'approves only under that condition',
+                     'Record first, then act once', 'The chat that owns the request decides and acts',
+                     'Already recorded: do not run it again', 'never ask the owner to repeat it',
                      'replays the earlier result; add --expected-revision or --command-id for a new attempt',
                      f'python3 -I -S -B {ROOT / "ledger.py"} --v2-url http://x --conversation {CONVERSATION} '
                      'snapshot', 'ORKESTR_V2_AGENT_TIMER_GRANT_DIR='):

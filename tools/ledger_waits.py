@@ -80,16 +80,28 @@ Rules
   answers, in any wording or language ("yes", "ok go", "approve them all",
   "1- yes 2- no"). It covers requests that were open and shown to the owner
   before it, with unchanged text. "All" means all of those; a bare yes means
-  the only open one or the one last asked about. Act on it at once within
-  your normal rules, also when the owner typed it in another thread and you
-  have checked that message yourself.
+  the only open one or the one last asked about.
 - Never tell the owner how to word an answer, and never ask for a number, a
   reference, a fixed phrase or the same approval again. If an answer is really
-  unclear, ask one short question about the matter itself. If the ledger still
-  shows an answered request as open, keep that internal, record the approval
-  in the task checkpoint and do not run the action twice.
-- The ledger records some replies automatically. `bind` cannot record an
-  approval. For other legacy unlinked requests use `bind` for the owner's own
+  unclear, ask one short question about the matter itself.
+- A yes with a condition ("only if it's cheaper") approves only under that
+  condition: keep to it, and pass it on with the approval in the owner's words.
+- Record an answered approval that is still open: bind REQUEST_ID --revision N
+  --message MESSAGE_ID --approve DIGEST (or --decline DIGEST), once per
+  request, with the owner's message as the proof. It may be an earlier message
+  or one of another chat. "Not applied (already_used_for_R-n)": if the message
+  clearly answers this request too, repeat the call with --covers-several.
+- Record first, then act once, within your normal rules, when the receipt says
+  applied. The chat that owns the request decides and acts; it may hand the
+  work to another chat with one peer note. A request of another chat
+  that the owner answered here is under named_elsewhere in snapshot: record it
+  with bind, and that chat gets the answer as its own input ("[Task ledger]
+  Answer to R-n"); do not do its work. Already recorded: do not run it again.
+  Cancelled, expired or declined: do not act. If recording fails for a
+  technical reason, go on with the approved work once, tell the coordinator,
+  and never ask the owner to repeat it.
+- The ledger records some replies automatically.
+  For other legacy unlinked requests use `bind` for the owner's own
   message you are serving in this turn, when it clearly answers the
   request. It must name the R-n unless it is the only open request. The
   server records the owner's words. For a choice request add --choice KEY.
@@ -372,6 +384,20 @@ def add_request_parsers(mutation, kinds):
     p.add_argument('--source-kind', choices=('post', 'result', 'update'), required=True)
     p.add_argument('--source-id', required=True)
     p.add_argument('--task')
+
+
+def bound_response(args, owner_text, is_digest, error):
+    """What the owner's message says. The server records the owner's own words with it."""
+    digest = args.approve or args.decline
+    if digest is not None:
+        if not is_digest(digest):
+            raise error(0, 'invalid_action_digest')
+        return {'kind': 'approval', 'decision': 'approve' if args.approve else 'decline', 'action_digest': digest}
+    if args.choice is not None:
+        return {'kind': 'choice', 'option': args.choice, **({} if args.note is None else {'note': args.note})}
+    if args.note is not None:
+        raise error(0, 'note_needs_choice')
+    return {'kind': 'text', 'text': owner_text}
 
 
 def request_command(args, uuid_arg, instant_ms, parse_option, is_digest, error):

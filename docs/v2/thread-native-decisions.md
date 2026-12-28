@@ -170,10 +170,35 @@ words and discussion leave the request open.
 Existing explicit WhatsApp approval channels remain supported. For a newly
 source-linked information request, a WhatsApp reply uses an explicit `Answer:`
 marker, with either its request reference or its delivered question context.
-The numbered footer advertises `Reply 1 answer: your answer` for those requests.
+The footer advertises `Reply R-1 answer: your answer` for those requests.
 A quoted “Why?” or “looks better” is discussion. Legacy unlinked information
-requests retain their existing answer handling. Agents cannot bind an approval
-or turn discussion of a source-linked question into an owner answer.
+requests retain their existing answer handling. Agents cannot turn
+discussion of a source-linked question into an owner answer.
+
+An approval counts in any wording. The agent that serves the chat records it
+with `request.bind_message` and names the owner's message as the proof; one
+message settles a second request only when the agent repeats the call with
+`covers_several`. Core refuses
+unless the message is the owner's own (its own WhatsApp intake or the web
+composer; no timer, note, system input, connector, API client or other person),
+arrived after the request's current text was shown, and does not refuse, quote
+an earlier text, or name only other requests. The automatic binder follows the
+same proof and receive time. In a chat on WhatsApp, shown means that WhatsApp
+had taken a message with the request before the answer arrived. WhatsApp knows
+whole seconds only: an answer or a card from the second in which the text
+changed does not count for the changed text. The owner's words are stored with
+the answer.
+
+The message may be older than the turn or stand in another conversation of the
+same owner. The agent of the asking chat can cite it, and the agent of the chat
+where it stands can record it for the asking chat: `snapshot` lists open
+approvals of other chats that the input names in `named_elsewhere`. The asking
+chat then gets the answer as its own input, like an answer on the web, and only
+that chat does the work. Agents record first and act once on the accepted
+answer; a repeated record gives no new permission. A decline never continues
+continuous work, whatever its words.
+No text tells the owner how to word an answer, and an unclear answer to an
+approval gets no automatic post: the agent asks about the matter once.
 
 ## Storage and rollback
 
