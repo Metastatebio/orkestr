@@ -408,7 +408,7 @@ pub fn AcceptedReplies(
                         } else if let Row::Update(update) = &row {
                             crate::message_time_view::MessageTime { at_ms: update.observed_at_ms, now_ms: now() }
                         } else if let (false, Some(time)) = (row.is_notice(), times_now.get(&row.sequence())) {
-                            crate::message_time_view::MessageTime { at_ms: time.at_ms, now_ms: now() }
+                            crate::message_time_view::MessageTime { at_ms: time.at_ms, now_ms: now(), whatsapp: time.whatsapp }
                         }
                     }
                 }

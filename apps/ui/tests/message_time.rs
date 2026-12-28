@@ -1,5 +1,7 @@
+use orkestr_v2_contracts::MessageTime;
 use orkestr_v2_ui::message_time::{
-    berlin_offset_minutes, full, parse, short, times_after, times_read_from, TIMES_FULL_EVERY,
+    berlin_offset_minutes, full, parse, short, times_after, times_read_from, whatsapp_label,
+    TIMES_FULL_EVERY,
 };
 
 #[test]
@@ -50,6 +52,24 @@ fn short_times_show_the_date_for_older_days() {
     assert_eq!(short(t("2026-10-20T22:30:00Z"), now), "00:30");
     assert_eq!(short(t("2026-10-20T14:42:00Z"), now), "20 Oct, 16:42");
     assert_eq!(short(t("2025-03-01T09:05:00Z"), now), "1 Mar 2025, 10:05");
+}
+
+#[test]
+fn a_reply_shows_only_what_core_knows_about_whatsapp() {
+    let label = |mark: &str| {
+        let row = format!(r#"{{"sequence":2,"kind":"reply","at_ms":1{mark}}}"#);
+        let row: MessageTime = serde_json::from_str(&row).unwrap();
+        row.whatsapp.map(whatsapp_label)
+    };
+    assert_eq!(label(""), None);
+    assert_eq!(
+        label(r#","whatsapp":"sent""#),
+        Some(("✓", "Sent to WhatsApp"))
+    );
+    assert_eq!(
+        label(r#","whatsapp":"not_sent""#),
+        Some(("!", "Not sent to WhatsApp"))
+    );
 }
 
 #[test]

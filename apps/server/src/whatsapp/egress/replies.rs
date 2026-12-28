@@ -47,6 +47,28 @@ pub fn reply_final(
     route_output(kind, export_id, &text, footer.as_deref(), relay_settings)
 }
 
+/// The effect IDs under which an accepted reply can have been queued: as the
+/// answer to a person's WhatsApp message, to a web message, thread ask, task
+/// update or host result, or as a timer or ledger continuation. The input and
+/// the acceptance event name it.
+pub(crate) fn reply_effects(input_message: &str, acceptance_event: &str) -> Vec<String> {
+    use super::identity::{uuid5, CORE_FINAL, WEB};
+    let web = uuid5(WEB, &format!("answer-reply:{input_message}")).to_string();
+    let person = uuid5(CORE_FINAL, input_message).to_string();
+    [
+        ("reply_final", person.as_str()),
+        ("web_answer", web.as_str()),
+        ("web_answer_noted", web.as_str()),
+        ("thread_ask_answer", web.as_str()),
+        ("task_update", web.as_str()),
+        ("host_result_answer", web.as_str()),
+        ("timer_final", acceptance_event),
+        ("ledger_continuation_final", acceptance_event),
+    ]
+    .map(|(kind, identity)| format!("whatsapp-egress:{kind}:{identity}"))
+    .into()
+}
+
 /// The relay's route path for a final body already rendered by the export
 /// stage: trimmed, prefixed, split into numbered parts, with `footer` on the
 /// last part. `None` when nothing is left to send.

@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use orkestr_v2_contracts::MessageTimesPage;
+use orkestr_v2_contracts::{MessageTimesPage, WhatsappMark};
 use orkestr_v2_ui::message_time;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -18,21 +18,30 @@ pub fn use_now() -> Signal<i64> {
     now
 }
 
-/// A message time: short Berlin time; the full date on hover (title) or tap (details).
+/// A message time: short Berlin time; the full date and the WhatsApp mark on hover (title) or tap (details).
 #[component]
-pub fn MessageTime(at_ms: i64, now_ms: i64) -> Element {
+pub fn MessageTime(
+    at_ms: i64,
+    now_ms: i64,
+    #[props(default)] whatsapp: Option<WhatsappMark>,
+) -> Element {
     let mut open = use_signal(|| false);
     let full = message_time::full(at_ms);
     let short = message_time::short(at_ms, now_ms.max(at_ms));
+    let mark = whatsapp.map(message_time::whatsapp_label);
+    let title = mark.map_or_else(|| full.clone(), |(_, label)| format!("{full}\n{label}"));
+    let spoken = mark.map_or_else(|| full.clone(), |(_, label)| format!("{full}, {label}"));
     rsx! {
         span { class: "message-meta",
-            button { class: "message-time", r#type: "button", title: "{full}", "aria-expanded": "{open}",
-                "aria-label": "Sent {full}", onclick: move |_| open.set(!open()),
+            button { class: "message-time", r#type: "button", title: "{title}", "aria-expanded": "{open}",
+                "aria-label": "Sent {spoken}", onclick: move |_| open.set(!open()),
                 time { "{short}" }
+                if let Some((tick, _)) = mark { span { class: "whatsapp-mark", "aria-hidden": "true", " {tick}" } }
             }
             if open() {
                 span { class: "message-time-details",
                     span { "{full}" }
+                    if let Some((_, label)) = mark { span { "{label}" } }
                 }
             }
         }

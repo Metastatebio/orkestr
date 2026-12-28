@@ -1,4 +1,4 @@
-//! When messages happened. Times come from durable rows.
+//! When messages happened, and whether a reply reached WhatsApp. Both come from durable rows.
 //! Retires: W4-07
 use serde::{Deserialize, Serialize};
 
@@ -13,11 +13,22 @@ pub enum MessageTimeKind {
     Reply,
 }
 
+/// What Core's own sending state proves about a reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhatsappMark {
+    Sent,
+    NotSent,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageTime {
     pub sequence: i64,
     pub kind: MessageTimeKind,
     pub at_ms: i64,
+    /// Absent while a send is open or its outcome is unknown, and without WhatsApp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whatsapp: Option<WhatsappMark>,
 }
 
 /// `GET /api/v2/conversations/{id}/message-times?after=<sequence>&limit=<n>`.
