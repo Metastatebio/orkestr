@@ -24,7 +24,6 @@ pub use whatsapp::automatic_reply_transport;
 #[cfg(unix)]
 pub use whatsapp::route as whatsapp_route;
 
-pub use capability::mcp_oauth::import_v1 as import_v1_mcp_oauth;
 use capability::{
     app_links_http, capability_read_http, capability_registry_http, google_connect,
     intelligence_http, local_files_http, mcp_oauth, memory_service, sites_http,
