@@ -140,7 +140,7 @@ async fn actual_store_upgrade_holds_unverifiable_old_claims_and_preserves_histor
         window: None,
         slot_claimant: None,
     }
-    .next(&mut *upgraded.pool.acquire().await.unwrap())
+    .next(&mut upgraded.pool.acquire().await.unwrap())
     .await
     .unwrap();
     assert_eq!(next, Some(queued.sequence));
