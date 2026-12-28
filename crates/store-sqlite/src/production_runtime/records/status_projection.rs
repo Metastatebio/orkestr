@@ -33,7 +33,7 @@ fn queued_input() -> String {
 /// The canonical Deep run that holds its session. The state list of the
 /// partial index `production_occupied_session` is repeated so it applies.
 const WORKING_RUN: &str = "SELECT r.id,r.state FROM session_bindings b CROSS JOIN production_runs r ON r.session_id=b.id AND r.state NOT IN ('cancelled','succeeded')
-    WHERE b.owner_id=? AND b.conversation_id=? AND b.role='deep' AND b.deep_slot=0
+    WHERE b.owner_id=? AND b.conversation_id=? AND b.role='deep' AND b.deep_slot=0 AND b.state!='retired'
       AND r.state IN ('starting','running','cancel_requested','awaiting_acceptance') LIMIT 1";
 
 #[cfg(test)]
