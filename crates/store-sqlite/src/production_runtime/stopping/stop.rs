@@ -94,9 +94,6 @@ impl Store {
             .await
             .map_err(|_| RuntimeStoreError::Unavailable)?
             .ok_or(RuntimeStoreError::Unauthorized)?;
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("stop-after-authentication")
-            .await?;
         self.stop_execution_control_guarded(&owner, conversation, input, Some(credential), mode)
             .await
     }

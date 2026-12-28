@@ -313,13 +313,9 @@ impl Store {
             .unwrap_or(false);
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("consume-before-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("consume-before-commit").await?;
         tx.commit().await.map_err(db)?;
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("consume-after-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("consume-after-commit").await?;
         Ok(if won {
             ExecutionConsumption::Dispatch(Box::new(capability))
         } else {

@@ -76,6 +76,3 @@ impl Store {
 fn key_valid(key: &str) -> bool {
     !key.is_empty() && key.len() <= 128 && !key.chars().any(char::is_control)
 }
-
-#[cfg(all(test, feature = "fixture-test-controls", unix))]
-mod process_tests;

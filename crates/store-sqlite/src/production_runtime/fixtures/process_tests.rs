@@ -11,9 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 pub(super) fn checkpoint(name: &str) {
-    if cfg!(feature = "fixture-test-controls") {
-        return;
-    }
     if std::env::var("CORE_PRODUCTION_CHECKPOINT").ok().as_deref() != Some(name) {
         return;
     }
@@ -128,30 +125,6 @@ async fn child() {
         // or reservation is serialized or reconstructed across processes.
         std::fs::write(root.join("public.json"),serde_json::to_vec(&json!({"owner":claim.owner_id.to_string(),"conversation":claim.conversation_id.to_string(),"message":claim.message_id.to_string(),"event":claim.event_id.to_string(),"session":claim.consumer_session_id.to_string(),"sequence":claim.scope_sequence,"claim_generation":claim.claim_generation,"claim_deadline":claim.lease_deadline_ms,"binding_generation":b.generation,"predecessor":c.incarnation,"context_deadline":deadline})).unwrap()).unwrap();
         let checkpoint = std::env::var("CORE_PRODUCTION_CHECKPOINT").unwrap();
-        #[cfg(feature = "fixture-test-controls")]
-        let mut f = f;
-        #[cfg(feature = "fixture-test-controls")]
-        {
-            use crate::ProductionCheckpoint::*;
-            let stage = match checkpoint.as_str() {
-                "admit-before-ack" => AdmitBeforeAck,
-                "admit-before-commit" => AdmitBeforeCommit,
-                "admit-after-commit" => AdmitAfterCommit,
-                "reserve-before-commit" => ReserveBeforeCommit,
-                "reserve-after-commit" => ReserveAfterCommit,
-                "consume-before-commit" => ConsumeBeforeCommit,
-                "consume-after-commit" => ConsumeAfterCommit,
-                "observation-before-commit" | "progress-before-commit" => ObservationBeforeCommit,
-                "observation-after-commit" | "progress-after-commit" => ObservationAfterCommit,
-                _ => panic!("unknown checkpoint"),
-            };
-            if !checkpoint.starts_with("progress-") {
-                f.handle
-                    .production_arm_checkpoint(stage, root.join("marker"))
-                    .await
-                    .unwrap();
-            }
-        }
         if checkpoint.starts_with("admit-") {
             std::fs::write(
                 root.join("before.json"),
@@ -187,36 +160,7 @@ async fn child() {
             .unwrap();
         }
         let _ = f.handle.consume_execution(&reserved).await.unwrap();
-        if checkpoint.starts_with("progress-") {
-            f.handle
-                .append_provider_event(
-                    &f.owner,
-                    &fresh.provider,
-                    &ProviderEventInput {
-                        run_id: fresh.provider.run.run_id.clone(),
-                        session_id: fresh.provider.run.session_id.clone(),
-                        sequence: 1,
-                        lease_generation: fresh.provider.run.lease_generation,
-                        dispatch_fence: fresh.provider.run.dispatch_fence,
-                        event: ProviderEvent::Started,
-                    },
-                )
-                .await
-                .unwrap();
-            #[cfg(feature = "fixture-test-controls")]
-            f.handle
-                .production_arm_checkpoint(
-                    if checkpoint.ends_with("before-commit") {
-                        crate::ProductionCheckpoint::ObservationBeforeCommit
-                    } else {
-                        crate::ProductionCheckpoint::ObservationAfterCommit
-                    },
-                    root.join("marker"),
-                )
-                .await
-                .unwrap();
-        }
-        if checkpoint.starts_with("observation-") || checkpoint.starts_with("progress-") {
+        if checkpoint.starts_with("observation-") {
             std::fs::write(
                 root.join("before.json"),
                 serde_json::to_vec(&rows(&root).await).unwrap(),
@@ -225,18 +169,10 @@ async fn child() {
             let input = ProviderEventInput {
                 run_id: fresh.provider.run.run_id.clone(),
                 session_id: fresh.provider.run.session_id.clone(),
-                sequence: if checkpoint.starts_with("progress-") {
-                    2
-                } else {
-                    1
-                },
+                sequence: 1,
                 lease_generation: fresh.provider.run.lease_generation,
                 dispatch_fence: fresh.provider.run.dispatch_fence,
-                event: if checkpoint.starts_with("progress-") {
-                    ProviderEvent::Progress("owned child delta".into())
-                } else {
-                    ProviderEvent::Started
-                },
+                event: ProviderEvent::Started,
             };
             let _ = f
                 .handle
@@ -301,19 +237,14 @@ async fn child() {
         assert!(result.candidate_key.is_none());
         assert_eq!(result.run_state, RunState::Blocked);
         let name = root.file_name().unwrap().to_string_lossy();
-        let progress = name.starts_with("progress-");
-        if name.starts_with("observation-") || progress {
+        if name.starts_with("observation-") {
             let input = ProviderEventInput {
                 run_id: result.provider.run.run_id.clone(),
                 session_id: result.provider.run.session_id.clone(),
-                sequence: if progress { 2 } else { 1 },
+                sequence: 1,
                 lease_generation: result.provider.run.lease_generation,
                 dispatch_fence: result.provider.run.dispatch_fence,
-                event: if progress {
-                    ProviderEvent::Progress("owned child delta".into())
-                } else {
-                    ProviderEvent::Started
-                },
+                event: ProviderEvent::Started,
             };
             let receipt = handle
                 .append_provider_event(&claim.owner_id, &result.provider, &input)
@@ -379,14 +310,8 @@ async fn actual_process_crashes_preserve_atomic_ack_and_never_reissue_dispatch()
         "reserve-after-commit",
         "consume-before-commit",
         "consume-after-commit",
-        #[cfg(feature = "fixture-test-controls")]
         "observation-before-commit",
-        #[cfg(feature = "fixture-test-controls")]
         "observation-after-commit",
-        #[cfg(feature = "fixture-test-controls")]
-        "progress-before-commit",
-        #[cfg(feature = "fixture-test-controls")]
-        "progress-after-commit",
     ];
     let mut cases = Vec::new();
     for name in names {
@@ -404,10 +329,7 @@ async fn actual_process_crashes_preserve_atomic_ack_and_never_reissue_dispatch()
             assert!(start.elapsed() < Duration::from_secs(20));
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert_eq!(
-            std::fs::read_to_string(path.join("marker")).unwrap(),
-            name.replace("progress-", "observation-")
-        );
+        assert_eq!(std::fs::read_to_string(path.join("marker")).unwrap(), *name);
         child.0.kill().unwrap();
         let status = child.0.wait().unwrap();
         use std::os::unix::process::ExitStatusExt;

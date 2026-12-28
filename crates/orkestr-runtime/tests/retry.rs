@@ -1,7 +1,9 @@
 //! Volatile retries only, never database/restart acceptance.
+#[path = "support/fake.rs"]
+mod fake;
 mod support;
+use fake::FakeProvider;
 use orkestr_runtime::{
-    fake::FakeProvider,
     ports::*,
     supervisor::{self, Error, PendingObservation},
 };
@@ -17,7 +19,7 @@ fn fail_once_record_retries_same_terminal_after_provider_has_removed_turn() {
     ] {
         let a = admission(SessionRole::Worker, 10);
         let store = Spy::new(a.clone());
-        let mut p = FakeProvider::fixture_only(true).unwrap();
+        let mut p = FakeProvider::new();
         let mut pending = PendingObservation::default();
         p.start(&a).unwrap();
         assert_eq!(
@@ -83,7 +85,7 @@ fn stale_or_expired_discards_delivery_without_repoll_or_readmission() {
         let a = admission(SessionRole::Worker, 10);
         let store = Spy::new(a.clone());
         store.state.lock().unwrap().refusal = Some(error);
-        let mut p = FakeProvider::fixture_only(true).unwrap();
+        let mut p = FakeProvider::new();
         let mut pending = PendingObservation::default();
         p.start(&a).unwrap();
         p.poll(&a).unwrap();
@@ -115,7 +117,7 @@ fn retry_does_not_relabel_old_observation_with_new_admission() {
     let a = admission(SessionRole::Worker, 10);
     let store = Spy::new(a.clone());
     store.state.lock().unwrap().fail_once = true;
-    let mut p = FakeProvider::fixture_only(true).unwrap();
+    let mut p = FakeProvider::new();
     let mut pending = PendingObservation::default();
     p.start(&a).unwrap();
     assert_eq!(
@@ -155,7 +157,7 @@ fn busy_retries_same_event_and_conflict_blocks_without_ack() {
     for error in [RuntimeStoreError::Busy, RuntimeStoreError::Conflict] {
         let a = admission(SessionRole::Worker, 10);
         let store = Spy::new(a.clone());
-        let mut p = FakeProvider::fixture_only(true).unwrap();
+        let mut p = FakeProvider::new();
         let mut pending = PendingObservation::default();
         p.start(&a).unwrap();
         store.state.lock().unwrap().refusal = Some(error);
@@ -191,7 +193,7 @@ fn busy_retries_same_event_and_conflict_blocks_without_ack() {
 fn committed_terminal_lost_ack_retries_original_key_without_duplicate() {
     let a = admission(SessionRole::Worker, 10);
     let store = Spy::new(a.clone());
-    let mut p = FakeProvider::fixture_only(true).unwrap();
+    let mut p = FakeProvider::new();
     let mut pending = PendingObservation::default();
     p.start(&a).unwrap();
     p.poll(&a).unwrap();
@@ -228,7 +230,7 @@ fn committed_lost_ack_replay_returns_receipt_after_authority_revoked() {
     for error in [RuntimeStoreError::Fenced, RuntimeStoreError::Expired] {
         let a = admission(SessionRole::Worker, 10);
         let store = Spy::new(a.clone());
-        let mut p = FakeProvider::fixture_only(true).unwrap();
+        let mut p = FakeProvider::new();
         let mut pending = PendingObservation::default();
         p.start(&a).unwrap();
         p.poll(&a).unwrap();
@@ -298,7 +300,7 @@ fn committed_replay_authenticates_owner_and_rejects_changed_content() {
 fn progress_storage_unavailable_retains_exact_bounded_input() {
     let a = admission(SessionRole::Worker, 10);
     let store = Spy::new(a.clone());
-    let mut p = FakeProvider::fixture_only(true).unwrap();
+    let mut p = FakeProvider::new();
     let mut pending = PendingObservation::default();
     p.start(&a).unwrap();
     ready(supervisor::step(
