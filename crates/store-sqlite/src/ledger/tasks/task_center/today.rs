@@ -116,12 +116,11 @@ async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, H
     let chats = (first.iter())
         .map(|(_, _, chat)| Uuid::parse_str(chat).map_err(unavailable))
         .collect::<Result<_>>()?;
-    let alerts: Vec<(String, String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT id,title,action,first_seen FROM operator_alerts
-         WHERE owner_id=?1 AND state='firing' AND action_item=1 AND severity IN ('warn','crit')
-           AND substr(source,1,6)<>'inbox:'
+    let alerts: Vec<(String, String, Option<String>, i64)> = sqlx::query_as(&format!(
+        "SELECT id,title,action,first_seen FROM operator_alerts WHERE owner_id=?1 AND {}
          ORDER BY severity='crit' DESC,last_seen DESC,id LIMIT ?2",
-    )
+        crate::operator_alerts::needs_owner()
+    ))
     .bind(owner)
     .bind(ALERTS)
     .fetch_all(c)

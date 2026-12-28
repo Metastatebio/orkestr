@@ -194,8 +194,9 @@ pub(super) async fn render(
     } = row;
     let iteration = super::continuous::render(c, owner, &due.id).await?;
     let deadline = super::system_deadline::of(c, owner, &due.dependency).await?;
-    let cause = if let Some(iteration) = iteration {
-        iteration
+    let alert = super::alert_start::cause(c, owner, &due.dependency).await?;
+    let cause = if let Some(own) = iteration.or(alert.flatten()) {
+        own
     } else if let Some(at) = deadline {
         let zone = task.deadline_timezone.as_deref().unwrap_or("UTC");
         let label = crate::timers::local_time_label(zone, at);

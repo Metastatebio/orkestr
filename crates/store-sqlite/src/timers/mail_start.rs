@@ -228,6 +228,8 @@ async fn report(
         link: None,
         occurred_at: None,
         first_seen: None,
+        chat: None,
+        name_only: false,
     };
     crate::operator_alerts::record_core_alert(&mut step, owner, &event, now_ms)
         .await
