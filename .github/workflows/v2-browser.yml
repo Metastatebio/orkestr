@@ -23,8 +23,50 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
 
 jobs:
+  queue:
+    # A push of a commit that the merge queue has already built skips the builds:
+    # the release imports the queue run's files. "Re-run all jobs" builds anyway,
+    # and so does a manual run or a push that did not come through the queue.
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      queue-tested: ${{ steps.queue.outputs.queue-tested }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether the merge queue has built this commit
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only a push saves the dependency cache, so it still builds when the cache
+          # is missing or older than the last dependency change.
+          # A failed question means "build".
+          ask() {
+            curl -sSf --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1"
+          }
+          tested=$(ask "runs?head_sha=$GITHUB_SHA&event=merge_group&per_page=100" | jq --arg sha "$GITHUB_SHA" \
+            '[.workflow_runs[] | select(.path == ".github/workflows/v2-browser.yml" and .event == "merge_group"
+              and .head_sha == $sha and .conclusion == "success")] | length')
+          changed=$(git log --first-parent -1 --format=%ct -- Cargo.lock rust-toolchain.toml)
+          caches=$(ask "caches?ref=refs/heads/integration&key=v0-rust-headless-rendering-Linux-x64-&per_page=100" | jq --argjson changed "$changed" \
+            '[.actions_caches[] | select((.created_at | sub("\\.[0-9]+"; "") | fromdate) > $changed)] | if length > 0 then 1 else 0 end')
+          wanted=1
+          answer=false
+          if [ "${GITHUB_RUN_ATTEMPT:-1}" = 1 ] && [ "$tested" -ge 1 ] && [ "$caches" -eq "$wanted" ]; then answer=true; fi
+          echo "queue runs: $tested; current caches: $caches of $wanted"
+          echo "queue-tested=$answer" | tee -a "$GITHUB_OUTPUT"
+
   headless-rendering:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: queue
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.queue.outputs.queue-tested != 'true' }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).
     runs-on: >-
       ${{ fromJSON(

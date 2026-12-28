@@ -90,7 +90,17 @@ The merge queue lands the commit it tested. A push to `integration` therefore
 skips the four Rust parts when a merge-queue run of that commit is green. It
 runs them when one of their dependency caches is missing or older than the last
 change to `Cargo.lock` or `rust-toolchain.toml`, because only a push may save
-those caches. The images, the browser test and the short checks run on every push.
+those caches.
+
+The image, browser and general CI workflows ask the same question in a short
+hosted `queue` job. When the merge-queue run of the pushed commit is green, the
+push builds no image, runs no browser test and runs no general check: the
+release imports the queue run's files. The image jobs still run when the
+dependency image cache for the current inputs is missing, and the browser test
+when its Rust cache is missing or old. A push that did not come through the
+queue, a manual run and the schedule run everything. "Re-run all jobs" on a
+skipped push run also runs everything, and the release can import that run like
+any push run. Hygiene runs on every push.
 
 ## Ephemeral AWS runners
 
