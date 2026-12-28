@@ -192,10 +192,9 @@ pub(super) async fn render(
         satisfied_run_id: run,
         satisfied_reason: reason,
     } = row;
-    let iteration = super::continuous::render(c, owner, &due.id).await?;
     let deadline = super::system_deadline::of(c, owner, &due.dependency).await?;
     let alert = super::alert_start::cause(c, owner, &due.dependency).await?;
-    let cause = if let Some(own) = iteration.or(alert.flatten()) {
+    let cause = if let Some(own) = alert.flatten() {
         own
     } else if let Some(at) = deadline {
         let zone = task.deadline_timezone.as_deref().unwrap_or("UTC");

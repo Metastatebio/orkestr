@@ -7,7 +7,7 @@ Core: the local HTTP API (machine Bearer and browser cookie authentication), own
 ## Entry points
 
 - `src/main.rs` (binary `orkestr-v2-server`)
-- `src/lib.rs` (`router_with_google_catalog`, `AppState`)
+- `src/lib.rs` (`router`, `AppState`)
 - `build.rs`
 
 | Source directory | Responsibility |

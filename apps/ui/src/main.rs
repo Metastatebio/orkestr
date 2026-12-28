@@ -8,7 +8,6 @@ mod apps_view;
 mod archived_history_view;
 mod attachment_keys_view;
 mod attachments_view;
-mod background_work_policy;
 mod background_work_settings;
 mod beta_bridge;
 mod beta_discovery;

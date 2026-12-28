@@ -190,8 +190,6 @@ impl Store {
         }
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("admit-before-ack");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("admit-before-ack").await?;
         sqlx::query("UPDATE reasoning_inbox SET state='consumed',admitted_run_id=? WHERE conversation_id=? AND sequence=?")
             .bind(run_id.to_string()).bind(claim.conversation_id.to_string()).bind(claim.scope_sequence)
             .execute(&mut *tx).await.map_err(db)?;
@@ -230,15 +228,11 @@ impl Store {
         };
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("admit-before-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("admit-before-commit").await?;
         self.commit_inbox(tx, &claim.conversation_id)
             .await
             .map_err(db)?;
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("admit-after-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("admit-after-commit").await?;
         Ok(result)
     }
 }

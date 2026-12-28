@@ -5,7 +5,7 @@ Uses only this conversation's agent grant (never owner credentials) against
 the ledger API. Subcommands: snapshot [--json], task-create, task-checkpoint,
 task-complete, request-open, request-adopt-question, request-cancel, bind, pause, resume, cancel,
 wait, dependency-record, dependency-satisfy, goals-on, goal-update, goal-propose, goal-event,
-goal-iteration-result, goal-iteration-decide, work-read, work-commit, work-fields, work-evidence,
+work-read, work-commit, work-fields, work-evidence,
 work-progress, work-unassigned, instructions [--version] (see `ledger.py
 SUBCOMMAND --help`). Every change prints its command id first, on stderr.
 TASK_ID, REQUEST_ID and MESSAGE_ID are the UUIDs `snapshot` prints.
@@ -295,8 +295,7 @@ def receipt_lines(receipt):
     blockers = receipt.get('remaining_blockers') or []
     replay = ['This is the earlier result of the same command; run snapshot for the current state.'] \
         if receipt.get('duplicate') else []
-    if note in ('unchanged', 'already_staged', 'continuous_result_already_recorded',
-                'continuous_decision_already_recorded') or validation == 'duplicate':
+    if note in ('unchanged', 'already_staged') or validation == 'duplicate':
         return ['Already recorded; nothing new was started.'], True
     if validation == 'conflict':
         return replay + ['This request was already answered differently; the answer is kept but not applied.'], False
@@ -339,11 +338,6 @@ def summary_lines(args, receipt):
         lines.append(receipt['note'])
     if args.action == 'request-adopt-question' and req and effective:
         lines.append('Linked the original thread question to the web ledger. Do not repeat it.')
-    if receipt.get('note') == 'continuous_no_progress':
-        if req:
-            lines.append('Two passes produced no verified outcome or action change. The decision card names the approval needed.')
-        else:
-            lines.append('Two passes produced no verified outcome or action change. Check the recorded next action and any open decision card.')
     if receipt.get('unassigned_work') and effective:
         lines.append('Recorded unassigned work in the scoped Task Ledger. The thread agent owns reconciliation.')
     return lines, effective

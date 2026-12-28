@@ -169,8 +169,6 @@ pub use fast::FastAdmissionInput;
 #[path = "production_runtime/fast_lane/fast_source.rs"]
 mod fast_source;
 pub use fast_source::FastSource;
-#[path = "production_runtime/fencing/inspection.rs"]
-pub(crate) mod inspection;
 #[path = "production_runtime/fencing/leases.rs"]
 mod leases;
 #[path = "production_runtime/fencing/running_renewal.rs"]
@@ -305,18 +303,12 @@ mod source_receipt_tests;
 #[cfg(test)]
 #[path = "production_runtime/stopping/stop_tests.rs"]
 mod stop_tests;
-#[cfg(feature = "fixture-test-controls")]
-#[path = "production_runtime/fixtures/test_controls.rs"]
-pub(crate) mod test_controls;
 #[cfg(test)]
 mod tests;
 
 pub type ProductionSupervisorStore = Store;
 mod automatic_reply;
-pub use automatic_reply::{
-    AutomaticReplyConsumption, AutomaticReplyDelivery, AutomaticReplyProducer,
-    AutomaticReplyReservation, AutomaticReplyReservationResult,
-};
+pub use automatic_reply::AutomaticReplyProducer;
 #[derive(Clone)]
 pub(crate) struct Context {
     owner: OwnerId,
@@ -416,8 +408,6 @@ impl Store {
             .execute(&mut *tx).await.map_err(db)?;
         tx.commit().await.map_err(db)?;
         Ok(Store {
-            #[cfg(feature = "fixture-test-controls")]
-            production_checkpoint: None,
             deep_burst_quiet_ms: self.deep_burst_quiet_ms,
             agent_timer_daily: self.agent_timer_daily,
             goal_completion_pilot: self.goal_completion_pilot.clone(),
@@ -448,8 +438,6 @@ impl Store {
     }
     pub async fn reattach_supervisor(&self, store: &Store) -> Result<ProductionSupervisorStore> {
         let result = Store {
-            #[cfg(feature = "fixture-test-controls")]
-            production_checkpoint: None,
             deep_burst_quiet_ms: self.deep_burst_quiet_ms,
             agent_timer_daily: self.agent_timer_daily,
             goal_completion_pilot: store.goal_completion_pilot.clone(),

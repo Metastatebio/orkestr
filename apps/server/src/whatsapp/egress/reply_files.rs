@@ -8,10 +8,8 @@
 //!
 //! A file the sender refuses later is named by the Store, in the transaction
 //! that records the refusal; one whose send stays unconfirmed is named as
-//! possibly missing when the Store releases that send. [`relay_skip`] and
-//! [`not_sent_output`] keep the earlier relay's rules for its pinned cases.
+//! possibly missing when the Store releases that send.
 
-use super::kinds;
 use super::producer::Output;
 use super::text::py_strip;
 use crate::whatsapp::automatic_reply_transport::{file_part, sent_length};
@@ -20,9 +18,7 @@ use orkestr_v2_contracts::{
     attachment_name, AttachmentManifest, AttachmentReference, AttachmentState, ConversationId,
     OwnerId,
 };
-use orkestr_v2_store_sqlite::{
-    attachment_store::AttachmentError, whatsapp_egress::ReplyPart, Store,
-};
+use orkestr_v2_store_sqlite::{attachment_store::AttachmentError, Store};
 use std::path::Path;
 use uuid::Uuid;
 
@@ -30,8 +26,6 @@ use uuid::Uuid;
 pub const MAX_FILES: usize = 8;
 /// The WhatsApp worker's limit per file and per reply.
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
-/// Send attempts of one file before the relay names it instead.
-pub const FILE_ATTEMPTS: u32 = 3;
 pub const TOO_LARGE: &str = "over 64 MB";
 pub const UNAVAILABLE: &str = "unavailable";
 pub const PAUSED: &str = "sending files is paused";
@@ -428,87 +422,6 @@ impl Staging for CoreStaging<'_> {
         self.export_root
             .is_some_and(|root| file_part(root, "staging", self.conversation, file).is_ok())
     }
-}
-
-/// The file parts of `prepared`, in order, verified like reply files; they
-/// follow the reply's text parts under the output effect `effect`.
-pub fn file_parts(
-    prepared: &Prepared,
-    export_root: &Path,
-    effect: &str,
-    conversation: &ConversationId,
-) -> Result<Vec<ReplyPart>> {
-    prepared
-        .files
-        .iter()
-        .map(|file| file_part(export_root, effect, conversation, &file.reference))
-        .collect()
-}
-
-/// The relay's name for a file: its filename (else `file`), line breaks as
-/// spaces, the first 180 UTF-16 code units.
-pub fn display_name(filename: Option<&str>) -> String {
-    let name = filename.filter(|name| !name.is_empty()).unwrap_or("file");
-    let mut flat = String::with_capacity(name.len());
-    let mut in_break = false;
-    for c in name.chars() {
-        if c == '\r' || c == '\n' {
-            if !in_break {
-                flat.push(' ');
-            }
-            in_break = true;
-        } else {
-            flat.push(c);
-            in_break = false;
-        }
-    }
-    let units: Vec<u16> = flat.encode_utf16().take(180).collect();
-    String::from_utf16_lossy(&units)
-}
-
-/// What Core knows about one reply file at the relay's decision point.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FileEvidence {
-    /// Core has no delivery copy of the file (`size` from its descriptor).
-    Missing { size: u64 },
-    /// The file was sent and confirmed by the provider.
-    Sent,
-    /// Failed send attempts so far; none confirmed and none uncertain.
-    Failed { attempts: u32 },
-    /// The sender refused the file definitively.
-    Refused,
-    /// An attempt may have reached WhatsApp: never named as not sent.
-    Uncertain,
-}
-
-/// The reason the relay names the file instead of sending it, if it does now.
-pub fn relay_skip(evidence: FileEvidence) -> Option<&'static str> {
-    match evidence {
-        FileEvidence::Missing { size } if size > MAX_BYTES => Some(TOO_LARGE),
-        FileEvidence::Missing { .. } => Some(UNAVAILABLE),
-        FileEvidence::Failed { attempts } if attempts >= FILE_ATTEMPTS => Some(SEND_FAILED),
-        FileEvidence::Refused => Some(SEND_FAILED),
-        FileEvidence::Failed { .. } | FileEvidence::Sent | FileEvidence::Uncertain => None,
-    }
-}
-
-/// The plain not-sent message for the file send `file_send` (its durable
-/// identity), queued once under `<file send>:not-sent`: no prefix, no footer.
-pub fn not_sent_output(file_send: &str, filename: Option<&str>, reason: &str) -> Output {
-    let kind = kinds::kind("reply_files_not_sent").expect("registered not-sent kind");
-    Output {
-        kind,
-        export_id: not_sent_identity(file_send),
-        parts: vec![not_sent_line(&display_name(filename), reason)],
-        quote: None,
-        document: None,
-    }
-}
-
-/// The output identity of the not-sent line of `file_send`.
-pub fn not_sent_identity(file_send: &str) -> Uuid {
-    let kind = kinds::kind("reply_files_not_sent").expect("registered not-sent kind");
-    super::identity::uuid5(kind.namespace, &format!("{file_send}:not-sent"))
 }
 
 #[cfg(test)]

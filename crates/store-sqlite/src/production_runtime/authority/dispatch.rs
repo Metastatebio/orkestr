@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::ledger::{self, hash, Ledger};
+use crate::runtime::ledger::{self, hash};
 
 #[path = "dispatch/text.rs"]
 mod text;
@@ -234,12 +234,7 @@ impl Store {
             )
             .await
             .unwrap_or(false);
-        let won = ledger::consume(
-            &mut tx,
-            Ledger::Production,
-            &claim.provider.run.run_id.to_string(),
-        )
-        .await?;
+        let won = ledger::consume(&mut tx, &claim.provider.run.run_id.to_string()).await?;
         // The carried inputs share the run's one-shot delivery fence. If
         // launch fails or the capability is lost after this commit, delivery
         // is unknown and a later turn does not replay those inputs.
@@ -313,13 +308,9 @@ impl Store {
             .unwrap_or(false);
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("consume-before-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("consume-before-commit").await?;
         tx.commit().await.map_err(db)?;
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("consume-after-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("consume-after-commit").await?;
         Ok(if won {
             ExecutionConsumption::Dispatch(Box::new(capability))
         } else {

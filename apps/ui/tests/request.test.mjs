@@ -375,12 +375,6 @@ test('build identity read is restricted to the exact same-origin health GET', as
     }
 });
 
-test('the UI no longer reads writes waiting for an Allow: writes apply on their own (ORK-810)', async () => {
-    for (const [method,path] of [['GET','/api/v2/local-files/waiting'],['POST','/api/v2/local-files/waiting']]) {
-        await assert.rejects(execute({recv:async()=>({...base,method,path})},()=>assert.fail('fetch must not run')),/Invalid API path/);
-    }
-});
-
 test('owner vault routes keep cookie and CSRF and never carry the sealed form', async () => {
     const id = 'vi_0123456789abcdef0123456789abcdef';
     for (const [method,path] of [['GET','/api/v2/vault'],['GET','/api/v2/vault/items'],['POST','/api/v2/vault/items'],['PATCH',`/api/v2/vault/items/${id}`],['DELETE',`/api/v2/vault/items/${id}`],['PUT',`/api/v2/vault/items/${id}/login`],['PUT',`/api/v2/vault/items/${id}/grants`],['POST','/api/v2/vault/import'],['GET','/api/v2/vault/audit']]) {

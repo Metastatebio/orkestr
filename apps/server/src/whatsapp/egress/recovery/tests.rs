@@ -347,17 +347,11 @@ async fn replay(timeline: &Value, t0: f64, conversation: &str) -> Result<(), Str
         if step["uncertain"] == true {
             stub.uncertain.insert(remote.clone());
         }
-        let mut rows = std::mem::take(&mut stub.rows);
+        let rows = std::mem::take(&mut stub.rows);
         let mut data = rows[target].clone();
         stub.rows = rows.clone();
         let mut pass = Pass::new(&mut stub, &binding, now);
         let result = match kind {
-            "expire" => {
-                let max_age = step["max_age_s"].as_f64().unwrap();
-                let held = step["held"] == true;
-                let expired = pass.expire_stale(&mut rows, max_age, held).await;
-                json!({"expired": expired})
-            }
             _ if data.phase == "completed" => json!({"outcome": "completed"}),
             "observe" => {
                 let seen = Observation {
@@ -479,18 +473,6 @@ fn constants_match_the_pinned_adapter() {
     assert_eq!(c["carry_wait_s"].as_f64(), Some(carry::CARRY_WAIT_S));
     assert_eq!(c["max_carry"], carry::MAX_CARRY);
     assert_eq!(c["carry_text_max_bytes"], carry::CARRY_TEXT_MAX_BYTES);
-    assert_eq!(
-        c["default_max_input_age_s"].as_f64(),
-        Some(DEFAULT_MAX_INPUT_AGE_S)
-    );
-    assert_eq!(
-        c["live_head_activity_s"].as_f64(),
-        Some(expiry::LIVE_HEAD_ACTIVITY_S)
-    );
-    assert_eq!(
-        c["waiting_behind_stamp_s"].as_f64(),
-        Some(expiry::WAITING_BEHIND_STAMP_S)
-    );
     assert_eq!(
         c["steer_max_hold_s"].as_f64(),
         Some(steer::STEER_MAX_HOLD_S)

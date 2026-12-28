@@ -142,12 +142,11 @@ pub fn BackgroundWorkSettings(
                 div { role: "status",
                     if enabled { "Goal tracking on" } else { "Goal tracking off" }
                 }
-                p { "The agent keeps the goals of this chat in any case. Continuous work needs goal tracking." }
+                p { "The agent keeps the goals of this chat in any case." }
                 button { r#type: "button", disabled: busy(), "data-goal-updates": "true",
                     onclick: move |_| submit.call(Some(Change::Goals(!enabled))),
                     if enabled { "Disable goal tracking" } else { "Enable goal tracking" }
                 }
-                crate::background_work_policy::ContinuousPolicies { conversation: conversation.clone(), enabled }
                 crate::ledger_controller::LedgerFeedback { thread: Some(conversation.to_string()) }
             }
             if let Some(Settings::Limits(LedgerSystemLimitsView { limits, .. })) = current() {

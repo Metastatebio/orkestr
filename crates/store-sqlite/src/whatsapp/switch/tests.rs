@@ -11,7 +11,7 @@ use crate::whatsapp::egress::{
 use crate::whatsapp::ingress::{
     BindingScope, ChatKind, Completion, EventKind, Observation, Session,
 };
-use crate::{AutomaticReplyConsumption, AutomaticReplyProducer, AutomaticReplyReservationResult};
+use crate::AutomaticReplyProducer;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::whatsapp_transport::ingress::IngressDisposition;
 use orkestr_v2_contracts::whatsapp_transport::{InboundChange, WireId};
@@ -672,26 +672,20 @@ async fn rehearsal_an_input_keeps_the_path_that_reserved_it() {
     f.store.enroll_whatsapp_route(&f.manifest).await.unwrap();
     let egress = Egress::new(&f).await;
     let legacy_input = egress.input("legacy-before-cut").await;
-    let reserved = egress
-        .handle
-        .reserve_automatic_reply(
-            &egress.credential,
-            &egress.producer,
-            legacy_input,
-            "legacy",
-            b"legacy reply",
-        )
-        .await
-        .unwrap();
-    let AutomaticReplyReservationResult::Reserved(reservation) = reserved else {
-        panic!("expected a fresh legacy reservation");
-    };
-    let consumed = egress
-        .handle
-        .consume_automatic_reply(&egress.credential, reservation)
-        .await
-        .unwrap();
-    assert!(matches!(consumed, AutomaticReplyConsumption::Deliver(_)));
+    // A reply of the older send path, which left its row in the table.
+    sqlx::query(
+        "INSERT INTO automatic_reply_sends(id,input_id,route_id,route_generation,permission_revision,
+             account_scope,context_id,incarnation_id,request_key,output_sha256,byte_length,
+             reservation_hash,state)
+         SELECT 'legacy-send',i.id,r.id,r.generation,r.permission_revision,r.account_scope,
+             r.context_id,r.incarnation_id,'legacy','synthetic',12,'synthetic','delivery_unknown'
+         FROM automatic_reply_inputs i JOIN automatic_reply_routes r ON r.id=i.route_id
+         WHERE i.id=?",
+    )
+    .bind(legacy_input.to_string())
+    .execute(&f.store.pool)
+    .await
+    .unwrap();
     assert!(matches!(f.take().await, SwitchOutcome::Switched { .. }));
     // Each input keeps the one path that reserved it first.
     assert_eq!(
@@ -699,19 +693,6 @@ async fn rehearsal_an_input_keeps_the_path_that_reserved_it() {
         Err(RuntimeStoreError::Fenced)
     );
     let fresh = egress.input("after-cut").await;
-    assert!(matches!(
-        egress
-            .handle
-            .reserve_automatic_reply(
-                &egress.credential,
-                &egress.producer,
-                fresh,
-                "legacy-late",
-                b"late"
-            )
-            .await,
-        Err(RuntimeStoreError::Fenced)
-    ));
     assert_eq!(egress.queue(fresh, "core-effect").await.unwrap().len(), 1);
 }
 
@@ -765,20 +746,6 @@ async fn rehearsal_outbound_is_exactly_once_across_reconnects() {
     let waiting = f.report().await;
     assert_eq!(waiting.sends_unsettled(), 1);
     assert_eq!(waiting.unresolved_attempts, 1);
-    // No other path can answer the same input.
-    assert!(matches!(
-        egress
-            .handle
-            .reserve_automatic_reply(
-                &egress.credential,
-                &egress.producer,
-                b_input,
-                "other-path",
-                b"retry"
-            )
-            .await,
-        Err(RuntimeStoreError::Fenced)
-    ));
     let third = egress.connect(&f).await;
     // The leaf's durable correlation from B's epoch settles B under the new epoch.
     let correlation = AckCorrelation {

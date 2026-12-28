@@ -27,12 +27,8 @@ pub const ATTACHED_MARKER: &str = "… (full reply attached)";
 pub const DOCUMENT_MIMETYPE: &str = "text/markdown";
 /// Largest document text; a longer reply is cut and ends with the truncation note.
 pub const DOCUMENT_MAX_CHARS: usize = 2_000_000;
-/// Environment variable read when the relay config has no `maxReplyChars`.
-pub const REPLY_LIMIT_ENV: &str = "ORKESTR_WHATSAPP_MAX_REPLY_CHARS";
 /// Pseudo timer source of a V2 conversation post.
 pub const POST_TIMER_SOURCE_ID: &str = "post";
-/// Pseudo timer source of a Quick reply.
-pub const FAST_TIMER_SOURCE_ID: &str = "fast";
 /// Pseudo timer sources whose replies are updates, not answers.
 pub const UPDATE_TIMER_SOURCE_IDS: [&str; 4] = [
     "status",

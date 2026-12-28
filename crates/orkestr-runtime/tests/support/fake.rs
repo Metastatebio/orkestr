@@ -1,11 +1,9 @@
-//! Controllable FAKE provider. Explicit fixture mode, bounded queues, no timers,
-//! threads, inference, persistence or implicit fallback to synthetic results.
-use crate::ports::{Blocker, InterruptControl, Provider, ProviderEvent, RunAdmission};
+//! Controllable fake provider: bounded queues, no timers, threads or persistence.
+use orkestr_runtime::ports::{Blocker, InterruptControl, Provider, ProviderEvent, RunAdmission};
 use orkestr_v2_application::runtime::AdmissionPurpose;
 use orkestr_v2_contracts::SessionId;
 use std::collections::{HashMap, VecDeque};
 
-pub const LABEL: &str = "FAKE — synthetic test provider; no model inference";
 const MAX_EVENTS: usize = 32;
 const MAX_SESSIONS: usize = 64;
 
@@ -20,19 +18,13 @@ pub struct FakeProvider {
     turns: HashMap<SessionId, Turn>,
 }
 impl FakeProvider {
-    pub fn fixture_only(explicit_fixture_mode: bool) -> Result<Self, Blocker> {
-        if !explicit_fixture_mode {
-            return Err(Blocker::FixtureOnly);
-        }
-        Ok(Self {
+    pub fn new() -> Self {
+        Self {
             turns: HashMap::new(),
-        })
+        }
     }
     /// Empty queue means busy indefinitely: deterministic tests control progress.
     pub fn emit(&mut self, admission: &RunAdmission, event: ProviderEvent) -> Result<(), Blocker> {
-        if matches!(event, ProviderEvent::CompletedProposal { synthetic: false }) {
-            return Err(Blocker::FixtureOnly);
-        }
         if !event.is_bounded() {
             return Err(Blocker::QueueFull);
         }

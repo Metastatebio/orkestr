@@ -1,6 +1,5 @@
-//! Live conversation updates: what to do with each stream result, reconnect
-//! backoff, and the connection bar shown in the chat.
-use crate::{is_replay_item, StreamItem};
+//! Live conversation updates: reconnect backoff and the connection bar shown
+//! in the chat.
 
 /// Window event the Retry button dispatches to wake a waiting reconnect.
 pub const RETRY_EVENT: &str = "orkestr-stream-retry";
@@ -11,36 +10,6 @@ pub fn backoff_ms(failures: u32) -> u32 {
         return 0;
     }
     (1000_u32 << (failures - 1).min(4)).min(15_000)
-}
-
-/// The next step after one stream read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Next {
-    /// The sign-in expired; hand over to the session owner.
-    Expired,
-    /// The cursor is not usable; reload history from the start.
-    Resync,
-    /// Idle or woken (tab shown, focus, Retry): re-read history after the
-    /// cursor so nothing written meanwhile is missed, then reconnect.
-    CatchUp,
-    /// A journal event: apply history up to it.
-    Apply,
-    /// The connection failed; back off and reconnect from the cursor.
-    Failure,
-}
-
-pub fn classify(item: &StreamItem) -> Next {
-    if item.status == 401 || item.event == "session_expired" {
-        Next::Expired
-    } else if item.status == 409 || item.event == "resync_required" {
-        Next::Resync
-    } else if item.status == 200 && matches!(item.event.as_str(), "idle" | "wake") {
-        Next::CatchUp
-    } else if item.status == 200 && is_replay_item(item) {
-        Next::Apply
-    } else {
-        Next::Failure
-    }
 }
 
 /// Connection state shown to the owner.

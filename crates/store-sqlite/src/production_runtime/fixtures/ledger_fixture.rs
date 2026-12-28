@@ -129,12 +129,6 @@ impl LedgerCase {
         assert_eq!(refused.unwrap_err(), RuntimeStoreError::Fenced);
         assert!(self.retire(claim).await);
     }
-    /// The next queued input is refused.
-    pub(crate) async fn assert_queued_turn_fenced(&self, c: &ConversationId, message: Uuid) {
-        let claim = self.claim(c).await.unwrap();
-        assert_eq!(claim.message_id.0, message);
-        self.assert_fenced(&claim).await;
-    }
 
     pub(crate) async fn observe_turn_started(&self, c: &ConversationId) {
         let turn = self.turns.lock().unwrap().get(c).unwrap().clone();

@@ -2245,10 +2245,6 @@ pub fn caps_reply(author: Author, response: Option<&Value>) -> String {
 
 // ------------------------------------------------------------------ /lanes
 
-/// The host's lanes export (`ORKESTR_LANES_FILE` overrides it). The caller
-/// opens it without following links and passes it on only when it is a
-/// regular file owned by root or `orkestr` that group and others cannot write.
-pub const LANES_FILE: &str = "/var/lib/orkestr-coordinator/lanes.json";
 /// Largest lanes export read.
 pub const LANES_MAX_FILE_BYTES: usize = 2_000_000;
 const LANES_FOOTER: &str =

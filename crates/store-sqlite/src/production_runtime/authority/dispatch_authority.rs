@@ -1,6 +1,6 @@
 use super::admission::envelope;
 use super::*;
-use crate::runtime::ledger::{self, hash, secret, Ledger};
+use crate::runtime::ledger::{self, hash, secret};
 use sqlx::sqlite::SqliteRow;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,7 +211,6 @@ impl Store {
         let reservation = secret();
         ledger::reserve(
             &mut tx,
-            Ledger::Production,
             &candidate.provider.run.run_id.to_string(),
             &hash("production-reservation-v1", &[&reservation]),
             key,
@@ -219,13 +218,9 @@ impl Store {
         .await?;
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("reserve-before-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("reserve-before-commit").await?;
         tx.commit().await.map_err(db)?;
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("reserve-after-commit");
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("reserve-after-commit").await?;
         Ok(DispatchClaimResult::Reserved(Box::new(DispatchClaim {
             provider: candidate.provider.clone(),
             reservation_key: reservation,
