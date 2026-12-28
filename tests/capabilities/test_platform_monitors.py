@@ -15,7 +15,7 @@ META = {"orkestr.yaml", "README.md", "source-pins.json"}
 DENY = [r"oguzcan", r"openclaw", r"easylab", r"@gmail\.com", r"88087678-16b4", r"8ee10aed-8f24", r"c27acc4d-e340", r"0acf344e-994b", r"3ad2faa9-2d8b",
         r"6042d96c-0a3f"]
 ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@(?!example\.|g\.us|c\.us|s\.whatsapp|lid\b|broadcast|newsletter)[A-Za-z0-9-]+\.(?!service\b|timer\b)[A-Za-z]{2,}")
-ROWS = {"owner-alerts-20261110", "timer-stall-watch", "delivery-slo", "window-queue-watch"}
+ROWS = {"owner-alerts-20261110", "timer-stall-watch", "window-queue-watch"}
 
 
 def pins(cap):
@@ -127,7 +127,7 @@ class TimerParity(unittest.TestCase):
             else:
                 self.assertEqual(schedule, values["OnCalendar"], cap.name)
             checked += 1
-        self.assertGreaterEqual(checked, 3)
+        self.assertEqual(checked, 2)  # timer-stall-watch and window-queue-watch
 
     def test_deadline_fits_the_unit_timeout(self):
         for cap in CAPS:

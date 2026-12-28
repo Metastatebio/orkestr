@@ -25,9 +25,6 @@ example `ledger/requests/`, `ledger/system_tests/` and `production_runtime/timer
 The folders group files only: each module keeps its path, set with `#[path]` in
 `src/ledger/mod.rs` and `src/production_runtime.rs`.
 
-`src/sqlite/delivery_evidence.rs` serves fixed read-only queries for the two
-delivery watchers over their sealed external evidence mounts.
-
 ## Depends on / used by
 
 Depends on: `orkestr-v2-contracts`, `orkestr-v2-application`, `sqlx` (patched copy in `vendor/`). Used by: `crates/orkestr-runtime`, `crates/restricted`, `apps/server`.

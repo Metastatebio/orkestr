@@ -1920,17 +1920,17 @@ fn shaped(
     })
 }
 
-/// The kinds and permissions of the six switched platform packages, as their
+/// The kinds and permissions of the four switched platform packages, as their
 /// `orkestr.yaml` declares them (`capabilities/tests/test_standby_tiers.py` keeps
 /// this file equal to the manifests).
 const STANDBY_TIERS: &str = include_str!("standby_tiers.json");
 
 #[tokio::test]
-async fn the_six_switched_packages_review_at_t1_without_the_owner() {
+async fn the_four_switched_packages_review_at_t1_without_the_owner() {
     let (_scratch, store, chat, _owner) = fixture().await;
     let table: std::collections::BTreeMap<String, Value> =
         serde_json::from_str(STANDBY_TIERS).unwrap();
-    assert_eq!(table.len(), 6);
+    assert_eq!(table.len(), 4);
     for (index, (id, shape)) in table.iter().enumerate() {
         let sequence = 6300 + index as u64;
         let kind = shape["kind"].as_str().unwrap();

@@ -23,7 +23,6 @@ const ALL_BINDINGS: &str = "core:read:all-bindings";
 const ALL_RUNS: &str = "core:read:all-runs";
 const ALL_WINDOWS: &str = "core:read:all-windows";
 const INPUTS: &str = "core:read:inputs";
-const DELIVERY_INTAKES: &str = "core:read:delivery-intakes";
 const ALL_POSTS: &str = "core:read:all-posts";
 const OPERATOR_POSTS: &str = "core:read:operator-posts";
 const ALL_ACTIVITY: &str = "core:read:all-activity";
@@ -67,7 +66,6 @@ fn domains(permissions: &[orkestr_v2_contracts::capability::Permission]) -> Vec<
                     | ALL_RUNS
                     | ALL_WINDOWS
                     | INPUTS
-                    | DELIVERY_INTAKES
                     | ALL_POSTS
                     | OPERATOR_POSTS
                     | ALL_ACTIVITY
@@ -153,7 +151,6 @@ pub enum Route {
     WindowQueue,
     Inputs,
     Posts,
-    DeliveryIntakes,
     Activity,
     Message,
     Timers,
@@ -179,7 +176,6 @@ impl Route {
             Self::Windows | Self::WindowQueue | Self::QueueEntry => ALL_WINDOWS,
             Self::Inputs | Self::Message => INPUTS,
             Self::Posts => ALL_POSTS,
-            Self::DeliveryIntakes => DELIVERY_INTAKES,
             Self::Activity => ALL_ACTIVITY,
             Self::Timers | Self::TimerPauses => ALL_TIMERS,
             Self::GrantCheck => GRANT_STATE,
@@ -255,10 +251,7 @@ impl ReadRequest {
         let q = &self.query;
         let route = self.route;
         if q.resume.is_some()
-            && (!matches!(
-                route,
-                Route::Inputs | Route::DeliveryIntakes | Route::AcceptedResults
-            ) || q.after.is_some())
+            && (!matches!(route, Route::Inputs | Route::AcceptedResults) || q.after.is_some())
         {
             return Err(ResourceError::NotFound);
         }
@@ -294,11 +287,7 @@ impl ReadRequest {
                 n >= 0
                     && matches!(
                         route,
-                        Route::RunHealth
-                            | Route::DeadlineCuts
-                            | Route::Inputs
-                            | Route::DeliveryIntakes
-                            | Route::Posts
+                        Route::RunHealth | Route::DeadlineCuts | Route::Inputs | Route::Posts
                     )
             })
             && q.human
@@ -315,8 +304,7 @@ impl ReadRequest {
             })
             && q.conversation
                 .as_ref()
-                .is_none_or(|_| matches!(route, Route::Posts | Route::DeliveryIntakes))
-            && (!matches!(route, Route::DeliveryIntakes) || q.conversation.is_some())
+                .is_none_or(|_| matches!(route, Route::Posts))
             && q.min_days
                 .is_none_or(|n| (1..=365).contains(&n) && matches!(route, Route::TimerPauses))
             && q.state.as_deref().is_none_or(|state| match route {
@@ -346,7 +334,7 @@ impl ReadRequest {
     fn max_limit(&self) -> i64 {
         match self.route {
             Route::Inputs => 8,
-            Route::AcceptedResults | Route::DeliveryIntakes => 50,
+            Route::AcceptedResults => 50,
             _ => REGISTRY_PAGE_SIZE as i64,
         }
     }

@@ -16,8 +16,8 @@ import produce_product_debs as producer
 deb = capabilities.deb
 build_debs = capabilities.build_debs
 ROOT = HERE.parents[1]
-HARD_SWITCH = ('platform.delivery-slo', 'platform.latency-report', 'platform.owner-notify',
-               'platform.owner-notify-delivery', 'platform.timer-stall-watch', 'platform.window-queue-watch')
+HARD_SWITCH = ('platform.owner-notify', 'platform.owner-notify-delivery', 'platform.timer-stall-watch',
+               'platform.window-queue-watch')
 SHA = 'a' * 64
 
 # Normalizes the manifest subset these packages use when the Rust validator is
@@ -418,9 +418,6 @@ class HardSwitchPackagesTest(unittest.TestCase):
                 self.assertEqual(probe['health_probe'], 'bin/health')
                 self.assertIn('bin:watch' if not package.endswith('owner-notify') else 'bin:notice-ingress',
                               probe['imported'])
-        for package in ('orkestr-cap-platform.delivery-slo', 'orkestr-cap-platform.latency-report'):
-            self.assertIn('bin:delivery_input', probes[package]['imported'])
-            self.assertNotIn('bin:v1_runtime.read_receipt_proofs', probes[package]['imported'])
 
 
 if __name__ == '__main__':

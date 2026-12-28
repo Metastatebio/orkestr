@@ -159,113 +159,6 @@ def timer_trace(oracle, root):
     return [results, effects]
 
 
-def audit_inputs(now):
-    row = dict(key=f"{CHAT}:{EVENT}", binding=CHAT, public_id=EVENT, remote_id="fixture-native-input",
-               arrived_at=NOW - 1800, author_key="fixture-author", addressed_to_bot=False,
-               honor_no_reply=True, same_author_followup=False)
-    return [
-        row,
-        {**row, "key": CHAT + ":slow", "proof": {"verified": True, "delivered_at": now - 60}},
-        {**row, "key": CHAT + ":quiet", "no_reply": True, "proof": {"silent_verified": True}},
-        {**row, "key": CHAT + ":active", "deep_run_live": True, "last_deep_progress_signal_at": now - 60},
-        {**row, "key": CHAT + ":coordinator", "awaiting_coordinator": True},
-    ]
-
-
-def audit(rows, errors=()):
-    return {"at": "2027-01-15T08:00:00Z", "since": "2027-01-14T08:00:00Z",
-            "records": rows, "totals": {}, "source_errors": list(errors), "source_pending": []}
-
-
-def slo_trace(oracle, root):
-    imports = {"lost_inputs": ModuleType("lost_inputs"),
-               "coordinator_receipts": SimpleNamespace(
-                   coordinator_handoffs=None, coordinator_post_proof=None, coordinator_post_times=None,
-                   coordinator_posts=None, post_receipt=None)}
-    imports["lost_inputs"].local_reply_times = imports["lost_inputs"].refusal_of = None
-    verdict = load_source("delivery-slo", "delivery_verdict", oracle, **imports)
-    slo = load_source("delivery-slo", "slo_policy", oracle,
-                      delivery_evidence=SimpleNamespace(collect=None))
-    clock = Clock()
-    slo.datetime = clock.datetime()
-    effects = []
-    initial = wire(audit([]))
-    (root / "backlog-24h.json").write_bytes(initial)
-    config = dict(enabled=True, approval_entry="fixture", audit_since=NOW-DAY,
-                  activation_at="fixture", acknowledged_audit_sha256=hashlib.sha256(initial).hexdigest())
-    context = root / "config.json"
-    context.write_bytes(wire(config))
-    def notify(message, wake=True):
-        effects.append([wake, message])
-
-    traces = []
-    for offset, scenario in [(0, "missing"), (300, "missing"), (4000, "aged"), (5000, "source"),
-                             (6000, "restored"), (6000 + 7 * DAY, "clean")]:
-        clock.now = NOW + offset
-        records = audit_inputs(clock.now)
-        if scenario in ("source", "restored", "clean"):
-            records[0]["proof"] = {"verified": True, "delivered_at": NOW - 1770}
-        if scenario in ("aged", "source", "restored", "clean"):
-            # Other fixture inputs leave the audit window once their initial verdict is tested.
-            records = records[:1]
-        errors = [{"binding": "fixture"}] if scenario == "source" else []
-        report = audit([verdict.evaluate(row, clock.now) for row in records], errors)
-        if oracle:
-            slo.ROOT = root
-            slo.time = clock
-            slo.notify = notify
-            slo.collect = lambda *_: report
-            with patch.object(sys, "argv", ["delivery_slo", "--config", str(context)]), \
-                    patch.object(slo, "os", SimpleNamespace(**{**vars(os), "geteuid": lambda: 0, "umask": lambda _: 0})), \
-                    redirect_stdout(StringIO()):
-                slo.main()
-        else:
-            slo.reconcile_audit(root, config, report, clock.now, notify)
-        traces.append(files(root, "*daily-*.json") | files(root, "latest.json") | files(root, "state.json"))
-    assert [wake for wake, _ in effects if wake] == [True, True]
-    assert json.loads(traces[-1]["latest.json"])["summary"]["seven_clean_days_proven"] is True
-    return [traces, effects]
-
-
-def latency_trace(oracle, root):
-    lost = load_source("latency-report", "lost_inputs", oracle)
-    report = load_source("latency-report", "latency_policy", oracle, lost_inputs=lost,
-                         delivery_evidence=SimpleNamespace())
-    rows = [
-        dict(binding=CHAT, remote_id="input-a", arrived_at=NOW-600, status="delivered_on_time",
-             latency_seconds=84, author_key="fixture", public_id=EVENT, evidence={"delivered_at": NOW-516}),
-        dict(binding=CHAT, remote_id="input-b", arrived_at=NOW-1200, status="own_deep_failed",
-             author_key="fixture", public_id=SECOND, evidence={},
-             refusal={"reason": "window_setup_failed", "notice": "delivered", "notice_at": NOW-1100}),
-        dict(binding=CHAT, remote_id="input-c", arrived_at=NOW-200, status="awaiting_verified_final",
-             author_key="fixture", public_id=RUN, evidence={}),
-    ]
-    observed = audit(rows)
-    fast, alias, names = {"input-a": NOW-585}, {"input-c": "input-a"}, {CHAT: "Fixture chat"}
-    coordinator = {CHAT: [NOW-35]}
-    effects = []
-    notify = notice_sink(effects, file_argument=True)
-    since = NOW-DAY
-    if oracle:
-        report.OUT_DIR = root
-        report.capture_fast_receipts = lambda: (fast, alias)
-        report.delivery_evidence.collect = lambda *_: observed
-        report.chat_names = lambda *_: names
-        report.coordinator_answers = lambda *_: coordinator
-        report.pwd = SimpleNamespace(getpwnam=lambda _: SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid()))
-        report.os = SimpleNamespace(**{**vars(os), "geteuid": lambda: 0, "chown": lambda *_: None, "umask": lambda _: 0})
-        report.subprocess = SimpleNamespace(run=notify)
-        config = root / "config.json"
-        config.write_text("{}")
-        with patch.object(sys, "argv", ["latency_report", "--now", str(NOW), "--config", str(config)]), redirect_stdout(StringIO()):
-            report.main()
-    else:
-        text = report.render_report(observed, fast, alias, names, NOW, since, coordinator)
-        report.publish_report(root, NOW, *text, notify)
-    assert len(effects) == 1 and "--report" in effects[0]
-    return [files(root, "*.md"), effects]
-
-
 def window_trace(oracle, root):
     store = load_source("window-queue-watch", "settlement_store", oracle)
     imports = {
@@ -433,8 +326,6 @@ def router_trace(oracle, root):
 
 TRACES = {
     "owner-notify": router_trace,
-    "delivery-slo": slo_trace,
-    "latency-report": latency_trace,
     "window-queue-watch": window_trace,
     "timer-stall-watch": timer_trace,
 }
@@ -443,8 +334,6 @@ TRACES = {
 # verifies the full bytes and also detects drift in the original pinned inputs.
 RECORDED = {
     "owner-notify": "197673324961bb41a4fef35289597fac8f05a81205d33ca1a9e4df04757975d1",
-    "delivery-slo": "e9816b4a3b9b3522bbc3f4401a7d95dcd94df007421734608f9490bef4279918",
-    "latency-report": "d50b2fbf184c3a7010b4e527eca768d03c8b476feb481d5af26981fecb78ff3d",
     "window-queue-watch": "d5ba3539b64bc34c63beabfa0a23b610c3d2f682549733044115457f90e74cd2",
     "timer-stall-watch": "dc3c9319e64fc097b29fb365801129e36469623397f315b87c14966919163eb6",
 }
