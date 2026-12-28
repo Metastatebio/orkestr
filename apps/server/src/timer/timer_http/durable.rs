@@ -74,6 +74,7 @@ pub struct DurableTimerController {
     paused: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// Digests are due at most a few times a day; check twice a minute.
     digest_checked: Option<Instant>,
+    weekly_overview: Option<super::weekly_overview::WeeklyOverviewCheck>,
     tracker_mail: Option<Arc<crate::tracker_mail_runtime::TrackerMailRuntime>>,
     scan_in_progress: Option<Uuid>,
     timeout_retry: Option<Instant>,
@@ -117,6 +118,7 @@ impl DurableTimerController {
             wake: None,
             paused: None,
             digest_checked: None,
+            weekly_overview: None,
             tracker_mail: None,
             scan_in_progress: None,
             timeout_retry: None,
@@ -145,6 +147,14 @@ impl DurableTimerController {
         runtime: Arc<crate::tracker_mail_runtime::TrackerMailRuntime>,
     ) -> Self {
         self.tracker_mail = Some(runtime);
+        self
+    }
+    /// Write the weekly goals overview when its setting asks for one.
+    pub(crate) fn with_weekly_overview(
+        mut self,
+        check: Option<super::weekly_overview::WeeklyOverviewCheck>,
+    ) -> Self {
+        self.weekly_overview = check;
         self
     }
     /// Defer every fire while `paused` answers true (deploy drain).
@@ -342,6 +352,9 @@ impl DurableTimerController {
         {
             result.digests = self.supervisor.generate_timer_digests().await?;
             self.digest_checked = Some(Instant::now());
+        }
+        if let Some(check) = &mut self.weekly_overview {
+            check.run(&self.supervisor).await;
         }
         let mut asked = false;
         match self

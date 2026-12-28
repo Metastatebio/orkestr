@@ -21,7 +21,8 @@ use orkestr_v2_contracts::{
     RenderedReply,
 };
 use orkestr_v2_store_sqlite::{
-    whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing, Store,
+    ledger::WEEKLY_OVERVIEW_KEY, whatsapp_egress::SendScope, AutomaticReplyProducer, PostListing,
+    Store,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -393,6 +394,9 @@ impl Binding<'_> {
                 "post_work_status"
             }
             "coordinator" => "post_coordinator",
+            "operator" if post.request_key.starts_with(WEEKLY_OVERVIEW_KEY) => {
+                "post_weekly_overview"
+            }
             "operator" => "post_operator",
             _ => "post_agent",
         };

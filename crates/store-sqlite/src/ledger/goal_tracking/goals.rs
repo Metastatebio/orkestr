@@ -17,6 +17,8 @@ mod owner;
 mod read;
 #[path = "goals/sidebar.rs"]
 mod sidebar;
+#[path = "goals/weekly.rs"]
+mod weekly;
 #[path = "goals/whatsapp.rs"]
 mod whatsapp;
 
@@ -27,6 +29,8 @@ pub(super) use order::ORDER as GOAL_ORDER;
 pub(super) use owner::{authorize_set, set};
 pub(crate) use read::enabled;
 pub(super) use read::{list, write_setting, LINKED_PAUSE};
+pub(crate) use weekly::{draft_weekly_overview, write_weekly_overview};
+pub use weekly::{WeeklyOverview, WEEKLY_OVERVIEW_KEY};
 pub(super) use whatsapp::apply as apply_whatsapp;
 
 const DISABLED: ResourceError = ResourceError::Conflict("ledger_goals_disabled");
@@ -222,6 +226,7 @@ pub(super) async fn update(c: &mut Conn, ctx: &Ctx<'_>, cmd: &GoalUpdate) -> Res
             return Err(ResourceError::Conflict("ledger_goal_limit"));
         }
         state.priority = Some(order.len() as u32 + 1);
+        state.done_ms = (state.status == GoalStatus::Done).then_some(ctx.now);
         let inserted = sqlx::query("INSERT INTO ledger_goals(id,owner_id,conversation_id,state,revision,last_actor,last_agent_run_id) VALUES(?,?,?,?,1,'agent',?) ON CONFLICT(id) DO NOTHING")
             .bind(cmd.goal_id.to_string()).bind(&ctx.owner).bind(&conversation)
             .bind(serde_json::to_string(&state).map_err(unavailable)?)
@@ -249,6 +254,12 @@ async fn save(
     state: &GoalState,
     failure: Option<&GoalFailure>,
 ) -> Result<i64> {
+    let mut state = state.clone();
+    if state.status != GoalStatus::Done {
+        state.done_ms = None;
+    } else if goal.state()?.status != GoalStatus::Done {
+        state.done_ms = Some(ctx.now);
+    }
     let failure = failure
         .map(serde_json::to_string)
         .transpose()
@@ -262,7 +273,7 @@ async fn save(
          source_failure=?,revision=revision+1,last_actor=?,last_agent_run_id=?
          WHERE id=? AND owner_id=? RETURNING revision",
     )
-    .bind(serde_json::to_string(state).map_err(unavailable)?)
+    .bind(serde_json::to_string(&state).map_err(unavailable)?)
     .bind(failure)
     .bind(ctx.caller.actor().as_str())
     .bind(ctx.caller.run().map(|id| id.to_string()))
