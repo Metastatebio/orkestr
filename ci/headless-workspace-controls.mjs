@@ -185,7 +185,6 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       await waitText('Silent: no news');
       await waitText('4 silent runs since the last message');
       await waitText('Silent unless new');
-      await waitText('Recent digests (1)');
       await screenshot(label, 'timers');
       await noHorizontalScroll();
       // Details opens the timer in its own card (not in a closed section) with

@@ -29,8 +29,6 @@ pub struct RuleForm {
     pub minutes: String,
     pub instruction: String,
     pub silent: bool,
-    pub digest_on: bool,
-    pub digest_times: String,
     pub skip_dates: String,
     pub on_message: bool,
     pub on_email: bool,
@@ -62,8 +60,6 @@ impl Default for RuleForm {
             minutes: "0".into(),
             instruction: String::new(),
             silent: true,
-            digest_on: false,
-            digest_times: "09:00".into(),
             skip_dates: String::new(),
             on_message: false,
             on_email: false,
@@ -166,24 +162,6 @@ impl RuleForm {
         ))
     }
 
-    fn digest(&self, zone: &str) -> Result<Option<Value>, String> {
-        if !self.digest_on {
-            return Ok(None);
-        }
-        let mut minutes = Vec::new();
-        for part in self
-            .digest_times
-            .split(|c: char| c == ',' || c.is_whitespace())
-            .filter(|p| !p.is_empty())
-        {
-            minutes.push(parse_clock(part).ok_or("Digest times look like 09:00 or 09:00, 18:00.")?);
-        }
-        if minutes.is_empty() || minutes.len() > 24 {
-            return Err("Enter one to 24 digest times such as 09:00.".into());
-        }
-        Ok(Some(json!({"timezone": zone, "minutes": minutes})))
-    }
-
     /// The `policy` object shared by create and edit.
     pub fn policy(&self, zone: &str) -> Result<Value, String> {
         Ok(json!({
@@ -191,7 +169,6 @@ impl RuleForm {
             "pause_until_ms": self.editing.as_ref().and_then(|e| e.pause_until_ms),
             "skip_dates": dates(&self.skip_dates),
             "skip_timezone": if self.kind == Kind::Event { Some(zone) } else { None },
-            "digest": self.digest(zone)?,
             "trigger": self.trigger()?,
         }))
     }
@@ -325,15 +302,6 @@ impl RuleForm {
                 if form.kind == Kind::Event {
                     form.timezone = zone.clone();
                 }
-            }
-            if let Some(digest) = &policy.digest {
-                form.digest_on = true;
-                form.digest_times = digest
-                    .minutes
-                    .iter()
-                    .map(|m| clock(*m))
-                    .collect::<Vec<_>>()
-                    .join(", ");
             }
             if let Some(trigger) = &policy.trigger {
                 form.on_message = trigger.sources.iter().any(|s| s == "message");

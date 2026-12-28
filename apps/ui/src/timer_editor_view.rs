@@ -189,14 +189,6 @@ pub fn TimerEditor(
                 input { r#type: "checkbox", checked: current.silent, onchange: move |e| form.write().silent = e.checked() }
                 "Silent unless something changed (NO_REPLY or NO_NEWS sends nothing)"
             }
-            label { class: "checkbox",
-                input { r#type: "checkbox", checked: current.digest_on, onchange: move |e| form.write().digest_on = e.checked() }
-                "Send a digest of quiet runs"
-            }
-            if current.digest_on {
-                label { r#for: "timer-digest", "Digest times (in the time zone above)" }
-                input { id: "timer-digest", value: "{current.digest_times}", placeholder: "09:00", oninput: move |e| form.write().digest_times = e.value() }
-            }
             label { r#for: "timer-skip", "Skip these dates (YYYY-MM-DD, comma separated)" }
             input { id: "timer-skip", value: "{current.skip_dates}", placeholder: "2026-12-25, 2026-12-26", oninput: move |e| form.write().skip_dates = e.value() }
             if !is_edit || current.editing.as_ref().is_some_and(|e| e.instruction_before.is_some()) {

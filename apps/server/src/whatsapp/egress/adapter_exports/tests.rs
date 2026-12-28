@@ -134,26 +134,6 @@ fn posts_match_the_pinned_adapter() {
 }
 
 #[test]
-fn digests_match_the_pinned_adapter() {
-    let fixture = fixture();
-    let goals = fixture["goals_line"].as_str();
-    for (index, case) in fixture["digests"].as_array().unwrap().iter().enumerate() {
-        let (audience, routine) = audience(case);
-        let digest = &case["digest"];
-        let export = super::digest(
-            digest["id"].as_str().unwrap(),
-            digest["rendered"].as_str(),
-            audience,
-            routine,
-            goals,
-            agent(&case["identity"]),
-        )
-        .unwrap();
-        assert_export(&format!("digest {index}"), &export, &case["exports"][0]);
-    }
-}
-
-#[test]
 fn web_outputs_match_the_pinned_adapter() {
     let fixture = fixture();
     let goals = fixture["goals_line"].as_str();

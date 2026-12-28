@@ -1,34 +1,16 @@
-//! Supervisor-side work for calendar timers: due digests and event triggers.
+//! Supervisor-side work for timers: event triggers and the weekly goals overview.
 //! Same trust boundary as `timer_window`: only the authenticated supervisor
 //! context can call these; browsers can only record events and read results.
 use super::timer_issuer::timer_context_error;
 use super::*;
 use crate::timers::{
     access::{unavailable, HistoryError},
-    authority, digest,
+    authority,
     input::TimerInputReceipt,
     trigger,
 };
 
 impl Store {
-    /// Create the digests that are due now (store clock). Returns how many had content.
-    pub async fn generate_timer_digests(&self) -> crate::timers::access::Result<u32> {
-        let context = self.context().map_err(|_| HistoryError::Unauthorized)?;
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(unavailable)?;
-        context
-            .validate(&mut tx)
-            .await
-            .map_err(timer_context_error)?;
-        let now = authority::store_clock(&mut tx).await?;
-        let created = digest::generate_in_transaction(&mut tx, &context.owner, now).await?;
-        tx.commit().await.map_err(unavailable)?;
-        Ok(created)
-    }
-
     /// Write this week's goals overview into its chat when it is due. True
     /// when this call wrote it; a second call or a restart adds nothing.
     pub async fn post_weekly_overview(

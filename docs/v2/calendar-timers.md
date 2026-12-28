@@ -38,7 +38,6 @@ never changes the timer's revision or generation and grants no authority.
 | `silent_mode` | `off` or `unless_changed`. |
 | `pause_until_ms` | No run before this instant; resume = `null`. `4102444800000` is "until resumed". |
 | `skip_dates` | `YYYY-MM-DD` local dates (the rule's zone) that never run, for example holidays. |
-| `digest` | `{timezone, minutes[]}`: local times at which one digest message is sent. |
 | `trigger` | `{sources: [message,email,other], min_interval_s}`: runs on inbound events. |
 
 Pause and skip dates move the *next due time* to the first occurrence at or
@@ -58,24 +57,10 @@ anything. The server answers `deliver: true|false` and records the outcome
 - exact `NO_REPLY` is always silent (as for every conversation);
 - with `silent_mode: unless_changed`, a first line of `NO_NEWS` (also `NO NEWS`,
   `[no news]`, optionally followed by `: summary`) is silent, and a first line of
-  `LOW_SIGNAL: summary` is held for the digest (delivered normally when the
-  timer has no digest). A marker later in the body never hides real news.
+  `LOW_SIGNAL: summary` is delivered normally. A marker later in the body never hides real news.
 
-The summary of silent and low-signal runs feeds the digest. The files of
-such an answer are sent with the digest, at most seven per message; more follow
-in further messages. A file that cannot be sent is named with the reason. The timer list shows
+The timer list shows
 the last result and the number of silent runs since the last delivered result.
-
-## Digest
-
-When `digest.minutes` are configured, the supervisor creates one `timer_digests`
-row at each local slot that has collected runs (nothing is created for an empty
-slot, and a slot never produces two digests). Core sends the pending digests
-of WhatsApp chats itself. Another client picks them up with `GET /api/v2/conversations/{id}/timer-digests`, exports each as an
-ordinary reply (a pseudo timer input answered by the digest text) and
-acknowledges it with `POST .../timer-digests/{digest}/delivered`. Digests of
-conversations without WhatsApp stay pending and are listed (recent five) in
-the timer list response.
 
 ## Event triggers
 
@@ -103,11 +88,11 @@ rule of a natively created timer (not an imported V1 one) and replans it.
 The Timers tab of a chat lists its timers as cards: the rule in plain words
 (the server's wording), status (Running, Paused until ..., Chat paused until ...,
 Disabled), next run and last result in the timer's own zone, the silent-run
-count since the last delivered message, and the policy tags (silent, digest,
+count since the last delivered message, and the policy tags (silent,
 skipped dates). Each timer can be paused (1 hour, tomorrow 09:00, next week, until
 resumed, or an exact local date and time) and resumed; the whole chat can be
 paused the same way. "New timer" and "Edit" open one form (days, window, hours
-step, minute offsets, zone, event triggers, silent mode, digest, skip dates,
+step, minute offsets, zone, event triggers, silent mode, skip dates,
 instructions) with a live plain-words preview and a server-computed list of the
 next runs. A timer's instructions are fixed at creation; to change them, create
 a new timer and turn the old one off. The older enable/disable/stop controls and
@@ -119,8 +104,7 @@ from the owner's input.
 
 - Server: migration `0063`; no new configuration. Restart with the existing
   `ORKESTR_V2_TIMER_CONFIG` supervisor.
-- WhatsApp: nothing to deploy. Core itself applies silent runs and sends the
-  digests.
+- WhatsApp: nothing to deploy. Core itself applies silent runs.
 - Rollback: the new tables are additive. An older binary must not open a schema
   63 database (same rule as every migration); disable calendar timers and
   restore the pre-deploy rollback directory instead.

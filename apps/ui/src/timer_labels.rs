@@ -163,7 +163,6 @@ pub fn last_result_label(
     let kind = match stats.last_kind.as_deref()? {
         "delivered" => "Sent",
         "silent" => "Silent",
-        "digest" => "Held for digest",
         _ => "Result",
     };
     let mut text = kind.to_owned();

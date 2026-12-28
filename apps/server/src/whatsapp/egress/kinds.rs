@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Family {
-    /// An answer to a person's WhatsApp input, a timer or a digest.
+    /// An answer to a person's WhatsApp input or a timer.
     Reply,
     /// A pseudo timer output: posts, web mirror, thread asks, task updates.
     Mirror,
@@ -130,12 +130,6 @@ pub const KINDS: &[Kind] = &[
         "ledger_continuation_final",
         Family::Reply,
         identity::TIMER,
-        Status::Core,
-    ),
-    entry(
-        "digest",
-        Family::Reply,
-        identity::DIGEST,
         Status::Core,
     ),
     // Pseudo timer outputs

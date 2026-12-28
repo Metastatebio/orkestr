@@ -86,8 +86,6 @@ pub struct Listing {
     pub pause_until_ms: Option<i64>,
     pub pause_until_local: Option<String>,
     pub timers: Vec<Listed>,
-    /// Most recent digests, delivered or not.
-    pub digests: Vec<super::calendar::Digest>,
 }
 #[derive(Serialize)]
 pub struct Input {
@@ -302,20 +300,11 @@ pub(super) async fn list(
         .and_then(|until| {
             orkestr_v2_store_sqlite::timers::local_time_label(&conversation_zone, until)
         });
-    let digests = s
-        .store
-        .recent_timer_digests(&credential, &owner, &conversation, 5)
-        .await
-        .map_err(error)?
-        .into_iter()
-        .map(super::calendar::digest)
-        .collect();
     Ok(Json(Listing {
         conversation_id: conversation,
         pause_until_ms,
         pause_until_local,
         timers,
-        digests,
     }))
 }
 

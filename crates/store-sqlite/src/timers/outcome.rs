@@ -1,5 +1,4 @@
-//! What happened to each timer run's result: delivered, silent, or held for the
-//! digest. The delivery adapter reports every final answer here before sending
+//! What happened to each timer run's result: delivered or silent. The delivery adapter reports every final answer here before sending
 //! anything, so "silent unless changed" is decided once, in one place.
 use super::authority::store_clock;
 use super::{policy::SilentMode, *};
@@ -12,22 +11,19 @@ const EXCERPT: usize = 280;
 pub enum OutcomeKind {
     Delivered,
     Silent,
-    /// Low-signal result held back for the digest.
-    Digest,
 }
 impl OutcomeKind {
     pub fn text(self) -> &'static str {
         match self {
             Self::Delivered => "delivered",
             Self::Silent => "silent",
-            Self::Digest => "digest",
         }
     }
     fn parse(value: &str) -> Result<Self> {
         match value {
             "delivered" => Ok(Self::Delivered),
-            "silent" => Ok(Self::Silent),
-            "digest" => Ok(Self::Digest),
+            // "digest": held back under an option that no longer exists.
+            "silent" | "digest" => Ok(Self::Silent),
             _ => Err(HistoryError::Unavailable),
         }
     }
@@ -50,14 +46,13 @@ pub struct RunStats {
     pub last_kind: Option<OutcomeKind>,
     pub last_summary: Option<String>,
     pub last_at_ms: Option<i64>,
-    /// Silent or digest-held runs since the last delivered result.
+    /// Silent runs since the last delivered result.
     pub silent_runs: i64,
     pub total_runs: i64,
 }
 
 fn excerpt(text: &str) -> String {
     let line = name_attachments(text)
-        .0
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -86,7 +81,7 @@ pub(super) async fn stats_in(
     };
     if let Some(row) = last {
         stats.last_kind = Some(OutcomeKind::parse(row.get("kind"))?);
-        stats.last_summary = Some(name_attachments(row.get("summary")).0);
+        stats.last_summary = Some(name_attachments(row.get("summary")));
         stats.last_at_ms = Some(row.get("recorded_ms"));
     }
     Ok(stats)
@@ -120,7 +115,7 @@ impl Store {
         {
             let result = RecordedOutcome {
                 kind: OutcomeKind::parse(old.get("kind"))?,
-                summary: name_attachments(old.get("summary")).0,
+                summary: name_attachments(old.get("summary")),
                 replay: true,
             };
             tx.commit().await.map_err(unavailable)?;
@@ -131,11 +126,6 @@ impl Store {
         let (kind, summary) = match classify_timer_result(text, silent_on) {
             TimerResult::Deliver => (OutcomeKind::Delivered, excerpt(text)),
             TimerResult::Silent { summary } => (OutcomeKind::Silent, summary),
-            // Without a digest there is nowhere to collect it: send it.
-            TimerResult::LowSignal { summary } if policy.digest.is_some() => {
-                (OutcomeKind::Digest, summary)
-            }
-            TimerResult::LowSignal { .. } => (OutcomeKind::Delivered, excerpt(text)),
         };
         let now_ms = store_clock(&mut tx).await?;
         sqlx::query("INSERT INTO timer_outcomes(claim_id,owner_id,namespace,kind,summary,recorded_ms) VALUES(?,?,?,?,?,?)")
@@ -145,7 +135,7 @@ impl Store {
         tx.commit().await.map_err(unavailable)?;
         Ok(RecordedOutcome {
             kind,
-            summary: name_attachments(&summary).0,
+            summary,
             replay: false,
         })
     }

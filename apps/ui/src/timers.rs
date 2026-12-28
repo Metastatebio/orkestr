@@ -61,7 +61,7 @@ impl State {
         }
     }
 }
-/// Per-timer behaviour: silent mode, pause, skip dates, digest, trigger.
+/// Per-timer behaviour: silent mode, pause, skip dates, trigger.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Policy {
     pub revision: i64,
@@ -71,13 +71,7 @@ pub struct Policy {
     #[serde(default)]
     pub skip_dates: Vec<String>,
     pub skip_timezone: Option<String>,
-    pub digest: Option<DigestRule>,
     pub trigger: Option<TriggerRule>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct DigestRule {
-    pub timezone: String,
-    pub minutes: Vec<u16>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TriggerRule {
@@ -89,20 +83,12 @@ pub struct TriggerRule {
 /// Latest result and the quiet streak of one timer.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Stats {
-    /// `delivered`, `silent` or `digest`.
+    /// `delivered` or `silent`.
     pub last_kind: Option<String>,
     pub last_summary: Option<String>,
     pub last_at_ms: Option<i64>,
     pub silent_runs: i64,
     pub total_runs: i64,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Digest {
-    pub id: String,
-    pub text: String,
-    pub item_count: i64,
-    pub created_ms: i64,
-    pub delivered_ms: Option<i64>,
 }
 /// Server-formatted local times (the timer's own zone), so the page never
 /// computes zone arithmetic.
@@ -137,13 +123,12 @@ const LISTED_EXTRA: [&str; 11] = [
     "pause_until_local",
     "native",
 ];
-/// A conversation's timers with its conversation-wide pause and recent digests.
+/// A conversation's timers with its conversation-wide pause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing {
     pub rows: Vec<Listed>,
     pub pause_until_ms: Option<i64>,
     pub pause_until_local: Option<String>,
-    pub digests: Vec<Digest>,
 }
 /// The conversation's timers; `None` when the answer is not a valid listing.
 pub fn listing(value: &Value, conversation: &str) -> Option<Vec<Listed>> {
@@ -193,10 +178,6 @@ pub fn full_listing(value: &Value, conversation: &str) -> Option<Listing> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    let digests = match value.get("digests") {
-        Some(list) => serde_json::from_value(list.clone()).ok()?,
-        None => Vec::new(),
-    };
     Some(Listing {
         rows,
         pause_until_ms: value.get("pause_until_ms").and_then(Value::as_i64),
@@ -204,7 +185,6 @@ pub fn full_listing(value: &Value, conversation: &str) -> Option<Listing> {
             .get("pause_until_local")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        digests,
     })
 }
 

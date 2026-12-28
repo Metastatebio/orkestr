@@ -51,8 +51,6 @@ pub struct DurableTick {
     pub deferred: u32,
     /// Runs started by inbound trigger events.
     pub triggered: u32,
-    /// Digests created with content.
-    pub digests: u32,
     /// Typed mailbox actions; these admit no model or window work.
     pub tracker_actions: u32,
     /// Cross-conversation requests queued, settled or returned (same authority).
@@ -72,8 +70,6 @@ pub struct DurableTimerController {
     /// While true (an operator deploy drain) no occurrence fires; due ones
     /// stay due in Core and fire on a later pass or in the next process.
     paused: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
-    /// Digests are due at most a few times a day; check twice a minute.
-    digest_checked: Option<Instant>,
     weekly_overview: Option<super::weekly_overview::WeeklyOverviewCheck>,
     tracker_mail: Option<Arc<crate::tracker_mail_runtime::TrackerMailRuntime>>,
     scan_in_progress: Option<Uuid>,
@@ -106,7 +102,6 @@ pub struct DurableTimerController {
     #[cfg(test)]
     pub(crate) test_ledger_cuts: Option<Arc<std::sync::Mutex<Vec<Vec<String>>>>>,
 }
-const DIGEST_CHECK: Duration = Duration::from_secs(30);
 impl DurableTimerController {
     /// A normal/worker Store cannot pass Core's subsequent context validation.
     pub fn new(supervisor: Store) -> Self {
@@ -117,7 +112,6 @@ impl DurableTimerController {
             queue_window: false,
             wake: None,
             paused: None,
-            digest_checked: None,
             weekly_overview: None,
             tracker_mail: None,
             scan_in_progress: None,
@@ -184,11 +178,6 @@ impl DurableTimerController {
         self.wake = Some(wake);
         self
     }
-    /// Test hook: make the next pass check for due digests regardless of spacing.
-    #[cfg(test)]
-    pub(crate) fn check_digests_next_pass(&mut self) {
-        self.digest_checked = None;
-    }
     /// One bounded page; cursor is process-local fairness metadata, never authority.
     pub async fn tick(&mut self) -> Result<DurableTick, HistoryError> {
         self.tick_with_completion().await.map(|(tick, _)| tick)
@@ -221,7 +210,7 @@ impl DurableTimerController {
                     self.alert(namespace, "tracker_scan_pass_timed_out");
                     self.after = Some(namespace);
                 } else {
-                    // A scan may already have committed before triggers/digests
+                    // A scan may already have committed before triggers
                     // exhausted this pass. Report no withdrawal or delivery.
                     eprintln!(
                         "{}",
@@ -346,13 +335,6 @@ impl DurableTimerController {
         }
         self.after = next;
         self.triggers(&mut result, now).await?;
-        if self
-            .digest_checked
-            .is_none_or(|at| at.elapsed() >= DIGEST_CHECK)
-        {
-            result.digests = self.supervisor.generate_timer_digests().await?;
-            self.digest_checked = Some(Instant::now());
-        }
         if let Some(check) = &mut self.weekly_overview {
             check.run(&self.supervisor).await;
         }
