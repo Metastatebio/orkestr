@@ -1,9 +1,7 @@
 //! The owner's one list. All groups come from one read snapshot; a group that
 //! fails is `None`, so the page never shows it as empty.
 use super::{now_ms, signals, sql, unavailable, Conn, Result, Store};
-use crate::ledger::{
-    enrollment, goals::LINKED_PAUSE, needs_you_chat, query, task_wait_label::current_wait,
-};
+use crate::ledger::{enrollment, goals::LINKED_PAUSE, query, task_wait_label::current_wait};
 use crate::production_runtime::{broken_turn, cut_release::occurred_ms, not_started};
 use orkestr_v2_contracts::{
     ledger::{
@@ -66,6 +64,19 @@ impl Store {
     }
 }
 
+/// What needs the owner and what blocks the goals, for a caller that checked
+/// the owner in this transaction.
+pub(crate) async fn waiting(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+) -> Result<(Option<NeedsOwner>, Option<Vec<Blocked>>)> {
+    let names = names(c, owner).await?;
+    let needs_you = needs_you(c, owner, now).await.ok();
+    let blocked = blocked(c, owner, now, &names).await.ok();
+    Ok((needs_you.map(|(needs, _)| needs), blocked))
+}
+
 fn conversation(id: Uuid, name: &str) -> TaskCenterConversation {
     TaskCenterConversation {
         id: ConversationId(id),
@@ -91,13 +102,15 @@ async fn names(c: &mut Conn, owner: &str) -> Result<HashMap<Uuid, String>> {
 
 /// The questions, and every chat that has one, also the chats not shown.
 async fn needs_you(c: &mut Conn, owner: &str, now: i64) -> Result<(NeedsOwner, HashSet<Uuid>)> {
-    let answered = needs_you_chat::answered(c, owner, None).await?;
-    let first = query::first_questions(c, owner, now, &answered).await?;
+    // Answers given in a chat hide only optional reminders, and only required
+    // questions are read here. So that slow search is left out.
+    let answered = "{}";
+    let first = query::first_questions(c, owner, now, answered).await?;
     let ids: Vec<_> = (first.iter().take(LEDGER_PAGE_MAX as usize))
         .map(|(id, _, _)| id)
         .collect();
     let ids = serde_json::to_string(&ids).map_err(unavailable)?;
-    let mut cards = query::needs_you(c, owner, query::OLDEST_FIRST, &answered, Some(&ids)).await?;
+    let mut cards = query::needs_you(c, owner, query::OLDEST_FIRST, answered, Some(&ids)).await?;
     query::attach_question_anchors(c, owner, &mut cards).await?;
     query::fit_card_bytes(&mut cards)?;
     let more: HashMap<_, _> = (first.iter())

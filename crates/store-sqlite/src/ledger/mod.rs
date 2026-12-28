@@ -293,7 +293,7 @@ pub use request_source_rollback::*;
 pub use rollback::*;
 use source::{binding_input, owner_message, relayed_message, OwnerInput};
 pub use system_inputs::LedgerSystemInput;
-pub(crate) use task_center::RaisedSignalCache;
+pub(crate) use task_center::{waiting, RaisedSignalCache};
 pub use task_links::{goal_for_task, task_ids_for_goal};
 pub use task_rollback::*;
 pub(crate) use work_contract::attention::on_owner_input as ledger_attention_on_owner_input;
