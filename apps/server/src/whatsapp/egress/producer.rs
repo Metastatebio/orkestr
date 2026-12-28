@@ -165,10 +165,7 @@ async fn groups(
 /// exports with the source message's sequence as their cursor.
 fn rediscoverable(kind: &Kind) -> bool {
     matches!(kind.family, Family::Mirror)
-        || matches!(
-            kind.id,
-            "timer_final" | "ledger_continuation_final" | "digest"
-        )
+        || matches!(kind.id, "timer_final" | "ledger_continuation_final")
 }
 
 fn work_notice(kind: &Kind) -> bool {

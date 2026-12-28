@@ -1,5 +1,5 @@
 //! Per-timer policy and per-conversation pause: silent mode, pause-until, skip
-//! dates, digest times and event triggers. A policy never grants execution
+//! dates and event triggers. A policy never grants execution
 //! authority and never changes a timer's revision or generation; it only decides
 //! whether a due occurrence may run and what happens to its result.
 use super::authority::store_clock;
@@ -15,7 +15,7 @@ const MAX_SKIP_DATES: usize = 400;
 pub enum SilentMode {
     #[default]
     Off,
-    /// `NO_REPLY` and "no news" results send nothing; low-signal ones go to the digest.
+    /// `NO_REPLY` and "no news" results send nothing.
     UnlessChanged,
 }
 impl SilentMode {
@@ -34,18 +34,12 @@ impl SilentMode {
     }
 }
 
-/// One digest message at each local time of day, summarising quiet runs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DigestConfig {
-    pub timezone: String,
-    pub minutes: Vec<u16>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TriggerSource {
+    /// Only read from older timers: it starts nothing and cannot be set.
     Message,
+    /// Copied mail that fits `TriggerConfig::mail`.
     Email,
     Other,
 }
@@ -61,12 +55,18 @@ impl TriggerSource {
 
 /// Run on inbound events instead of (or as well as) the clock. Events inside
 /// `min_interval_s` of the previous trigger run are coalesced into it.
+/// A field of a newer Core is ignored, so going back keeps the timer readable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TriggerConfig {
     pub sources: Vec<TriggerSource>,
     #[serde(default)]
     pub min_interval_s: u32,
+    /// Which copied mail starts the timer; without it no mail does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<MailFilter>,
+    /// Fields of a later release. After going back, this one keeps them.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -77,8 +77,6 @@ pub struct TimerPolicy {
     pub pause_until_ms: Option<i64>,
     pub skip_dates: Vec<String>,
     pub skip_timezone: Option<String>,
-    pub digest: Option<DigestConfig>,
-    pub digest_since_ms: Option<i64>,
     pub trigger: Option<TriggerConfig>,
     pub updated_ms: i64,
 }
@@ -90,8 +88,6 @@ impl Default for TimerPolicy {
             pause_until_ms: None,
             skip_dates: Vec::new(),
             skip_timezone: None,
-            digest: None,
-            digest_since_ms: None,
             trigger: None,
             updated_ms: 0,
         }
@@ -111,12 +107,10 @@ pub struct PolicyUpdate {
     #[serde(default)]
     pub skip_timezone: Option<String>,
     #[serde(default)]
-    pub digest: Option<DigestConfig>,
-    #[serde(default)]
     pub trigger: Option<TriggerConfig>,
 }
 
-fn validate(update: &mut PolicyUpdate) -> Result<()> {
+fn validate(update: &mut PolicyUpdate, old: Option<&TriggerConfig>, now_ms: i64) -> Result<()> {
     if update
         .pause_until_ms
         .is_some_and(|v| !(0..=FOREVER_MS).contains(&v))
@@ -131,22 +125,26 @@ fn validate(update: &mut PolicyUpdate) -> Result<()> {
     }
     update.skip_dates.sort_unstable();
     update.skip_dates.dedup();
-    if let Some(digest) = &mut update.digest {
-        digest.minutes.sort_unstable();
-        digest.minutes.dedup();
-        if digest.minutes.is_empty()
-            || digest.minutes.len() > 24
-            || digest.minutes.iter().any(|m| *m >= 1440)
-            || !zoned::valid_zone(&digest.timezone)
-        {
-            return Err(HistoryError::Invalid);
-        }
+    // What an older version stored stays as it is until it is changed.
+    if update.trigger.as_ref() == old {
+        return Ok(());
     }
     if let Some(trigger) = &mut update.trigger {
         trigger.sources.sort_by_key(|s| s.text());
         trigger.sources.dedup();
         if trigger.sources.is_empty() || trigger.min_interval_s > 86_400 {
             return Err(HistoryError::Invalid);
+        }
+        if trigger.sources.contains(&TriggerSource::Message)
+            || trigger.sources.contains(&TriggerSource::Email) != trigger.mail.is_some()
+        {
+            return Err(HistoryError::Invalid);
+        }
+        if let Some(mail) = &mut trigger.mail {
+            mail.normalize(old.and_then(|old| old.mail.as_ref()), now_ms)?;
+            trigger.min_interval_s = trigger
+                .min_interval_s
+                .max(super::mail_start::MIN_INTERVAL_S);
         }
     }
     Ok(())
@@ -160,11 +158,6 @@ fn from_row(row: &SqliteRow) -> Result<TimerPolicy> {
         pause_until_ms: row.get("pause_until_ms"),
         skip_dates: serde_json::from_str(row.get("skip_dates_json")).map_err(unavailable)?,
         skip_timezone: row.get("skip_timezone"),
-        digest: json("digest_json")
-            .map(|s| serde_json::from_str(&s))
-            .transpose()
-            .map_err(unavailable)?,
-        digest_since_ms: row.get("digest_since_ms"),
         trigger: json("trigger_json")
             .map(|s| serde_json::from_str(&s))
             .transpose()
@@ -192,11 +185,7 @@ pub fn display_zone(schedule: &TimerSchedule, policy: &TimerPolicy) -> String {
     match schedule {
         TimerSchedule::Calendar(rule) => rule.timezone.clone(),
         TimerSchedule::ZonedClock { timezone, .. } => timezone.clone(),
-        _ => policy
-            .skip_timezone
-            .clone()
-            .or_else(|| policy.digest.as_ref().map(|d| d.timezone.clone()))
-            .unwrap_or_else(|| "UTC".into()),
+        _ => policy.skip_timezone.clone().unwrap_or_else(|| "UTC".into()),
     }
 }
 
@@ -219,32 +208,36 @@ pub(super) async fn write_in(
         pause_until_ms: old.pause_until_ms,
         skip_dates: old.skip_dates.clone(),
         skip_timezone: old.skip_timezone.clone(),
-        digest: old.digest.clone(),
         trigger: old.trigger.clone(),
     };
     change(&mut update, &old);
-    validate(&mut update)?;
-    // A new or changed digest only covers runs from now on.
-    let digest_since = match (&update.digest, &old.digest) {
-        (None, _) => None,
-        (Some(new), Some(prev)) if new == prev => old.digest_since_ms,
-        _ => Some(now_ms),
-    };
+    if let (Some(new), Some(old)) = (&mut update.trigger, &old.trigger) {
+        for (field, value) in &old.other {
+            new.other.entry(field).or_insert_with(|| value.clone());
+        }
+    }
+    validate(&mut update, old.trigger.as_ref(), now_ms)?;
+    let mail = |trigger: &Option<TriggerConfig>| trigger.as_ref().and_then(|t| t.mail.clone());
+    let (old_mail, new_mail) = (mail(&old.trigger), mail(&update.trigger));
+    if old_mail != new_mail {
+        // Mail that waits under the old filter must not start the timer under the new one.
+        super::trigger::drop_mail(tx, owner, namespace).await?;
+        // A misspelt mailbox would never start anything. One in use is not checked again.
+        let used = old_mail.map(|mail| mail.account);
+        if let Some(new) = new_mail.filter(|new| used.as_ref() != Some(&new.account)) {
+            if !super::mail_start::known(tx, &owner.to_string(), &new.account).await? {
+                return Err(HistoryError::UnknownMailbox);
+            }
+        }
+    }
     let revision = old.revision.checked_add(1).ok_or(HistoryError::Conflict)?;
-    let encode = |v: &Option<String>| v.clone();
-    let digest_json = update
-        .digest
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(unavailable)?;
     let trigger_json = update
         .trigger
         .as_ref()
         .map(serde_json::to_string)
         .transpose()
         .map_err(unavailable)?;
-    sqlx::query("INSERT INTO timer_policies(owner_id,namespace,revision,silent_mode,pause_until_ms,skip_dates_json,skip_timezone,digest_json,digest_since_ms,trigger_json,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,namespace) DO UPDATE SET revision=excluded.revision,silent_mode=excluded.silent_mode,pause_until_ms=excluded.pause_until_ms,skip_dates_json=excluded.skip_dates_json,skip_timezone=excluded.skip_timezone,digest_json=excluded.digest_json,digest_since_ms=excluded.digest_since_ms,trigger_json=excluded.trigger_json,updated_ms=excluded.updated_ms")
+    sqlx::query("INSERT INTO timer_policies(owner_id,namespace,revision,silent_mode,pause_until_ms,skip_dates_json,skip_timezone,trigger_json,updated_ms) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,namespace) DO UPDATE SET revision=excluded.revision,silent_mode=excluded.silent_mode,pause_until_ms=excluded.pause_until_ms,skip_dates_json=excluded.skip_dates_json,skip_timezone=excluded.skip_timezone,trigger_json=excluded.trigger_json,updated_ms=excluded.updated_ms")
         .bind(owner.to_string())
         .bind(namespace.to_string())
         .bind(revision)
@@ -252,9 +245,7 @@ pub(super) async fn write_in(
         .bind(update.pause_until_ms)
         .bind(serde_json::to_string(&update.skip_dates).map_err(unavailable)?)
         .bind(&update.skip_timezone)
-        .bind(encode(&digest_json))
-        .bind(digest_since)
-        .bind(encode(&trigger_json))
+        .bind(trigger_json)
         .bind(now_ms)
         .execute(&mut **tx)
         .await
@@ -278,7 +269,7 @@ impl Store {
         Ok(policy)
     }
 
-    /// Replace the policy (silent mode, pause, skip dates, digest, trigger).
+    /// Replace the policy (silent mode, pause, skip dates, trigger).
     pub async fn set_timer_policy(
         &self,
         credential: &str,

@@ -137,6 +137,29 @@ impl TaskSetGoal {
     }
 }
 
+/// Set, move or (both empty) remove the deadline of an open task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSetDeadline {
+    pub task_id: LedgerTaskId,
+    pub expected_revision: i64,
+    pub deadline_ms: Option<i64>,
+    /// IANA timezone the deadline was given in.
+    pub deadline_timezone: Option<String>,
+}
+
+impl TaskSetDeadline {
+    pub(super) fn is_valid(&self) -> bool {
+        valid_task_revision(self.task_id, self.expected_revision)
+            && self.deadline_ms.is_none_or(|at| at > 0)
+            && self.deadline_ms.is_some() == self.deadline_timezone.is_some()
+            && self
+                .deadline_timezone
+                .as_deref()
+                .is_none_or(super::command::valid_zone)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskMessageLink {

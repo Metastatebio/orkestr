@@ -19,6 +19,8 @@ mod file_failures;
 mod fixture;
 #[path = "automatic_reply_transport/ingress_commands.rs"]
 mod ingress_commands;
+#[path = "automatic_reply_transport/table_files.rs"]
+mod table_files;
 use automatic_reply_transport::*;
 use fixture::{Case, MEDIA};
 use orkestr_v2_application::runtime::RuntimeStoreError;

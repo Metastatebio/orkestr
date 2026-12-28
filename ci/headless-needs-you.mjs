@@ -58,9 +58,9 @@ export async function needsYou({ page, state, origin, phone }) {
   })));
   assert.deepEqual(decisions, [
     { title: 'Assistant', request: 'R-1', link: `#conversation/${A}` },
-    { title: 'Assistant', request: 'R-3', link: `#conversation/${A}` },
     { title: 'Research notes', request: 'R-2', link: `#conversation/${B}` },
   ]);
+  assert.match(await page.$eval('.ledger-today [data-request="R-1"]', n => n.textContent), / · 1 more/);
   assert.equal(state.ledgerPosts.length, 0, 'opening approval cards sends nothing');
   await page.click('.ledger-today [data-request] a');
   await page.waitForSelector('#needs-you-here [data-request="R-1"] .ledger-open-request');
@@ -160,7 +160,7 @@ export async function needsYou({ page, state, origin, phone }) {
   await page.reload({ waitUntil: 'domcontentloaded' });
   const link = '.ledger-today [data-request="R-4"] .today-answer';
   await page.waitForSelector(link);
-  assert.equal(await page.$eval(link, node => node.textContent), 'Answer');
+  assert.equal(await page.$eval(link, node => node.textContent), 'Open in the chat');
   const intakeBefore = state.intakePosts.length;
   const focused = () => page.waitForFunction((event, text) => document.activeElement?.id === `transcript-message-${event}` &&
     document.activeElement.textContent.includes(text), {}, source, state.anchoredQuestion.text);
@@ -293,12 +293,8 @@ export async function needsYouTablet({ page, state, origin }) {
   await badge(2);
   await page.click('.global-needs-you');
   await page.waitForFunction(() => location.hash === '#ledger');
-  await page.waitForSelector('.today-all');
-  await page.click('.today-all');
-  await page.waitForSelector('.ledger-page .ledger-omitted');
-  assert.deepEqual(await page.$$eval('.thread-snapshot h4', nodes => nodes.map(n => n.textContent)), ['Assistant']);
-  assert.equal(await page.$eval('.ledger-page .ledger-omitted', n => n.textContent),
-    'More requests are not included in this preview.');
+  await page.waitForSelector('.ledger-today .today-row');
+  assert.deepEqual(await page.$$eval('.today-row > a:first-child', nodes => nodes.map(n => n.textContent)), ['Assistant', 'Research notes']);
   assert.equal(await page.$eval('.global-needs-you', n => n.getAttribute('aria-label')),
     'Today, 2 questions awaiting input in the current preview');
   await page.goto(`${origin}/#conversation/${B}/current-work`, { waitUntil: 'domcontentloaded' });

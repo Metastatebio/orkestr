@@ -1,4 +1,4 @@
-//! Minimal navigation cards; explicit answer controls render in the thread.
+//! Navigation cards and the answer controls of the thread and the one list.
 use crate::ledger_controller::LedgerState;
 use dioxus::prelude::*;
 use orkestr_v2_contracts::ledger::{
@@ -52,7 +52,7 @@ pub fn NeedsYouCard(item: NeedsYouRequest) -> Element {
 }
 
 /// Decision controls in the original conversation. Discussion uses that
-/// conversation's normal composer, never an input on a global card.
+/// conversation's normal composer.
 #[component]
 pub fn RequestControls(item: NeedsYouRequest, source_unavailable: bool) -> Element {
     let ledger = use_context::<LedgerState>();
@@ -69,34 +69,6 @@ pub fn RequestControls(item: NeedsYouRequest, source_unavailable: bool) -> Eleme
                 .action
                 .as_ref()
                 .is_none_or(|action| action.summary.trim().is_empty()));
-    let busy = ledger.busy.read().contains(&request.id.to_string());
-    let mut note = use_signal(String::new);
-    let mut answer_mode = ledger.thread_answer;
-    // The revision the owner has read; a poll that brings a newer one asks
-    // him to look again before anything is sent (the draft is kept).
-    let mut seen = use_hook(|| Signal::new(item.request.revision));
-    let changed = request.revision != seen();
-    let submit = {
-        let request = request.clone();
-        let source = item.question_anchor.clone();
-        use_callback(move |response| {
-            if busy
-                || incomplete
-                || request.state != RequestState::Open
-                || request
-                    .expires_ms
-                    .is_some_and(|expires| expires <= (ledger.clock)())
-                || request.revision != *seen.peek()
-            {
-                return;
-            }
-            let command = ledger::respond_command(&request, response, source.clone());
-            ledger.send.call((
-                Some(request.conversation_id.to_string()),
-                (request.id.to_string(), request.short_ref.clone(), command),
-            ));
-        })
-    };
     let heading = match (&item.task_short_ref, &item.task_title) {
         (Some(r), Some(t)) => format!("{r} {t}"),
         (None, Some(t)) => t.clone(),
@@ -121,10 +93,6 @@ pub fn RequestControls(item: NeedsYouRequest, source_unavailable: bool) -> Eleme
         .question_anchor
         .clone()
         .map(|anchor| Route::ConversationQuestion { id, anchor });
-    let request_for_approval = request.clone();
-    let request_for_answer = request.clone();
-    let source_for_answer = item.question_anchor.clone();
-    let request_for_clear = request.clone();
     let checkpoint_task = request.task_id.filter(|_| {
         request.kind == RequestKind::Review
             && request
@@ -198,14 +166,81 @@ pub fn RequestControls(item: NeedsYouRequest, source_unavailable: bool) -> Eleme
                     if historical { "The original question is unavailable." }
                     else { "Decision details unavailable." }
                 }
-            } else if request.kind == RequestKind::Choice {
-                div { class: "ledger-answer", role: "group", "aria-label": "Options for {request.short_ref}",
+            }
+            AnswerControls { item: item.clone(), in_list: false,
+                answerable: request.state == RequestState::Open && !expired && !incomplete }
+        }
+    }
+}
+
+/// The answer to one request: options, a decision or, in the list, text. In
+/// the chat a text answer uses that chat's composer. Every way sends the same
+/// `request.respond` against the revision the owner has read.
+#[component]
+pub fn AnswerControls(item: NeedsYouRequest, answerable: bool, in_list: bool) -> Element {
+    let ledger = use_context::<LedgerState>();
+    let request = item.request.clone();
+    let goal_proposal = item.goal_review.is_some();
+    let busy = ledger.busy.read().contains(&request.id.to_string());
+    let mut note = use_signal(String::new);
+    // In the list: whether the last answer arrived.
+    let mut arrived = use_signal(|| None::<bool>);
+    let mut answer_mode = ledger.thread_answer;
+    // The revision the owner has read; a poll that brings a newer one asks
+    // him to look again before anything is sent (the draft is kept).
+    let mut seen = use_hook(|| Signal::new(item.request.revision));
+    let changed = request.revision != seen();
+    let off = busy || changed || arrived() == Some(true);
+    let submit = {
+        let request = request.clone();
+        let source = item.question_anchor.clone();
+        use_callback(move |response| {
+            if off
+                || !answerable
+                || request
+                    .expires_ms
+                    .is_some_and(|expires| expires <= (ledger.clock)())
+            {
+                return;
+            }
+            let command = ledger::respond_command(&request, response, source.clone());
+            arrived.set(None);
+            ledger.send_answer.call((
+                request.conversation_id.to_string(),
+                (request.id.to_string(), request.short_ref.clone(), command),
+                Box::new(move |accepted| {
+                    // The line may be gone by now.
+                    if let Ok(mut arrived) = arrived.try_write() {
+                        *arrived = Some(accepted);
+                    }
+                }),
+            ));
+        })
+    };
+    let decide = {
+        let request = request.clone();
+        use_callback(move |decision| {
+            if let Some(response) = ledger::approval_response(&request, decision, &note.peek()) {
+                submit.call(response);
+            }
+        })
+    };
+    let request_for_answer = request.clone();
+    let source_for_answer = item.question_anchor.clone();
+    let request_for_clear = request.clone();
+    rsx! {
+        if answerable && matches!(request.kind, RequestKind::Choice | RequestKind::Approval) {
+            div { class: "ledger-answer", role: "group",
+                "aria-label": if request.kind == RequestKind::Choice { "Options for {request.short_ref}" } else { "Approval for {request.short_ref}" },
+                if !in_list {
                     label { class: "ledger-label", "Note (optional)"
                         input { r#type: "text", value: "{note}", maxlength: "120", oninput: move |e| note.set(e.value()) }
                     }
-                    div { class: "ledger-actions",
+                }
+                div { class: "ledger-actions",
+                    if request.kind == RequestKind::Choice {
                         for option in request.options.iter() {
-                            button { key: "{option.key}", r#type: "button", disabled: busy || changed,
+                            button { key: "{option.key}", r#type: "button", disabled: off,
                                 onclick: {
                                     let key = option.key.clone();
                                     move |_| submit.call(ledger::choice_response(&key, &note.peek()))
@@ -219,75 +254,74 @@ pub fn RequestControls(item: NeedsYouRequest, source_unavailable: bool) -> Eleme
                                 }
                             }
                         }
+                    } else if request.action.is_some() {
+                        button { r#type: "button", disabled: off, onclick: move |_| decide.call(ApprovalDecision::Approve), "Approve" }
+                        button { r#type: "button", disabled: off, onclick: move |_| decide.call(ApprovalDecision::Decline), "Decline" }
                     }
                 }
-            } else if request.kind == RequestKind::Approval {
-                div { class: "ledger-answer", role: "group", "aria-label": "Approval for {request.short_ref}",
-                    label { class: "ledger-label", "Note (optional)"
-                        input { r#type: "text", value: "{note}", maxlength: "120", oninput: move |e| note.set(e.value()) }
-                    }
-                    if action.is_some() {
-                        div { class: "ledger-actions",
-                            button { r#type: "button", disabled: busy || changed,
-                                onclick: {
-                                    let request = request_for_approval.clone();
-                                    move |_| if let Some(r) = ledger::approval_response(&request, ApprovalDecision::Approve, &note.peek()) { submit.call(r) }
-                                },
-                                "Approve"
-                            }
-                            button { r#type: "button", disabled: busy || changed,
-                                onclick: {
-                                    let request = request_for_approval.clone();
-                                    move |_| if let Some(r) = ledger::approval_response(&request, ApprovalDecision::Decline, &note.peek()) { submit.call(r) }
-                                },
-                                "Decline"
-                            }
-                        }
-                    }
+            }
+        } else if answerable && in_list {
+            form { class: "ledger-answer",
+                onsubmit: move |event| {
+                    event.prevent_default();
+                    if let Some(response) = ledger::text_response(&note.peek()) { submit.call(response); }
+                },
+                textarea { rows: "2", "aria-label": "Your answer to {request.short_ref}", placeholder: "Your answer",
+                    value: "{note}", oninput: move |e| note.set(e.value()) }
+                div { class: "ledger-actions",
+                    button { r#type: "submit", disabled: off || ledger::text_response(&note.read()).is_none(), "Send" }
                 }
-            } else {
-                button { r#type: "button", class: "request-answer-start", disabled: busy || changed,
-                    onclick: move |_| {
-                        answer_mode.set(Some(orkestr_v2_ui::thread_answer::ThreadAnswer::new(request_for_answer.clone(), ledger.scope.peek().generation(), source_for_answer.clone())));
+            }
+        } else if answerable {
+            button { r#type: "button", class: "request-answer-start", disabled: off,
+                onclick: move |_| {
+                    answer_mode.set(Some(orkestr_v2_ui::thread_answer::ThreadAnswer::new(request_for_answer.clone(), ledger.scope.peek().generation(), source_for_answer.clone())));
+                    let _ = document::eval("document.getElementById('composer')?.focus();return null;");
+                },
+                "Answer this request"
+            }
+        }
+        if !in_list && request.kind == RequestKind::Information && !request.blocking && !goal_proposal
+            && request.state == RequestState::Open
+            && request.expires_ms.is_none_or(|expires| expires > (ledger.clock)())
+        {
+            button { class: "ledger-clear-request", r#type: "button", disabled: off,
+                onclick: move |_| {
+                    let request = &request_for_clear;
+                    let key = request.id.to_string();
+                    if ledger.busy.peek().contains(&key) || request.revision != *seen.peek() {
+                        return;
+                    }
+                    let command = LedgerCommand::RequestCancel(RequestCancel {
+                        request_id: request.id,
+                        reason: Some("Owner already answered in chat.".into()),
+                        expected_request_revision: Some(request.revision),
+                    });
+                    ledger.send.call((Some(request.conversation_id.to_string()),
+                        (key, request.short_ref.clone(), command)));
+                },
+                "Already answered in chat"
+            }
+        }
+        if in_list && busy {
+            p { class: "ledger-status", role: "status", "Sending…" }
+        } else if in_list && arrived() == Some(true) {
+            p { class: "ledger-status", role: "status", "Sent" }
+        } else if in_list && arrived() == Some(false) && !changed {
+            p { class: "ledger-error", role: "alert", "Not sent. Your answer is kept; sending it again is safe." }
+        }
+        if changed {
+            div { class: "ledger-error", role: "alert",
+                p { "This request changed while you were looking at it. Read it again before you answer; your draft is kept." }
+                button { r#type: "button", onclick: move |_| {
+                    seen.set(request.revision);
+                    if let Some(mode) = answer_mode.write().as_mut().filter(|mode| mode.request.id == request.id) {
+                        mode.seen_revision = request.revision;
+                        // Continue the existing draft only after the owner
+                        // explicitly acknowledges this request revision.
                         let _ = document::eval("document.getElementById('composer')?.focus();return null;");
-                    },
-                    "Answer this request"
-                }
-            }
-            if request.kind == RequestKind::Information && !request.blocking && !goal_proposal
-                && request.state == RequestState::Open && !expired
-            {
-                button { class: "ledger-clear-request", r#type: "button", disabled: busy || changed,
-                    onclick: move |_| {
-                        let request = &request_for_clear;
-                        let key = request.id.to_string();
-                        if ledger.busy.peek().contains(&key) || request.revision != *seen.peek() {
-                            return;
-                        }
-                        let command = LedgerCommand::RequestCancel(RequestCancel {
-                            request_id: request.id,
-                            reason: Some("Owner already answered in chat.".into()),
-                            expected_request_revision: Some(request.revision),
-                        });
-                        ledger.send.call((Some(request.conversation_id.to_string()),
-                            (key, request.short_ref.clone(), command)));
-                    },
-                    "Already answered in chat"
-                }
-            }
-            if changed {
-                div { class: "ledger-error", role: "alert",
-                    p { "This request changed while you were looking at it. Read it again before you answer; your draft is kept." }
-                    button { r#type: "button", onclick: move |_| {
-                        seen.set(request.revision);
-                        if let Some(mode) = answer_mode.write().as_mut().filter(|mode| mode.request.id == request.id) {
-                            mode.seen_revision = request.revision;
-                            // Continue the existing draft only after the owner
-                            // explicitly acknowledges this request revision.
-                            let _ = document::eval("document.getElementById('composer')?.focus();return null;");
-                        }
-                    }, "I have read the changed request" }
-                }
+                    }
+                }, "I have read the changed request" }
             }
         }
     }

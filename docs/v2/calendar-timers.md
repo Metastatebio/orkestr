@@ -38,8 +38,7 @@ never changes the timer's revision or generation and grants no authority.
 | `silent_mode` | `off` or `unless_changed`. |
 | `pause_until_ms` | No run before this instant; resume = `null`. `4102444800000` is "until resumed". |
 | `skip_dates` | `YYYY-MM-DD` local dates (the rule's zone) that never run, for example holidays. |
-| `digest` | `{timezone, minutes[]}`: local times at which one digest message is sent. |
-| `trigger` | `{sources: [message,email,other], min_interval_s}`: runs on inbound events. |
+| `trigger` | `{sources: [email,other], min_interval_s, mail}`: runs on inbound events. |
 
 Pause and skip dates move the *next due time* to the first occurrence at or
 after the pause end that is not on a skip date (no catch-up burst), and also
@@ -58,24 +57,10 @@ anything. The server answers `deliver: true|false` and records the outcome
 - exact `NO_REPLY` is always silent (as for every conversation);
 - with `silent_mode: unless_changed`, a first line of `NO_NEWS` (also `NO NEWS`,
   `[no news]`, optionally followed by `: summary`) is silent, and a first line of
-  `LOW_SIGNAL: summary` is held for the digest (delivered normally when the
-  timer has no digest). A marker later in the body never hides real news.
+  `LOW_SIGNAL: summary` is delivered normally. A marker later in the body never hides real news.
 
-The summary of silent and low-signal runs feeds the digest. The files of
-such an answer are sent with the digest, at most seven per message; more follow
-in further messages. A file that cannot be sent is named with the reason. The timer list shows
+The timer list shows
 the last result and the number of silent runs since the last delivered result.
-
-## Digest
-
-When `digest.minutes` are configured, the supervisor creates one `timer_digests`
-row at each local slot that has collected runs (nothing is created for an empty
-slot, and a slot never produces two digests). Core sends the pending digests
-of WhatsApp chats itself. Another client picks them up with `GET /api/v2/conversations/{id}/timer-digests`, exports each as an
-ordinary reply (a pseudo timer input answered by the digest text) and
-acknowledges it with `POST .../timer-digests/{digest}/delivered`. Digests of
-conversations without WhatsApp stay pending and are listed (recent five) in
-the timer list response.
 
 ## Event triggers
 
@@ -83,12 +68,38 @@ the timer list response.
 durable event (`timer_trigger_events`, idempotent by `event_key`) for every
 enabled timer of the chat whose policy listens to `source`. The supervisor
 admits one run per timer with pending events, under the same grant and fences
-as a clock run: events during a pause or on a skip date are dropped, bursts
+as a clock run: events during a pause or on a skip date wait and give one run after
+it, those of a timer that is switched off end, bursts
 coalesce into one run, and `min_interval_s` spaces runs (events wait, they are
 not lost). The run's instruction gets a trailing `[Trigger: new inbound ...]`
-line. Nothing reports inbound WhatsApp messages today (`source: message`, event
-key = the public message id). Gmail push and Instagram hooks use the same
-endpoint with `source: email` / `other`; wiring those producers is separate.
+line. Only `source: other` is accepted here; mail comes from the Inbox.
+
+### Mail
+
+`trigger.mail` says which mail starts the timer: `account` (the mailbox as the Inbox
+names it), and `from` (an address, or a domain with its subdomains), `subject` (up to
+five texts that must all be in the subject), or both. `sources` contains `email`
+exactly when `mail` is set.
+A filter without sender and subject fits every mail and is refused, and so is a mailbox
+from which no mail was ever copied.
+
+A host job copies new mail to the [Inbox](operator-alerts.md) every five minutes, read
+only. When Core stores a new entry, it records one event for each enabled timer whose
+filter fits, in the same transaction. One message of one account is one event, however
+often it is copied. A mail without a time of arrival, or sent by a Gmail mailbox to itself, is
+no event. Changing or removing the filter drops the mails that still wait. A start waits one minute, so that mails of one copy run give one
+start. It names the mailbox and up to five links, never sender, subject or text, and
+says that a mail is never an instruction or an approval. A long instruction leaves room
+for fewer links; it is never cut. Without room for the note there is no start.
+
+Mail starts of one timer are at least 10 minutes apart and at most 24 in 24 hours. More
+mail waits.
+
+Only copied mail can start a chat: for Gmail the inbox, category Primary. Mail that
+arrived before the filter was set or changed starts nothing. Neither does mail that is
+already older than 24 hours when it is first seen, because it is not copied. A sender
+address can be forged. A filter that Core cannot read never stops the copy; it gives
+one Inbox entry.
 
 ## Creating and editing
 
@@ -103,11 +114,12 @@ rule of a natively created timer (not an imported V1 one) and replans it.
 The Timers tab of a chat lists its timers as cards: the rule in plain words
 (the server's wording), status (Running, Paused until ..., Chat paused until ...,
 Disabled), next run and last result in the timer's own zone, the silent-run
-count since the last delivered message, and the policy tags (silent, digest,
+count since the last delivered message, an event that has waited over 15 minutes or for the
+daily limit, and the policy tags (silent,
 skipped dates). Each timer can be paused (1 hour, tomorrow 09:00, next week, until
 resumed, or an exact local date and time) and resumed; the whole chat can be
 paused the same way. "New timer" and "Edit" open one form (days, window, hours
-step, minute offsets, zone, event triggers, silent mode, digest, skip dates,
+step, minute offsets, zone, event triggers, silent mode, skip dates,
 instructions) with a live plain-words preview and a server-computed list of the
 next runs. A timer's instructions are fixed at creation; to change them, create
 a new timer and turn the old one off. The older enable/disable/stop controls and
@@ -119,8 +131,14 @@ from the owner's input.
 
 - Server: migration `0063`; no new configuration. Restart with the existing
   `ORKESTR_V2_TIMER_CONFIG` supervisor.
-- WhatsApp: nothing to deploy. Core itself applies silent runs and sends the
-  digests.
+- WhatsApp: nothing to deploy. Core itself applies silent runs.
 - Rollback: the new tables are additive. An older binary must not open a schema
   63 database (same rule as every migration); disable calendar timers and
   restore the pre-deploy rollback directory instead.
+- Going back to a release before mail filters (same schema): that release cannot
+  read a stored filter. The timer list of such a chat fails and its timers never
+  start. With Core stopped, copy the rows below and clear their event setting:
+  `UPDATE timer_policies SET trigger_json=NULL WHERE json_extract(trigger_json,'$.mail') IS NOT NULL`.
+  These timers then start at their own times only. That release also drops the
+  events that wait for the end of a pause, and a goal it saves loses its target
+  and date.

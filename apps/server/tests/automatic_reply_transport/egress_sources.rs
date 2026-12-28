@@ -1,9 +1,9 @@
 //! Core-native egress sources queue posts and digests once, in order, and
 //! only for a binding whose sender Core owns.
 use super::fixture::Case;
-use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest, ConversationSettings};
+use orkestr_v2_contracts::{ConversationPostAuthor, ConversationPostRequest};
 use orkestr_v2_server::whatsapp_egress::{
-    adapter_exports::{Audience, ExportIdentity},
+    adapter_exports::Audience,
     identity,
     sources::{Binding, GoalsLine, RelaySettings, SourceReport},
 };
@@ -23,8 +23,6 @@ pub(super) fn binding<'a>(c: &'a Case, scope: SendScope) -> Binding<'a> {
         audience: Audience { scrub_paths: true },
         routine: false,
         goals: GoalsLine::Fixed(None),
-        settings: ConversationSettings::defaults(c.conversation.clone()),
-        agent: ExportIdentity::default(),
         relay: RelaySettings {
             reply_prefix: "fixture:".into(),
             limit: 40_000,
@@ -46,7 +44,12 @@ pub(super) fn send_scope(scope: &orkestr_v2_contracts::whatsapp_transport::Scope
     }
 }
 
-async fn post(c: &Case, key: &str, author: ConversationPostAuthor, text: &str) -> uuid::Uuid {
+pub(super) async fn post(
+    c: &Case,
+    key: &str,
+    author: ConversationPostAuthor,
+    text: &str,
+) -> uuid::Uuid {
     c.store
         .create_conversation_post(
             &c.token,
@@ -142,7 +145,7 @@ async fn posts_queue_once_in_order_and_are_marked_delivered() {
 }
 
 #[tokio::test]
-async fn adapter_served_binding_keeps_posts_and_digests_pending() {
+async fn adapter_served_binding_keeps_posts_pending() {
     let c = Case::new(true).await;
     let scope = send_scope(&c.provision_whatsapp().await);
     let mut db = SqliteConnection::connect_with(
@@ -164,14 +167,12 @@ async fn adapter_served_binding_keeps_posts_and_digests_pending() {
     .await;
     let driver = binding(&c, scope);
     assert_eq!(driver.drive_posts().await.unwrap(), 0);
-    assert_eq!(driver.drive_digests().await.unwrap(), 0);
     // The refusal is reported, so the producer counts the binding as not open.
     let fenced = SourceReport {
         taken: 0,
         fenced: true,
     };
     assert_eq!(driver.drive_posts_report().await.unwrap(), fenced);
-    assert_eq!(driver.drive_digests_report().await.unwrap(), fenced);
     assert!(sends(&c).await.is_empty());
     let pending = c
         .store
@@ -369,44 +370,21 @@ async fn a_lost_delivery_mark_is_adopted_after_the_footer_changed() {
     c.cleanup().await;
 }
 
-/// A post or a timer digest with a file marker takes the file along; one that
-/// cannot go is named.
+/// A post with file markers takes the files along; one that cannot go is named.
 #[tokio::test]
-async fn posts_and_digests_carry_their_files() {
+async fn posts_carry_their_files() {
     use orkestr_v2_server::message_attachments::ExportDir;
     let c = Case::new(true).await;
     let scope = send_scope(&c.provision_whatsapp().await);
     let marker = c.export_attachment().await;
+    let unknown = uuid::Uuid::new_v4();
     post(
         &c,
         "with-file",
         ConversationPostAuthor::Coordinator,
-        &format!("Post with a file.\n{marker}"),
+        &format!("Post with a file.\n{marker}\n[orkestr-attachment manifest={unknown} reference={unknown} name=\"lost.pdf\"]"),
     )
     .await;
-    let unknown = uuid::Uuid::new_v4();
-    let mut db = SqliteConnection::connect_with(
-        &SqliteConnectOptions::new()
-            .filename(c.root.join("core.sqlite3"))
-            .foreign_keys(false),
-    )
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO timer_digests(id,owner_id,namespace,conversation_id,slot_ms,text,item_count,
-           created_ms,delivered_ms) VALUES(?,?,?,?,1,?,1,1,NULL)",
-    )
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(c.owner.to_string())
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(c.conversation.to_string())
-    .bind(format!(
-        "Digest with files.\n{marker}\n[orkestr-attachment manifest={unknown} reference={unknown} name=\"lost.pdf\"]\n- 07:00 Low signal {marker}"
-    ))
-    .execute(&mut db)
-    .await
-    .unwrap();
-    db.close().await.unwrap();
     let export = ExportDir {
         dir: c.root.clone(),
         gid: None,
@@ -414,56 +392,12 @@ async fn posts_and_digests_carry_their_files() {
     let mut driver = binding(&c, scope);
     driver.attachment_export = Some(&export);
     assert_eq!(driver.drive_posts().await.unwrap(), 1);
-    assert_eq!(driver.drive_digests().await.unwrap(), 1);
     let rows = sends(&c).await;
     let texts: Vec<&str> = rows.iter().map(|row| row.2.as_str()).collect();
-    assert_eq!(texts.len(), 4, "{texts:?}");
+    assert_eq!(texts.len(), 2, "{texts:?}");
     assert!(texts[0].contains("Post with a file.") && texts[1].is_empty());
-    assert!(texts[2].contains("Digest with files.") && texts[3].is_empty());
-    assert!(texts[2].contains("Not sent on WhatsApp: lost.pdf (unavailable)."));
-    // A digest line that carries a flattened marker shows no raw marker.
-    assert!(texts[2].contains("- 07:00 Low signal "));
-    assert!(!texts[2].contains("orkestr-attachment"), "{}", texts[2]);
-    c.cleanup().await;
-}
-
-/// A digest collects several answers: every file goes, in further messages if
-/// one is full.
-#[tokio::test]
-async fn a_digest_with_many_files_sends_them_all() {
-    use orkestr_v2_server::message_attachments::ExportDir;
-    let c = Case::new(true).await;
-    let scope = send_scope(&c.provision_whatsapp().await);
-    let markers = files(&c, 9).await;
-    let mut db = raw(&c).await;
-    sqlx::query(
-        "INSERT INTO timer_digests(id,owner_id,namespace,conversation_id,slot_ms,text,item_count,
-           created_ms,delivered_ms) VALUES(?,?,?,?,1,?,1,1,NULL)",
-    )
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(c.owner.to_string())
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(c.conversation.to_string())
-    .bind(format!("Digest: nine files.\n{markers}"))
-    .execute(&mut db)
-    .await
-    .unwrap();
-    db.close().await.unwrap();
-    let export = ExportDir {
-        dir: c.root.clone(),
-        gid: None,
-    };
-    let mut driver = binding(&c, scope);
-    driver.attachment_export = Some(&export);
-    assert_eq!(driver.drive_digests().await.unwrap(), 1);
-    assert_eq!(driver.drive_digests().await.unwrap(), 0);
-    let texts: Vec<String> = sends(&c).await.into_iter().map(|row| row.2).collect();
-    // Two texts and nine files.
-    assert_eq!(texts.len(), 11, "{texts:?}");
-    assert!(texts[0].contains("Digest: nine files."));
-    assert!(texts[8].contains("file-7.txt, file-8.txt"), "{texts:?}");
-    assert_eq!(texts.iter().filter(|text| text.is_empty()).count(), 9);
-    assert!(!texts.concat().contains("Not sent"));
+    assert!(texts[0].contains("Not sent on WhatsApp: lost.pdf (unavailable)."));
+    assert!(!texts[0].contains("orkestr-attachment"), "{}", texts[0]);
     c.cleanup().await;
 }
 

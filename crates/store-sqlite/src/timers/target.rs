@@ -106,9 +106,18 @@ pub(super) async fn listings_in(
     let mut result = Vec::with_capacity(rows.len());
     for row in &rows {
         let namespace = Uuid::parse_str(row.get("namespace")).map_err(unavailable)?;
+        let policy = super::policy::read_in(tx, owner, namespace).await?;
+        let mut stats = super::outcome::stats_in(tx, owner, namespace).await?;
+        if stats.waiting_since_ms.is_some() && policy.trigger.iter().any(|t| t.mail.is_some()) {
+            let generation = row.get("generation");
+            let now_ms = super::authority::store_clock(tx).await?;
+            let (starts, _) =
+                super::trigger::recent_starts(tx, owner, namespace, generation, now_ms).await?;
+            stats.mail_limit = starts >= super::mail_start::DAILY_MAX;
+        }
         result.push(TimerListing {
-            policy: super::policy::read_in(tx, owner, namespace).await?,
-            stats: super::outcome::stats_in(tx, owner, namespace).await?,
+            policy,
+            stats,
             detail: detail_in(tx, owner, row).await?,
             label: row.get("target_label"),
             source_thread_id: row.get("target_thread"),

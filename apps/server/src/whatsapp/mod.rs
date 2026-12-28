@@ -12,6 +12,7 @@ pub(crate) mod presentation_http;
 pub mod rendering;
 #[cfg(unix)]
 pub mod route;
+pub mod tables;
 pub mod whatsapp_chats;
 pub(crate) mod whatsapp_chats_http;
 

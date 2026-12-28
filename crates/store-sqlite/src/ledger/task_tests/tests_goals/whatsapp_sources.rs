@@ -317,3 +317,67 @@ fn goal_source_words_are_canonical_and_unambiguous() {
     assert_ne!(add("A\" done when \"B", "C"), add("A", "B\" done when \"C"));
     assert_ne!(add("A done when B", "C"), add("A", "B done when C"));
 }
+
+#[tokio::test]
+async fn whatsapp_sets_and_clears_the_target_and_date_of_a_goal() {
+    let lab = Lab::new().await;
+    let (store, owner, adapter) = (lab.store(), lab.case.owner(), lab.case.adapter());
+    let steps = [
+        (
+            json!({"kind": "add", "fields": {"title": "Sample", "done_when": "Public",
+                "target": "50 per week", "due": "2020-01-31"}}),
+            (
+                Some("50 per week"),
+                Some("2020-01-31"),
+                Some(GoalPace::Late),
+            ),
+        ),
+        (
+            json!({"kind": "edit", "goal_n": 1, "fields": {"due": "2999-01-31"}}),
+            (
+                Some("50 per week"),
+                Some("2999-01-31"),
+                Some(GoalPace::OnTime),
+            ),
+        ),
+        (
+            json!({"kind": "edit", "goal_n": 1, "fields": {"target": "", "due": ""}}),
+            (None, None, Some(GoalPace::NoDate)),
+        ),
+        (json!({"kind": "pause", "goal_n": 1}), (None, None, None)),
+        (
+            json!({"kind": "resume", "goal_n": 1}),
+            (None, None, Some(GoalPace::NoDate)),
+        ),
+        (
+            json!({"kind": "done", "goal_n": 1}),
+            (None, None, Some(GoalPace::Done)),
+        ),
+    ];
+    for (mut body, want) in steps {
+        let key = Uuid::new_v4();
+        body["command_id"] = json!(key);
+        let change = source(body);
+        let (message, _) = store
+            .ledger_whatsapp_goal_source(adapter, owner, &lab.c, &change)
+            .await
+            .unwrap();
+        store
+            .ledger_whatsapp_goal_command(adapter, owner, &lab.c, &envelope(key, &message, &change))
+            .await
+            .unwrap();
+        let page = store
+            .ledger_whatsapp_goals(adapter, owner, &lab.c)
+            .await
+            .unwrap();
+        let goal = &page.goals[0];
+        assert_eq!(
+            (goal.target.as_deref(), goal.due.as_deref(), goal.pace),
+            want
+        );
+    }
+    let bad = json!({"command_id": Uuid::new_v4(), "kind": "edit", "goal_n": 1,
+        "fields": {"due": "2027-02-30"}});
+    assert!(!source(bad).is_valid());
+    lab.finish().await;
+}

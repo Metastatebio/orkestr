@@ -3,7 +3,8 @@ use super::*;
 
 #[tokio::test]
 async fn rejected_model_survives_settlement_and_the_window_closes_before_its_deadline() {
-    use orkestr_v2_contracts::{ExecutionFailureClass, ExecutionPhase};
+    use crate::production_runtime::broken_turn;
+    use orkestr_v2_contracts::{task_center::BrokenCause, ExecutionFailureClass, ExecutionPhase};
 
     let w = Window::open().await;
     let fast = w.ready_fast().await;
@@ -85,6 +86,24 @@ async fn rejected_model_survives_settlement_and_the_window_closes_before_its_dea
         status.failure.unwrap().class,
         ExecutionFailureClass::ModelUnavailable
     );
+    // Were it the turn of a timer, the owner would see it with its button.
+    let source = &w.source.input_message_id;
+    sqlx::query("UPDATE messages SET request_key='timer:synthetic' WHERE id=?")
+        .bind(source.to_string())
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let later = crate::conversation_resources::now_ms() + 3_600_000;
+    let mut c = store.pool.acquire().await.unwrap();
+    let owner = w.f.owner.to_string();
+    let broken = broken_turn::broken_turns(&mut c, &owner, later, None)
+        .await
+        .unwrap();
+    drop(c);
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].run_id, deep.run.run_id);
+    assert_eq!(broken[0].cause, BrokenCause::Provider);
+    assert!(broken[0].can_start);
     store
         .recover_retired_execution_window_authenticated(
             &w.browser_credential,

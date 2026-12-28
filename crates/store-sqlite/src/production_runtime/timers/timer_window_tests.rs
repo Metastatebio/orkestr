@@ -34,7 +34,6 @@ async fn timer_context_validation_preserves_store_outage_and_auth_fence() {
             "trigger discovery",
             scheduler.pending_timer_trigger_namespaces(1).await.err(),
         ),
-        ("digest", scheduler.generate_timer_digests().await.err()),
         (
             "timer admission",
             scheduler

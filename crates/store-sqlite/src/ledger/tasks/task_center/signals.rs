@@ -2,12 +2,13 @@
 use super::{page::Page, sql, unavailable, Conn, ResourceError, Result};
 use crate::production_runtime::cut_release::{occurred_ms, release_stop, CUT_RELEASE_SLACK_MS};
 use orkestr_v2_contracts::task_center::{
-    NeglectSignal, SignalListPage, SignalListQuery, SignalPreview, SignalScope, SignalState,
+    NeglectSignal, SignalEvidence, SignalKind, SignalListPage, SignalListQuery, SignalPreview,
+    SignalScope, SignalState,
 };
 use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     future::poll_fn,
     sync::OnceLock,
 };
@@ -233,6 +234,53 @@ fn row_decode_error(error: &sqlx::Error) -> bool {
         error,
         sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)
     )
+}
+
+/// The first raised signal of each chat, and how many more it has. A state
+/// that cannot be verified is not stuck work, so its statement is left out.
+/// A signal about one of `runs` is left out too: that turn has its own line.
+pub(super) async fn stuck(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+    cuts: &str,
+    runs: &HashSet<String>,
+) -> Result<HashMap<Uuid, (SignalKind, i64, u32)>> {
+    let mut chats = HashMap::<_, (SignalKind, i64, u32)>::new();
+    let scope = conversation_scope(c, owner, None).await?;
+    if scope.eligible.is_empty() {
+        return Ok(chats);
+    }
+    let scope = serde_json::to_string(&scope).map_err(unavailable)?;
+    for statement in &statements()[..5] {
+        let query = query(statement, owner, now, &scope, None, cuts);
+        read_candidates(c, query, owner, now, &mut |signal: NeglectSignal| {
+            if signal.evidence.iter().any(|evidence| {
+                matches!(evidence, SignalEvidence::Core { source_id, .. } if runs.contains(source_id))
+            }) {
+                return Ok(());
+            }
+            let since = signal.evidence.first().map(|evidence| match evidence {
+                SignalEvidence::Work { evidence } => evidence.source_ms,
+                SignalEvidence::Core { source_ms, .. } => *source_ms,
+            });
+            if let (SignalState::Raised, Some(since)) = (signal.state, since) {
+                chats
+                    .entry(signal.conversation_id.0)
+                    .and_modify(|(kind, first, more)| {
+                        *more += 1;
+                        // A failed job says more than an open task behind it.
+                        if signal.kind == SignalKind::ExecutionFailed && *kind != signal.kind {
+                            (*kind, *first) = (signal.kind, since);
+                        }
+                    })
+                    .or_insert((signal.kind, since, 0));
+            }
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(chats)
 }
 
 pub(super) async fn previews(

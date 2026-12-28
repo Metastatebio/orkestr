@@ -8,7 +8,7 @@
 // stranded, or retires it visibly. It then wakes the dispatcher, which repeats every check.
 // Each tick also releases the queue holds of the release cuts this process accepted
 // (`cut_release::CutReleases`), and a separate sweep retires deferred host results after their
-// cut has left the release pass.
+// cut has left the release pass. A task of its own measures the service levels once a minute.
 use crate::cut_release::CutReleases;
 use orkestr_v2_store_sqlite::Store;
 use std::{sync::Arc, time::Duration};
@@ -16,6 +16,7 @@ use tokio::time::Instant;
 use tokio::{sync::watch, task::JoinHandle};
 
 const PERIOD: Duration = Duration::from_secs(5);
+const SERVICE_LEVELS_PERIOD: Duration = Duration::from_secs(60);
 const HOST_RESULT_SWEEP_PERIOD: Duration = Duration::from_secs(60);
 /// Continuations moved per pass; a full pass is followed by another one at
 /// once, at most `PASSES` times before the next tick.
@@ -53,6 +54,19 @@ pub fn start_waking(
     cut_releases: Option<Arc<CutReleases>>,
 ) -> LedgerObserver {
     let (stop, mut stopped) = watch::channel(false);
+    let (levels, mut measuring) = (store.clone(), stopped.clone());
+    tokio::spawn(async move {
+        while !*measuring.borrow() {
+            crate::status::service_levels::measure(&levels).await;
+            if let Err(error) = levels.close_ended_alerts().await {
+                eprintln!("orkestr-v2-server operator_alerts close_failed error={error:?}");
+            }
+            tokio::select! {
+                _ = measuring.changed() => return,
+                _ = tokio::time::sleep(SERVICE_LEVELS_PERIOD) => {}
+            }
+        }
+    });
     let handle = tokio::spawn(async move {
         let mut next_host_result_sweep = Instant::now();
         loop {
@@ -68,6 +82,9 @@ pub fn start_waking(
                         break;
                     }
                 }
+            }
+            if let Err(error) = store.ledger_take_in_chats().await {
+                eprintln!("orkestr-v2-server ledger_take_in pass_failed error={error:?}");
             }
             // Work-accountability recovery is independent of continuation admission.
             // A missing disposition is visible, but never launches a repair loop.

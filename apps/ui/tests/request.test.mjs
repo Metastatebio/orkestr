@@ -473,6 +473,11 @@ test('Task Center and the task ledger allow scoped paths and retain mutation CSR
         ['POST', '/api/v2/ledger/commands'],
         ['GET', '/api/v2/sidebar?include_hidden=true&include_goals=true'],
         ['GET', '/api/v2/task-center/counters'],
+        ['GET', '/api/v2/task-center/service-levels'],
+        ['GET', '/api/v2/task-center/today'],
+        ['POST', `/api/v2/conversations/${id}/inputs/${id}/start`],
+        ['POST', `/api/v2/conversations/${id}/inputs/${id}/drop`],
+        ['POST', `/api/v2/conversations/${id}/runs/${id}/start-again`],
         ['GET', `/api/v2/task-center/tasks?status=ready_for_review&conversation=${id}&cursor=opaque%2Bfixture%26more&limit=50`],
         ['GET', '/api/v2/task-center/threads?cursor=more&limit=50'],
         ['GET', '/api/v2/task-center/threads?goals=with_goals&search=sample%20review&cursor=more%2Bthreads'],
@@ -485,7 +490,6 @@ test('Task Center and the task ledger allow scoped paths and retain mutation CSR
         ['PUT', `/api/v2/conversations/${id}/ledger/system-limits`],
         ['PUT', `/api/v2/task-center/goals/${id}`],
         ['GET', `/api/v2/task-center/goals/${id}/history?before=42`],
-        ['POST', '/api/v2/task-center/enrollment-plan'],
         ['GET', `/api/v2/task-center/enrollment-policy?conversation=${id}`],
         ['PUT', `/api/v2/task-center/enrollment-policy?conversation=${id}`],
     ]) {
@@ -541,10 +545,10 @@ test('Task Center and the task ledger allow scoped paths and retain mutation CSR
         ['GET', `/api/v2/task-center/goals?conversation=${id}&unsupported=1`],
         ['GET', '/api/v2/task-center/tasks/../counters'],
         ['PUT', '/api/v2/task-center/counters'],
+        ['PUT', '/api/v2/task-center/service-levels'],
         ['PUT', '/api/v2/task-center/tasks'],
         ['POST', '/api/v2/task-center/threads'],
-        ['POST', '/api/v2/task-center/enrollment-apply'],
-        ['POST', '/api/v2/task-center/enrollment-undo'],
+        ['POST', '/api/v2/task-center/enrollment-plan'],
     ]) {
         await assert.rejects(execute({recv: async () => ({...base, method, path})}, () => assert.fail('fetch must not run')), /Invalid API path/, `${method} ${path}`);
     }

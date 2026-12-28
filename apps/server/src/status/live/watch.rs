@@ -214,7 +214,7 @@ mod tests {
             "counters?owner=synthetic",
             "tasks",
             "threads",
-            "enrollment-plan",
+            "enrollment-policy",
         ] {
             assert_eq!(floor(&format!("/api/v2/task-center/{route}")), None);
         }

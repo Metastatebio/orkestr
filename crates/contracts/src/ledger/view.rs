@@ -248,6 +248,16 @@ impl NeedsYouRequest {
     pub fn is_optional_goal_review(&self) -> bool {
         self.goal_review.is_some() && !self.request.blocking
     }
+
+    /// A current, required question.
+    pub fn requires_owner(&self, now_ms: i64) -> bool {
+        self.request.blocking
+            && self.request.state == RequestState::Open
+            && self
+                .request
+                .expires_ms
+                .is_none_or(|expires| expires > now_ms)
+    }
 }
 
 /// `GET /api/v2/ledger/needs-you`. Counts include requests outside the card limit.

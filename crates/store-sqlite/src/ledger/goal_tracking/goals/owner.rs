@@ -79,7 +79,7 @@ pub(in crate::ledger) async fn set(
             ctx,
             &conversation,
             order,
-            &cmd.fields,
+            authored(&cmd.fields, GoalState::default()),
             cmd.position,
             cmd.tell_thread,
         )
@@ -92,27 +92,22 @@ pub(super) async fn create(
     ctx: &Ctx<'_>,
     conversation: &str,
     order: Vec<LedgerGoalId>,
-    fields: &GoalFields,
+    mut state: GoalState,
     position: Option<u32>,
     tell_thread: bool,
 ) -> Result<LedgerReceipt> {
-    if !fields.is_valid() {
-        return Err(ResourceError::Invalid);
+    if state.status.is_open() {
+        check_open_room(c, &ctx.owner, conversation).await?;
     }
     if order.len() >= GOALS_PER_CONVERSATION {
         return Err(ResourceError::Conflict("ledger_goal_limit"));
     }
     let id = LedgerGoalId(Uuid::new_v4());
     let priority = order::arrange(c, ctx, conversation, order, id, position).await?;
-    let state = authored(
-        fields,
-        GoalState {
-            as_of_ms: Some(ctx.now),
-            priority: Some(priority),
-            notify_revision: tell_thread.then_some(1),
-            ..Default::default()
-        },
-    );
+    state.as_of_ms = Some(ctx.now);
+    state.priority = Some(priority);
+    state.done_ms = (state.status == GoalStatus::Done).then_some(ctx.now);
+    state.notify_revision = tell_thread.then_some(1);
     sqlx::query(
         "INSERT INTO ledger_goals(id,owner_id,conversation_id,state,revision,last_actor)
          VALUES(?,?,?,?,1,'owner')",
@@ -147,6 +142,9 @@ pub(super) async fn edit(
             revision: stored.revision,
         });
         return Ok(receipt);
+    }
+    if state.status.is_open() && !old.status.is_open() {
+        check_open_room(c, &ctx.owner, conversation).await?;
     }
     if state.title != old.title || state.objective != old.objective {
         cancel_previous_proposal(c, ctx, id).await?;
@@ -184,7 +182,7 @@ async fn record(
     Ok(receipt)
 }
 
-fn authored(fields: &GoalFields, previous: GoalState) -> GoalState {
+pub(super) fn authored(fields: &GoalFields, previous: GoalState) -> GoalState {
     GoalState {
         title: fields.title.clone(),
         objective: Some(fields.objective.clone()),

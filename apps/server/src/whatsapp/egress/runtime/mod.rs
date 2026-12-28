@@ -5,7 +5,7 @@
 //! nothing here runs. It holds the egress authority (a reserved supervisor
 //! context authenticated with its own machine credential, and one automatic
 //! reply route per manifest binding), a producer that turns Core state (run
-//! replies, command answers, notices, conversation posts, timer digests) into
+//! replies, command answers, notices, conversation posts) into
 //! queued sends for every bound binding, and a dispatcher that writes due
 //! sends to the account's current leaf session. Every attempt is reserved in
 //! the Store before its bytes are handed to the connection, and every Store
@@ -50,7 +50,7 @@ pub type EgressHandle = Arc<EgressShared>;
 pub struct ProducerStats {
     /// Work reads: one autocommit statement each.
     pub(crate) work_reads: AtomicU64,
-    /// Binding passes (observer slices, posts and digests of one binding).
+    /// Binding passes (observer slices, posts of one binding).
     pub(crate) binding_passes: AtomicU64,
     /// Restarts of the producer task after it ended.
     pub(crate) restarts: AtomicU64,

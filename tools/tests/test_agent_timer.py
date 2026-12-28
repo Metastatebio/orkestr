@@ -68,7 +68,7 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
             return self._reply(201, {'changed': True, 'timer': timer('n', body['label'])})
         if path == '/agent-timers/upsert' and self.command == 'POST':
             if body['label'] == 'Busy':
-                return self._reply(409, {'code': 'agent_timer_busy'})
+                return self._reply(409, {'code': 'agent_timer_busy', 'message': 'Try again later'})
             # The server moves the timer with this label: always the same one.
             return self._reply(200, {'changed': True, 'timer': timer(CHECK, body['label'])})
         if path == f'/agent-timers/{CHECK}/control':
@@ -214,6 +214,25 @@ class AgentTimerClient(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {'ORKESTR_V2_AGENT_TIMER_GRANT': 'short'}):
             code, _, err = self.run_cli('list')
         self.assertEqual((code, json.loads(err)['code']), (TIMER.ERROR_EXIT, 'grant_missing_or_invalid'))
+
+    def test_mail_start(self):
+        code, _, _ = self.run_cli('create', '--label', 'Bank', '--mail', 'Work', '--sender', 'bank.example',
+                                  '--subject', 'loan', '--subject', 'offer', '--text', 'Read it.')
+        self.assertEqual(code, 0)
+        self.assertEqual(FakeV2.calls[-1][2]['schedule'], {
+            'kind': 'mail', 'account': 'Work', 'from': 'bank.example', 'subject': ['loan', 'offer']})
+        code, _, err = self.run_cli('upsert', '--label', 'Busy', '--mail', 'Work', '--subject', 'loan', '--text', 'x')
+        self.assertNotEqual(code, 0)
+        self.assertIn('Try again later', err)
+        calls = len(FakeV2.calls)
+        for extra, refused in ((('--mail', 'Work'), 'mail_needs_sender_or_subject'),
+                               (('--daily', '08:00', '--timezone', 'UTC', '--sender', 'a.example'),
+                                'sender_and_subject_need_mail')):
+            code, _, err = self.run_cli('create', '--label', 'Bank', *extra, '--text', 'Read it.')
+            self.assertNotEqual(code, 0)
+            self.assertIn(refused, err)
+        self.assertEqual(len(FakeV2.calls), calls)
+        self.assertEqual(json.loads(self.run_cli('list')[1])['mail_accounts'], [])
 
     def test_instructions_and_provisioned_grant_file(self):
         code, out, _ = self.run_cli('instructions')

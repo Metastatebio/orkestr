@@ -92,11 +92,14 @@ mod retire;
 mod rollback;
 mod rows;
 mod satisfy;
+mod service_levels;
 mod source;
 #[path = "requests/staged_question.rs"]
 pub(crate) mod staged_question;
 #[path = "system/system_admit.rs"]
 pub(crate) mod system_admit;
+#[path = "system/system_deadline.rs"]
+pub(crate) mod system_deadline;
 #[path = "system/system_gate.rs"]
 mod system_gate;
 #[path = "system/system_inputs.rs"]
@@ -210,6 +213,9 @@ mod tests_request_sources;
 #[path = "request_tests/tests_respond.rs"]
 mod tests_respond;
 #[cfg(test)]
+#[path = "work_tests/tests_service_levels.rs"]
+mod tests_service_levels;
+#[cfg(test)]
 #[path = "request_tests/tests_stranded_answer.rs"]
 mod tests_stranded_answer;
 #[cfg(test)]
@@ -221,6 +227,9 @@ mod tests_system_cut;
 #[cfg(test)]
 #[path = "system_tests/tests_system_cut_order.rs"]
 mod tests_system_cut_order;
+#[cfg(test)]
+#[path = "system_tests/tests_system_deadline.rs"]
+mod tests_system_deadline;
 #[cfg(test)]
 #[path = "system_tests/tests_system_rules.rs"]
 mod tests_system_rules;
@@ -272,7 +281,11 @@ pub use whatsapp::WhatsappLedgerFooter;
 pub(crate) use binding::on_admission as bind_natural_reply_on_admission;
 pub(crate) use caller::Caller;
 pub(crate) use command::ledger_apply;
-pub(crate) use goals::{enabled as goals_enabled, take_notice as take_goal_notice};
+pub(crate) use goals::{
+    draft_weekly_overview, enabled as goals_enabled, take_notice as take_goal_notice,
+    write_weekly_overview,
+};
+pub use goals::{WeeklyOverview, WEEKLY_OVERVIEW_KEY};
 pub use request_source_rollback::*;
 pub use rollback::*;
 use source::{binding_input, owner_message, relayed_message, OwnerInput};
@@ -502,7 +515,9 @@ impl Store {
 
     /// Enroll (or unenroll) a conversation in the ledger pilot (owner
     /// browser session). Returns whether this call changed the enrollment.
-    /// Existing ledger rows stay; only agent commands need the enrollment.
+    /// Leaving is the same opt-out as in the settings, so Core does not take
+    /// the chat in again. Existing ledger rows stay; only agent commands need
+    /// the enrollment.
     pub async fn ledger_enroll(
         &self,
         credential: &str,
@@ -515,6 +530,8 @@ impl Store {
         }
         let mut tx = self.ledger_owner_scope(credential, owner, true).await?;
         crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
+        let (me, id) = (owner.to_string(), conversation.to_string());
+        enrollment::change(&mut tx, &me, &id, Some(enrolled), None).await?;
         let changed = if enrolled {
             sqlx::query("INSERT OR IGNORE INTO ledger_enrollments(owner_id,conversation_id,enrolled_ms) VALUES(?,?,?)")
                 .bind(owner.to_string()).bind(conversation.to_string()).bind(now_ms())

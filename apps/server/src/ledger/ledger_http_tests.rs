@@ -107,6 +107,20 @@ async fn enroll(case: &Case) {
         (200, Some(true)),
         "{value}"
     );
+    // The footer is off until the owner chooses it.
+    let headers = browser(case);
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    let path = format!(
+        "/api/v2/task-center/enrollment-policy?conversation={}",
+        case.conversation
+    );
+    let body = json!({"conversation": case.conversation, "footer_mode": "compact"}).to_string();
+    let (status, value) = send(&case.state, "PUT", &path, &headers, &body).await;
+    assert_eq!(
+        (status, value["footer_mode"].as_str()),
+        (200, Some("compact")),
+        "{value}"
+    );
 }
 
 #[tokio::test]

@@ -5974,7 +5974,7 @@
     "command": "goals_tasks",
     "id": "07ae677e-82c1-5210-9465-cd2cb63448ba",
     "scrub_text": false,
-    "text": "Goals (0)\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Goals (0)\nTo start one: /goal add <title>\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,
@@ -6073,7 +6073,7 @@
     "command": "goals_tasks",
     "id": "a0bd7fc7-fe8c-5297-be4b-eb48c0473880",
     "scrub_text": false,
-    "text": "Goals (10)\n1. Goal 1. Active.\n2. Goal 2. Active.\n3. Goal 3. Active.\n4. Goal 4. Active.\n5. Goal 5. Active.\n6. Goal 6. Active.\n7. Goal 7. Active.\n8. Goal 8. Active.\n+2 more\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Goals (10)\n1. Goal 1. Active.\n2. Goal 2. Active.\n3. Goal 3. Active.\n+7 more\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,
@@ -7156,7 +7156,7 @@
     "command": "goals_tasks",
     "id": "0c00c0c5-a28c-5f81-a683-6ae9cb0e2851",
     "scrub_text": false,
-    "text": "Added as goal 4. Also: /goal 4 edit …, /goal 4 pause, /goal 4 done, /goal 4 first\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Added as goal 4. Also: /goal 4 edit …, /goal 4 target …, /goal 4 by <date>, /goal 4 pause, /goal 4 done, /goal 4 first\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,
@@ -7248,7 +7248,7 @@
     "command": "goals_tasks",
     "id": "c437b979-9e47-5e20-a998-19fa05dd81bb",
     "scrub_text": false,
-    "text": "Added as goal 5. Also: /goal 5 edit …, /goal 5 pause, /goal 5 done, /goal 5 first\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Added as goal 5. Also: /goal 5 edit …, /goal 5 target …, /goal 5 by <date>, /goal 5 pause, /goal 5 done, /goal 5 first\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,
@@ -7340,7 +7340,7 @@
     "command": "goals_tasks",
     "id": "72151945-331e-5665-b691-80901a897fb6",
     "scrub_text": false,
-    "text": "Added as goal 6. Also: /goal 6 edit …, /goal 6 pause, /goal 6 done, /goal 6 first\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Added as goal 6. Also: /goal 6 edit …, /goal 6 target …, /goal 6 by <date>, /goal 6 pause, /goal 6 done, /goal 6 first\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,
@@ -7432,7 +7432,7 @@
     "command": "goals_tasks",
     "id": "cea34e7a-8af9-5d2b-85fa-57321d918ccf",
     "scrub_text": false,
-    "text": "Added as goal 7. Also: /goal 7 edit …, /goal 7 pause, /goal 7 done, /goal 7 first\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Added as goal 7. Also: /goal 7 edit …, /goal 7 target …, /goal 7 by <date>, /goal 7 pause, /goal 7 done, /goal 7 first\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,
@@ -7461,7 +7461,7 @@
     "command": "goals_tasks",
     "id": "e9d442ea-07ec-5f65-a8b6-739b36d4f7ab",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -7490,7 +7490,7 @@
     "command": "goals_tasks",
     "id": "a1156842-f4f0-5566-b8b3-d162c997a892",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -7669,7 +7669,7 @@
     "command": "goals_tasks",
     "id": "0abbe863-7d63-599a-bc06-76657bfd132d",
     "scrub_text": false,
-    "text": "Added as goal 8. Also: /goal 8 edit …, /goal 8 pause, /goal 8 done, /goal 8 first\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Added as goal 8. Also: /goal 8 edit …, /goal 8 target …, /goal 8 by <date>, /goal 8 pause, /goal 8 done, /goal 8 first\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,
@@ -7727,7 +7727,7 @@
     "command": "goals_tasks",
     "id": "71271897-401c-544d-97de-7d12f353e738",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -7846,7 +7846,7 @@
     "command": "goals_tasks",
     "id": "c468b046-cff8-59b7-a5bb-6a3e31ba716a",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -8305,7 +8305,7 @@
     "command": "goals_tasks",
     "id": "1e713dc2-319f-59c0-acec-a09eec8497ae",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -8334,7 +8334,7 @@
     "command": "goals_tasks",
     "id": "2191e8d9-61bf-5c2c-ad4a-7e2b330f3a7a",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -8363,7 +8363,7 @@
     "command": "goals_tasks",
     "id": "ecaf1c5e-7e3a-5693-b3d8-192348356836",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -8392,7 +8392,7 @@
     "command": "goals_tasks",
     "id": "5ed5da1d-417d-563d-841c-55e85dbd9f24",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -8421,7 +8421,7 @@
     "command": "goals_tasks",
     "id": "67f2f52b-8f9d-513a-a554-d5db66a42bb8",
     "scrub_text": false,
-    "text": "Use /goal, /goal add <title> [| done when <text>], or /goal N edit <title>|pause|done|first."
+    "text": "Use /goal, /goal add <title> [| target <text>] [| by <date>] [| done when <text>], or /goal N edit <title>|target <text>|by <date>|pause|resume|done|first. Write \"none\" to clear a target or date."
    },
    "history": [],
    "lanes_enabled": false,
@@ -8542,7 +8542,7 @@
     "command": "goals_tasks",
     "id": "5e715b4c-b8bf-5ffb-affd-ceb28fbd7638",
     "scrub_text": false,
-    "text": "Added as goal 9. Also: /goal 9 edit …, /goal 9 pause, /goal 9 done, /goal 9 first\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Added as goal 9. Also: /goal 9 edit …, /goal 9 target …, /goal 9 by <date>, /goal 9 pause, /goal 9 done, /goal 9 first\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,
@@ -8713,7 +8713,7 @@
     "command": "goals_tasks",
     "id": "d67b7565-03a3-52dd-afbf-3da0092ba437",
     "scrub_text": false,
-    "text": "Added as goal 10. Also: /goal 10 edit …, /goal 10 pause, /goal 10 done, /goal 10 first\n\n⚙️ /goal · handled by the adapter, no model turn"
+    "text": "Added as goal 10. Also: /goal 10 edit …, /goal 10 target …, /goal 10 by <date>, /goal 10 pause, /goal 10 done, /goal 10 first\n\n⚙️ /goal · handled by the adapter, no model turn"
    },
    "history": [],
    "lanes_enabled": false,

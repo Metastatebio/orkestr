@@ -17,8 +17,8 @@ use super::text::py_strip;
 use crate::whatsapp::automatic_reply_transport::{file_part, sent_length};
 use orkestr_v2_application::runtime::{Result, RuntimeStoreError};
 use orkestr_v2_contracts::{
-    attachment_name, name_attachments, AttachmentManifest, AttachmentReference, AttachmentState,
-    ConversationId, OwnerId,
+    attachment_name, AttachmentManifest, AttachmentReference, AttachmentState, ConversationId,
+    OwnerId,
 };
 use orkestr_v2_store_sqlite::{
     attachment_store::AttachmentError, whatsapp_egress::ReplyPart, Store,
@@ -194,6 +194,8 @@ pub struct FilePolicy {
     pub enabled: bool,
     /// The binding takes files (`attachments`).
     pub attachments: bool,
+    /// Markdown tables go as pictures and an Excel file.
+    pub tables: bool,
 }
 
 /// One file that goes with the reply.
@@ -253,13 +255,6 @@ pub fn fit(output: &Output, files: &[AttachmentReference]) -> (Output, Vec<Attac
         output.parts.push(not_sent.join("\n"));
     }
     (output, kept)
-}
-
-/// `text` with every marker inside a line replaced by its file name. A timer
-/// digest flattens and cuts the answers it sums up, so a marker there is no
-/// line of its own and may lack its end.
-pub fn name_inline_markers(text: &str) -> String {
-    name_attachments(text).0
 }
 
 /// Core reads of the reply-file step.

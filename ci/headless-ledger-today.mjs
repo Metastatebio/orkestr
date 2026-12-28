@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { A, C } from './headless-workspace-mock.mjs';
 import { uuid } from './headless-workspace-fixtures.mjs';
 import { request } from './headless-needs-you.mjs';
+import { answerInList, startOrDrop } from './headless-answer-in-list.mjs';
 import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
 
 const COUNTERS = '/api/v2/task-center/counters';
 
-export async function ledgerToday({ page, state, origin, screenshot }) {
+export async function ledgerToday({ page, state, origin, phone, screenshot }) {
   const saved = { ledgerItems: state.ledgerItems, taskCenter: state.taskCenter, liveChannel: state.liveChannel };
   const question = request(41, A, 'Assistant', 'information', 'Which title should we use for the report?');
   const input = uuid(4201);
@@ -26,6 +27,8 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
   const old = 'The older report was filed.';
   const today = '.ledger-today';
   const needsYou = '[aria-labelledby="today-needs-you"]';
+  const stuck = '[aria-labelledby="today-stuck"]';
+  const running = '[aria-labelledby="today-running"]';
   const changed = '[aria-labelledby="today-changed"]';
   const goto = route => page.goto(`${origin}/${route}`, { waitUntil: 'domcontentloaded' });
   const noOverflow = async () => {
@@ -41,7 +44,14 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
   try {
     state.ledgerItems = [question];
     state.liveChannel = createLive();
-    state.taskCenter = { goalPageSize: 2, rows: [], threads: [
+    const chat = (n, title, minutes, fields) => ({ conversation: { id: uuid(n), title }, since_ms: now - minutes * 60_000, ...fields });
+    const work = { waiting_for_room: false, task: 'Check the sample list', next_step: 'Send the summary' };
+    state.taskCenter = { goalPageSize: 2, rows: [], remaining: 2,
+      stuck: [chat(4206, 'Broken export', 130, { kind: 'execution_failed', more: 2 })],
+      // A chat with a question is not listed a second time as running.
+      running: [{ ...chat(4207, 'Assistant', 5, work), conversation: { id: A, title: 'Assistant' } },
+        chat(4208, 'Sample list', 5, work), chat(4209, 'Late start', 2, { waiting_for_room: true })],
+      threads: [
       thread(A, 'Assistant'),
       thread(uuid(4204), 'Quiet thread'),
       thread(uuid(4205), 'Older report', { last_verified_progress: progress('deliverable', old, now - 25 * hour) }),
@@ -55,22 +65,30 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
     await page.waitForSelector(`${today} ${changed} li`);
     await page.waitForSelector(`${today} ${needsYou} li`);
     assert.equal(await page.$eval('.heading-title h2', node => node.textContent), 'Today');
-    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'A', 'A']);
-    assert.deepEqual(await headings(), ['Needs you', 'What changed']);
-    assert.deepEqual(await page.$$eval(`${today} ${needsYou} li`, rows => rows.map(row => row.textContent)),
-      [`Assistant · ${question.request.question} · Answer`]);
+    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'SECTION', 'SECTION', 'A']);
+    assert.deepEqual(await headings(), ['Needs you', 'Stuck', 'Running', 'What changed']);
+    const lines = group => page.$$eval(`${today} ${group} li`, rows =>
+      rows.map(row => [...row.children].filter(part => !part.matches('form')).map(part => part.textContent)));
+    const question1 = ['Assistant', await page.$eval(`${needsYou} time`, node => node.textContent),
+      question.request.question, `Next: ${question.request.after_answer}`, 'Open in the chat'];
+    assert.deepEqual(await lines(needsYou), [question1]);
+    assert.match(await page.$eval(`${needsYou} > p`, node => node.textContent), /^2 more chats have a question for you/);
+    assert.deepEqual(await lines(stuck), [['Broken export', '2 h', 'The last job did not finish · 2 more',
+      'Next: open the chat and start it again if you still need it']]);
+    assert.deepEqual(await lines(running), [
+      ['Sample list', '5 min', 'Check the sample list', 'Next: Send the summary'],
+      ['Late start', '2 min', 'Waiting for room', 'Next: starts by itself when another chat is done']]);
     assert.deepEqual(await page.$$eval(`${today} ${needsYou} li a`, links => links.map(link => link.getAttribute('href'))),
       [`#conversation/${A}`, `#conversation/${A}/request/${question.request.id}`]);
-    const time = await page.$eval(`${today} time`, node => node.textContent);
+    const time = await page.$eval(`${today} ${changed} time`, node => node.textContent);
     assert.ok(time.trim());
     assert.deepEqual(await page.$$eval(`${today} ${changed} li`, rows => rows.map(row => row.textContent)),
       [`Sample export · ${outcome} · ${time}`]);
     assert.deepEqual(await page.$$eval(`${today} ${changed} li a`, links => links.map(link => link.getAttribute('href'))),
       [`#conversation/${C}`, `#conversation/${C}/history?input=${input}&at=37`]);
-    assert.equal(await page.$(`${today} :is(button,input,select,details)`), null);
+    assert.equal(await page.$(`${today} :is(input,select,details)`), null);
     assert.equal(await page.$eval('.today-inbox', link => link.textContent + link.getAttribute('href')), 'Inbox#ledger/alerts');
     assert.equal(await page.$eval('.global-needs-you .ledger-count', badge => badge.checkVisibility()), false);
-    assert.equal(await page.$eval('.today-all', link => link.textContent), 'All threads');
     await noOverflow();
     await screenshot('populated');
 
@@ -85,33 +103,39 @@ export async function ledgerToday({ page, state, origin, screenshot }) {
       { timeout: 10000 }, changed, resolution);
     assert.equal(await page.$$eval(`${today} ${changed} li`, rows => rows.length), 1);
 
-    await page.click('.today-all');
-    await page.waitForSelector('.thread-other > summary', { visible: true });
-    await page.click('.thread-other > summary');
-    await page.waitForSelector('.thread-overview > button.task-center-more[aria-disabled=false]');
-    await page.click('.thread-overview > button.task-center-more[aria-disabled=false]');
-    await page.waitForFunction(text => document.querySelector('.thread-other').textContent.includes(text), {}, old);
-    const remaining = await page.$eval('.thread-other', node => node.innerText);
-    assert.ok(remaining.includes('Quiet thread') && remaining.includes(old));
-    await page.waitForSelector('.thread-overview a[href="#ledger/alerts"]');
+    // A group that cannot be read keeps its last reading and says from when it is.
+    state.todayUnreadable = ['stuck'];
+    state.taskCenter.stuck = [];
+    await page.waitForFunction(selector => /could not be read\. Last read /.test(document.querySelector(selector).textContent),
+      { timeout: 10000 }, stuck);
+    assert.equal((await lines(stuck)).length, 1);
+    assert.equal((await lines(running)).length, 2, 'the other groups stay current');
+    await screenshot('unreadable');
+    // The next good reading is shown without a reload.
+    delete state.todayUnreadable;
+    await page.waitForFunction(selector => document.querySelector(selector).textContent.includes('Nothing is stuck'),
+      { timeout: 10000 }, stuck);
     assert.equal(alerts(), priorAlerts, 'System alerts only load when opened');
-    assert.equal(state.ledgerPosts.length, writes, 'Today and All threads are read-only');
+    assert.equal(state.ledgerPosts.length, writes, 'Today is read-only');
 
     state.ledgerItems = [];
-    state.taskCenter.threads = [];
+    Object.assign(state.taskCenter, { threads: [], stuck: [], running: [] });
     await goto('#ledger');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector(`${today} ${needsYou} p`);
-    assert.deepEqual(await sections(), ['SECTION', 'A', 'A']);
-    assert.deepEqual(await headings(), ['Needs you']);
+    assert.deepEqual(await sections(), ['SECTION', 'SECTION', 'SECTION', 'A']);
+    assert.deepEqual(await headings(), ['Needs you', 'Stuck', 'Running']);
     assert.equal(await page.$eval(`${today} ${needsYou} p`, node => node.textContent), 'Nothing needs you');
     await noOverflow();
     await screenshot('empty');
-    for (const bookmark of ['overview', 'threads', 'coverage', 'goals']) {
+    for (const bookmark of ['all', 'all?status=waiting', 'overview', 'threads', 'coverage', 'goals']) {
       await goto(`#ledger/${bookmark}`);
       await page.waitForSelector(`${today} ${needsYou} p`);
     }
+    await answerInList({ page, state, origin, phone, screenshot });
+    await startOrDrop({ page, state, origin, phone, screenshot });
   } finally {
+    delete state.todayUnreadable;
     Object.assign(state, saved);
   }
 }

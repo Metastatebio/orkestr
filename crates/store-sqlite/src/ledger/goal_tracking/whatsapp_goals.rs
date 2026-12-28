@@ -385,6 +385,7 @@ pub(super) fn source_text(command: &WhatsappGoalCommand) -> String {
         Add => "goal add".to_owned(),
         Edit => format!("goal {target} edit"),
         Pause => format!("goal {target} pause"),
+        Resume => format!("goal {target} resume"),
         Done => format!("goal {target} done"),
         MakeMain => format!("goal {target} first"),
         Reorder => "goal order".to_owned(),
@@ -397,6 +398,14 @@ pub(super) fn source_text(command: &WhatsappGoalCommand) -> String {
     if let Some(done_when) = &command.done_when {
         text.push_str(" done when ");
         text.push_str(&quoted(done_when));
+    }
+    if let Some(target) = &command.target {
+        text.push_str(" target ");
+        text.push_str(&quoted(target));
+    }
+    if let Some(due) = &command.due {
+        text.push_str(" by ");
+        text.push_str(&quoted(due));
     }
     for selector in command.order.iter().flatten() {
         text.push(' ');
@@ -488,6 +497,11 @@ async fn replay_goal(
 }
 
 fn project_goal(n: u32, goal: LedgerGoal) -> WhatsappGoal {
+    // The limit uses the recorded status, also while a linked task is paused.
+    let status = goal
+        .recorded
+        .as_ref()
+        .map_or(goal.state.status, |recorded| recorded.status);
     let decision_ref = goal
         .pending_decision
         .filter(|request| request.state == RequestState::Open)
@@ -497,10 +511,16 @@ fn project_goal(n: u32, goal: LedgerGoal) -> WhatsappGoal {
         id: goal.id,
         title: goal.state.title,
         done_when: goal.state.objective,
-        status: match goal.state.status {
-            GoalStatus::Active | GoalStatus::Unknown => WhatsappGoalStatus::Active,
-            GoalStatus::Paused | GoalStatus::Failed => WhatsappGoalStatus::Paused,
+        target: goal.state.target,
+        due: goal.state.due,
+        pace: goal.pace,
+        status: match status {
+            GoalStatus::Paused => WhatsappGoalStatus::Paused,
             GoalStatus::Done => WhatsappGoalStatus::Done,
+            // Whatever counts against the limit is shown as active.
+            GoalStatus::Active | GoalStatus::Failed | GoalStatus::Unknown => {
+                WhatsappGoalStatus::Active
+            }
         },
         progress_text: goal.state.progress.clone(),
         progress: goal.state.progress,

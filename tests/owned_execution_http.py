@@ -138,8 +138,15 @@ class Case:
         self.cookie = headers["Set-Cookie"].split(";", 1)[0]
         self.csrf = body["csrf_token"]
         self.path = f"/api/v2/conversations/{self.conversation}"
+        self.leave_the_list(self.conversation)
         assert self.request(self.path + "/execution")[0] == 204
         assert not (self.home / "owned-execution").exists()
+
+    def leave_the_list(self, conversation):
+        """The scripts check exact provider input; a chat in the list gets work context."""
+        path = f"/api/v2/task-center/enrollment-policy?conversation={conversation}"
+        code, body, _ = self.request(path, "PUT", {"conversation": conversation, "enrolled": False})
+        assert code == 200 and body["opted_out"], (code, body)
 
     def stop(self):
         if self.process is not None:
