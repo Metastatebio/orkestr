@@ -409,6 +409,7 @@ async fn a_slow_answer_comes_later_and_a_silent_model_is_ended() {
     lab.no_process().await;
     for (uri, body) in [
         (LATEST, None),
+        (TODAY, None),
         (TURN, Some(json!({"request_id":"q","text":"Hi"}))),
     ] {
         assert_eq!(call(&lab.app, &key, uri, body).await.0, 401);
@@ -448,6 +449,8 @@ async fn a_key_opens_only_the_voice_routes_and_only_an_open_voice_chat() {
         let (status, refused) = call(&lab.app, &key, TURN, Some(body)).await;
         assert_eq!((status, &refused["status"]), (400, &json!("invalid")));
     }
+    let (status, today) = call(&lab.app, &key, TODAY, None).await;
+    assert_eq!((status, &today["inbox"]["rows"]), (200, &json!([])));
     // No end date.
     let ten_years = now_ms() + 10 * 365 * 86_400_000;
     let resource = resource(&lab.state);
@@ -456,7 +459,9 @@ async fn a_key_opens_only_the_voice_routes_and_only_an_open_voice_chat() {
     let mut db = database(lab.dir.path()).await;
     restrict(&mut db, &lab.grant.owner_id, &own, true).await;
     assert_eq!(lab.ask(&key, "q-1", "Hi").await.0, 404);
-    assert_eq!(call(&lab.app, &key, LATEST, None).await.0, 404);
+    for path in [LATEST, TODAY] {
+        assert_eq!(call(&lab.app, &key, path, None).await.0, 404);
+    }
 }
 
 #[tokio::test]

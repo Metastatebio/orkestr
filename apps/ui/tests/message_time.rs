@@ -67,6 +67,10 @@ fn a_reply_shows_only_what_core_knows_about_whatsapp() {
         Some(("✓", "Sent to WhatsApp"))
     );
     assert_eq!(
+        label(r#","whatsapp":"partly""#),
+        Some(("!", "Partly sent to WhatsApp"))
+    );
+    assert_eq!(
         label(r#","whatsapp":"not_sent""#),
         Some(("!", "Not sent to WhatsApp"))
     );

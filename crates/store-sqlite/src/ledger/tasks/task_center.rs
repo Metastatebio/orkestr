@@ -32,6 +32,7 @@ pub(super) use page::{Page, STALE};
 pub(super) use snapshot::open_questions;
 pub(super) use sql::{goal_enrollment, visible};
 pub(super) use tasks::open_task_statuses;
+pub(crate) use today::waiting;
 
 impl Store {
     pub async fn task_center_signals(

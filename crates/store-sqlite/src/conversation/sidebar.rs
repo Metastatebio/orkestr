@@ -6,7 +6,8 @@ use crate::conversation_resources::{now_ms, unavailable, ResourceError};
 use crate::sidebar_visibility::UNLISTED_CONVERSATIONS;
 use crate::Store;
 use orkestr_v2_contracts::{
-    ConversationId, ConversationLineage, OwnerId, SidebarAuthor, SidebarKey, SIDEBAR_MAX_ENTRIES,
+    ConversationId, ConversationLineage, OwnerId, SidebarAuthor, SidebarKey, WhatsappMark,
+    SIDEBAR_MAX_ENTRIES,
 };
 use sqlx::{Row, Sqlite, Transaction};
 use std::collections::BTreeMap;
@@ -449,8 +450,9 @@ impl Store {
         ))
     }
 
-    /// Which of these outputs WhatsApp took whole (`true`) or refused whole
-    /// (`false`). An output that is mixed, open, unknown or not queued is absent.
+    /// What became of each of these outputs on WhatsApp. One that is open,
+    /// unknown or not queued is absent. A text that names a file the chat did
+    /// not get (`reply_files::not_sent_line`) is only a part of its reply.
     /// `<effect>#<n>` holds the parts after the first nine.
     pub async fn whatsapp_outcomes(
         &self,
@@ -458,15 +460,17 @@ impl Store {
         owner: &OwnerId,
         conversation: &ConversationId,
         effects: &[String],
-    ) -> Result<BTreeMap<String, bool>> {
+    ) -> Result<BTreeMap<String, WhatsappMark>> {
         if effects.is_empty() {
             return Ok(BTreeMap::new());
         }
         let mut tx = self
             .owner_scope(credential, owner, conversation, false)
             .await?;
-        let rows: Vec<(String, bool, bool)> = sqlx::query_as(
-            "SELECT w.value,min(s.state IN ('accepted','delivered','read')),min(s.state='refused')
+        let rows: Vec<(String, bool, bool, bool, bool)> = sqlx::query_as(
+            "SELECT w.value,min(s.state IN ('accepted','delivered','read')),min(s.state='refused'),
+               min(s.state IN ('accepted','delivered','read','refused')),
+               max(s.action_json LIKE '%Not sent on WhatsApp: %). It is in the Orkestr app.%')
              FROM json_each(?3) w CROSS JOIN whatsapp_sends s
                ON s.owner_id=?1 AND s.conversation_id=?2
               AND s.source_effect_id>=w.value AND s.source_effect_id<w.value||'$'
@@ -481,8 +485,15 @@ impl Store {
         tx.commit().await.map_err(unavailable)?;
         Ok(rows
             .into_iter()
-            .filter(|(_, sent, refused)| *sent || *refused)
-            .map(|(effect, sent, _)| (effect, sent))
+            .filter_map(|(effect, sent, refused, closed, file_left)| {
+                let mark = match (sent, refused) {
+                    (_, true) => WhatsappMark::NotSent,
+                    (true, _) if !file_left => WhatsappMark::Sent,
+                    _ if closed => WhatsappMark::Partly,
+                    _ => return None,
+                };
+                Some((effect, mark))
+            })
             .collect())
     }
 }
