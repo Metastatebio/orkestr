@@ -1,6 +1,6 @@
 //! Keep the workspace view and the browser's history in sync.
 use dioxus::prelude::*;
-use orkestr_v2_contracts::{ledger::QuestionAnchor, HostMetricsRange, SidebarEntry};
+use orkestr_v2_contracts::{ledger::QuestionAnchor, HostMetricsRange};
 use orkestr_v2_ui::{
     execution::Execution,
     route::{InputBookmark, Route, Tab},
@@ -12,9 +12,6 @@ pub struct WorkspaceNavigation {
     pub ledger_route: Signal<Route>,
     pub host_charts: Signal<bool>,
     pub host_range: Signal<HostMetricsRange>,
-    pub linked: Signal<Option<SidebarEntry>>,
-    pub wanted: Signal<Option<String>>,
-    pub rows_seen: Signal<Vec<SidebarEntry>>,
     pub execution: Signal<Execution>,
     pub reload: Signal<u64>,
     pub question_focus: Signal<Option<(String, QuestionAnchor)>>,
@@ -31,9 +28,6 @@ pub fn use_workspace_navigation(navigation: WorkspaceNavigation) {
         mut ledger_route,
         mut host_charts,
         mut host_range,
-        mut linked,
-        mut wanted,
-        rows_seen,
         mut execution,
         mut reload,
         mut question_focus,
@@ -43,7 +37,7 @@ pub fn use_workspace_navigation(navigation: WorkspaceNavigation) {
     // A sidebar selection must clear it as reliably as browser history does.
     use_effect(move || {
         let selected = current();
-        let chat = tab() == Tab::Chat && linked().is_none();
+        let chat = tab() == Tab::Chat;
         let scope = ledger.scope.read();
         if thread_answer
             .read()
@@ -57,7 +51,7 @@ pub fn use_workspace_navigation(navigation: WorkspaceNavigation) {
     let mut shown = use_signal(|| None::<Route>);
     use_effect(move || {
         let question = question_focus().and_then(|(id, anchor)| {
-            if linked().is_none() && tab() == Tab::Chat && id == current() {
+            if tab() == Tab::Chat && id == current() {
                 Some(Route::ConversationQuestion { id, anchor })
             } else {
                 question_focus.set(None);
@@ -65,31 +59,27 @@ pub fn use_workspace_navigation(navigation: WorkspaceNavigation) {
             }
         });
         let input = input_focus().and_then(|(id, anchor)| {
-            if linked().is_none() && tab() == Tab::History && id == current() {
+            if tab() == Tab::History && id == current() {
                 Some(Route::ConversationInput { id, anchor })
             } else {
                 input_focus.set(None);
                 None
             }
         });
-        let route = match linked() {
-            Some(entry) => match entry.v1_thread_id {
-                Some(thread) => Route::V1Thread { thread },
-                None => return,
-            },
-            None if tab() == Tab::VirtualDesks => Route::VirtualDesks,
-            None if tab() == Tab::OrkestrSettings => Route::OrkestrSettings,
-            None if tab() == Tab::Credentials => Route::Credentials,
-            None if tab() == Tab::Sites => Route::Sites,
-            None if tab() == Tab::Apps => Route::Apps,
-            None if tab() == Tab::Ledger => ledger_route(),
-            None if tab() == Tab::Host => Route::Host {
+        let route = match tab() {
+            Tab::VirtualDesks => Route::VirtualDesks,
+            Tab::OrkestrSettings => Route::OrkestrSettings,
+            Tab::Credentials => Route::Credentials,
+            Tab::Sites => Route::Sites,
+            Tab::Apps => Route::Apps,
+            Tab::Ledger => ledger_route(),
+            Tab::Host => Route::Host {
                 charts: host_charts(),
                 range: host_range(),
             },
-            None if current().is_empty() => return,
-            None if tab() == Tab::Chat
-                && thread_request
+            _ if current().is_empty() => return,
+            Tab::Chat
+                if thread_request
                     .read()
                     .as_ref()
                     .is_some_and(|(id, _)| *id == current()) =>
@@ -97,14 +87,11 @@ pub fn use_workspace_navigation(navigation: WorkspaceNavigation) {
                 let (id, request) = thread_request.read().as_ref().unwrap().clone();
                 Route::ConversationRequest { id, request }
             }
-            None => question.or(input).unwrap_or_else(|| Route::Conversation {
+            _ => question.or(input).unwrap_or_else(|| Route::Conversation {
                 id: current(),
                 tab: tab(),
             }),
         };
-        if wanted.peek().is_some() {
-            return; // a V1 chat named by the URL is still being opened
-        }
         if shown.peek().as_ref() != Some(&route) {
             if shown.peek().is_some() {
                 crate::conversation_location::push(&route);
@@ -129,8 +116,6 @@ pub fn use_workspace_navigation(navigation: WorkspaceNavigation) {
                  wanted_tab: Tab,
                  question: Option<QuestionAnchor>,
                  input: Option<InputBookmark>| {
-                    linked.set(None);
-                    wanted.set(None);
                     question_focus.set(question.map(|anchor| (id.clone(), anchor)));
                     input_focus.set(input.map(|anchor| (id.clone(), anchor)));
                     if *current.peek() != id {
@@ -156,15 +141,12 @@ pub fn use_workspace_navigation(navigation: WorkspaceNavigation) {
                     select_conversation(id, Tab::Chat, None, None);
                 }
                 Route::VirtualDesks => {
-                    linked.set(None);
                     tab.set(Tab::VirtualDesks);
                 }
                 page @ (Route::OrkestrSettings
                 | Route::Credentials
                 | Route::Sites
                 | Route::Apps) => {
-                    wanted.set(None);
-                    linked.set(None);
                     tab.set(match page {
                         Route::Credentials => Tab::Credentials,
                         Route::Sites => Tab::Sites,
@@ -173,29 +155,13 @@ pub fn use_workspace_navigation(navigation: WorkspaceNavigation) {
                     });
                 }
                 route @ (Route::Ledger | Route::LedgerAll(_) | Route::LedgerAlerts) => {
-                    wanted.set(None);
-                    linked.set(None);
                     ledger_route.set(route);
                     tab.set(Tab::Ledger);
                 }
                 Route::Host { charts, range } => {
-                    linked.set(None);
                     host_charts.set(charts);
                     host_range.set(range);
                     tab.set(Tab::Host);
-                }
-                Route::V1Thread { thread } => {
-                    match rows_seen
-                        .peek()
-                        .iter()
-                        .find(|row| row.key == format!("v1:{thread}"))
-                    {
-                        Some(row) => {
-                            tab.set(Tab::Chat);
-                            linked.set(Some(row.clone()));
-                        }
-                        None => wanted.set(Some(thread)),
-                    }
                 }
             }
         }

@@ -9,7 +9,7 @@ import { appsPage } from './headless-apps.mjs';
 import { providerSignIn } from './headless-provider-sign-in.mjs';
 import { chatModelSettings } from './headless-chat-settings.mjs';
 
-export function controlsScenarios({ page, state, origin, text, waitText, clickText, openDrawer, rowText, choose, screenshot, clickWithin, noHorizontalScroll, until, composerValue, replyTo }) {
+export function controlsScenarios({ page, state, origin, text, waitText, clickText, openDrawer, rowText, choose, screenshot, clickWithin, noHorizontalScroll }) {
   return [
     ['live-map', async () => {
       await clickText('Live map');
@@ -32,23 +32,22 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
     ['sidebar', async label => {
       await openDrawer(label);
       await page.waitForFunction(() => document.querySelectorAll('.conversation-row').length >= 4, { timeout: 20000 });
-      // Newest activity first: the V1 group carries its worker's newer activity.
+      // Newest activity first: the group carries its worker's newer activity.
       const order = await page.$$eval('.conversation-row[data-depth="0"] .conversation-name', n => n.map(x => x.textContent));
       assert.deepEqual(order, ['Synthetic group', 'Research notes', 'Assistant', 'Queued errands']);
       assert.equal(await rowText('Synthetic group', '.choice-time'), '1m');
       assert.equal(await rowText('Assistant', '.choice-time'), '1d');
       // The channel is a small labelled icon, not a row of text badges.
       assert.equal(await page.$('.conversation-sidebar .source-badge, .conversation-sidebar .choice-badges'), null);
-      assert.equal(await page.$eval('.conversation-row[data-source=v1] .channel-icon', n => n.getAttribute('aria-label')), 'On V1 · coordinator attached');
-      assert.equal(await page.$$eval('.conversation-row[data-source=v2] .channel-icon', n => n.length), 0, 'native chats need no channel icon');
+      assert.equal(await page.$eval('.conversation-row .channel-icon', n => n.getAttribute('aria-label')), 'WhatsApp group · coordinator attached');
+      assert.equal(await page.$$eval('.conversation-row .channel-icon', n => n.length), 1, 'other chats need no icon');
       assert.match(await rowText('Synthetic group', '.group-toggle'), /^1 ▸$/);
       // A parent with sub-chats stays aligned with every other top-level chat:
       // nothing indents it under the chat above.
-      // V1 chats show their Orkestr icon from V1; native chats keep initials.
-      await page.waitForFunction(() => [...document.querySelectorAll('.conversation-row[data-source=v1] img.avatar-icon')].every(i => i.complete && i.naturalWidth > 0)
-        && document.querySelectorAll('.conversation-row[data-source=v1] img.avatar-icon').length >= 1);
-      assert.match(await page.$eval('.conversation-row[data-source=v1] img.avatar-icon', i => i.getAttribute('src')), /^\/api\/v2\/thread-icons\/synthetic-group$/);
-      assert.equal(await page.$$eval('.conversation-row[data-source=v2] img.avatar-icon', n => n.length), 0);
+      // Chats from V1 keep their Orkestr icon; others show initials.
+      await page.waitForFunction(() => [...document.querySelectorAll('.conversation-row img.avatar-icon')].every(i => i.complete && i.naturalWidth > 0)
+        && document.querySelectorAll('.conversation-row img.avatar-icon').length === 1);
+      assert.match(await page.$eval('.conversation-row img.avatar-icon', i => i.getAttribute('src')), /^\/api\/v2\/thread-icons\/synthetic-group$/);
       const lefts = await page.$$eval('.conversation-row[data-depth="0"] .avatar', n => [...new Set(n.map(a => Math.round(a.getBoundingClientRect().left)))]);
       assert.equal(lefts.length, 1, `top-level avatars misaligned: ${lefts}`);
       assert.equal(await rowText('Research notes', '.work-state'), 'thinking… · 1 worker');
@@ -67,73 +66,10 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       // The header shows live activity of the open conversation.
       await choose('Research notes');
       await page.waitForFunction(() => document.querySelector('.heading-activity')?.textContent === 'thinking… · 1 worker');
-      // A linked V1 chat opens read-only with its recent history and badge.
+      // The header shows the chat's icon too.
       await openDrawer(label);
       await choose('Synthetic group');
-      await page.waitForSelector('.v1-banner');
       await page.waitForSelector('.conversation-heading > img.avatar-icon');
-      // V1 messages carry their time and the receipts V1 recorded.
-      await page.waitForFunction(() => [...document.querySelectorAll('.v1-thread .chat-messages li')].some(l => l.textContent.includes('Synthetic coordinator reply') && l.querySelector('.message-time')));
-      const v1reply = await page.evaluate(() => {
-        const li = [...document.querySelectorAll('.v1-thread .chat-messages li')].find(l => l.textContent.includes('Synthetic coordinator reply'));
-        const b = li.querySelector('.message-time'); b.click(); return { text: b.textContent, title: b.title };
-      });
-      assert.equal(v1reply.text, '1 Jul 2025, 16:42 ✓');
-      assert.match(v1reply.title, /Tue 1 Jul 2025, 16:42:05 CEST\n✓ Sent to WhatsApp · Tue 1 Jul 2025, 16:42:09 CEST/);
-      await page.waitForFunction(() => /✓ Sent to WhatsApp · 1 Jul 2025, 16:42/.test(document.querySelector('.v1-thread .message-time-details')?.textContent ?? ''));
-      const v1owner = await page.evaluate(() => [...document.querySelectorAll('.v1-thread .chat-messages li')].find(l => l.textContent.includes('Synthetic owner question on V1')).querySelector('.receipt-mark') !== null);
-      assert.equal(v1owner, false, 'owner messages carry no delivery mark');
-      await page.waitForFunction(() => document.querySelectorAll('.v1-thread .chat-messages > li').length === 3);
-      assert.match(await text('.v1-thread .chat-messages'), /Synthetic member note/);
-      assert.equal(await page.$('#composer'), null, 'Linked V1 chats have no V2 composer');
-      assert.match(await text('.heading-meta'), /On V1 · coordinator attached/);
-      // Owner input into the V1 thread: an unknown first outcome is retried
-      // with the same key, and V1 admits the message exactly once.
-      await page.waitForSelector('#v1-composer');
-      await page.type('#v1-composer', 'Synthetic owner note to V1');
-      await clickText('Send');
-      assert.equal(await composerValue('#v1-composer'), '', 'Text leaves the composer at once');
-      // The unknown first outcome retries by itself with the same key.
-      await until(() => state.v1Posts.length >= 2, 'automatic V1 retry');
-      await screenshot(label, 'v1-chat-retry');
-      assert.equal(state.v1Inputs.length, 1, 'Exactly one V1 input');
-      assert.equal(state.v1Posts.length, 2);
-      assert.equal(state.v1Posts[0].client_message_id, state.v1Posts[1].client_message_id, 'Retry reuses the key');
-      assert.deepEqual({ ...state.v1Posts[0], client_message_id: 'k' },
-        { thread: 'synthetic-group', client_message_id: 'k', text: 'Synthetic owner note to V1' });
-      // V1 works on it (typing…), then the coordinator's reply appears live.
-      await page.waitForSelector('.v1-typing');
-      await screenshot(label, 'v1-chat-typing');
-      await waitText('Synthetic coordinator answer', 20000);
-      await page.waitForFunction(() => !document.querySelector('.v1-typing'));
-      assert.equal(await page.evaluate(() => [...document.querySelectorAll('.v1-thread .chat-messages strong')].at(-1).textContent), 'Coordinator');
-      await screenshot(label, 'v1-chat');
-      // Attach to the V1 chat: V1 upload ids travel with the input; Enter sends.
-      const [v1chooser] = await Promise.all([page.waitForFileChooser(), page.click('.v1-composer .tool-button')]);
-      await v1chooser.accept(['/tmp/orkestr-v2-synthetic-pixel.png']);
-      await page.waitForSelector('.v1-composer .attachment-chip');
-      await page.focus('#v1-composer');
-      await page.keyboard.press('Enter');
-      await page.waitForFunction(() => !document.querySelector('.v1-composer .attachment-chip'));
-      const v1post = state.v1Posts.at(-1);
-      assert.equal(v1post.text, 'Attached: orkestr-v2-synthetic-pixel.png');
-      assert.equal(v1post.attachment_ids.length, 1);
-      assert.equal(state.uploads.at(-1).target, 'v1:synthetic-group');
-      // Reply in the V1 chat: V1 gets the quote as the relay's reply line.
-      await replyTo(label, '.v1-thread .chat-messages > li', 'Synthetic coordinator answer');
-      await page.waitForFunction(() => document.querySelector('.v1-thread .composer-quote')?.textContent.includes('Replying to Orkestr'));
-      await page.focus('#v1-composer');
-      await page.keyboard.type('Synthetic V1 reply');
-      await page.keyboard.press('Enter');
-      await until(() => state.v1Inputs.some(x => x.text.endsWith('Synthetic V1 reply')), 'V1 reply admitted');
-      const v1quoted = state.v1Posts.at(-1);
-      assert.equal(v1quoted.text, '[Replying to Orkestr message: "Synthetic coordinator answer"]\n\nSynthetic V1 reply');
-      assert.equal(v1quoted.reply_to, undefined, 'V1 receives the line only');
-      await page.waitForFunction(() => [...document.querySelectorAll('.v1-thread .chat-messages > li')].some(li =>
-        li.querySelector('.reply-quote')?.textContent.includes('Synthetic coordinator answer') && li.querySelector('.rich-text')?.textContent.trim() === 'Synthetic V1 reply'), { timeout: 20000 });
-      await screenshot(label, 'v1-reply');
-      await noHorizontalScroll();
-      // Back to a native conversation.
       await openDrawer(label);
       await choose('Assistant');
       await page.waitForSelector('#composer');

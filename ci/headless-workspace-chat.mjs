@@ -211,7 +211,7 @@ export function chatScenarios({ page, state, text, waitText, clickText, openDraw
       assert.deepEqual(await native(), { text: '1 Jul 2025, 16:42', title: 'Tue 1 Jul 2025, 16:42:05 CEST', details: null });
       await page.evaluate(() => [...document.querySelectorAll('.chat-messages .user-message')].find(l => l.textContent.includes('Native synthetic message')).querySelector('.message-time').click());
       await page.waitForFunction(() => document.querySelector('.message-time-details'));
-      assert.equal((await native()).details, 'Tue 1 Jul 2025, 16:42:05 CEST', 'no receipts are invented for owner input');
+      assert.equal((await native()).details, 'Tue 1 Jul 2025, 16:42:05 CEST');
       await screenshot(label, 'message-times');
     }],
     ['scroll-pin', async () => {

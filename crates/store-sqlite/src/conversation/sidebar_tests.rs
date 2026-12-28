@@ -156,17 +156,18 @@ async fn activity_preview_and_unread_follow_owner_views() {
         .await
         .unwrap();
     let v1 = SidebarKey::V1("synthetic-thread".into());
-    case.store
-        .mark_sidebar_read(&case.token, &case.owner, &v1, 40)
-        .await
-        .unwrap();
+    assert_eq!(
+        case.store
+            .mark_sidebar_read(&case.token, &case.owner, &v1, 40)
+            .await,
+        Err(ResourceError::Invalid)
+    );
     let list = case
         .store
         .sidebar_conversations(&case.token, &case.owner)
         .await
         .unwrap();
     assert_eq!(find(&list, &chat).unread, 0);
-    assert_eq!(list.v1_marks.get("synthetic-thread"), Some(&40));
     assert_eq!(
         case.store
             .sidebar_conversations("wrong-credential", &case.owner)

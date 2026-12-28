@@ -55,11 +55,9 @@ use http::{
 use ledger::ledger_http;
 pub use ledger::{ledger_binding_task, ledger_observer};
 use legacy::v1_links;
-#[cfg(test)]
-use message::message_receipt_test_support;
 use message::{
-    agent_attachments_http, attachment_transfer, encrypted_upload_http, message_receipt_observer,
-    message_revisions_http, message_times_http,
+    agent_attachments_http, attachment_transfer, encrypted_upload_http, message_revisions_http,
+    message_times_http,
 };
 pub use message::{attachment_keys_http, encrypted_upload_ingest, message_attachments};
 pub use native::{claude_execution, offline_python, owned_children};
@@ -114,7 +112,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
 use uuid::Uuid;
 pub mod owned_execution;
 mod window_runtime;
@@ -142,8 +139,6 @@ pub struct AppState {
     /// The host's desk service: desks, ports, start and stop.
     desktop_host: Arc<desktop_host::DesktopHost>,
     sidebar_v1: sidebar_v1::V1Cache,
-    message_receipts: message_receipt_observer::Observer,
-    v1_uploads: message_attachments::V1Uploads,
     attachment_export: Option<Arc<message_attachments::ExportDir>>,
     attachment_ingest: Option<Arc<encrypted_upload_ingest::Ingest>>,
     v1_chat_icons: Option<Arc<std::path::PathBuf>>,
@@ -507,8 +502,6 @@ impl AppState {
             desktop_broker: None,
             desktop_host: Arc::new(desktop_host::DesktopHost::new(desktop_host::SOCKET.into())),
             sidebar_v1: sidebar_v1::V1Cache::default(),
-            message_receipts: message_receipt_observer::Observer::default(),
-            v1_uploads: Default::default(),
             attachment_export: None,
             attachment_ingest: None,
             v1_chat_icons: None,

@@ -1,7 +1,6 @@
 use super::*;
 use crate::conversation_resources_http::tests::{case, send};
-use crate::sidebar_http::tests::{fake_v1_with_inputs, V1_TOKEN};
-use std::sync::{Arc as StdArc, Mutex as StdMutex};
+use serde_json::json;
 
 /// A real 1x1 PNG (synthetic pixel).
 const PNG: &[u8] = &[
@@ -131,88 +130,5 @@ async fn attached_image_is_stored_written_for_the_model_and_named_in_the_note() 
     assert_eq!(status, 400);
     let (status, _) = send(&case.state, "POST", &path, &[], &body).await;
     assert_eq!(status, 401);
-    case.finish().await;
-}
-
-#[tokio::test]
-async fn linked_v1_chat_uploads_to_v1_and_the_input_carries_the_files() {
-    let mut case = case().await;
-    let calls = StdArc::new(StdMutex::new(Vec::new()));
-    let inputs = StdArc::new(StdMutex::new(Vec::new()));
-    let url = fake_v1_with_inputs(calls, inputs.clone()).await;
-    case.state.desktop_broker = Some(Arc::new(
-        crate::desktop_broker::Broker::new(&url, V1_TOKEN.into()).unwrap(),
-    ));
-    let auth = case.auth();
-    let key = "0b0e4b5e-7d3f-4c55-8d0f-3f2a9b7c1d10";
-    let (status, receipt) = send(
-        &case.state,
-        "POST",
-        "/api/v2/v1-threads/group-coordinated/uploads",
-        &[&auth],
-        &upload(key, &[("photo.png", "image/png", PNG)]),
-    )
-    .await;
-    assert_eq!(status, 200, "{receipt}");
-    let receipt: MessageAttachmentReceipt = serde_json::from_value(receipt).unwrap();
-    assert!(receipt.is_valid() && receipt.manifest_id.is_none());
-    let id = receipt.attachments[0].attachment_id.clone();
-    let input = json!({"client_message_id": "1a2b3c4d-0000-4000-8000-000000000001", "text": "Synthetic look at this", "attachment_ids": [id]});
-    let (status, _) = send(
-        &case.state,
-        "POST",
-        "/api/v2/v1-threads/group-coordinated/messages",
-        &[&auth],
-        &input.to_string(),
-    )
-    .await;
-    assert_eq!(status, 202);
-    let sent = inputs.lock().unwrap()[0].1.clone();
-    assert_eq!(
-        sent["attachments"][0]["path"],
-        "/synthetic-v1/uploads/group-coordinated/photo.png"
-    );
-    assert_eq!(sent["attachments"][0]["mimetype"], "image/png");
-    // V1 requires encrypted uploads: the file went through an inbound session.
-    assert_eq!(
-        sent["attachments"][0]["source"],
-        "browser_encrypted_inbound"
-    );
-    assert_eq!(sent["attachments"][0]["size"], PNG.len());
-    // A retry with the same key resumes the same V1 session.
-    let (status, again) = send(
-        &case.state,
-        "POST",
-        "/api/v2/v1-threads/group-coordinated/uploads",
-        &[&auth],
-        &upload(key, &[("photo.png", "image/png", PNG)]),
-    )
-    .await;
-    assert_eq!(status, 200, "{again}");
-    assert_eq!(again["attachments"][0]["attachment_id"], id.as_str());
-    // Uploads belong to their thread; unknown ids are refused before V1.
-    let other = json!({"client_message_id": "1a2b3c4d-0000-4000-8000-000000000002", "text": "Synthetic",
-        "attachment_ids": ["1a2b3c4d-0000-4000-8000-0000000000ff"]});
-    let (status, value) = send(
-        &case.state,
-        "POST",
-        "/api/v2/v1-threads/group-coordinated/messages",
-        &[&auth],
-        &other.to_string(),
-    )
-    .await;
-    assert_eq!(
-        (status, value["code"].as_str()),
-        (409, Some("v1_upload_expired"))
-    );
-    let (status, _) = send(
-        &case.state,
-        "POST",
-        "/api/v2/v1-threads/unbound/uploads",
-        &[&auth],
-        &upload(key, &[("photo.png", "image/png", PNG)]),
-    )
-    .await;
-    assert_eq!(status, 404);
     case.finish().await;
 }

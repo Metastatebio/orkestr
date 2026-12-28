@@ -36,8 +36,6 @@ pub struct SidebarConversation {
 pub struct SidebarConversations {
     pub conversations: Vec<SidebarConversation>,
     pub truncated: bool,
-    /// `v1:<thread>` marks, keyed by thread id.
-    pub v1_marks: std::collections::BTreeMap<String, i64>,
     /// Hidden entry keys (`v2:<uuid>`, `v1:<thread>`), including durable
     /// native links, descendants and archived provisions.
     pub hidden: std::collections::BTreeSet<String>,
@@ -122,7 +120,7 @@ impl Store {
     }
 
     /// Every directory conversation of the owner (bounded), in one read
-    /// transaction, plus the owner's V1 read marks.
+    /// transaction.
     pub async fn sidebar_conversations(
         &self,
         credential: &str,
@@ -176,17 +174,6 @@ impl Store {
                 lineage,
             });
         }
-        let marks = sqlx::query(
-            "SELECT substr(entry_key,4) AS thread,marker FROM sidebar_read_marks WHERE owner_id=? AND entry_key LIKE 'v1:%'",
-        )
-        .bind(&owner_id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        let v1_marks = marks
-            .iter()
-            .map(|r| (r.get::<String, _>("thread"), r.get::<i64, _>("marker")))
-            .collect();
         let hidden_sql = format!(
             "{UNLISTED_CONVERSATIONS}
              SELECT entry_key FROM sidebar_hidden_entries WHERE owner_id=?1
@@ -203,7 +190,6 @@ impl Store {
         Ok(SidebarConversations {
             conversations,
             truncated,
-            v1_marks,
             hidden,
         })
     }
@@ -265,7 +251,7 @@ impl Store {
         Ok(changed)
     }
 
-    /// Forward-only read mark. A native mark is bounded by the conversation's
+    /// Forward-only read mark of a conversation, bounded by its
     /// current sequence; an older mark than the stored one is a no-op.
     pub async fn mark_sidebar_read(
         &self,
@@ -274,20 +260,21 @@ impl Store {
         key: &SidebarKey,
         marker: i64,
     ) -> Result<i64> {
+        let SidebarKey::V2(conversation) = key else {
+            return Err(ResourceError::Invalid);
+        };
         if marker < 0 {
             return Err(ResourceError::Invalid);
         }
         let mut tx = self.sidebar_scope(credential, owner, true).await?;
-        if let SidebarKey::V2(conversation) = key {
-            crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
-            let sequence: i64 = sqlx::query_scalar("SELECT sequence FROM conversations WHERE id=?")
-                .bind(conversation.to_string())
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(unavailable)?;
-            if marker > sequence {
-                return Err(ResourceError::Invalid);
-            }
+        crate::conversation_resources::owned(&mut tx, owner, conversation).await?;
+        let sequence: i64 = sqlx::query_scalar("SELECT sequence FROM conversations WHERE id=?")
+            .bind(conversation.to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        if marker > sequence {
+            return Err(ResourceError::Invalid);
         }
         sqlx::query(
             "INSERT INTO sidebar_read_marks(owner_id,entry_key,marker,updated_at_ms) VALUES(?,?,?,?)

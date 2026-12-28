@@ -1,31 +1,24 @@
 use orkestr_v2_contracts::*;
 use orkestr_v2_ui::conversation_status::{RowStatus, Tone};
 use orkestr_v2_ui::sidebar::{
-    activity_label, channel, relative_time, rows, shown, unread_label, work_state, ChannelKind,
-    Row, WorkState,
+    activity_label, relative_time, rows, shown, unread_label, whatsapp_label, work_state, Row,
+    WorkState,
 };
 use std::collections::BTreeSet;
 
 fn entry(key: &str, parent: Option<&str>, at: Option<i64>, unread: u32) -> SidebarEntry {
-    let v1 = key.strip_prefix("v1:").map(str::to_owned);
     SidebarEntry {
         key: key.into(),
-        source: if v1.is_some() {
-            SidebarSource::V1
-        } else {
-            SidebarSource::V2
-        },
+        source: SidebarSource::V2,
         name: format!("Synthetic {key}"),
-        conversation_id: key
-            .strip_prefix("v2:")
-            .map(|id| ConversationId(id.parse().unwrap())),
-        v1_thread_id: v1.clone(),
+        conversation_id: None,
+        v1_thread_id: None,
         parent_key: parent.map(str::to_owned),
         last_activity_ms: at,
         preview: None,
         unread,
         activity: SidebarActivity::default(),
-        read_only: v1.is_some(),
+        read_only: false,
         coordinator: false,
         read_marker: 0,
         whatsapp: None,
@@ -37,18 +30,18 @@ const A: &str = "v2:00000000-0000-4000-8000-00000000000a";
 
 #[test]
 fn parents_take_the_newest_child_activity_and_collapse_by_default() {
-    let mut busy = entry("v1:worker-parent-2", Some("v1:parent"), Some(900), 3);
+    let mut busy = entry("v2:worker-parent-2", Some("v2:parent"), Some(900), 3);
     busy.activity.deep = true;
     let entries = vec![
         entry(A, None, Some(500), 0),
-        entry("v1:parent", None, Some(100), 0),
-        entry("v1:worker-parent-1", Some("v1:parent"), Some(200), 0),
+        entry("v2:parent", None, Some(100), 0),
+        entry("v2:worker-parent-1", Some("v2:parent"), Some(200), 0),
         busy,
-        entry("v1:solo", None, None, 0),
+        entry("v2:solo", None, None, 0),
     ];
     let collapsed = rows(&entries, &BTreeSet::new(), "");
     let keys: Vec<&str> = collapsed.iter().map(|r| r.entry.key.as_str()).collect();
-    assert_eq!(keys, vec!["v1:parent", A, "v1:solo"]);
+    assert_eq!(keys, vec!["v2:parent", A, "v2:solo"]);
     let parent = &collapsed[0];
     assert_eq!(
         (
@@ -60,7 +53,7 @@ fn parents_take_the_newest_child_activity_and_collapse_by_default() {
     );
     assert!(parent.hidden_activity && !parent.expanded);
 
-    let open = rows(&entries, &BTreeSet::from(["v1:parent".to_string()]), "");
+    let open = rows(&entries, &BTreeSet::from(["v2:parent".to_string()]), "");
     let keys: Vec<(&str, usize)> = open
         .iter()
         .map(|r| (r.entry.key.as_str(), r.depth))
@@ -68,16 +61,16 @@ fn parents_take_the_newest_child_activity_and_collapse_by_default() {
     assert_eq!(
         keys,
         vec![
-            ("v1:parent", 0),
-            ("v1:worker-parent-2", 1),
-            ("v1:worker-parent-1", 1),
+            ("v2:parent", 0),
+            ("v2:worker-parent-2", 1),
+            ("v2:worker-parent-1", 1),
             (A, 0),
-            ("v1:solo", 0)
+            ("v2:solo", 0)
         ]
     );
     assert_eq!(open[0].hidden_unread, 0);
     // Selecting a sub-chat opens its group.
-    let selected = rows(&entries, &BTreeSet::new(), "v1:worker-parent-1");
+    let selected = rows(&entries, &BTreeSet::new(), "v2:worker-parent-1");
     assert!(selected[0].expanded);
     assert_eq!(selected.len(), 5);
 }
@@ -85,9 +78,9 @@ fn parents_take_the_newest_child_activity_and_collapse_by_default() {
 #[test]
 fn missing_and_cyclic_parents_become_top_level() {
     let entries = vec![
-        entry("v1:a", Some("v1:b"), Some(1), 0),
-        entry("v1:b", Some("v1:a"), Some(2), 0),
-        entry("v1:c", Some("v1:gone"), Some(3), 0),
+        entry("v2:a", Some("v2:b"), Some(1), 0),
+        entry("v2:b", Some("v2:a"), Some(2), 0),
+        entry("v2:c", Some("v2:gone"), Some(3), 0),
     ];
     let list = rows(&entries, &BTreeSet::new(), "");
     assert_eq!(list.len(), 3);
@@ -120,22 +113,22 @@ fn labels_for_time_activity_and_unread() {
 
 #[test]
 fn hidden_system_chats_are_left_out_unless_shown_or_open() {
-    let mut probe = entry("v1:probe", None, Some(30), 1);
+    let mut probe = entry("v2:probe", None, Some(30), 1);
     probe.hidden = true;
-    let mut probe_worker = entry("v1:probe-worker", Some("v1:probe"), Some(40), 0);
+    let mut probe_worker = entry("v2:probe-worker", Some("v2:probe"), Some(40), 0);
     probe_worker.hidden = true;
-    let real = entry("v1:real", None, Some(10), 0);
+    let real = entry("v2:real", None, Some(10), 0);
     let all = vec![probe.clone(), probe_worker.clone(), real.clone()];
     let keys = |list: Vec<SidebarEntry>| list.into_iter().map(|e| e.key).collect::<Vec<_>>();
-    assert_eq!(keys(shown(&all, false, "v1:real")), vec!["v1:real"]);
+    assert_eq!(keys(shown(&all, false, "v2:real")), vec!["v2:real"]);
     // The open chat stays listed even when hidden (opened by its URL).
     assert_eq!(
-        keys(shown(&all, false, "v1:probe")),
-        vec!["v1:probe", "v1:real"]
+        keys(shown(&all, false, "v2:probe")),
+        vec!["v2:probe", "v2:real"]
     );
     assert_eq!(
-        keys(shown(&all, true, "v1:real")),
-        vec!["v1:probe", "v1:probe-worker", "v1:real"]
+        keys(shown(&all, true, "v2:real")),
+        vec!["v2:probe", "v2:probe-worker", "v2:real"]
     );
     // Hidden chats never add to the visible parents' unread or grouping.
     let visible = shown(&all, false, "");
@@ -195,7 +188,7 @@ fn a_row_shows_at_most_one_work_state_and_the_owner_need_comes_first() {
             tone: Tone::Queued
         })
     );
-    let mut parent = row(entry("v1:parent", None, Some(1), 0));
+    let mut parent = row(entry("v2:parent", None, Some(1), 0));
     parent.hidden_activity = true;
     assert_eq!(
         work_state(&parent, None).map(|s| s.label),
@@ -206,28 +199,21 @@ fn a_row_shows_at_most_one_work_state_and_the_owner_need_comes_first() {
 #[test]
 fn the_channel_is_one_small_icon_with_the_badge_text_as_its_label() {
     assert_eq!(
-        channel(&entry(A, None, None, 0)),
+        whatsapp_label(&entry(A, None, None, 0)),
         None,
-        "native chats need no icon"
+        "other chats need no icon"
     );
-    let mut group = entry("v1:group", None, None, 0);
-    group.coordinator = true;
-    let v1 = channel(&group).unwrap();
-    assert_eq!(v1.kind, ChannelKind::V1);
-    assert_eq!(v1.label, "On V1 · coordinator attached");
     let mut whatsapp = entry(A, None, None, 0);
     whatsapp.whatsapp = Some("Synthetic family".into());
-    let wa = channel(&whatsapp).unwrap();
-    assert_eq!(wa.kind, ChannelKind::WhatsApp);
-    assert_eq!(wa.label, "WhatsApp group: Synthetic family");
-    whatsapp.whatsapp = Some(whatsapp.name.clone());
-    assert_eq!(channel(&whatsapp).unwrap().label, "WhatsApp group");
-    group.whatsapp = Some("Synthetic group chat".into());
-    let both = channel(&group).unwrap();
-    assert_eq!(both.kind, ChannelKind::WhatsApp);
     assert_eq!(
-        both.label,
-        "WhatsApp group: Synthetic group chat · on V1 · coordinator attached"
+        whatsapp_label(&whatsapp).unwrap(),
+        "WhatsApp group: Synthetic family"
+    );
+    whatsapp.whatsapp = Some(whatsapp.name.clone());
+    whatsapp.coordinator = true;
+    assert_eq!(
+        whatsapp_label(&whatsapp).unwrap(),
+        "WhatsApp group · coordinator attached"
     );
 }
 

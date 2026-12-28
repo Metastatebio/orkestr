@@ -1,8 +1,7 @@
 /* Conversation pane (ORK-786). The transcript and the composer share one
    column. The Files panel (ORK-809) docks beside that column from about 900px
    of pane width and is a full-height sheet over the chat on a narrower one.
-   Scoped to the native conversation pane; the linked V1 view keeps its own
-   layout. */
+   Scoped to the native conversation pane. */
 .conversation-pane.native-conversation {
  /* About 900 CSS px; 960 on very wide panes. */
  --conversation-column: 60rem;

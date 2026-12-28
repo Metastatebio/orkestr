@@ -17,7 +17,7 @@ fn key(n: u32) -> String {
 /// Reserve and activate one item, as a Send gesture does.
 fn send(outbox: &mut Outbox, target: Target, text: &str, n: u32, now: f64) -> String {
     let local = format!("local-{n}");
-    assert!(outbox.enqueue(Item::new(local.clone(), target, text.into(), None, vec![]).unwrap()));
+    assert!(outbox.enqueue(Item::new(local.clone(), target, text.into(), None).unwrap()));
     assert!(outbox.activate(&local, key(n), now));
     key(n)
 }
@@ -37,17 +37,9 @@ fn sent() -> Outcome {
 
 #[test]
 fn empty_or_oversized_text_is_not_enqueued() {
-    assert!(Item::new("l".into(), native(A), "  ".into(), None, vec![]).is_err());
-    assert!(Item::new("l".into(), native(A), "x".repeat(32769), None, vec![]).is_err());
-    assert!(Item::new(
-        "l".into(),
-        Target::V1("t".into()),
-        "x".repeat(16385),
-        None,
-        vec![]
-    )
-    .is_err());
-    assert!(Item::new("l".into(), native(A), "x".repeat(32768), None, vec![]).is_ok());
+    assert!(Item::new("l".into(), native(A), "  ".into(), None).is_err());
+    assert!(Item::new("l".into(), native(A), "x".repeat(32769), None).is_err());
+    assert!(Item::new("l".into(), native(A), "x".repeat(32768), None).is_ok());
 }
 
 #[test]
@@ -72,7 +64,7 @@ fn several_sends_queue_in_order_and_one_chat_never_blocks_another() {
 #[test]
 fn a_reserved_item_holds_its_place_until_it_has_a_key() {
     let mut outbox = Outbox::default();
-    outbox.enqueue(Item::new("local-1".into(), native(A), "first".into(), None, vec![]).unwrap());
+    outbox.enqueue(Item::new("local-1".into(), native(A), "first".into(), None).unwrap());
     let second = send(&mut outbox, native(A), "second", 2, 5.0);
     assert!(
         outbox.head(&native(A), 5.0).is_none(),
@@ -85,7 +77,7 @@ fn a_reserved_item_holds_its_place_until_it_has_a_key() {
     assert!(outbox.activate("local-1", key(1), 6.0));
     assert_eq!(outbox.head(&native(A), 6.0).unwrap().text, "first");
     // A key can never be reused by another item.
-    outbox.enqueue(Item::new("local-3".into(), native(A), "third".into(), None, vec![]).unwrap());
+    outbox.enqueue(Item::new("local-3".into(), native(A), "third".into(), None).unwrap());
     assert!(!outbox.activate("local-3", key(1), 7.0));
     assert_eq!(outbox.abandon("local-3").unwrap().text, "third");
 }
@@ -231,7 +223,7 @@ fn a_full_outbox_drops_sent_items_first_and_never_unsent_ones() {
     for n in 0..LIMIT as u32 {
         send(&mut outbox, native(A), "x", n + 1, f64::from(n));
     }
-    let extra = Item::new("local-x".into(), native(A), "x".into(), None, vec![]).unwrap();
+    let extra = Item::new("local-x".into(), native(A), "x".into(), None).unwrap();
     assert!(!outbox.enqueue(extra.clone()));
     outbox.apply(&key(1), sent(), 1.0);
     assert!(outbox.enqueue(extra));
