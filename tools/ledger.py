@@ -246,10 +246,7 @@ def build_command(args):
                    'outcome': args.outcome, 'acceptance': args.acceptance}
         if args.priority is not None:
             command['priority'] = args.priority
-        if (args.deadline is None) != (args.timezone is None):
-            raise LedgerError(0, 'deadline_needs_timezone')
-        if args.deadline is not None:
-            command.update(deadline_ms=instant_ms(args.deadline), deadline_timezone=args.timezone)
+        command.update(WAITS.deadline(args, instant_ms, LedgerError))
         if args.planned:
             command['lifecycle'] = 'planned'
         command.update(WAITS.registration(args, uuid_arg, LedgerError))
@@ -509,6 +506,8 @@ def main(argv=None):
             raise LedgerError(0, 'invalid_response')
         lines, effective = summary_lines(args, receipt)
     except LedgerError as failure:
+        if args.action == 'task-set-deadline' and failure.code == 'ledger_invalid':
+            failure.code = 'deadline_command_unknown'
         return fail(failure, command_id)
     print(json.dumps({'ok': True, **receipt}, indent=2, sort_keys=True))
     print('\n'.join(lines), file=sys.stderr)

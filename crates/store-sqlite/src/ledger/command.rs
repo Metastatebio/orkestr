@@ -345,6 +345,7 @@ async fn apply_validated(
             owner_edit_effect = effect;
             Ok(receipt)
         }
+        C::TaskSetDeadline(command) => super::task_links::set_deadline(c, &ctx, command).await,
         C::TaskSetGoal(command) => super::task_links::set_goal(c, &ctx, command).await,
         C::TaskLinkMessage(command) => {
             super::task_links::link_message(c, &ctx, command, true).await
@@ -554,6 +555,7 @@ pub(super) async fn task_create(
         }
     }
     let task = super::task_owner::insert_task(c, ctx, &conversation, command).await?;
+    receipt.note = super::system_deadline::plan(c, ctx, &task).await?;
     receipt.applied = true;
     receipt.task = Some(ref_of_task(&task));
     Ok(receipt)

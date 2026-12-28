@@ -219,12 +219,11 @@ async fn timer_started(tx: &mut SqliteConnection, input: &str) -> Step<bool> {
 
 /// Whether another person of a group started the running turn. The owner's
 /// mailboxes are not theirs to see or to use.
-async fn member_turn(tx: &mut SqliteConnection, run: Option<&str>) -> R<bool> {
+pub(crate) async fn member_turn(tx: &mut SqliteConnection, run: &str) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM production_runs r JOIN message_authors a ON a.message_id=r.message_id WHERE r.id=? AND a.author IN ('member','v1_external'))")
         .bind(run)
         .fetch_one(tx)
         .await
-        .map_err(unavailable)
 }
 
 async fn mail_allowed(
@@ -233,7 +232,7 @@ async fn mail_allowed(
     run: &str,
 ) -> Step<()> {
     if matches!(schedule, AgentTimerSchedule::Mail { .. })
-        && member_turn(tx, Some(run))
+        && member_turn(tx, run)
             .await
             .map_err(|_| "agent_timer_unavailable")?
     {
@@ -277,7 +276,13 @@ async fn settle(
                 .await
                 .map_err(|_| ResourceError::Unavailable)?;
             match agent_timer_one(&mut savepoint, owner, conversation, namespace).await {
-                Ok(facts) => view(&facts, now, member_turn(&mut savepoint, run).await?),
+                Ok(facts) => view(
+                    &facts,
+                    now,
+                    member_turn(&mut savepoint, run.unwrap_or_default())
+                        .await
+                        .map_err(unavailable)?,
+                ),
                 Err(refusal) => {
                     savepoint.rollback().await.map_err(unavailable)?;
                     return Ok(Err(refusal.code()));
@@ -440,7 +445,7 @@ impl Store {
         let Some((run, _)) = running_deep(&mut tx, &caller.owner, conversation).await? else {
             return Err(ResourceError::Conflict("agent_timer_no_running_turn"));
         };
-        let member = member_turn(&mut tx, Some(&run)).await?;
+        let member = member_turn(&mut tx, &run).await.map_err(unavailable)?;
         let now = store_clock(&mut tx)
             .await
             .map_err(|_| ResourceError::Unavailable)?;
