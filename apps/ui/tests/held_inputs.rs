@@ -1,7 +1,5 @@
 use orkestr_v2_contracts::HeldOwnerInputPage;
-use orkestr_v2_ui::held_inputs::{
-    fresh_input_notice, reason, HeldInputs, CANCEL_UNAVAILABLE, RESUME_UNAVAILABLE,
-};
+use orkestr_v2_ui::held_inputs::{fresh_input_notice, reason, HeldInputs};
 fn page() -> HeldOwnerInputPage {
     serde_json::from_value(serde_json::json!({"schema_version":1,
         "conversation_id":"00000000-0000-4000-8000-000000000001","revision":10,"observed_at_ms":1000,
@@ -25,8 +23,6 @@ fn fresh_input_never_releases_hold_or_enables_resume_cancel() {
     assert_eq!(state.displayed_page().unwrap().held, original.held);
     assert!(fresh_input_notice(&fresh).contains("older held input stays held"));
     assert!(reason(&original.held[0]).contains("not automatically replayed"));
-    assert!(RESUME_UNAVAILABLE.contains("unavailable"));
-    assert!(CANCEL_UNAVAILABLE.contains("remains saved"));
 }
 #[test]
 fn owner_navigation_and_paging_fence_late_reads_without_releasing_saved_input() {

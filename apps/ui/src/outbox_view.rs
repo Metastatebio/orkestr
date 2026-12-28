@@ -4,7 +4,7 @@ use crate::outbox_driver::{kick, now_ms};
 use dioxus::prelude::*;
 use orkestr_v2_contracts::ReplyTo;
 use orkestr_v2_ui::{
-    chat_timeline::{self, QuoteAuthor},
+    chat_timeline,
     composer_attachments::{self, Attached},
     outbox::{Item, Outbox, Phase, Target},
     Draft,
@@ -195,29 +195,6 @@ pub fn Quote(label: String, text: String) -> Element {
         blockquote { class: "reply-quote", "data-reply-quote": "true",
             cite { "{label}" }
             if !text.is_empty() { p { "{text}" } }
-        }
-    }
-}
-
-/// Reply to a message: quote it in the composer of `draft_key` and focus it.
-/// Shown on hover; a long press on touch screens presses it (see `reply_gestures.mjs`).
-#[component]
-pub fn ReplyButton(
-    draft_key: String,
-    composer: String,
-    message_id: String,
-    author: QuoteAuthor,
-    text: String,
-) -> Element {
-    let mut drafts = use_context::<Signal<BTreeMap<String, Draft>>>();
-    rsx! {
-        button { r#type: "button", class: "reply-action", title: "Reply", "aria-label": "Reply to this message",
-            onclick: move |_| {
-                let quote = chat_timeline::quote(&message_id, author, &text);
-                drafts.write().entry(draft_key.clone()).or_default().quote = Some(quote);
-                let _ = document::eval(&format!("document.getElementById({})?.focus(); return null;", serde_json::json!(composer)));
-            },
-            "\u{21a9}\u{fe0e} Reply"
         }
     }
 }
