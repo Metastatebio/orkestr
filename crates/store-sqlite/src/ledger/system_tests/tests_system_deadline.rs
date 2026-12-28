@@ -268,6 +268,9 @@ async fn zeros_from_joining_the_list_leave_two_starts_a_day_and_zeros_of_the_own
     assert_eq!((tick.admitted, tick.deferred), (2, 1));
     lab.next_turn("starts").await;
 
+    let joined = lab
+        .count("SELECT max(enrolled_ms) FROM ledger_enrollments")
+        .await;
     let allowed = async |updated: i64| {
         write_limits(&lab, [0, 0, 0, updated]).await;
         let mut db = lab.store().pool.acquire().await.unwrap();
@@ -276,7 +279,8 @@ async fn zeros_from_joining_the_list_leave_two_starts_a_day_and_zeros_of_the_own
         limits.await.unwrap().per_day
     };
     assert_eq!(allowed(0).await, 2, "written as it joined");
-    assert_eq!(allowed(lab_now()).await, 0, "set by the owner");
+    assert_eq!(allowed(joined + 10).await, 2, "written so before");
+    assert_eq!(allowed(joined + 61_000).await, 0, "set by the owner");
     let four = lab.task("four").await;
     let saved = deadline(&lab, "four", four, Some(at)).await;
     assert_eq!(saved.note.as_deref(), Some("deadline_starts_off"));

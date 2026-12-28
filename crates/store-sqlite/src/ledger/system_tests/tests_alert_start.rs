@@ -292,6 +292,8 @@ async fn a_start_in_line_does_not_run_once_the_chat_may_not_start() {
 #[tokio::test]
 async fn three_starts_wait_in_a_chat_and_no_more() {
     let (lab, _) = lab().await;
+    // Zeros from joining the list, as older rows have them.
+    set_limits(&lab, "0,0,0,enrolled_ms+10").await;
     for source in ["a", "b", "c", "d"] {
         report(&lab, source, Severity::Warn).await;
     }

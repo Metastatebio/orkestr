@@ -9,7 +9,7 @@
 
 use super::rows::load_task;
 use super::system_deadline::start_now;
-use super::system_limits::waits_for_owner;
+use super::system_limits::{nobodys, waits_for_owner};
 use super::*;
 use crate::conversation::archive::archived_sql;
 use crate::production_runtime::unavailable_conversation;
@@ -44,8 +44,9 @@ fn allowed(owner: &str, chat: &str) -> String {
         "(EXISTS(SELECT 1 FROM agent_timer_grants w WHERE w.owner_id={owner}
              AND w.conversation_id={chat} AND w.grant_hash IS NOT NULL)
            AND NOT EXISTS(SELECT 1 FROM ledger_system_limits z WHERE z.owner_id={owner}
-             AND z.conversation_id={chat} AND z.updated_ms<>0
-             AND 0 IN (z.per_hour,z.per_day,z.max_hops)))"
+             AND z.conversation_id={chat} AND NOT {}
+             AND 0 IN (z.per_hour,z.per_day,z.max_hops)))",
+        nobodys("z")
     )
 }
 
