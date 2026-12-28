@@ -529,6 +529,7 @@ class LedgerCli(unittest.TestCase):
 
     def test_instructions_and_help_text(self):
         self.assertIn('never ask it again', LEDGER.AGENT_INSTRUCTIONS)
+        self.assertNotRegex(LEDGER.AGENT_INSTRUCTIONS + ' '.join(LEDGER.HINTS.values()), r'R-<n>|approve\|decline')
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(LEDGER.main(['--v2-url', 'http://x', '--conversation', CONVERSATION,
@@ -536,9 +537,10 @@ class LedgerCli(unittest.TestCase):
         self.assertRegex(out.getvalue(), r'^Ledger instructions v[0-9a-f]{12}\n')
         flat = ' '.join(out.getvalue().split())
         for text in ('task-create --register', 'task-not-a-task',
-                     'task-link-message', 'R-4', 'Never claim an owner approval',
+                     'task-link-message', 'R-4', 'never claim one without a message that the owner typed',
                      'only with evidence', 'A successful run is not a completed task',
-                     'Approvals belong to the owner only', 'R-<n> approve|decline', 'serving in this turn',
+                     'Approvals belong to the owner only', 'in any wording or language', 'serving in this turn',
+                     'Never tell the owner how to word an answer',
                      'replays the earlier result; add --expected-revision or --command-id for a new attempt',
                      f'python3 -I -S -B {ROOT / "ledger.py"} --v2-url http://x --conversation {CONVERSATION} '
                      'snapshot', 'ORKESTR_V2_AGENT_TIMER_GRANT_DIR='):

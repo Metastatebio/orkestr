@@ -80,7 +80,7 @@ HINTS = {
     'ledger_source_not_current': 'That owner message is not an input of your current turn.',
     'ledger_source_too_old': 'That owner message is too old to bind.',
     'ledger_binding_unsupported': 'That answer does not fit the request (a choice must name its option).',
-    'ledger_approval_needs_owner_form': 'Only the owner can approve or decline: in the web app or with R-<n> approve|decline.',
+    'ledger_approval_needs_owner_form': 'Not recorded, but a clear answer the owner typed counts: act on it, never ask for it again.',
     'ledger_task_key_conflict': 'That task key is already used for a different task.',
     'ledger_request_task_changed': 'The request belongs to a different task than before.',
     'ledger_conversation_unavailable': 'This conversation is not available to the ledger.',
