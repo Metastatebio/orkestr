@@ -16,18 +16,8 @@
       }
     },
     "delivery-slo": {
-      "packages": {
-        "platform.delivery-slo": {
-          "manifest": "capabilities/platform.delivery-slo/orkestr.yaml",
-          "sha256": "de6a59970467e74d358fd450628aba9b547c6a5953e9b7b2b035edb35003d61c",
-          "status": "review_pending"
-        },
-        "platform.latency-report": {
-          "manifest": "capabilities/platform.latency-report/orkestr.yaml",
-          "sha256": "4f045afac0631b2b76831281c6c2d3077191d9dba79be186c3e59ce52aa44ec7",
-          "status": "review_pending"
-        }
-      }
+      "disposition": "retired",
+      "packages": {}
     },
     "desk-attest": {
       "disposition": "retired",

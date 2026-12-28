@@ -3,10 +3,10 @@
 The [source map](shadow-enrollment.json) accounts for all 18 Host rows from the
 agent and workspace, desk and attachment, and monitoring waves. A single Host
 row can map to several capabilities. The map pins 7 manifests in Product
-source and 7 proposed manifests in [draft #43](https://github.com/Metastatebio/orkestr/pull/43).
+source and 5 proposed manifests in [draft #43](https://github.com/Metastatebio/orkestr/pull/43).
 The catalog's `review_pending_source_commit` identifies the exact tree for
 verifying the proposed manifest hashes.
-Three rows require a separate authority or ownership decision and two are retired.
+Three rows require a separate authority or ownership decision and three are retired.
 Desk autostart and idle-stop are on provenance hold. Their Product configuration
 changes after the source map was recorded require refreshed payload parity and
 review of the private deny-list and lease-path overlay.
