@@ -154,7 +154,7 @@ class Manager:
         except Exception:
             errors.append("egress_cleanup")
         try:
-            if not window.children.cleanup(wait) or window.children.forced:
+            if not window.children.cleanup(wait) or window.children.killed:
                 errors.append("child_cleanup")
         except Exception:
             errors.append("child_cleanup")

@@ -32,7 +32,7 @@ from test_codex_service_ledger import Clock, uid
 class FakeChildren:
     def __init__(self):
         self.cleaned = self.closed = self.proved = False
-        self.forced = False
+        self.forced = self.killed = False
 
     def observe(self):
         pass

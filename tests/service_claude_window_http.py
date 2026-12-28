@@ -11,6 +11,7 @@ from pathlib import Path
 import time
 
 from owned_execution_http import wait_for
+from owned_native_probe import descendants
 from service_claude_window_case import ClaudeWindowCase
 
 
@@ -220,6 +221,7 @@ def signed_out(case, real):
     select_claude(case, real)
     if not real:
         case.fixture.write_private(case.claude_workspace / "signed-out", b"1")
+    idle = descendants(case.process.pid)
     admit(case, "signed-out:1", "Reply with exactly: pong")
     def ended():
         runs = case.rows("SELECT id FROM production_runs WHERE role='deep'")
@@ -233,6 +235,9 @@ def signed_out(case, real):
     assert not case.rows("SELECT * FROM production_payloads"), "the notice must not become a reply"
     runs = case.rows("SELECT role,state FROM production_runs ORDER BY rowid")
     assert [run["state"] for run in runs if run["role"] == "deep"] == ["failed"], runs
+    # Core shows the failure before its processes are gone. A stop right now would
+    # have to kill them itself, and that is no clean stop.
+    wait_for(lambda: descendants(case.process.pid) <= idle, "end of the failed run's processes", 15)
     return {"runs": runs, "failure": status["failure"]}
 
 

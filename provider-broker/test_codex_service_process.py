@@ -1,5 +1,6 @@
 """Owned synthetic children only; no account, provider binary or remote network."""
 import errno
+import io
 import os
 from pathlib import Path
 import signal
@@ -17,6 +18,7 @@ from codex_bounded.trust import process
 from codex_service.channel import receive, respond, ServerPeer
 from codex_service.contract import Refused, encode
 from codex_service.manager import Manager
+from codex_service.manager_shutdown import close
 from codex_service.ownership import Children
 from test_codex_service_ledger import LedgerTests, uid
 
@@ -100,6 +102,25 @@ class ProcessTests(unittest.TestCase):
         self.assertTrue(self.children.forced)
         with self.assertRaisesRegex(Refused, "original_cleanup_proof_missing"):
             self.children.proven_gone()
+
+    def test_a_kill_before_the_stop_does_not_make_the_stop_unclean(self):
+        self.entry.write_text("import os,signal,time\nos.kill(os.getpid(),signal.SIGSTOP)\ntime.sleep(30)\n")
+        for before in (True, False):
+            with self.subTest(before=before):
+                children = Children(self.package, process(os.getpid()))
+                child = self.spawn()
+                children.bind(child.pid, process(child.pid)["start"], time.monotonic() + 2)
+                window = SimpleNamespace(window=uid(), generation=1, children=children, close_egress=lambda: None)
+                manager = Manager.__new__(Manager)
+                manager.windows, manager.egress, manager.guard = {window.window: window}, None, threading.RLock()
+                manager.child = manager.control = manager.lock = None
+                manager.ledger = unittest.mock.Mock(unfinished=lambda: [])
+                manager.failed = False
+                if before:
+                    self.assertFalse(manager._terminate(window))
+                with unittest.mock.patch.object(sys, "stderr", io.StringIO()):
+                    self.assertEqual(close(manager), before)
+                self.assertTrue(children.forced)
 
     def test_observation_failure_still_reaps_known_children_without_creating_proof(self):
         self.entry.write_text("import os,signal,time\nos.kill(os.getpid(),signal.SIGSTOP)\ntime.sleep(30)\n")
