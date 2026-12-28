@@ -1,5 +1,6 @@
 //! Actual HTTP through the canonical router and guard; synthetic data only.
 use super::reader::ReaderState;
+use crate::credentials_http::Backend;
 use crate::AppState;
 use orkestr_v2_contracts::DesktopBindingRequest;
 use orkestr_v2_store_sqlite::{DesktopCaller, NewLease, Store};
@@ -30,6 +31,9 @@ fn reader_config(recipient: &str, owner: &str) -> String {
 }
 impl Case {
     async fn new(with_reader: bool) -> Self {
+        Self::with(with_reader, Backend::default()).await
+    }
+    async fn with(with_reader: bool, backend: Backend) -> Self {
         let root = std::env::temp_dir().join(format!("vault-http-{}", Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let store = Store::open(&root.join("core.sqlite3")).await.unwrap();
@@ -59,7 +63,7 @@ impl Case {
             let config = reader_config(&reader.to_public().to_string(), &owner.to_string());
             state = state.with_vault_reader(ReaderState::parse(&config));
         }
-        let app = crate::router(state);
+        let app = crate::router(state.with_credentials(backend));
         let socket = root.join("http.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -325,6 +329,48 @@ async fn owner_routes_need_a_password_browser_session_and_csrf() {
         (200, Some("ready"), Some(0))
     );
     case.finish().await;
+}
+
+#[tokio::test]
+async fn the_vault_takes_no_change_while_another_store_is_selected() {
+    let openbao = serde_json::json!({"format": "orkestr-v2-credentials-backend-v1",
+        "backend": "openbao", "address": "http://127.0.0.1:9",
+        "role_id": "synthetic-role", "secret_id": "synthetic-secret"});
+    let openbao = Backend::parse(&openbao.to_string(), Path::new("/nonexistent"));
+    assert_eq!(openbao.name(), "openbao");
+    for backend in [openbao, Backend::Refused("invalid_json")] {
+        let name = backend.name();
+        let case = Case::with(true, backend).await;
+        let one = format!("/api/v2/vault/items/vi_{}", "0".repeat(32));
+        let (login, grants) = (format!("{one}/login"), format!("{one}/grants"));
+        let new = item("Synthetic", "https://example.com");
+        for (method, path, body) in [
+            ("POST", "/api/v2/vault/items", new.as_str()),
+            ("PATCH", one.as_str(), "{}"),
+            ("DELETE", one.as_str(), ""),
+            ("PUT", login.as_str(), "{}"),
+            ("PUT", grants.as_str(), "{}"),
+            ("POST", "/api/v2/vault/import", "{}"),
+        ] {
+            let (status, refused) = case.owner(method, path, body).await;
+            assert_eq!(
+                (status, refused["code"].as_str()),
+                (409, Some("vault_read_only")),
+                "{name} {method} {path}"
+            );
+            // Who may not change it anyway learns nothing about the store.
+            let service = format!("Cookie: orkestr_v2_session={SERVICE_COOKIE}\r\nOrigin: http://localhost\r\nx-orkestr-csrf: {}\r\n", csrf(SERVICE_COOKIE));
+            assert_eq!(case.call(method, path, &service, body).await.0, 401);
+        }
+        for path in [
+            "/api/v2/vault",
+            "/api/v2/vault/items",
+            "/api/v2/vault/audit",
+        ] {
+            assert_eq!(case.owner("GET", path, "").await.0, 200, "{name} {path}");
+        }
+        case.finish().await;
+    }
 }
 
 #[tokio::test]
