@@ -95,6 +95,22 @@ pub(crate) fn disabled_route(state: &AppState, request: &axum::extract::Request)
                 )
             })
 }
+/// The voice app signs in as one of these two: client id and device.
+const VOICE_CLIENTS: [(&str, &str); 2] = [
+    ("orkestr-voice-iphone", "iPhone"),
+    ("orkestr-voice-watch", "Apple Watch"),
+];
+/// The app's own address. Another app that takes it lacks the PKCE verifier.
+const VOICE_RETURN: &str = "com.orkestr.hush:/signed-in";
+const TOO_MANY_KEYS: &str = "You have 16 voice keys. Disconnect one first.";
+const VOICE_RIGHTS: &str = "It reads your chats, except restricted and archived ones, and can \
+leave notes in them for you. It approves nothing.";
+
+fn voice_device(client_id: &str) -> Option<&'static str> {
+    let mut clients = VOICE_CLIENTS.iter();
+    Some(clients.find(|(id, _)| *id == client_id)?.1)
+}
+
 const CONFIG_FILE: &str = "mcp-oauth.json";
 const MAX_QUERY: usize = 8 * 1024;
 const METADATA_TTL: Duration = Duration::from_secs(60 * 60);
@@ -509,6 +525,15 @@ async fn resolve_client(
     runtime: &McpOAuth,
     client_id: &str,
 ) -> Result<Option<Client>, &'static str> {
+    if let Some(device) = voice_device(client_id) {
+        return Ok(Some(Client {
+            client_id: client_id.to_owned(),
+            client_name: format!("Orkestr on {device}"),
+            redirect_uris: vec![VOICE_RETURN.to_owned()],
+            auth_method: AuthMethod::None,
+            secret_hash: None,
+        }));
+    }
     if !metadata_client_id(client_id) {
         return state
             .store
@@ -772,11 +797,14 @@ async fn validate(
         Err(reason) => return Err(format!("The client could not be verified ({reason}).")),
     };
     let redirect_uri = field(query, "redirect_uri");
-    if !client
-        .redirect_uris
-        .iter()
-        .any(|r| redirect_matches(r, redirect_uri, &runtime.config))
-    {
+    let voice = voice_device(client_id).is_some();
+    let registered = if voice {
+        redirect_uri == VOICE_RETURN
+    } else {
+        let mut uris = client.redirect_uris.iter();
+        uris.any(|r| redirect_matches(r, redirect_uri, &runtime.config))
+    };
+    if !registered {
         return Err("redirect_uri is not registered for this client.".into());
     }
     if field(query, "response_type") != "code" {
@@ -791,7 +819,12 @@ async fn validate(
         return Err("PKCE with S256 is required.".into());
     }
     let resource = field(query, "resource");
-    if !resource.is_empty() && resource != resource_url(state) {
+    let own = if voice {
+        bridge::voice_resource(state)
+    } else {
+        resource_url(state)
+    };
+    if !resource.is_empty() && resource != own {
         return Err("Unknown resource.".into());
     }
     Ok(Pending {
@@ -800,7 +833,7 @@ async fn validate(
         redirect_uri: redirect_uri.to_owned(),
         state: field(query, "state").chars().take(512).collect(),
         code_challenge: challenge.to_owned(),
-        resource: resource_url(state),
+        resource: own,
     })
 }
 
@@ -875,7 +908,12 @@ async fn consent_page(
     pending: &Pending,
     notice: &str,
 ) -> Response {
-    let Ok(accounts) = whatsapp_accounts(state, &runtime.config, owner).await else {
+    let voice = voice_device(&pending.client_id);
+    let accounts = match voice {
+        Some(_) => Ok(Vec::new()),
+        None => whatsapp_accounts(state, &runtime.config, owner).await,
+    };
+    let Ok(accounts) = accounts else {
         return message(
             StatusCode::SERVICE_UNAVAILABLE,
             "Connect an assistant",
@@ -930,7 +968,13 @@ Nothing is sent, reacted to or marked as read;</li>",
             )
         })
         .collect();
-    let body = format!(
+    let asks = match voice {
+        Some(device) => format!(
+            "<p>The Orkestr app wants to ask Orkestr by voice from your <strong>{device}</strong>. \
+{VOICE_RIGHTS} What is said is kept in a chat of its own. It stays connected until you disconnect \
+it.</p><p>Allow this only if you just started it in the app.</p>"
+        ),
+        None => format!(
         "{notice}<p><strong>{name}</strong> (returns to {host}) asks to:</p><ul>\
 <li>read the visible messages of <strong>all your Orkestr conversations</strong>, including new ones and later messages;</li>\
 <li>see the Codex and Claude quota readings Orkestr already shows you;</li>\
@@ -938,15 +982,21 @@ Nothing is sent, reacted to or marked as read;</li>",
 <li>add comments to those conversations, labelled as coming from this assistant;</li>\
 <li>read files published by those conversations and send files to their agents;</li>\
 <li><strong>send messages to those conversations' agents</strong>, which then start work as if asked, labelled as coming from this assistant.</li></ul>\
-<p>Hidden and archived conversations are not included. Nothing is ever sent as you. Stays connected until you disconnect it.</p>\
-<form method=\"post\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"csrf_token\" value=\"{consent}\">\
-<button type=\"submit\" name=\"decision\" value=\"approve\">Allow</button><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
+<p>Hidden and archived conversations are not included. Nothing is ever sent as you. Stays connected until you disconnect it.</p>",
         host = escape(host),
+        ),
+    };
+    let body = format!(
+        "{asks}<form method=\"post\" action=\"{DECIDE}\"><input type=\"hidden\" name=\"csrf_token\" value=\"{consent}\">\
+<button type=\"submit\" name=\"decision\" value=\"approve\">Allow</button><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>",
         consent = escape(&consent_id),
     );
     // Chromium applies the form's policy to the callback after the POST's 303.
     // Use the origin of the exact redirect URI validated for this client.
-    let callback_origin = redirect.origin().ascii_serialization();
+    let callback_origin = match voice {
+        Some(_) => format!("{}:", redirect.scheme()),
+        None => redirect.origin().ascii_serialization(),
+    };
     page(
         if notice.is_empty() {
             StatusCode::OK
@@ -1010,6 +1060,21 @@ async fn decide(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
     let Some(runtime) = runtime(&state) else {
         return not_found();
     };
+    if let Some(device) = voice_device(&pending.client_id) {
+        let asked = CodeRecord {
+            client_id: String::new(),
+            grant_id: String::new(),
+            redirect_uri: pending.redirect_uri.clone(),
+            code_challenge: pending.code_challenge.clone(),
+            resource: pending.resource.clone(),
+            scopes: vec!["threads:read".into()],
+        };
+        let app = &pending.client_id;
+        let code = state
+            .store
+            .mcp_approve_voice(&owner, app, device, asked, now);
+        return approved(&state, &pending, code.await);
+    }
     let Ok(accounts) = whatsapp_accounts(&state, &runtime.config, &owner).await else {
         return message(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1045,16 +1110,21 @@ Nothing was approved. Check the list and decide again.</strong></p>";
         .mcp_approve(
             &grant,
             &CodeRecord {
-                client_id: pending.client_id,
+                client_id: pending.client_id.clone(),
                 grant_id: grant.grant_id.clone(),
                 redirect_uri: pending.redirect_uri.clone(),
-                code_challenge: pending.code_challenge,
-                resource: pending.resource,
+                code_challenge: pending.code_challenge.clone(),
+                resource: pending.resource.clone(),
                 scopes: oauth::SCOPES.iter().map(|s| s.to_string()).collect(),
             },
             now,
         )
         .await;
+    approved(&state, &pending, code)
+}
+
+/// Sends the browser back to the client with its code.
+fn approved(state: &AppState, pending: &Pending, code: Result<String, StoreError>) -> Response {
     let Ok(code) = code else {
         return message(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1067,7 +1137,7 @@ Nothing was approved. Check the list and decide again.</strong></p>";
         &[
             ("code", &code),
             ("state", &pending.state),
-            ("iss", &base(&state)),
+            ("iss", &base(state)),
         ],
     ))
 }
@@ -1186,6 +1256,47 @@ fn token_answer(pair: oauth::TokenPair) -> Response {
     response
 }
 
+/// The voice app exchanges its code for the key of its device.
+async fn voice_token(
+    state: &AppState,
+    client: &Client,
+    fields: &HashMap<String, String>,
+) -> Response {
+    let grant = counters::grant_type("authorization_code");
+    let refused = |text: &str| {
+        counters::token(grant, counters::Outcome::InvalidGrant);
+        oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", text)
+    };
+    let verifier = field(fields, "code_verifier");
+    let resource = bridge::voice_resource(state);
+    let asked = field(fields, "resource");
+    if !valid_verifier(verifier) || !(asked.is_empty() || asked == resource) {
+        return refused("Invalid or expired code.");
+    }
+    let challenge = oauth::pkce_s256(verifier);
+    let key = state.store.mcp_exchange_voice(
+        field(fields, "code"),
+        &client.client_id,
+        field(fields, "redirect_uri"),
+        &challenge,
+        &resource,
+        now_ms(),
+    );
+    match key.await {
+        Ok(key) => {
+            counters::token(grant, counters::Outcome::Issued);
+            let answer = json!({"access_token":key,"token_type":"Bearer"});
+            ([(header::PRAGMA, "no-cache")], Json(answer)).into_response()
+        }
+        Err(StoreError::NotFound) => refused("Invalid or expired code."),
+        Err(StoreError::Conflict) => refused(TOO_MANY_KEYS),
+        Err(_) => {
+            counters::token(grant, counters::Outcome::Unavailable);
+            store_unavailable()
+        }
+    }
+}
+
 async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     let Some(runtime) = runtime(&state) else {
         return not_found();
@@ -1210,6 +1321,11 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
             return error.response(&headers);
         }
     };
+    if voice_device(&client.client_id).is_some()
+        && field(&fields, "grant_type") == "authorization_code"
+    {
+        return voice_token(&state, &client, &fields).await;
+    }
     let now = now_ms();
     let invalid_grant = |text: &str| {
         counters::token(grant, counters::Outcome::InvalidGrant);
@@ -1316,7 +1432,17 @@ async fn revoke(State(state): State<AppState>, headers: HeaderMap, body: Bytes) 
             "A token is required.",
         );
     }
-    match state.store.mcp_revoke_token(token, &client.client_id).await {
+    let mut client_id = client.client_id;
+    if voice_device(&client_id).is_some() {
+        // The app signs out: its key belongs to the device it was made for.
+        let resource = bridge::voice_resource(&state);
+        match state.store.mcp_principal(token, &resource, now_ms()).await {
+            Ok(Some(device)) => client_id = device.client_id,
+            Ok(None) => return StatusCode::OK.into_response(),
+            Err(_) => return store_unavailable(),
+        }
+    }
+    match state.store.mcp_revoke_token(token, &client_id).await {
         Ok(()) => StatusCode::OK.into_response(),
         Err(_) => store_unavailable(),
     }
@@ -1432,9 +1558,8 @@ again to reconnect.</p>",
 /// The form for a voice key of one device.
 fn voice_key_section(form_token: &str) -> String {
     format!(
-        "<h2>Phone or watch</h2><p>A voice key lets one device ask Orkestr by voice. It reads \
-your chats, except restricted and archived ones, and can leave notes in them for you. It approves \
-nothing. Whoever has the key can do the same until you disconnect it. What is said is kept in a \
+        "<h2>Phone or watch</h2><p>A voice key lets one device ask Orkestr by voice. \
+{VOICE_RIGHTS} Whoever has the key can do the same until you disconnect it. What is said is kept in a \
 chat of its own.</p>\
 <form method=\"post\" action=\"{VOICE_KEY_FORM}\">\
 <input type=\"hidden\" name=\"csrf_token\" value=\"{token}\">\
@@ -1486,10 +1611,7 @@ async fn voice_key_form(
             ),
             "'none'",
         )),
-        Err(StoreError::Conflict) => refuse(
-            StatusCode::CONFLICT,
-            "You have 16 voice keys. Disconnect one first.",
-        ),
+        Err(StoreError::Conflict) => refuse(StatusCode::CONFLICT, TOO_MANY_KEYS),
         Err(StoreError::Invalid) => refuse(
             StatusCode::BAD_REQUEST,
             "Give the device a short name, at most 24 plain letters.",
