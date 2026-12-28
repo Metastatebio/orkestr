@@ -1,6 +1,6 @@
 use super::{
     fixture::Case,
-    ingress_commands::{admitted, Ingress, OWNER},
+    ingress_commands::{admitted, Ingress, MEMBER, OWNER},
 };
 use axum::{
     body::{to_bytes, Body},
@@ -280,6 +280,58 @@ async fn root_call_claims_once_and_replays_its_exact_result() {
     assert!(matches!(
         store.request_core_call(request(&command)).await.unwrap(),
         CoreCallStatus::Finished(InvocationOutcome::Succeeded, Some(value)) if value == result
+    ));
+    db.close().await.unwrap();
+    c.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_revoked_owner_sender_neither_requests_nor_runs_a_root_call() {
+    let c = Case::new(true).await;
+    let mut ingress = Ingress::new(&c).await;
+    let mut db = connection(&c).await;
+    let store = install_host_tool(
+        &c, &mut db, LANES,
+        json!([{"name":"read","permissions":["fs:read:coordinator-lanes"],"input_schema":"schemas/read.json"}]),
+        1,
+    ).await;
+    grant_host_tool(&c, &store, LANES).await;
+    let mut commands = Vec::new();
+    for _ in 0..3 {
+        commands.push(admitted(&ingress.send(&c, OWNER, "/lanes").await.unwrap()));
+    }
+    let arguments = json!({});
+    let request = |message| CoreCallRequest {
+        owner: &c.owner,
+        conversation: &c.conversation,
+        binding_id: &ingress.scope.binding_id,
+        message,
+        source: CallSource::Command,
+        capability: LANES,
+        operation: "read",
+        arguments: &arguments,
+        timeout_seconds: 10,
+    };
+    let revoke = |sender| store.revoke_whatsapp_alias(&c.owner, &ingress.scope.binding_id, sender);
+
+    // Another person's end leaves the owner's calls alone.
+    revoke(MEMBER).await.unwrap();
+    assert!(matches!(
+        store.request_core_call(request(&commands[0])).await.unwrap(),
+        CoreCallStatus::Pending
+    ));
+    assert!(store.claim_core_call(&c.owner).await.unwrap().is_some());
+
+    // The second command is requested before the owner's sender ends.
+    assert!(matches!(
+        store.request_core_call(request(&commands[1])).await.unwrap(),
+        CoreCallStatus::Pending
+    ));
+    revoke(OWNER).await.unwrap();
+    assert!(store.claim_core_call(&c.owner).await.unwrap().is_none());
+    assert!(matches!(
+        store.request_core_call(request(&commands[2])).await.unwrap(),
+        CoreCallStatus::Unavailable
     ));
     db.close().await.unwrap();
     c.cleanup().await;

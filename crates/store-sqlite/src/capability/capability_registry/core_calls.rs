@@ -126,6 +126,8 @@ impl Store {
                AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
                    =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)
                AND b.enabled=1 AND a.owner_kind='core'
+               AND EXISTS(SELECT 1 FROM whatsapp_ingress_aliases s
+                          WHERE s.binding_id=e.binding_id AND s.sender_id=e.sender_id AND s.active=1)
                AND (EXISTS(SELECT 1 FROM owner_input_retirements r
                            WHERE r.message_id=e.message_id AND r.reason='whatsapp_command')
                     = (?5='whatsapp_command'))",
@@ -278,6 +280,8 @@ impl Store {
                             AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
                                =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)
                             AND e.state='admitted' AND e.author_role='owner'
+                            AND EXISTS(SELECT 1 FROM whatsapp_ingress_aliases s
+                                       WHERE s.binding_id=e.binding_id AND s.sender_id=e.sender_id AND s.active=1)
                             AND v.package IS NOT NULL AND json_extract(v.package,'$.package_sha256')=
                                 (SELECT invocation_package_sha256 FROM capability_audit WHERE seq=c.audit_seq))
              ORDER BY c.deadline_at_ms,c.call_id LIMIT 1",
