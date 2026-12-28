@@ -100,8 +100,14 @@ pub trait CoreView: Sync {
         async { Ok(false) }
     }
 
-    /// What still becomes of `message`, for one awaited longer than
-    /// [`super::answers::inputs::ANSWER_MAX_MS`]; `None` where Core cannot say.
+    /// The messages that wait for their turn, each with the messages it
+    /// repeats, as the sender checks a waiting line; `None` where Core cannot
+    /// say.
+    fn queued_inputs(&self) -> impl Future<Output = ViewResult<Option<Vec<String>>>> + Send {
+        async { Ok(None) }
+    }
+
+    /// What still becomes of `message`; `None` where Core cannot say.
     fn answer_state(
         &self,
         _message: &str,

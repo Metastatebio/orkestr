@@ -4,10 +4,10 @@
 //!
 //! Each pass adopts the person inputs Core admitted after the switch point,
 //! notes which of them already have a final (queued by the answer or notice
-//! slices), tells a queued person once that another task is in work and
-//! observes the head
-//! input: its journal events, its own run status and progress payloads,
-//! through the rules in [`crate::whatsapp::egress::inrun`]. The outputs'
+//! slices), passes over those nothing works on any more, tells a queued person
+//! once that another task is in work and observes the head input: its journal
+//! events, its own run status and progress payloads, through the rules in
+//! [`crate::whatsapp::egress::inrun`]. The outputs'
 //! sender outcomes come from the [`EgressLedger`] on every pass; the rest of
 //! the state is an in-memory cache. After a restart the cache is rebuilt
 //! from Core's journal and the egress store, erring towards fewer lines (see
@@ -42,6 +42,10 @@ const TIMER_PAGE: u16 = 50;
 const OBSERVE_PAGES: usize = 20;
 /// Stored chat messages the chat's language is read from.
 const LANGUAGE_MESSAGES: u16 = 16;
+/// The age at which a person's dead input is forgotten: recovery's own limit.
+/// It ends earlier with its final or refusal notice; until then a recovery,
+/// which works on one input at a time, may take it on again.
+const OVER_KEPT_S: f64 = super::super::recovery::MAX_AGE_S;
 /// Decisions of this slice that the operator must see.
 pub const OPERATOR_ALERTS: [&str; 2] = ["no_running_task", "run_match_lagging"];
 
@@ -55,6 +59,9 @@ struct Tracked {
     /// The final's effect once one was queued, and whether it settled.
     final_effect: Option<String>,
     settled: bool,
+    /// It was there when the slice started and Core has not called it open
+    /// since.
+    old: bool,
 }
 
 /// The slice's rebuildable state for one binding.
@@ -73,6 +80,8 @@ pub struct State {
     headed: bool,
     /// The chat's language was read from its stored messages.
     seeded: bool,
+    /// The inputs from before the start were adopted.
+    started: bool,
 }
 
 impl State {
@@ -279,6 +288,7 @@ impl State {
                 sequence,
                 final_effect: None,
                 settled: false,
+                old: !self.started,
             },
         );
     }
@@ -335,6 +345,38 @@ impl State {
                 tracked.settled = true;
                 inrun_pass::final_settled(&tracked.state.id, chat);
             }
+        }
+    }
+
+    /// A turn of an input behind `index` works.
+    async fn works_behind<V: CoreView>(
+        &self,
+        index: usize,
+        view: &V,
+    ) -> Result<bool, ObserverError> {
+        if !view.runs().alive {
+            return Ok(false);
+        }
+        for tracked in &self.inputs[index + 1..] {
+            if !tracked.state.completed()
+                && view
+                    .answer_state(&tracked.message_id)
+                    .await?
+                    .is_some_and(|answer| answer.live)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Nothing is left to tell about the input at `index`. A person's final
+    /// retires its lines when it is queued ([`Self::note_finals`]).
+    fn finish(&mut self, index: usize) {
+        let input = &mut self.inputs[index].state;
+        input.phase = Some("completed".to_owned());
+        if input.timer {
+            inrun_pass::final_exported(input, &mut self.chat);
         }
     }
 
@@ -407,7 +449,59 @@ async fn read_timers<V: CoreView>(
     }
 }
 
+/// What Core says about an unfinished input, before its journal is read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Standing {
+    /// A turn of it works, Core takes a cut one on again, or Core cannot say.
+    Open,
+    /// It waits for its turn.
+    Waiting,
+    /// Its answer was accepted; what its journal still holds is told once.
+    Answered,
+    /// Nothing works on it. It may be taken on again.
+    Over,
+    /// Nothing is left to tell about it.
+    Finished,
+}
+
 impl Tracked {
+    /// A turn that was cancelled, or never started, gets no final this slice
+    /// would see. Without Core's word the inputs behind it would never report.
+    async fn standing<V: CoreView>(
+        &mut self,
+        view: &V,
+        now: f64,
+    ) -> Result<Standing, ObserverError> {
+        self.follow_current_attempt(view).await?;
+        let Some(answer) = view.answer_state(&self.message_id).await? else {
+            return Ok(Standing::Open);
+        };
+        if answer.waiting || answer.live || answer.cut {
+            self.old = false;
+            return Ok(if answer.live || answer.cut {
+                Standing::Open
+            } else {
+                Standing::Waiting
+            });
+        }
+        if answer.accepted {
+            // After a restart every earlier input is adopted again: their
+            // journals tell nothing new and take a pass each.
+            return Ok(if self.old {
+                Standing::Finished
+            } else {
+                Standing::Answered
+            });
+        }
+        // Core takes a timer's turn on again under `cut` only.
+        let arrived = self.state.arrived_at.unwrap_or(f64::NEG_INFINITY);
+        Ok(if self.state.timer || now - arrived >= OVER_KEPT_S {
+            Standing::Finished
+        } else {
+            Standing::Over
+        })
+    }
+
     async fn follow_current_attempt<V: CoreView>(&mut self, view: &V) -> Result<(), ObserverError> {
         if self.state.timer {
             return Ok(());
@@ -615,16 +709,28 @@ pub async fn plan<V: CoreView>(
     state.refresh(ledger);
     read_inputs(view, ledger, binding.switched_sequence, state).await?;
     read_timers(view, ledger, binding.switched_sequence, state).await?;
+    state.started = true;
     state.note_finals(ledger, now);
-    if let Some(head) = state.inputs.iter_mut().find(|t| !t.state.completed()) {
-        head.follow_current_attempt(view).await?;
-    }
     if !state.seeded && state.open() {
         seed_language(view, state).await;
     }
     let mut failure = None;
     let mut replaced = Vec::new();
-    while let Some(index) = state.inputs.iter().position(|t| !t.state.completed()) {
+    for index in 0..state.inputs.len() {
+        if state.inputs[index].state.completed() {
+            continue;
+        }
+        let standing = state.inputs[index].standing(view, now).await?;
+        match standing {
+            Standing::Over => continue,
+            Standing::Finished => {
+                state.finish(index);
+                continue;
+            }
+            // A person's message can run before an older timer occurrence.
+            Standing::Waiting if state.works_behind(index, view).await? => continue,
+            Standing::Open | Standing::Waiting | Standing::Answered => {}
+        }
         let (events, new_runs, reads) = prefetch(view, &state.inputs[index]).await?;
         let tracked = &mut state.inputs[index];
         if tracked.state.phase.as_deref() != Some("running") {
@@ -671,13 +777,31 @@ pub async fn plan<V: CoreView>(
         // unless the answer was silent; this slice has nothing left to tell
         // either way, and the next input's progress must not wait.
         let accepted = reads.statuses.values().any(|run| run.phase_is("completed"));
-        if tracked.state.timer || !accepted || reads.behind {
+        let answered = standing == Standing::Answered;
+        if reads.behind || !(answered || accepted && !tracked.state.timer) {
             break;
         }
-        tracked.state.phase = Some("completed".to_owned());
+        state.finish(index);
     }
     let mut planned = Vec::new();
-    waiting_lines(policy, view.runs(), ledger, state, now, &mut planned);
+    let runs = view.runs();
+    let unmatched = |t: &Tracked| !t.state.completed() && t.state.matched_runs.is_empty();
+    // The sender's own check: a message that is steered, or whose run this
+    // slice has not seen yet, does not wait.
+    let queued = if runs.alive && state.inputs.iter().any(unmatched) {
+        view.queued_inputs().await?
+    } else {
+        None
+    };
+    waiting_lines(
+        policy,
+        runs,
+        queued.as_deref(),
+        ledger,
+        state,
+        now,
+        &mut planned,
+    );
     for action in std::mem::take(&mut state.chat.actions) {
         match action {
             inrun::Action::Emit(emit) => {
@@ -749,7 +873,8 @@ pub fn waiting_line_of(line: uuid::Uuid, input: &str) -> bool {
 }
 
 /// Tell a person once that the chat still works on another task and their
-/// message comes next, after a first quiet spell. Every message has its own
+/// message comes next, after a first quiet spell. Only a message in `queued`
+/// is told so (all, where Core cannot say). Every message has its own
 /// line, at least [`activity::HEARTBEAT_CHAT_SPACING_S`] after the chat's last
 /// one. A line that was not sent yet is withdrawn when the message got its run
 /// or its answer, or when no task works any more; so is a missing-run warning
@@ -757,6 +882,7 @@ pub fn waiting_line_of(line: uuid::Uuid, input: &str) -> bool {
 fn waiting_lines(
     policy: Policy,
     runs: RunLeases,
+    queued: Option<&[String]>,
     ledger: &EgressLedger,
     state: &State,
     now: f64,
@@ -809,6 +935,7 @@ fn waiting_lines(
         };
         if input.completed()
             || !input.matched_runs.is_empty()
+            || queued.is_some_and(|queued| !queued.contains(&input.id))
             || !activity::heartbeat_applies(policy, input)
             || input.absorbed
             || input.refused
@@ -920,7 +1047,7 @@ pub async fn step<V: CoreView>(
 mod tests {
     use super::super::view::{GoalFooter, ViewError, ViewResult};
     use super::*;
-    use orkestr_v2_store_sqlite::whatsapp_egress::EgressRecord;
+    use orkestr_v2_store_sqlite::whatsapp_egress::{AnswerState, EgressRecord};
     use serde_json::json;
     use std::sync::Mutex;
 
@@ -931,6 +1058,7 @@ mod tests {
     const RETRY: &str = "6d1e0000-0000-4000-8000-000000000005";
     const RETRY_EVENT: &str = "6d1e0000-0000-4000-8000-000000000006";
     const RETRY_RUN: &str = "6d1e0000-0000-4000-8000-000000000007";
+    const QUESTION: &str = "6d1e0000-0000-4000-8000-000000000008";
     const T0_MS: i64 = 1_800_000_000_000;
 
     /// Core as one owner input with one running Deep run.
@@ -945,6 +1073,12 @@ mod tests {
         inputs: Vec<(&'static str, i64, i64)>,
         /// The progress payloads the run's journal holds.
         journal: Mutex<Vec<String>>,
+        /// Timer occurrences, `(message, sequence)`, due at T0.
+        timers: Vec<(String, i64)>,
+        /// What Core says about a message; nothing for one not listed.
+        states: Mutex<BTreeMap<String, AnswerState>>,
+        /// The messages in the queue, where Core can say.
+        queued: Mutex<Option<Vec<String>>>,
     }
 
     impl TestView {
@@ -959,6 +1093,9 @@ mod tests {
                 texts: Vec::new(),
                 inputs: vec![(MESSAGE, 5, 0)],
                 journal: Mutex::default(),
+                timers: Vec::new(),
+                states: Mutex::default(),
+                queued: Mutex::default(),
             }
         }
 
@@ -970,6 +1107,23 @@ mod tests {
             };
             view.lease(true, 3600);
             view
+        }
+
+        /// The running task has written no note yet.
+        fn without_note(self) -> Self {
+            self.runs.lock().unwrap().get_mut(RUN).unwrap()["progress"] = Value::Null;
+            self
+        }
+
+        fn says(&self, message: &str, what: &str) {
+            let state = AnswerState {
+                waiting: what == "waiting",
+                live: what == "live",
+                accepted: what == "accepted",
+                cut: what == "cut",
+                ..AnswerState::default()
+            };
+            self.states.lock().unwrap().insert(message.into(), state);
         }
 
         fn lease(&self, alive: bool, until_s: i64) {
@@ -994,6 +1148,9 @@ mod tests {
         async fn payload(&self, payload_id: &str) -> ViewResult<Value> {
             if payload_id == PAYLOAD {
                 Ok(json!({"run_id": RUN, "payload_id": PAYLOAD, "text": "Looking at the logs."}))
+            } else if payload_id == QUESTION {
+                let text = format!("{}Which one?", inrun::questions::QUESTION_PREFIX);
+                Ok(json!({"run_id": RUN, "payload_id": QUESTION, "text": text}))
             } else if let Some(minute) = payload_id
                 .strip_prefix("6d1e0000-0000-4000-8000-")
                 .and_then(|n| n.parse::<i64>().ok())
@@ -1007,6 +1164,12 @@ mod tests {
         }
         fn runs(&self) -> RunLeases {
             *self.leases.lock().unwrap()
+        }
+        async fn answer_state(&self, message: &str) -> ViewResult<Option<AnswerState>> {
+            Ok(self.states.lock().unwrap().get(message).cloned())
+        }
+        async fn queued_inputs(&self) -> ViewResult<Option<Vec<String>>> {
+            Ok(self.queued.lock().unwrap().clone())
         }
         async fn recent_chat_texts(&self, _limit: u16) -> ViewResult<Vec<String>> {
             Ok(self.texts.clone())
@@ -1026,12 +1189,17 @@ mod tests {
             }
             for (at, payload) in self.journal.lock().unwrap().iter().enumerate() {
                 let sequence = 20 + at as i64;
+                let kind = if payload == QUESTION {
+                    "progress_ref"
+                } else {
+                    "progress"
+                };
                 if after < sequence {
                     rows.push(json!({"sequence": sequence, "schema_version": 8,
                         "source_message_id": MESSAGE, "source_event_id": EVENT,
                         "occurred_at": "2027-01-15T08:01:00Z", "payload_ref_or_safe_payload": {
                             "kind": "provider_observed", "run_id": RUN,
-                            "observation": {"kind": "progress", "payload_id": payload}}}));
+                            "observation": {"kind": kind, "payload_id": payload}}}));
                 }
             }
             Ok(rows)
@@ -1080,8 +1248,18 @@ mod tests {
         async fn window(&self) -> ViewResult<Option<Value>> {
             unused()
         }
-        async fn timer_inputs(&self, _after: i64, _limit: u16, _ledger: bool) -> ViewResult<Value> {
-            Ok(json!({"inputs": []}))
+        async fn timer_inputs(&self, after: i64, limit: u16, _ledger: bool) -> ViewResult<Value> {
+            let inputs: Vec<Value> = self
+                .timers
+                .iter()
+                .filter(|(_, sequence)| *sequence > after)
+                .take(limit.into())
+                .map(|(message, sequence)| {
+                    json!({"message_id": message, "event_id": message, "sequence": sequence,
+                        "due_ms": T0_MS})
+                })
+                .collect();
+            Ok(json!({"inputs": inputs}))
         }
         async fn timer_outcome(&self, _claim: &str, _text: &str) -> ViewResult<Value> {
             unused()
@@ -1507,6 +1685,160 @@ mod tests {
         assert_eq!(times, [180, 510, 1200]);
         let effects: std::collections::BTreeSet<_> = records.iter().map(|r| &r.effect).collect();
         assert_eq!(effects.len(), 3);
+    }
+
+    const HEARTBEAT: &str =
+        "\u{1f9e0} Still working\u{2026} 3 min so far, the full answer follows.";
+
+    /// 2026-12-25 to 28: a cancelled timer turn silenced its chat for days.
+    #[tokio::test]
+    async fn a_cancelled_timer_turn_does_not_silence_the_next_task() {
+        let mut view = TestView::new().without_note();
+        view.timers = vec![(PAYLOAD.to_owned(), 3)];
+        view.lease(true, 3600);
+        // Core takes the cut turn on again: it stays the head.
+        view.says(PAYLOAD, "cut");
+        view.says(MESSAGE, "live");
+        let (mut state, mut records) = (State::default(), Vec::new());
+        drive(&view, &mut state, &mut records, 0..30).await;
+        assert!(state.inputs[1].state.matched_runs.is_empty());
+        view.says(PAYLOAD, "over");
+        let seen = drive(&view, &mut state, &mut records, 30..240).await;
+        assert!(state.inputs[0].state.completed());
+        assert_eq!(state.inputs[1].state.matched_runs, [RUN]);
+        assert_eq!(seen, [(210, HEARTBEAT.to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn a_restart_passes_over_the_finished_turns_at_once() {
+        let mut view = TestView::new();
+        view.lease(true, 3600);
+        view.inputs = vec![(MESSAGE, 500, 0)];
+        view.says(MESSAGE, "live");
+        for sequence in 1..=120 {
+            let message = format!("6d1e0000-0000-4000-9000-{sequence:012}");
+            view.says(&message, "accepted");
+            view.timers.push((message, sequence));
+        }
+        let (mut state, ledger) = (State::default(), EgressLedger::default());
+        plan(&view, &ledger, &binding(), &mut state, T0_MS)
+            .await
+            .unwrap();
+        assert_eq!(state.inputs.len(), 121);
+        let head = state.inputs.iter().position(|t| !t.state.completed());
+        assert_eq!(head, Some(120), "the running turn is reached in one pass");
+    }
+
+    /// A timer's turn whose continuation ran under another message.
+    #[tokio::test]
+    async fn an_answered_timer_turn_ends_in_the_pass_that_reads_it() {
+        let view = TestView::new();
+        let (mut state, mut records) = (State::default(), Vec::new());
+        view.says(MESSAGE, "live");
+        drive(&view, &mut state, &mut records, 0..30).await;
+        let input = json!({"message_id": RETRY, "event_id": RETRY_EVENT, "sequence": 2,
+            "due_ms": T0_MS});
+        state.adopt(&input, true, None, &EgressLedger::default());
+        view.says(RETRY, "accepted");
+        drive(&view, &mut state, &mut records, 30..60).await;
+        assert!(state.inputs[0].state.completed());
+        assert!(
+            state.inputs[0].state.cursor > 2,
+            "its journal was read once"
+        );
+        assert!(!state.inputs[1].state.completed());
+    }
+
+    #[tokio::test]
+    async fn a_dead_message_is_passed_over_until_it_is_taken_on_again() {
+        let mut view = TestView::new().without_note();
+        view.lease(true, 7200);
+        view.inputs = vec![(PAYLOAD, 3, 0), (MESSAGE, 5, 0)];
+        view.says(PAYLOAD, "over");
+        view.says(MESSAGE, "live");
+        let (mut state, mut records) = (State::default(), Vec::new());
+        let seen = drive(&view, &mut state, &mut records, 0..210).await;
+        assert!(seen.contains(&(180, HEARTBEAT.to_owned())), "{seen:?}");
+        assert!(!state.inputs[0].state.completed());
+        // The running turn takes long, and only then a recovery takes the
+        // dead message on again: it is the head once more.
+        drive(&view, &mut state, &mut records, 210..2400).await;
+        assert!(!state.inputs[0].state.completed());
+        view.says(PAYLOAD, "live");
+        drive(&view, &mut state, &mut records, 2400..2430).await;
+        assert_eq!(state.inputs[0].state.phase.as_deref(), Some("running"));
+        // Nothing takes it on for a day, the age recovery stops at.
+        view.says(PAYLOAD, "over");
+        drive(&view, &mut state, &mut records, 2430..2460).await;
+        assert!(!state.inputs[0].state.completed());
+        let day = 24 * 3600;
+        drive(&view, &mut state, &mut records, day - 30..day).await;
+        assert!(!state.inputs[0].state.completed());
+        drive(&view, &mut state, &mut records, day..day + 30).await;
+        assert!(state.inputs[0].state.completed());
+        // A restart does not count the day again.
+        let mut state = State::default();
+        drive(&view, &mut state, &mut records, day..day + 30).await;
+        assert!(state.inputs[0].state.completed());
+        assert_eq!(state.inputs[1].state.matched_runs, [RUN]);
+    }
+
+    /// The owner's message passed a queued timer occurrence and runs.
+    #[tokio::test]
+    async fn a_waiting_timer_does_not_silence_the_message_that_passed_it() {
+        let mut view = TestView::new();
+        view.timers = vec![(PAYLOAD.to_owned(), 3)];
+        view.lease(true, 3600);
+        view.says(PAYLOAD, "waiting");
+        view.says(MESSAGE, "live");
+        *view.queued.lock().unwrap() = Some(vec![PAYLOAD.to_owned()]);
+        view.journal.lock().unwrap().push(QUESTION.to_owned());
+        let (mut state, mut records) = (State::default(), Vec::new());
+        let seen = drive(&view, &mut state, &mut records, 0..240).await;
+        let said = |line: &str| seen.iter().any(|(_, text)| text == line);
+        assert!(said("Which one?"), "{seen:?}");
+        assert!(said("Looking at the logs."), "{seen:?}");
+        assert!(!said(LINE), "{seen:?}");
+        assert_eq!(state.inputs[1].state.matched_runs, [RUN]);
+        // The timer's turn comes next and is the head again.
+        assert!(!state.inputs[0].state.completed());
+        view.says(MESSAGE, "accepted");
+        view.says(PAYLOAD, "live");
+        drive(&view, &mut state, &mut records, 240..270).await;
+        assert_eq!(state.inputs[0].state.phase.as_deref(), Some("running"));
+    }
+
+    /// Core restarts while a turn works; the turn asks and is accepted between
+    /// two later passes.
+    #[tokio::test]
+    async fn the_last_question_of_a_turn_that_was_open_at_the_start_goes_out() {
+        let view = TestView::new().without_note();
+        view.lease(true, 3600);
+        view.says(MESSAGE, "live");
+        let (mut state, mut records) = (State::default(), Vec::new());
+        assert!(drive(&view, &mut state, &mut records, 0..60)
+            .await
+            .is_empty());
+        view.journal.lock().unwrap().push(QUESTION.to_owned());
+        view.runs.lock().unwrap().get_mut(RUN).unwrap()["phase"] = json!("completed");
+        view.says(MESSAGE, "accepted");
+        let seen = drive(&view, &mut state, &mut records, 60..90).await;
+        assert_eq!(seen, [(60, "Which one?".to_owned())]);
+        assert!(state.inputs[0].state.completed());
+    }
+
+    /// 2026-12-23 to 28: 67 lines about messages that did not wait were made,
+    /// and the sender refused each.
+    #[tokio::test]
+    async fn only_a_queued_message_gets_a_waiting_line() {
+        let view = TestView::behind_another_task();
+        *view.queued.lock().unwrap() = Some(Vec::new());
+        let (mut state, mut records) = (State::default(), Vec::new());
+        let seen = drive(&view, &mut state, &mut records, 0..600).await;
+        assert!(seen.is_empty(), "{seen:?}");
+        *view.queued.lock().unwrap() = Some(vec![MESSAGE.to_owned()]);
+        let seen = drive(&view, &mut state, &mut records, 600..1800).await;
+        assert_eq!(seen, [(600, LINE.to_owned())]);
     }
 
     #[tokio::test]
