@@ -832,3 +832,173 @@ async fn a_condition_at_the_end_of_a_long_answer_reaches_the_other_chat() {
     assert!(text.contains("is left out here"));
     lab.finish().await;
 }
+
+fn asking(question: &str) -> orkestr_v2_contracts::ConversationPostRequest {
+    orkestr_v2_contracts::ConversationPostRequest {
+        request_key: "owner-review-1".into(),
+        author: orkestr_v2_contracts::ConversationPostAuthor::Operator,
+        label: Some("Approval".into()),
+        text: format!("Approval needed: {question} Should it be done?"),
+        provider: None,
+        model: None,
+        reasoning_effort: None,
+        include_needs_you_footer: false,
+        approval: Some(orkestr_v2_contracts::PostApproval {
+            question: question.into(),
+            action_digest: "a".repeat(64),
+            after_answer: "File owner.approved for this request.".into(),
+        }),
+    }
+}
+
+#[tokio::test]
+async fn a_post_that_asks_for_an_approval_opens_its_request() {
+    let mut lab = Lab::new().await;
+    let other = lab.case.conversation("Other").await;
+    let post = |conversation: ConversationId, request| {
+        let (store, browser, owner) = (
+            lab.store().clone(),
+            lab.case.browser().to_owned(),
+            lab.case.owner().clone(),
+        );
+        async move {
+            store
+                .create_conversation_post(&browser, &owner, &conversation, &request)
+                .await
+        }
+    };
+    let asked = asking("Restart the synthetic service.");
+    // No request, no post: the broker then asks an operator.
+    assert_eq!(
+        post(other, asked.clone()).await,
+        Err(ResourceError::Conflict("ledger_not_enrolled"))
+    );
+    let mut hidden = asked.clone();
+    hidden.text = "Approval needed.".into();
+    assert_eq!(
+        post(lab.c.clone(), hidden).await,
+        Err(ResourceError::Invalid)
+    );
+    assert_eq!(
+        lab.count("SELECT count(*) FROM conversation_posts").await,
+        0
+    );
+    let first = post(lab.c.clone(), asked.clone()).await.unwrap();
+    assert!(first.created);
+    let again = post(lab.c.clone(), asked.clone()).await.unwrap();
+    assert_eq!((again.created, again.post.id), (false, first.post.id));
+    let mut changed = asked.clone();
+    changed.approval.as_mut().unwrap().action_digest = "b".repeat(64);
+    let mut plain = asked;
+    plain.approval = None;
+    for request in [changed, plain] {
+        assert_eq!(
+            post(lab.c.clone(), request).await,
+            Err(ResourceError::Conflict("conversation_post_conflict"))
+        );
+    }
+    assert_eq!(lab.count("SELECT count(*) FROM ledger_requests").await, 1);
+    // An agent cannot open or revise such a request.
+    let key = format!("post-approval:{}", first.post.id);
+    assert_eq!(
+        lab.agent("a1", LedgerCommand::RequestOpen(approval(&key, None, 'c')))
+            .await,
+        refused("ledger_question_source_key_reserved")
+    );
+    shown(&mut lab, "seen").await;
+    let snapshot = lab.store().ledger_agent_snapshot(&lab.grant, &lab.c).await;
+    let request = snapshot.unwrap().requests.remove(0);
+    assert_eq!(request.kind, RequestKind::Approval);
+    let message = said(&lab, "yes", "Yeah, go ahead").await;
+    lab.next_turn("turn-yes").await;
+    let receipt = lab
+        .agent(
+            "b1",
+            bind(
+                request.id,
+                request.revision,
+                answer(ApprovalDecision::Approve, 'a'),
+                message,
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(receipt.applied);
+    // What the host broker reads: this post's request, this action, answered.
+    let recorded: (String, String) = sqlx::query_as(
+        "SELECT q.state,json_extract(a.value,'$.decision') FROM conversation_posts p
+         JOIN ledger_request_sources s ON s.source_kind='post' AND s.source_id=p.id
+         JOIN ledger_requests q ON q.id=s.request_id AND q.revision=s.request_revision
+         JOIN ledger_responses a ON a.id=q.answer_response_id AND a.actor='owner' AND a.validation='accepted'
+         WHERE p.request_key='owner-review-1' AND q.action_digest=? AND a.source_message_id=?",
+    )
+    .bind("a".repeat(64))
+    .bind(message.to_string())
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded, ("satisfied".into(), "approve".into()));
+    // No other request can have this post as its source.
+    let sibling = lab
+        .open(
+            "a2",
+            RequestOpen {
+                question: request.question.clone(),
+                ..approval("sibling", None, 'a')
+            },
+        )
+        .await;
+    let attach = LedgerCommand::RequestAttachSource(RequestAttachSource {
+        request_id: sibling.id,
+        expected_request_revision: sibling.revision,
+        source: RequestSourceRef {
+            kind: RequestSourceKind::Post,
+            id: first.post.id,
+        },
+        task_id: None,
+    });
+    assert_eq!(
+        lab.agent("a3", attach).await,
+        refused("ledger_question_source_reserved")
+    );
+    // A later no is kept next to the yes, and the broker looks for it.
+    let no = said(&lab, "no", "Stop, better not").await;
+    lab.next_turn("turn-no").await;
+    let withdrawn = lab
+        .agent(
+            "b2",
+            bind(
+                request.id,
+                request.revision,
+                answer(ApprovalDecision::Decline, 'a'),
+                no,
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(!withdrawn.applied);
+    let later: String = sqlx::query_scalar(
+        "SELECT json_extract(value,'$.decision') FROM ledger_responses WHERE request_id=? AND actor='owner' AND source_message_id=?",
+    )
+    .bind(request.id.to_string())
+    .bind(no.to_string())
+    .fetch_one(&lab.store().pool)
+    .await
+    .unwrap();
+    assert_eq!(later, "decline");
+    // An unused yes can also be cancelled.
+    let cancel = |id, revision| {
+        LedgerCommand::RequestCancel(RequestCancel {
+            reason: None,
+            request_id: id,
+            expected_request_revision: Some(revision),
+        })
+    };
+    let receipt = lab
+        .agent("c1", cancel(request.id, request.revision))
+        .await
+        .unwrap();
+    assert!(receipt.applied);
+    assert_eq!(receipt.request.unwrap().state, RequestState::Cancelled);
+    lab.finish().await;
+}

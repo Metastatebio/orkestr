@@ -73,6 +73,7 @@ async fn natural_reply_rejects_spoofed_authorship_sources_and_agent_approval() {
                 model: None,
                 reasoning_effort: None,
                 include_needs_you_footer: false,
+                approval: None,
             },
         )
         .await
