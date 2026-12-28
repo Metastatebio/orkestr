@@ -200,26 +200,14 @@ impl Store {
                 .await
                 .map_err(db)?;
         }
-        #[cfg(feature = "fixture-test-controls")]
-        store
-            .production_checkpoint(if stopping {
-                "stopped-before-commit"
-            } else {
-                "observation-before-commit"
-            })
-            .await?;
+        #[cfg(all(test, unix))]
+        super::process_tests::checkpoint("observation-before-commit");
         tx.commit().await.map_err(db)?;
         if matches!(target, "awaiting_acceptance" | "cancelled") {
             store.changes.wake_acceptance();
         }
-        #[cfg(feature = "fixture-test-controls")]
-        store
-            .production_checkpoint(if stopping {
-                "stopped-after-commit"
-            } else {
-                "observation-after-commit"
-            })
-            .await?;
+        #[cfg(all(test, unix))]
+        super::process_tests::checkpoint("observation-after-commit");
         Ok(ProviderEventReceipt {
             event_id,
             scope_sequence: sequence,

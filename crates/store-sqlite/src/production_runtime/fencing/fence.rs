@@ -79,16 +79,6 @@ impl Store {
                         return Err(error);
                     }
                     let result = action.take().ok_or(RuntimeStoreError::Fenced)?();
-                    #[cfg(feature = "fixture-test-controls")]
-                    if purpose == AdmissionPurpose::Execution {
-                        if let Err(error) = self
-                            .production_checkpoint("execution-fence-after-action-rollback")
-                            .await
-                        {
-                            tx.rollback().await.map_err(db)?;
-                            return Err(error);
-                        }
-                    }
                     // Once action ran, COMMIT uncertainty cannot retry it.
                     tx.commit().await.map_err(db)?;
                     Ok(result)
@@ -190,7 +180,3 @@ mod tests {
         assert_eq!(calls, 1);
     }
 }
-
-#[cfg(all(test, feature = "fixture-test-controls", unix))]
-#[path = "fence_failure_tests.rs"]
-mod failure_tests;

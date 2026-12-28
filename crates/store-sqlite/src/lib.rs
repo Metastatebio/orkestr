@@ -71,8 +71,6 @@ pub use sidebar::{EventTime, SidebarConversation, SidebarConversations};
 pub use whatsapp::egress as whatsapp_egress;
 pub use whatsapp::switch as whatsapp_switch;
 pub use whatsapp_chats::WhatsAppChatIdentity;
-#[path = "runtime_support/fixture_runtime/mod.rs"]
-pub mod fixture_runtime;
 pub mod timers;
 pub use timers::access::HistoryError;
 pub mod ledger;
@@ -132,8 +130,6 @@ pub use source_context::ReleasedContinuation;
 pub use production_runtime::inspection::{
     ProductionAttemptInspection, ProductionDispatchState, ProductionScopeInspection,
 };
-#[cfg(feature = "fixture-test-controls")]
-pub use production_runtime::test_controls::ProductionCheckpoint;
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use production_runtime::{
@@ -168,9 +164,6 @@ pub struct Store {
     workspace_handles: std::sync::Arc<production_runtime::WorkspaceRegistry>,
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     workspace_check: Option<std::sync::Arc<production_runtime::WorkspaceCheck>>,
-    #[cfg(feature = "fixture-test-controls")]
-    production_checkpoint:
-        Option<std::sync::Arc<production_runtime::test_controls::ArmedCheckpoint>>,
     /// Deep burst quiet window in ms (0 = off): a fresh verified owner chat
     /// input waits this long for the rest of its split message before its
     /// Deep turn is claimed (see `deep_groups`). Copied into every handle.
@@ -336,8 +329,6 @@ impl Store {
             workspace_handles: Default::default(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             workspace_check: None,
-            #[cfg(feature = "fixture-test-controls")]
-            production_checkpoint: None,
             deep_burst_quiet_ms: 0,
             agent_timer_daily: Default::default(),
             goal_completion_pilot: None,

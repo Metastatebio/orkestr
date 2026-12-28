@@ -73,14 +73,6 @@ pub(crate) fn input_digest(
     )
 }
 
-pub(crate) async fn validate_claim(
-    conn: &mut SqliteConnection,
-    claim: &InboxClaim,
-    binding: &SessionId,
-    clock: i64,
-) -> Result<()> {
-    validate_window_claim(conn, claim, binding, clock, None).await
-}
 pub(crate) async fn validate_window_claim(
     conn: &mut SqliteConnection,
     claim: &InboxClaim,

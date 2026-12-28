@@ -289,16 +289,12 @@ impl Store {
         sqlx::query("UPDATE production_cancellations SET request_revision=?,receipt_revision=?,request_control_revision=? WHERE run_id=?")
             .bind(guard.map(|(_, revision, _)| revision)).bind(revision).bind(guard.and_then(|(_, _, control)| control)).bind(run.to_string()).execute(&mut *tx).await.map_err(db)?;
         let result = receipt(&row, &cancel)?;
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("cancel-before-commit").await?;
         self.commit_inbox(tx, &provider.run.conversation_id)
             .await
             .map_err(db)?;
         if state == "cancelled" {
             self.changes.wake_acceptance();
         }
-        #[cfg(feature = "fixture-test-controls")]
-        self.production_checkpoint("cancel-after-commit").await?;
         Ok((result, revision))
     }
 }

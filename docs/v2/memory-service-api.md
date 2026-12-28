@@ -71,8 +71,8 @@ import or activation acceptance follows from those tests.
 The complete Store library run passed311 tests with zero failures and three
 owned-subprocess helper entries ignored. This includes the supported populated
 copy-first prefixes14/17/31/33/36/37/38/39/40 to41, existing-row equality,
-foreign-key checks and empty new Memory tables. Strict fixture-test-controls
-all-target Store Clippy, workspace formatting and diff checks passed. These
+foreign-key checks and empty new Memory tables. Strict all-target
+Store Clippy, workspace formatting and diff checks passed. These
 checks do not qualify HTTP composition or private content migration.
 
 ## Consumer handoff: selection read and exact return types
