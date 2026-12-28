@@ -366,6 +366,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // Optional: the MCP OAuth authorization server; off without its file.
     state = state.with_mcp_oauth(&home);
     state.remove_mcp_end_dates().await;
+    // Late voice answers, and pushes about them if Apple's key is here.
+    eprintln!("voice push: {}", state.start_voice_push(&home));
     eprintln!("mcp oauth: {}", state.mcp_oauth_status());
     // Optional: the host's sites catalog (ORK-834), read per request; a
     // missing file lists no sites.

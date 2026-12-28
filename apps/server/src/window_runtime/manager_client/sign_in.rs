@@ -42,6 +42,28 @@ impl ManagerClient {
         Ok(catalog)
     }
 
+    /// Starts the model process of one spoken question on a new socket. It ends
+    /// when this end is dropped.
+    pub(crate) async fn voice_ask(&self, model: &str) -> Result<UnixStream> {
+        let (ours, theirs) = UnixStream::pair().map_err(|_| ManagerError::Unavailable)?;
+        let theirs = theirs
+            .into_std()
+            .and_then(|end| end.set_nonblocking(false).map(|()| end))
+            .map_err(|_| ManagerError::Unavailable)?;
+        let mut request = self.request("voice_ask", &format!("voice:{}", Uuid::new_v4()), None)?;
+        request["model"] = json!(model);
+        let deadline = Instant::now() + std::time::Duration::from_secs(4);
+        let (value, _) = self
+            .exchange_with_descriptors(request, deadline, Some(&[theirs.into()]))
+            .await?;
+        success_fields(&value, Some("voice_ask"))?;
+        self.receipt(&value["receipt"])?;
+        if value["voice_ask"] != "started" {
+            return Err(ManagerError::Refused);
+        }
+        Ok(ours)
+    }
+
     /// One no-retry control exchange. The reply never carries a credential.
     pub async fn provider_sign_in(
         &self,

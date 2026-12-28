@@ -190,6 +190,21 @@ cannot judge that shape, so status reads the credential file itself.
 Claude needs a `claude` section in the sealed package; without one the provider
 is reported as `not_configured` and offers no actions.
 
+### Spoken questions
+
+`voice_ask` carries one end of a socket and a Claude model name. Its Root anchor
+(`voice_ask.py`) starts the pinned Claude as the executor on that socket, with a
+fixed command: no tools, MCP servers, skills, memory, settings or saved session.
+In the anchor's own mount namespace the home is an empty tmpfs, and the
+machine's `/etc/claude-code`, which even `--safe-mode` applies, is hidden. The
+process ends with the socket (first asked to, so that it removes its session
+file, then killed), after 60 seconds, or with the manager; at most two
+run at a time. Core writes and reads stream-JSON on the socket itself, so no
+question or answer passes the manager. CI has no pinned Claude, so whoever
+releases a package runs as root: `ORKESTR_PINNED_CLAUDE=<path>
+ORKESTR_BROKER_PACKAGE=<package> PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B
+provider-broker/test_codex_service_managed_voice_ask.py`. Its API is a local fake.
+
 ### Worker role transport metadata
 
 The Codex OpenOwnedSession role whitelist is exactly `fast`, `deep`, `worker`.

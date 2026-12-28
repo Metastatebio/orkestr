@@ -16,6 +16,9 @@ pub(crate) mod journal;
 #[cfg(test)]
 pub(crate) mod tests;
 mod timeline;
+mod voice;
+mod voice_context;
+mod voice_push;
 
 use crate::{db, sidebar_visibility::UNLISTED_CONVERSATIONS, Store};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -35,6 +38,7 @@ pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
 pub use files::{ChatFile, FilesSeen, SentFile, StoredFile, FILE_MAX_BYTES};
 pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
 pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
+pub use voice::question_key as voice_question_key;
 
 /// Scopes a remote MCP client can hold, in the order they are offered.
 pub const SCOPES: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
@@ -1046,17 +1050,28 @@ async fn listed_conversations_on(
     conn: &mut sqlx::SqliteConnection,
     owner_id: &str,
 ) -> Result<Vec<BridgeConversation>> {
+    listed_on(conn, owner_id, None).await
+}
+
+/// All of them, or only `conversation` if it is one.
+async fn listed_on(
+    conn: &mut sqlx::SqliteConnection,
+    owner_id: &str,
+    conversation: Option<&str>,
+) -> Result<Vec<BridgeConversation>> {
+    let only = conversation.map_or("", |_| "AND d.conversation_id = ?2");
     let rows = sqlx::query(&format!(
         "{UNLISTED_CONVERSATIONS}
              SELECT d.conversation_id, l.thread_id, d.name
                FROM conversation_directory d
                JOIN {THREADS} l
                  ON l.owner_id = d.owner_id AND l.conversation_id = d.conversation_id
-              WHERE d.owner_id = ?1
+              WHERE d.owner_id = ?1 {only}
                 AND NOT EXISTS (SELECT 1 FROM unlisted WHERE id = d.conversation_id)
               ORDER BY d.row_sequence",
     ))
     .bind(owner_id)
+    .bind(conversation)
     .fetch_all(conn)
     .await
     .map_err(db)?;

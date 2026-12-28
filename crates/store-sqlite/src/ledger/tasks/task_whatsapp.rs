@@ -17,7 +17,7 @@ use orkestr_v2_contracts::{
 use sqlx::Row;
 
 #[path = "task_whatsapp/wait_text.rs"]
-mod wait_text;
+pub(crate) mod wait_text;
 
 pub(super) async fn require_same_adapter(
     c: &mut Conn,
