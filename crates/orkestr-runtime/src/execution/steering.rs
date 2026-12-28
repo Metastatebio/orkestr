@@ -1,5 +1,5 @@
 //! A consumed steer is one immutable native frame, never a dispatch retry.
-use super::*;
+use super::{pump::CodexOutput, *};
 use crate::broker::channel::{BrokerChannel, PreparedRequest};
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_store_sqlite::{CodexSteeringAuthority, ConsumedSteering, Store};
