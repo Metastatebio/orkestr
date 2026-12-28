@@ -2,7 +2,7 @@
 
 `glyphs.bin` holds small prebuilt images of letters, symbols and emoji. Core
 draws table pictures from it, so the server needs no font file, no font
-library and no fonts on the host. `build_atlas.py` made it and describes its
+library and no fonts on the host. `tools/table_glyph_atlas.py` made it and describes its
 layout.
 
 | Font | Version | Used for | Licence |
@@ -14,5 +14,5 @@ layout.
 Noto Color Emoji: Copyright 2013, 2022 Google Inc.
 
 To rebuild, put the four font files into one directory and run
-`build_atlas.py <directory> glyphs.bin`. A new file changes the pictures: check
+`tools/table_glyph_atlas.py <directory> glyphs.bin`. A new file changes the pictures: check
 the samples written by the test `sample_pictures`.

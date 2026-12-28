@@ -2,7 +2,7 @@
 """Build glyphs.bin, the letters and emoji of the WhatsApp table pictures.
 
     pip install pillow fonttools
-    build_atlas.py <font directory> <output file>
+    table_glyph_atlas.py <font directory> <output file>
 
 The font directory holds the files of FONTS. Core never runs this script: the
 result is committed, so a build needs neither fonts nor Python. README.md
