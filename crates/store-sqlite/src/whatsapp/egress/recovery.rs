@@ -42,6 +42,11 @@ pub struct RecoveryEvidence {
     pub attempts: Vec<RecoveryAttempt>,
     /// Deep runs for the latest attempt, in run ID order.
     pub runs: Vec<RecoveryRun>,
+    /// The turn of another message of this chat took the latest attempt in:
+    /// that message's answer, continuation or notice speaks for both.
+    pub joined: bool,
+    /// Ingress roots of the messages the latest attempt's turn took in.
+    pub joining: Vec<String>,
     /// A preceding Deep turn is still running, or when it stopped blocking.
     pub waiting_behind: bool,
     pub waited_until_ms: Option<i64>,
@@ -95,6 +100,30 @@ const SUCCESSORS: &str = "
       JOIN messages m ON m.owner_id=?1 AND m.conversation_id=?2 AND m.request_key=?4||r.id
       JOIN source_admission_fences f ON f.message_id=m.id AND f.source_run_id=r.id
       WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.message_id=?3";
+
+/// Whether another message's Deep run took input `?1` in, and that message is
+/// one this binding answers. Anything else leaves the input without an answer
+/// here, so it keeps its own notice.
+const JOINED: &str = "
+    SELECT EXISTS(SELECT 1 FROM reasoning_inbox i
+      JOIN production_runs r ON r.id=i.admitted_run_id
+      JOIN messages m ON m.id=r.message_id
+     WHERE i.event_id=?1 AND i.state='consumed' AND r.event_id!=i.event_id AND r.role='deep'
+       AND (EXISTS(SELECT 1 FROM whatsapp_ingress_events e
+                    WHERE e.binding_id=?2 AND e.kind='message' AND e.state='admitted'
+                      AND e.message_id=CASE WHEN substr(m.request_key,1,length(?3))=?3
+                        THEN substr(m.request_key,length(?3)+1,36) ELSE m.id END)
+         OR EXISTS(SELECT 1 FROM message_local_origins o
+                    WHERE o.message_id=m.id AND o.binding_id=?2 AND o.group_mirror=1)))";
+const JOINING: &str = "
+    SELECT CASE WHEN substr(m.request_key,1,length(?4))=?4
+             THEN substr(m.request_key,length(?4)+1,36) ELSE m.id END
+      FROM production_runs r
+      JOIN reasoning_inbox i ON i.conversation_id=r.conversation_id
+       AND i.sequence>r.scope_sequence AND i.state='consumed' AND i.admitted_run_id=r.id
+      JOIN messages m ON m.id=i.message_id
+     WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.event_id=?3 AND r.role='deep'
+     ORDER BY i.sequence";
 
 const TERMINAL_MS: &str = "coalesce(
     (SELECT a.abandoned_at_ms FROM production_run_abandonments a WHERE a.run_id=r.id),
@@ -171,7 +200,7 @@ impl Store {
             attempts.push(next);
         }
         let latest = attempts.last().expect("ingress root");
-        let runs = sqlx::query_as(&format!(
+        let runs: Vec<RecoveryRun> = sqlx::query_as(&format!(
             "SELECT r.id AS run_id, CAST({TERMINAL_MS} AS INTEGER) AS terminal_ms
                FROM production_runs r WHERE r.owner_id=? AND r.conversation_id=?
                 AND r.scope_sequence=? AND r.event_id=? AND r.role='deep' ORDER BY r.id"
@@ -183,6 +212,25 @@ impl Store {
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
+        let joined = sqlx::query_scalar(JOINED)
+            .bind(&latest.event_id)
+            .bind(binding)
+            .bind(READMIT_REQUEST_PREFIX)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        let joining = if runs.is_empty() {
+            Vec::new()
+        } else {
+            sqlx::query_scalar(JOINING)
+                .bind(owner)
+                .bind(conversation)
+                .bind(&latest.event_id)
+                .bind(READMIT_REQUEST_PREFIX)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(db)?
+        };
         let (waiting_behind, waited_until_ms) = if latest.window_id.is_none() {
             queue_pause(&mut tx, owner, conversation, latest).await?
         } else {
@@ -191,6 +239,8 @@ impl Store {
         Ok(RecoveryEvidence {
             attempts,
             runs,
+            joined,
+            joining,
             waiting_behind,
             waited_until_ms,
         })
