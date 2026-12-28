@@ -164,8 +164,11 @@ objective_signals AS (
    'run',p.id,{accepted_ms},
    'receipt','goal:'||g.approval,g.occurred_ms,NULL
  FROM open_goals g JOIN production_runs p ON p.id=(
-   SELECT r.id FROM production_runs r WHERE r.owner_id=?1 AND r.conversation_id=g.conversation_id
-     AND r.role='deep' ORDER BY r.scope_sequence DESC,r.rowid DESC LIMIT 1)
+   SELECT r.id FROM session_bindings b CROSS JOIN production_runs r ON r.rowid=(
+     SELECT n.rowid FROM production_runs n WHERE n.session_id=b.id
+       ORDER BY n.binding_generation DESC,n.rowid DESC LIMIT 1)
+   WHERE b.owner_id=?1 AND b.conversation_id=g.conversation_id AND b.role='deep'
+     ORDER BY r.rowid DESC LIMIT 1)
  JOIN production_acceptances a ON a.run_id=p.id AND a.owner_id=?1 AND a.conversation_id=g.conversation_id
  JOIN events e ON e.id=a.event_id AND e.owner_id=?1 AND e.conversation_id=g.conversation_id
  WHERE p.state='succeeded' AND {accepted_ms} BETWEEN g.occurred_ms AND ?2-?6
