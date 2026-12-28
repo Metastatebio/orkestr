@@ -42,9 +42,10 @@ const TIMER_PAGE: u16 = 50;
 const OBSERVE_PAGES: usize = 20;
 /// Stored chat messages the chat's language is read from.
 const LANGUAGE_MESSAGES: u16 = 16;
-/// How long a person's input is passed over before the slice forgets it: a
-/// recovery may still take it on again.
-const OVER_KEPT_S: f64 = 1800.0;
+/// How long a person's dead input is passed over before the slice forgets it.
+/// It ends with its final or refusal notice; until then a recovery, which works
+/// on one input at a time, may take it on again.
+const OVER_KEPT_S: f64 = super::super::recovery::MAX_AGE_S;
 /// Decisions of this slice that the operator must see.
 pub const OPERATOR_ALERTS: [&str; 2] = ["no_running_task", "run_match_lagging"];
 
@@ -58,7 +59,8 @@ struct Tracked {
     /// The final's effect once one was queued, and whether it settled.
     final_effect: Option<String>,
     settled: bool,
-    /// It was there when the slice started.
+    /// It was there when the slice started and Core has not called it open
+    /// since.
     old: bool,
     /// When Core first said that nothing works on it and nothing was accepted.
     over_since: Option<f64>,
@@ -454,7 +456,7 @@ impl Tracked {
             return Ok(Standing::Open);
         };
         if answer.waiting || answer.live || answer.cut {
-            self.over_since = None;
+            (self.old, self.over_since) = (false, None);
             return Ok(Standing::Open);
         }
         if answer.accepted {
@@ -1029,6 +1031,7 @@ mod tests {
     const RETRY: &str = "6d1e0000-0000-4000-8000-000000000005";
     const RETRY_EVENT: &str = "6d1e0000-0000-4000-8000-000000000006";
     const RETRY_RUN: &str = "6d1e0000-0000-4000-8000-000000000007";
+    const QUESTION: &str = "6d1e0000-0000-4000-8000-000000000008";
     const T0_MS: i64 = 1_800_000_000_000;
 
     /// Core as one owner input with one running Deep run.
@@ -1118,6 +1121,9 @@ mod tests {
         async fn payload(&self, payload_id: &str) -> ViewResult<Value> {
             if payload_id == PAYLOAD {
                 Ok(json!({"run_id": RUN, "payload_id": PAYLOAD, "text": "Looking at the logs."}))
+            } else if payload_id == QUESTION {
+                let text = format!("{}Which one?", inrun::questions::QUESTION_PREFIX);
+                Ok(json!({"run_id": RUN, "payload_id": QUESTION, "text": text}))
             } else if let Some(minute) = payload_id
                 .strip_prefix("6d1e0000-0000-4000-8000-")
                 .and_then(|n| n.parse::<i64>().ok())
@@ -1156,12 +1162,17 @@ mod tests {
             }
             for (at, payload) in self.journal.lock().unwrap().iter().enumerate() {
                 let sequence = 20 + at as i64;
+                let kind = if payload == QUESTION {
+                    "progress_ref"
+                } else {
+                    "progress"
+                };
                 if after < sequence {
                     rows.push(json!({"sequence": sequence, "schema_version": 8,
                         "source_message_id": MESSAGE, "source_event_id": EVENT,
                         "occurred_at": "2027-01-15T08:01:00Z", "payload_ref_or_safe_payload": {
                             "kind": "provider_observed", "run_id": RUN,
-                            "observation": {"kind": "progress", "payload_id": payload}}}));
+                            "observation": {"kind": kind, "payload_id": payload}}}));
                 }
             }
             Ok(rows)
@@ -1719,16 +1730,39 @@ mod tests {
         let seen = drive(&view, &mut state, &mut records, 0..210).await;
         assert!(seen.contains(&(180, HEARTBEAT.to_owned())), "{seen:?}");
         assert!(!state.inputs[0].state.completed());
-        // A recovery queues it again: it is the head once more.
+        // The running turn takes long, and only then a recovery queues the
+        // dead message again: it is the head once more.
+        drive(&view, &mut state, &mut records, 210..2400).await;
+        assert!(!state.inputs[0].state.completed());
         view.says(PAYLOAD, "waiting");
-        drive(&view, &mut state, &mut records, 210..240).await;
+        drive(&view, &mut state, &mut records, 2400..2430).await;
         assert_eq!(state.inputs[0].state.phase.as_deref(), Some("running"));
         assert_eq!(state.inputs[0].over_since, None);
-        // Nothing took it on for half an hour.
+        // Nothing takes it on for a day, the age recovery stops at.
         view.says(PAYLOAD, "over");
-        drive(&view, &mut state, &mut records, 240..2040).await;
+        drive(&view, &mut state, &mut records, 2430..2460).await;
         assert!(!state.inputs[0].state.completed());
-        drive(&view, &mut state, &mut records, 2040..2070).await;
+        let day = 2430 + 24 * 3600;
+        drive(&view, &mut state, &mut records, day..day + 30).await;
+        assert!(state.inputs[0].state.completed());
+    }
+
+    /// Core restarts while a turn works; the turn asks and is accepted between
+    /// two later passes.
+    #[tokio::test]
+    async fn the_last_question_of_a_turn_that_was_open_at_the_start_goes_out() {
+        let view = TestView::new().without_note();
+        view.lease(true, 3600);
+        view.says(MESSAGE, "live");
+        let (mut state, mut records) = (State::default(), Vec::new());
+        assert!(drive(&view, &mut state, &mut records, 0..60)
+            .await
+            .is_empty());
+        view.journal.lock().unwrap().push(QUESTION.to_owned());
+        view.runs.lock().unwrap().get_mut(RUN).unwrap()["phase"] = json!("completed");
+        view.says(MESSAGE, "accepted");
+        let seen = drive(&view, &mut state, &mut records, 60..90).await;
+        assert_eq!(seen, [(60, "Which one?".to_owned())]);
         assert!(state.inputs[0].state.completed());
     }
 
