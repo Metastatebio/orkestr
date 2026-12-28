@@ -366,6 +366,7 @@ impl<'a> Deep<'a> {
                     model: None,
                     reasoning_effort: None,
                     include_needs_you_footer: false,
+                    approval: None,
                 },
             )
             .await

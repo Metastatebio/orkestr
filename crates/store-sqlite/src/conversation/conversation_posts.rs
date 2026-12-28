@@ -86,7 +86,11 @@ pub fn normalized(request: &ConversationPostRequest) -> Result<ConversationPostR
             request.provider.as_deref(),
             request.model.as_deref(),
             request.reasoning_effort.as_deref(),
-        );
+        )
+        && request
+            .approval
+            .as_ref()
+            .is_none_or(|approval| approval.is_valid(&request.text));
     if !valid {
         return Err(ResourceError::Invalid);
     }
@@ -110,7 +114,8 @@ impl Store {
     /// Record a post, or return the identical earlier one for the same
     /// `request_key`. A different body under the same key is
     /// `conversation_post_conflict`; a conversation whose WhatsApp chat was
-    /// archived is `conversation_archived`.
+    /// archived is `conversation_archived`. A post with an approval opens the
+    /// request with it, or writes nothing.
     pub async fn create_conversation_post(
         &self,
         credential: &str,
@@ -128,6 +133,8 @@ impl Store {
         let receipt =
             insert_operator_or_coordinator_post(&mut tx, owner, conversation, &request, now_ms())
                 .await?;
+        crate::ledger::post_approval::apply(&mut tx, owner, &receipt, request.approval.as_ref())
+            .await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(receipt)
     }

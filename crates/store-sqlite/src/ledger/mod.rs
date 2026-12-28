@@ -13,6 +13,8 @@ pub(crate) mod agent_snapshot;
 mod answer_notice;
 #[path = "bindings/bind.rs"]
 mod bind;
+#[path = "bindings/bind_approval.rs"]
+mod bind_approval;
 #[path = "bindings/binding.rs"]
 mod binding;
 #[path = "bindings/binding_pass.rs"]
@@ -67,6 +69,8 @@ mod needs_you_chat;
 pub use iteration_setup::{IterationPlan, IterationSetup, IterationSetupView};
 mod observe;
 pub(crate) mod orientation;
+#[path = "requests/post_approval.rs"]
+pub(crate) mod post_approval;
 mod query;
 #[path = "bindings/rebind.rs"]
 pub(crate) mod rebind;
@@ -124,6 +128,9 @@ mod tests_auth;
 #[cfg(test)]
 #[path = "binding_tests/tests_bind.rs"]
 mod tests_bind;
+#[cfg(test)]
+#[path = "binding_tests/tests_bind_approval.rs"]
+mod tests_bind_approval;
 #[cfg(test)]
 #[path = "binding_tests/tests_binding.rs"]
 mod tests_binding;
@@ -568,7 +575,7 @@ impl Store {
             command::Applied::Fresh(mut fresh) => {
                 let woken = continue_web::continue_web(
                     &mut tx,
-                    credential,
+                    Some(credential),
                     owner,
                     &envelope.command,
                     &mut fresh,
@@ -595,13 +602,42 @@ impl Store {
             return Err(ResourceError::Invalid);
         }
         let (mut tx, caller) = self.ledger_agent_scope(grant, conversation, true).await?;
-        let receipt = ledger_apply(&mut tx, &caller, envelope).await?;
+        let (receipt, woken) = match command::apply_unstored(&mut tx, &caller, envelope).await? {
+            command::Applied::Replay(receipt) => (receipt, Vec::new()),
+            command::Applied::Fresh(mut fresh) => {
+                // This turn carries an answer of its own chat. One recorded
+                // for another chat becomes an input there.
+                let elsewhere = match &envelope.command {
+                    LedgerCommand::RequestBindMessage(bind) => {
+                        let request = rows::load_request(
+                            &mut tx,
+                            &caller.owner().to_string(),
+                            bind.request_id.0,
+                        )
+                        .await?;
+                        request.conversation_id != conversation.0
+                    }
+                    _ => false,
+                };
+                let woken = if elsewhere {
+                    let owner = caller.owner();
+                    continue_web::continue_web(&mut tx, None, owner, &envelope.command, &mut fresh)
+                        .await?
+                } else {
+                    Vec::new()
+                };
+                (fresh.store(&mut tx).await?, woken)
+            }
+        };
         if self.goal_completion_pilot.as_deref() == Some(conversation) && !receipt.duplicate {
             for completion in std::iter::once(&receipt).chain(&receipt.changes) {
                 goal_completion::follow_up(&mut tx, &caller, conversation, completion).await?;
             }
         }
         tx.commit().await.map_err(unavailable)?;
+        for conversation in &woken {
+            self.changes.wake_inbox(conversation);
+        }
         Ok(receipt)
     }
 }
