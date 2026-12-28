@@ -164,7 +164,8 @@ impl Store {
     }
     /// Trusted Runtime must match actual response ID to request_id() and the
     /// same owned child. ACK is delivery evidence only, never completion/acceptance.
-    /// Explicit native rejection remains consumed; it cannot become a fresh turn.
+    /// An explicit native rejection proves the turn did not take the input: it
+    /// returns to the queue in the same commit and gets a turn of its own.
     pub async fn acknowledge_codex_steering(
         &self,
         delivery: ConsumedSteering,
@@ -196,6 +197,18 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-        tx.commit().await.map_err(db)
+        if !accepted {
+            let requeued = sqlx::query("UPDATE reasoning_inbox SET state='queued' WHERE event_id=(SELECT event_id FROM production_steering WHERE id=?) AND state='consumed' AND admitted_run_id IS NULL")
+                .bind(delivery.reservation.id.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?
+                .rows_affected();
+            if requeued != 1 {
+                return Err(RuntimeStoreError::Conflict);
+            }
+        }
+        let conversation = &delivery.reservation.authority.provider.run.conversation_id;
+        self.commit_inbox(tx, conversation).await.map_err(db)
     }
 }

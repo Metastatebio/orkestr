@@ -92,6 +92,8 @@ while time.monotonic() < deadline:
             ack = {"id": frame["id"], "result": {"turnId": f"steer-turn-{turn}"}}
             if Path("wrong-turn-ack").exists():
                 ack["result"]["turnId"] = "foreign-turn"
+            if Path("refuse-steer").exists():
+                ack = {"id": frame["id"], "error": {"code": -32600, "message": "synthetic refusal"}}
             if Path("hold-steer-ack").exists():
                 pending_ack = ack
             elif not Path("missing-steer-ack").exists():

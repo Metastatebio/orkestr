@@ -561,6 +561,7 @@ class Channel:
         self.cancelled = False
         self.cancelled_tool = False
         self.steer_ids = set()
+        self.steer = None  # the forwarded steer whose reply is outstanding
         self.plan_snapshots = False
 
     def client(self, request):
@@ -622,6 +623,7 @@ class Channel:
             # Exclusively owned parent pipe; only Core-issued consumed steer
             # authority may derive this frame. JSON is not that authority.
             # A read-only parallel Deep turn is never steered (only the writer).
+            require(self.steer is None)
             require(self.role in ("fast", "deep") and not self.parallel_deep and not self.tool_enabled
                     and self.committed and self.turn is not None
                     and not self.terminal and not self.cancelled)
@@ -647,7 +649,9 @@ class Channel:
             else:
                 context_and_input(params["input"], codex=True)
             self.steer_ids.add(request_id)  # burn before preparation/partial write
-            kind = "turn/steer"
+            # Its reply holds nothing up: the turn's other requests go on.
+            self.steer = (outer, request_id, self.turn)
+            return frame, None
         elif method == "CancelExecution":
             # Parent must hold Core cancellation fence for the ORIGINAL binding
             # and receipt.new_fenced_admission. JSON is not issuer evidence.
@@ -689,6 +693,7 @@ class Channel:
             self.turn, self.terminal, self.cancelled = None, False, False
             self.cancelled_tool = False
             self.committed = True  # latch BEFORE a possible partial provider write
+            self.steer = None
             kind = "turn/start"
         self.pending = (outer, frame["id"], kind)
         return frame, None
@@ -988,6 +993,25 @@ class Channel:
         frame = {"method": frame["method"], "params": clean}
         return {"method": "BrokerOutput", "params": {"owned_handle": self.handle, "frame": frame}}
 
+    def steer_reply(self, frame):
+        """The native's answer to a steer: taken, or a closed refusal."""
+        if self.steer is None or self.steer[1] != frame["id"]:
+            return None  # A later turn has started; nobody waits for it.
+        outer, inner, turn = self.steer
+        if set(frame) == {"id", "error"}:
+            # For example: the turn ended just before the steer arrived.
+            require(isinstance(frame["error"], dict))
+            code = frame["error"].get("code")
+            frame = {"id": inner, "error": {"code": code if type(code) is int else 0}}
+        else:
+            exact(frame, ("id", "result"))
+            require(isinstance(frame["result"], dict))
+            exact(frame["result"], ("turnId",))
+            require(frame["result"]["turnId"] == turn)
+            frame = {"id": inner, "result": {"turnId": turn}}
+        self.steer = None
+        return {"id": outer, "result": {"owned_handle": self.handle, "frame": frame}}
+
     def provider(self, frame):
         require(isinstance(frame, dict), Failure.PROVIDER_OUTER)
         if frame.get("method") == "item/tool/call":
@@ -999,6 +1023,8 @@ class Channel:
             return {"method": "BrokerOutput", "params": {"owned_handle": self.handle, "frame": clean}}
         if "id" not in frame:
             return self._provider_notification(frame)
+        if isinstance(frame["id"], str) and frame["id"] in self.steer_ids:
+            return self.steer_reply(frame)
         require(self.pending is not None, Failure.UNEXPECTED_RESPONSE)
         outer, inner, kind = self.pending
         if kind == "turn/interrupt" and isinstance(frame, dict) and set(frame) == {"id", "error"}:
@@ -1079,11 +1105,6 @@ class Channel:
                     and self.requested_effort in (None, self.reported_effort)):
                 frame["result"]["model"] = self.reported_model
                 frame["result"]["reasoningEffort"] = self.reported_effort
-        elif kind == "turn/steer":
-            require(not self.terminal and not self.cancelled)
-            exact(result, ("turnId",))
-            require(result["turnId"] == self.turn)
-            frame = {"id": inner, "result": {"turnId": self.turn}}
         elif kind == "turn/interrupt":
             exact(result, ())
             frame = {"id": inner, "result": {}}

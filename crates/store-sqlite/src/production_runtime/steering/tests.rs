@@ -459,7 +459,7 @@ async fn stale_control_forged_authority_and_failed_ledger_insert_leave_no_intake
     );
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn explicit_native_rejection_is_not_completion_and_never_a_new_turn() {
+async fn explicit_native_rejection_is_not_completion_and_returns_the_input_to_the_queue() {
     let (f, a) = running().await;
     let req = request(&f, &a, "reject").await;
     let (_, r) = f
@@ -502,6 +502,12 @@ async fn explicit_native_rejection_is_not_completion_and_never_a_new_turn() {
         .unwrap()
         .unwrap();
     assert_eq!(run.phase, orkestr_v2_contracts::ExecutionPhase::Running);
+    let state: String = sqlx::query_scalar("SELECT i.state FROM reasoning_inbox i JOIN production_steering s ON s.event_id=i.event_id WHERE s.request_key='reject'")
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "queued");
+    // Its own turn waits for the end of the running one.
     assert!(f
         .handle
         .claim_next(

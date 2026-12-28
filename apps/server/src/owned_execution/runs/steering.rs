@@ -9,6 +9,10 @@ use orkestr_runtime::{
 use orkestr_v2_store_sqlite::{CodexSteeringAuthority, Store};
 use std::time::{Duration, Instant};
 
+/// How long the native may take to answer a steer. The lease renewal waits
+/// for it, so it stays well under the lease margin.
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+
 pub(super) struct RunningSteering {
     handle: RunSteering,
     bound: bool,
@@ -93,20 +97,22 @@ impl RunningSteering {
         if let Some(delivery) = self.handle.take()? {
             pump.begin_steering(delivery)
                 .map_err(|_| "native steering handoff uncertain")?;
-            self.pending_until = Some(Instant::now() + Duration::from_secs(2));
+            self.pending_until = Some(Instant::now() + ANSWER_WAIT);
         }
         if let Some(deadline) = self.pending_until {
-            if Instant::now() >= deadline {
-                self.retire();
-                return Err("native steering acknowledgement remains unknown");
-            }
-            if pump
+            let progress = pump
                 .poll_steering(store)
                 .await
-                .map_err(|_| "native steering delivery uncertain")?
-                == SteeringProgress::Acknowledged
-            {
+                .map_err(|_| "native steering delivery uncertain")?;
+            if progress != SteeringProgress::Pending {
                 self.pending_until = None;
+            } else if Instant::now() >= deadline {
+                // Core keeps the delivery as unknown and never writes it again;
+                // its one-pending rule lets no other steer into this run.
+                pump.abandon_steering()
+                    .map_err(|_| "native steering frame left unfinished")?;
+                self.pending_until = None;
+                eprintln!("owned execution steer unconfirmed: the turn goes on without its answer");
             }
         }
         self.handle
