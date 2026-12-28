@@ -299,5 +299,4 @@ impl Store {
     }
 }
 #[cfg(test)]
-#[path = "policy_tests.rs"]
 mod tests;
