@@ -169,6 +169,7 @@ pub fn parse(value: &str) -> Option<i64> {
 pub fn whatsapp_label(mark: WhatsappMark) -> (&'static str, &'static str) {
     match mark {
         WhatsappMark::Sent => ("✓", "Sent to WhatsApp"),
+        WhatsappMark::Partly => ("!", "Partly sent to WhatsApp"),
         WhatsappMark::NotSent => ("!", "Not sent to WhatsApp"),
     }
 }
