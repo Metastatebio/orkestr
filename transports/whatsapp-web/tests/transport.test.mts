@@ -1111,3 +1111,37 @@ test('a Core without the sender match keeps the message unconfirmed and the conn
   assert.equal(core.signal.aborted, false);
   await fixture.transport.close();
 });
+
+test('a failed lookup in a chat without a cursor is replayed by the next session', async () => {
+  const stateDirectory = await mkdtemp(join(tmpdir(), 'orkestr-wa-recovery-'));
+  temporaryDirectories.push(stateDirectory);
+  const recovery = await InboundRecovery.open({ accountId: scope.account_id, stateDirectory, cutCursor: null,
+    maxMessagesPerChat: 5, log: () => {} });
+  const observer: SessionObserver = {
+    ready: session => recovery.ready(session),
+    bound: (chat, item) => recovery.bound(chat, item),
+    inbound: (chat, item, final) => recovery.inbound(chat, item, final),
+    senderUnmatched: (...problem) => recovery.senderUnmatched(...problem),
+  };
+  const listed = listedByPhone('10000000001@c.us');
+  const first = await setup(listed.attach(new MockCore()), epoch, undefined, 1000, observer);
+  let calls = 0;
+  first.provider.phoneNumberId = async () => { calls += 1; throw new Error('synthetic_page_failure'); };
+  await ready(first);
+  first.provider.emit('message_create', named('first-ever'));
+  for (let waited = 0; calls < 3 && waited < 100; waited += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  await setImmediate();
+  await first.transport.close();
+  await recovery.flush();
+  assert.equal(calls, 3);
+  assert.deepEqual(recovery.cursors().get(scope.chat_id), { after_ms: 1_700_000_000_000 - 1, boundary_ids: [] });
+
+  const second = await setup(listed.attach(new MockCore()), nextEpoch, undefined, 1000, observer);
+  second.provider.phones.set('456@lid', '10000000001@c.us');
+  second.provider.fetchRecent = async () => [named('first-ever')];
+  await ready(second);
+  await recovery.flush();
+  assert.deepEqual([...listed.taken], [['first-ever', '1']]);
+  assert.deepEqual(reported(second.core), ['first-ever']);
+  await second.transport.close();
+});

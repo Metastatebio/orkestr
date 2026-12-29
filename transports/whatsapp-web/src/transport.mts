@@ -48,7 +48,7 @@ export interface ReplaySession {
 export interface SessionObserver {
   state?(state: SessionState, epoch: string): void;
   ready?(session: ReplaySession): void;
-  /** Core returned a binding scope for an initial message in this chat. */
+  /** Core serves this chat: it returned a scope or a sender match for an initial message in it. */
   bound?(chatId: string, message: ProviderMessage): void;
   /** A live initial message. `final` resolves true once Core's result for it is final. */
   inbound?(chatId: string, message: ProviderMessage, final: Promise<boolean>): void;
@@ -707,7 +707,7 @@ export class WhatsAppTransport implements ReplaySession {
       if (replayOnly || matched || observation.change !== 'message' || observation.chat_kind !== 'group' ||
           observation.from_me || !sender) return null;
       // This runs in the chat's lane, so later messages keep their place behind this one.
-      const match = await this.#matchSender(observation, sender);
+      const match = await this.#matchSender(observation, sender, bound);
       if (match === 'unresolved') return { unresolved: true };
       return match === 'known' ? this.#requestInboundRoute(observation, false, bound, true) : null;
     }
@@ -727,7 +727,9 @@ export class WhatsAppTransport implements ReplaySession {
 
   // WhatsApp names a group sender by a private ID that Core may not know yet. Core first says
   // whether it serves the chat, so WhatsApp is only asked for the phone number of its senders.
-  async #matchSender(observation: InboundObservation, sender: string): Promise<'known' | 'none' | 'unresolved'> {
+  async #matchSender(
+    observation: InboundObservation, sender: string, bound: () => void,
+  ): Promise<'known' | 'none' | 'unresolved'> {
     const ask = async (phone: string | null) => {
       const { value, bytes } = await this.core.request('match_sender', {
         account_id: observation.account_id, session_epoch: observation.session_epoch, chat_id: observation.chat_id,
@@ -743,6 +745,8 @@ export class WhatsAppTransport implements ReplaySession {
     for (let left = SENDER_TRIES; left > 0 && !this.signal.aborted && !this.core.signal.aborted; left -= 1) {
       try {
         let match = await ask(null);
+        // Core serves the chat: track it from this message, so that a failed lookup is replayed.
+        if (match) bound();
         if (match && !match.known) {
           bindingId = match.bindingId;
           const phone = sender.endsWith('@lid')
