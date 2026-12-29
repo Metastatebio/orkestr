@@ -94,6 +94,35 @@ pub(super) async fn stats_in(
     Ok(stats)
 }
 
+/// Whether the answer `text` to the firing `message` would be sent to the chat;
+/// `None` when no timer sent that message. Records nothing.
+pub(crate) async fn would_deliver(
+    conn: &mut sqlx::SqliteConnection,
+    owner: &str,
+    message: &str,
+    text: &str,
+) -> Result<Option<bool>> {
+    let namespace: Option<String> = sqlx::query_scalar(
+        "SELECT namespace FROM dormant_timer_inputs WHERE owner_id=? AND message_id=?",
+    )
+    .bind(owner)
+    .bind(message)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(unavailable)?;
+    let Some(namespace) = namespace else {
+        return Ok(None);
+    };
+    let owner = OwnerId(owner.parse().map_err(unavailable)?);
+    let namespace = Uuid::parse_str(&namespace).map_err(unavailable)?;
+    let policy = policy::read_in(conn, &owner, namespace).await?;
+    let silent_on = policy.silent_mode == SilentMode::UnlessChanged;
+    Ok(Some(matches!(
+        classify_timer_result(text, silent_on),
+        TimerResult::Deliver
+    )))
+}
+
 impl Store {
     /// Classify and record one run's final answer. Idempotent per claim: a retry
     /// returns the first decision, so an adapter restart never sends twice.

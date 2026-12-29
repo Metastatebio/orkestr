@@ -48,13 +48,18 @@ Worker task ledger and schema 27 for dormant timers.
 ## Stop from WhatsApp, and messages that join a running task
 
 `ORKESTR_V2_STEER_WAITING_OWNER` (`off`, `all` or conversation IDs; read at start) lets
-a WhatsApp message the owner sends while their request runs join that running turn.
+a WhatsApp message the owner sends while a task runs join that running turn: a task of
+their own, or one that a timer, a background result, an agent's note or the web app
+started. A reply goes in with the words it quotes. A message with a file waits.
+
+- Joining gives the task no rights. What a turn may do depends on the message that started
+  it; the joined message keeps the owner as its own author, and approves what it says.
 
 - WhatsApp has no forced Stop. `stop` and `/stop` are ordinary text there. Where the
   setting is on, they join the running turn like any other message, and the model ends
-  its task because it was asked to. Only a Codex turn that the owner's own WhatsApp
-  message started takes them in. During a turn of a timer, a host result or another
-  conversation's request, and where the setting is off, they wait until it has ended.
+  its task because it was asked to. Only a Codex turn takes them in. During a turn that
+  another person's message or another conversation's request started, and where the
+  setting is off, they wait until it has ended.
 - The forced Stop is the Stop button in the web app. It ends the run whether or not
   messages joined it, and does not depend on the model.
 - `steering/waiting.rs` leaves out a bare stop word or a `/` command, but it compares the
@@ -70,6 +75,14 @@ What becomes of a joined message when its turn ends without an answer:
 | Time limit or server interruption | the same, once |
 | Not yet written to the turn | waits in the queue again |
 | The run fails | is not repeated: the chat gets one notice for the whole turn |
+
+That is the table for a task of the owner's own. In a task that something else started,
+a joined message is settled only if the turn sent the chat a text after it, or ended with
+an answer the chat gets. Else it returns to the queue when the turn ends, in whatever way,
+and gets a turn of its own, which is told that it was read before
+(`steering/unanswered.rs`). It returns as well if the turn was refused a request to another
+conversation, which only a turn of the owner may make. A silent end (`NO_REPLY`) returns it
+in a task of the owner's own too. The chat can then get a second, short answer.
 
 A turn goes on only with the same model provider. If the conversation was switched to
 another one in between, the chat gets a notice instead.

@@ -27,7 +27,7 @@ pub struct ConsumedSteering {
     pub(super) work_context: orkestr_v2_contracts::ledger::AgentWorkContext,
     pub(super) current_work: Option<serde_json::Value>,
     /// What the turn is told about the input, before the input itself.
-    pub(super) note: Option<&'static str>,
+    pub(super) note: Option<String>,
 }
 pub enum SteeringConsumption {
     Deliver(Box<ConsumedSteering>),
@@ -55,7 +55,7 @@ impl ConsumedSteering {
     }
     /// What the native reads: the input, after Core's note if it has one.
     pub fn turn_text(&self) -> String {
-        match self.note {
+        match &self.note {
             Some(note) => format!("{note}\n\n{}", self.text()),
             None => self.text().to_owned(),
         }

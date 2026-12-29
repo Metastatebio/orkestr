@@ -1,0 +1,210 @@
+//! A message that joined a task is answered there, or by a turn of its own.
+use super::super::{hand_back_unanswered, unanswered};
+use super::waiting_tests::*;
+use super::*;
+use crate::production_runtime::{observation_tests::input as event, tests::Case};
+use orkestr_v2_contracts::{ExecutionAcceptanceRequest, Receipt};
+
+/// The owner's message went into the turn, which read it.
+async fn joined(head: Head) -> (Case, CodexSteeringAuthority, Receipt) {
+    let (f, a) = working_on(head).await;
+    let message = says(&f, "added", "What is the state?").await;
+    let mut delivery = next(&f, &a).await.unwrap();
+    write(&f, &mut delivery);
+    f.handle
+        .acknowledge_codex_steering(*delivery, 1, true)
+        .await
+        .unwrap();
+    (f, a, message)
+}
+
+/// The turn writes `texts` one after the other.
+async fn writes(f: &Case, a: &CodexSteeringAuthority, texts: &[&str]) {
+    for (at, text) in texts.iter().enumerate() {
+        let progress = ProviderEvent::Progress((*text).into());
+        f.handle
+            .append_provider_event(
+                &f.owner,
+                &a.provider,
+                &event(&a.provider, 2 + at as u64, progress),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+/// The turn writes `texts`, the last one is its final answer.
+async fn ends(f: &Case, a: &CodexSteeringAuthority, texts: &[&str]) {
+    writes(f, a, texts).await;
+    let done = f
+        .handle
+        .append_provider_event(
+            &f.owner,
+            &a.provider,
+            &event(
+                &a.provider,
+                2 + texts.len() as u64,
+                ProviderEvent::CompletedProposal { synthetic: false },
+            ),
+        )
+        .await
+        .unwrap();
+    let status = f
+        .store
+        .execution_status(&f.owner, &f.conversation)
+        .await
+        .unwrap()
+        .unwrap();
+    f.store
+        .accept_execution(
+            &f.owner,
+            &f.conversation,
+            &ExecutionAcceptanceRequest {
+                run_id: a.provider.run.run_id.clone(),
+                completion_event_id: done.event_id,
+                expected_revision: status.revision,
+                request_key: "accept".into(),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+fn told(text: &str) -> String {
+    format!(
+        "{}{text}",
+        crate::production_runtime::thread_asks::ASYNC_QUESTION_PREFIX
+    )
+}
+
+async fn waits(f: &Case, message: &Receipt) -> bool {
+    let (state, run) = inbox(f, message).await;
+    assert_eq!(state == "queued", run.is_none());
+    state == "queued"
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_silent_end_gives_the_message_a_turn_of_its_own() {
+    for head in [Head::Owner, Head::Timer, Head::Agent] {
+        for answer in ["NO_REPLY", " no_reply ", ""] {
+            let (f, a, message) = joined(head).await;
+            let texts: &[&str] = if answer.is_empty() { &[] } else { &[answer] };
+            ends(&f, &a, texts).await;
+            assert!(waits(&f, &message).await, "{head:?} {answer:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_answered_during_the_task_is_settled() {
+    for head in [Head::Owner, Head::Timer, Head::Agent] {
+        let (f, a, message) = joined(head).await;
+        ends(&f, &a, &[&told("All is well."), "NO_REPLY"]).await;
+        assert!(!waits(&f, &message).await, "{head:?}");
+    }
+}
+
+/// What the turn told the chat before it had the message answers nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_earlier_text_is_no_answer() {
+    let (f, a, message) = joined(Head::Timer).await;
+    sql(&f, "UPDATE production_steering SET browser_token_hash='core-queue:'||(CAST(substr(browser_token_hash,12) AS INTEGER)+60000)", &[]).await;
+    ends(&f, &a, &[&told("Shall I go on?"), "NO_REPLY"]).await;
+    assert!(waits(&f, &message).await);
+}
+
+/// The final answer settles it only where the chat gets that answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_final_answer_counts_where_the_chat_gets_it() {
+    for (head, settled) in [
+        (Head::Owner, true),
+        (Head::Timer, true),
+        // No record of the note tool or the host tool broker: not for the chat.
+        (Head::Agent, false),
+    ] {
+        let (f, a, message) = joined(head).await;
+        ends(&f, &a, &["All is well."]).await;
+        assert_eq!(!waits(&f, &message).await, settled, "{head:?}");
+    }
+}
+
+/// The task was refused something only the owner's own turn may do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_the_task_may_not_carry_out_gets_its_own_turn() {
+    let (f, a, message) = joined(Head::Timer).await;
+    sql(&f, "INSERT INTO thread_ask_audit(owner_id,source_conversation_id,source_run_id,grant_generation,target_conversation_id,request_key,text_digest,outcome,at_ms)
+             SELECT owner_id,conversation_id,id,1,conversation_id,'ask','0000000000000000000000000000000000000000000000000000000000000000','thread_ask_not_owner_commanded',9000000000000 FROM production_runs WHERE id=?",
+        &[&a.provider.run.run_id.to_string()]).await;
+    ends(&f, &a, &[&told("I am not allowed to."), "NO_REPLY"]).await;
+    assert!(waits(&f, &message).await);
+}
+
+/// The owner's own request is told or continued under its first message;
+/// nobody does that for a message in another task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_task_leaves_no_message_behind() {
+    for (head, answered, back) in [
+        (Head::Owner, false, false),
+        (Head::Timer, false, true),
+        (Head::Timer, true, false),
+        (Head::Agent, false, true),
+    ] {
+        let (f, a, message) = joined(head).await;
+        let text = told("All is well.");
+        let texts: &[&str] = if answered { &[&text] } else { &[] };
+        writes(&f, &a, texts).await;
+        f.handle
+            .append_provider_event(
+                &f.owner,
+                &a.provider,
+                &event(&a.provider, 2 + texts.len() as u64, ProviderEvent::Failed),
+            )
+            .await
+            .unwrap();
+        assert_eq!(waits(&f, &message).await, back, "{head:?} {answered}");
+    }
+}
+
+/// Core died with the turn: the end of the window is the last chance.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_end_of_the_window_leaves_no_message_behind() {
+    for (head, back) in [(Head::Owner, false), (Head::Timer, true)] {
+        let (f, _a, message) = joined(head).await;
+        let window = Uuid::new_v4();
+        let mut tx = f.store.begin_writer().await.unwrap();
+        for statement in [
+            "PRAGMA defer_foreign_keys=ON",
+            "UPDATE execution_windows SET id=?",
+            "UPDATE execution_window_inputs SET window_id=?",
+        ] {
+            let query = sqlx::query(statement);
+            let query = if statement.contains('?') {
+                query.bind(window.to_string())
+            } else {
+                query
+            };
+            query.execute(&mut *tx).await.unwrap();
+        }
+        let events = hand_back_unwritten(&mut tx, &window).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(events.len(), usize::from(back), "{head:?}");
+        assert_eq!(waits(&f, &message).await, back, "{head:?}");
+    }
+}
+
+/// It is handed back once, is not offered to a running turn again, and its own
+/// turn is told that it was read before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_handed_back_waits_for_its_own_turn() {
+    let (f, a, message) = joined(Head::Agent).await;
+    let run = a.provider.run.run_id.to_string();
+    let mut tx = f.store.begin_writer().await.unwrap();
+    assert!(unanswered::note(&mut tx, &run).await.unwrap().is_none());
+    let back = hand_back_unanswered(&mut tx, &run, None).await.unwrap();
+    assert_eq!(back, [message.event_id.to_string()]);
+    let again = hand_back_unanswered(&mut tx, &run, None).await.unwrap();
+    assert!(again.is_empty());
+    tx.commit().await.unwrap();
+    assert!(waits(&f, &message).await);
+    assert!(next(&f, &a).await.is_none());
+}

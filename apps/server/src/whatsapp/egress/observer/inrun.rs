@@ -24,6 +24,7 @@ use super::super::inrun::{
 use super::super::kinds;
 use super::super::notices;
 use super::super::producer::Output;
+use super::super::recovery::DEEP_TERMINAL_PHASES;
 use super::super::relay::{self, ChunkInput, Delivery, Entry};
 use super::super::sources::{RelaySettings, SourceError};
 use super::ledger::recall_progress;
@@ -64,6 +65,10 @@ struct Tracked {
     old: bool,
     /// How many messages its turn had taken in at the last look.
     joining: Option<usize>,
+    /// The turn of another message or task that took it in while it worked.
+    joined_run: Option<String>,
+    /// That turn ended, and all it wrote was read.
+    told_run: Option<String>,
 }
 
 /// The slice's rebuildable state for one binding.
@@ -292,6 +297,8 @@ impl State {
                 settled: false,
                 old: !self.started,
                 joining: None,
+                joined_run: None,
+                told_run: None,
             },
         );
     }
@@ -515,6 +522,7 @@ impl Tracked {
         let Some(attempt) = evidence.attempts.last() else {
             return Ok(());
         };
+        self.joined_run.clone_from(&evidence.joined_run);
         let joining = evidence.joining.len();
         if self.joining.is_some_and(|known| known < joining)
             && self.message_id == attempt.message_id
@@ -539,6 +547,59 @@ impl Tracked {
         }
         Ok(())
     }
+}
+
+/// The answer to a message that joined a turn goes out while that turn works,
+/// whatever started it: this slice may not know that turn, and its end may be
+/// silent. A text the turn's own input reported as well is sent once.
+async fn joined_texts<V: CoreView>(
+    view: &V,
+    policy: Policy,
+    tracked: &mut Tracked,
+    run: &str,
+    chat: &mut inrun::Chat,
+    now: f64,
+) -> Result<Result<(), inrun::PassError>, ObserverError> {
+    // Read first: what the turn wrote before it ended is then in the journal.
+    let ended = view.execution(run, false).await?.is_none_or(|status| {
+        RunStatus::from_json(&status).phase.is_some_and(|phase| {
+            phase == "completed" || DEEP_TERMINAL_PHASES.contains(&phase.as_str())
+        })
+    });
+    let mut reads = Prefetched::default();
+    let mut events = Vec::new();
+    let mut cursor = tracked.state.cursor;
+    let mut behind = true;
+    for _ in 0..OBSERVE_PAGES {
+        let page = view.events(cursor, PAGE).await?;
+        behind = page.len() == usize::from(PAGE);
+        events.extend(page.iter().filter_map(JournalEvent::from_json));
+        cursor = events.iter().map(|e| e.sequence).fold(cursor, i64::max);
+        if !behind {
+            break;
+        }
+    }
+    events.retain(|event| event.run_id.as_deref() == Some(run));
+    for event in &events {
+        if let Some(id) = &event.observation_payload_id {
+            reads.read_payload(view, id).await;
+        }
+    }
+    let runs = [run.to_owned()];
+    let told = inrun::questions::capture_questions(
+        policy,
+        &mut tracked.state,
+        &reads,
+        chat,
+        &events,
+        &runs,
+        now,
+    );
+    if told.is_ok() {
+        tracked.state.cursor = cursor;
+        tracked.told_run = (ended && !behind).then(|| run.to_owned());
+    }
+    Ok(told)
 }
 
 /// Read everything one observation of `input` needs: its new journal events,
@@ -727,6 +788,25 @@ pub async fn plan<V: CoreView>(
     }
     let mut failure = None;
     let mut replaced = Vec::new();
+    // Before the head input, which ends the pass while it works.
+    for tracked in &mut state.inputs {
+        if tracked.state.completed()
+            || tracked.state.timer
+            || !tracked.state.matched_runs.is_empty()
+        {
+            continue;
+        }
+        tracked.follow_current_attempt(view).await?;
+        let Some(run) = tracked.joined_run.clone() else {
+            continue;
+        };
+        if tracked.told_run.as_ref() == Some(&run) {
+            continue;
+        }
+        if let Err(error) = joined_texts(view, policy, tracked, &run, &mut state.chat, now).await? {
+            failure = Some((tracked.message_id.clone(), error));
+        }
+    }
     for index in 0..state.inputs.len() {
         if state.inputs[index].state.completed() {
             continue;
@@ -1092,6 +1172,8 @@ mod tests {
         queued: Mutex<Option<Vec<String>>>,
         /// The messages the running turn took in.
         joining: Mutex<Vec<String>>,
+        /// The turn of another task that took the input in.
+        joined_run: Mutex<Option<String>>,
     }
 
     impl TestView {
@@ -1110,6 +1192,7 @@ mod tests {
                 states: Mutex::default(),
                 queued: Mutex::default(),
                 joining: Mutex::default(),
+                joined_run: Mutex::default(),
             }
         }
 
@@ -1229,7 +1312,8 @@ mod tests {
             }
             let retry = self.retry.load(std::sync::atomic::Ordering::Relaxed);
             let joining = self.joining.lock().unwrap().clone();
-            if !retry && joining.is_empty() {
+            let joined_run = self.joined_run.lock().unwrap().clone();
+            if !retry && joining.is_empty() && joined_run.is_none() {
                 return Ok(None);
             }
             Ok(Some(RecoveryEvidence {
@@ -1257,7 +1341,8 @@ mod tests {
                     provider_generation: None,
                 }],
                 runs: Vec::new(),
-                joined: false,
+                joined: joined_run.is_some(),
+                joined_run,
                 unconfirmed: false,
                 settling: false,
                 joining,
@@ -1872,6 +1957,30 @@ mod tests {
         let seen = drive(&view, &mut state, &mut records, 60..90).await;
         assert_eq!(seen, [(60, "Which one?".to_owned())]);
         assert!(state.inputs[0].state.completed());
+    }
+
+    /// A timer, a result or a note started the turn: its answer to the message
+    /// goes out while it works, and nothing else of it does.
+    #[tokio::test]
+    async fn the_answer_to_a_message_in_another_task_goes_out_at_once() {
+        let view = TestView::new();
+        view.lease(true, 3600);
+        view.says(MESSAGE, "none");
+        *view.queued.lock().unwrap() = Some(Vec::new());
+        *view.joined_run.lock().unwrap() = Some(RUN.to_owned());
+        let (mut state, mut records) = (State::default(), Vec::new());
+        assert!(drive(&view, &mut state, &mut records, 0..60)
+            .await
+            .is_empty());
+        view.journal.lock().unwrap().push(QUESTION.to_owned());
+        let seen = drive(&view, &mut state, &mut records, 60..240).await;
+        assert_eq!(seen, [(60, "Which one?".to_owned())]);
+        // The turn ends: all it wrote was read.
+        view.runs.lock().unwrap().get_mut(RUN).unwrap()["phase"] = json!("completed");
+        assert!(drive(&view, &mut state, &mut records, 240..300)
+            .await
+            .is_empty());
+        assert_eq!(state.inputs[0].told_run.as_deref(), Some(RUN));
     }
 
     /// 2026-12-23 to 28: 67 lines about messages that did not wait were made,

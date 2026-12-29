@@ -43,6 +43,7 @@ fn evidence(attempts: Vec<RecoveryAttempt>) -> RecoveryEvidence {
         attempts,
         runs: vec![],
         joined: false,
+        joined_run: None,
         unconfirmed: false,
         settling: false,
         joining: vec![],

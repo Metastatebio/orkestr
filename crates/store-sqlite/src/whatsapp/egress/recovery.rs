@@ -45,6 +45,9 @@ pub struct RecoveryEvidence {
     /// The turn of another message of this chat took the latest attempt in:
     /// that message's answer, continuation or notice speaks for both.
     pub joined: bool,
+    /// The turn that took the latest attempt in while it worked. What it sends
+    /// the chat before its end is told under this message too.
+    pub joined_run: Option<String>,
     /// It was written into another message's turn, that turn is answered, and
     /// nothing ever confirmed that the turn read it.
     pub unconfirmed: bool,
@@ -117,7 +120,8 @@ const UNCONFIRMED_FOR: &str = "
 const SETTLED_S: i64 = 30;
 /// Whether another message's Deep run took input `?1` in, and that message is
 /// one this binding answers. Anything else leaves the input without an answer
-/// here, so it keeps its own notice.
+/// here, so it keeps its own notice. A running turn that took it from the queue
+/// answers it itself, or hands it back when it ends (`steering/unanswered.rs`).
 const JOINED: &str = "
     SELECT EXISTS(SELECT 1 FROM reasoning_inbox i
       JOIN production_runs r ON r.id=i.admitted_run_id
@@ -131,7 +135,16 @@ const JOINED: &str = "
                       AND e.message_id=CASE WHEN substr(m.request_key,1,length(?3))=?3
                         THEN substr(m.request_key,length(?3)+1,36) ELSE m.id END)
          OR EXISTS(SELECT 1 FROM message_local_origins o
-                    WHERE o.message_id=m.id AND o.binding_id=?2 AND o.group_mirror=1)))";
+                    WHERE o.message_id=m.id AND o.binding_id=?2 AND o.group_mirror=1)
+         OR EXISTS(SELECT 1 FROM production_steering q
+                    WHERE q.event_id=i.event_id AND q.run_id=r.id
+                      AND substr(q.browser_token_hash,1,11)='core-queue:')))";
+/// The turn that took input `?1` in while it worked.
+const JOINED_RUN: &str = "
+    SELECT s.run_id FROM reasoning_inbox i
+      JOIN production_steering s ON s.event_id=i.event_id AND s.run_id=i.admitted_run_id
+     WHERE i.event_id=?1 AND i.state='consumed' AND s.written_bytes>0
+       AND s.state IN ('delivery_unknown','acknowledged')";
 const JOINING: &str = "
     SELECT CASE WHEN substr(m.request_key,1,length(?4))=?4
              THEN substr(m.request_key,length(?4)+1,36) ELSE m.id END
@@ -243,6 +256,11 @@ impl Store {
             .fetch_one(&mut *tx)
             .await
             .map_err(db)?;
+        let joined_run = sqlx::query_scalar(JOINED_RUN)
+            .bind(&latest.event_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
         let joining = if runs.is_empty() {
             Vec::new()
         } else {
@@ -264,6 +282,7 @@ impl Store {
             attempts,
             runs,
             joined,
+            joined_run,
             unconfirmed: unconfirmed_for.is_some_and(|for_s| for_s >= SETTLED_S),
             settling: unconfirmed_for.is_some_and(|for_s| for_s < SETTLED_S),
             joining,

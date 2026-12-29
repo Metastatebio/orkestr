@@ -1,10 +1,10 @@
-//! A waiting owner message joins the owner's running request, once.
+//! A waiting owner message joins the running task, once.
 use super::super::tests::running;
 use super::*;
 use crate::production_runtime::{observation_tests::input as event, tests::Case};
 use orkestr_v2_contracts::{InputAuthor, Receipt};
 
-async fn sql(f: &Case, statement: &str, binds: &[&str]) {
+pub(super) async fn sql(f: &Case, statement: &str, binds: &[&str]) {
     let mut query = sqlx::query(statement);
     for bind in binds {
         query = query.bind(*bind);
@@ -12,12 +12,38 @@ async fn sql(f: &Case, statement: &str, binds: &[&str]) {
     query.execute(&f.store.pool).await.unwrap();
 }
 
+/// What started the running turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Head {
+    /// The owner's WhatsApp message.
+    Owner,
+    Timer,
+    /// A background result or another agent's note.
+    Agent,
+    /// Another person in the chat.
+    Member,
+    /// Another conversation's request.
+    Ask,
+}
+
 /// The owner's WhatsApp request runs in an active window.
-async fn working() -> (Case, CodexSteeringAuthority) {
+pub(super) async fn working() -> (Case, CodexSteeringAuthority) {
+    working_on(Head::Owner).await
+}
+
+pub(super) async fn working_on(head: Head) -> (Case, CodexSteeringAuthority) {
     let (mut f, a) = running().await;
     f.handle = f.handle.clone().with_steer_waiting(SteerWaiting::All);
     let run = a.provider.run.run_id.to_string();
-    sql(&f, "INSERT INTO message_authors(message_id,author) SELECT message_id,'owner' FROM production_runs WHERE id=?", &[&run]).await;
+    let author = match head {
+        Head::Owner => Some("owner"),
+        Head::Agent => Some("v1_agent"),
+        Head::Member => Some("member"),
+        Head::Timer | Head::Ask => None,
+    };
+    if let Some(author) = author {
+        sql(&f, "INSERT INTO message_authors(message_id,author) SELECT message_id,?2 FROM production_runs WHERE id=?1", &[&run, author]).await;
+    }
     sql(&f, "INSERT INTO execution_windows(id,owner_id,conversation_id,generation,state,input_message_id,input_event_id,opened_at_ms,work_deadline_ms,expires_at_ms)
              SELECT 'window',owner_id,conversation_id,1,'active',message_id,event_id,0,870000,900000 FROM production_runs WHERE id=?", &[&run]).await;
     sql(&f, "INSERT INTO whatsapp_transport_accounts(account_id,peer_id,session_epoch,enabled,session_active) VALUES('account','peer','0000000000000000001',1,1)", &[]).await;
@@ -29,7 +55,32 @@ async fn working() -> (Case, CodexSteeringAuthority) {
         .await
         .unwrap();
     joins_window(&f, &message).await;
-    came_in(&f, "head", &message).await;
+    if matches!(head, Head::Owner | Head::Member) {
+        came_in(&f, "head", &message).await;
+    }
+    // Synthetic provenance, without the tables' own chains.
+    let mut conn = f.store.pool.acquire().await.unwrap();
+    sqlx::raw_sql("PRAGMA foreign_keys=OFF")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let provenance = match head {
+        Head::Timer => Some("INSERT INTO dormant_timer_inputs(claim_id,owner_id,namespace,generation,input_digest,message_id,event_id,scope_sequence) SELECT 'claim',owner_id,'00000000-0000-4000-8000-000000000001',1,'digest',message_id,event_id,0 FROM production_runs WHERE id=?"),
+        Head::Ask => Some("INSERT INTO thread_asks(id,owner_id,source_conversation_id,source_run_id,grant_generation,request_key,target_conversation_id,text_digest,depth,input_message_id,input_event_id,created_ms) SELECT '00000000-0000-4000-8000-000000000002',owner_id,'00000000-0000-4000-8000-000000000003',id,1,'ask',conversation_id,'0000000000000000000000000000000000000000000000000000000000000000',0,message_id,event_id,0 FROM production_runs WHERE id=?"),
+        Head::Owner | Head::Agent | Head::Member => None,
+    };
+    if let Some(statement) = provenance {
+        sqlx::query(statement)
+            .bind(&run)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+    sqlx::raw_sql("PRAGMA foreign_keys=ON")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
     (f, a)
 }
 
@@ -67,15 +118,15 @@ async fn came_in(f: &Case, key: &str, message: &str) {
         &[key, &"0".repeat(64), message]).await;
 }
 
-async fn says(f: &Case, key: &str, text: &str) -> Receipt {
+pub(super) async fn says(f: &Case, key: &str, text: &str) -> Receipt {
     arrives(f, key, text, InputAuthor::Owner).await
 }
 
-async fn next(f: &Case, a: &CodexSteeringAuthority) -> Option<Box<ConsumedSteering>> {
+pub(super) async fn next(f: &Case, a: &CodexSteeringAuthority) -> Option<Box<ConsumedSteering>> {
     f.handle.steer_waiting_owner_input(a).await.unwrap()
 }
 
-fn write(f: &Case, delivery: &mut ConsumedSteering) {
+pub(super) fn write(f: &Case, delivery: &mut ConsumedSteering) {
     f.handle
         .with_codex_steering_fence(delivery, 0, 1, || Ok::<_, ()>(1))
         .unwrap()
@@ -83,7 +134,7 @@ fn write(f: &Case, delivery: &mut ConsumedSteering) {
 }
 
 /// Inbox state and the run that took it.
-async fn inbox(f: &Case, receipt: &Receipt) -> (String, Option<String>) {
+pub(super) async fn inbox(f: &Case, receipt: &Receipt) -> (String, Option<String>) {
     sqlx::query_as("SELECT state,admitted_run_id FROM reasoning_inbox WHERE event_id=?")
         .bind(receipt.event_id.to_string())
         .fetch_one(&f.store.pool)
@@ -297,7 +348,7 @@ async fn what_is_no_plain_message_of_the_owner_waits_as_before() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn only_the_owners_own_request_in_a_chosen_chat_is_added_to() {
+async fn only_a_task_in_a_chosen_chat_is_added_to() {
     let (mut f, a) = working().await;
     says(&f, "mine", "Use the other file.").await;
     for (chats, joins) in [
@@ -327,5 +378,54 @@ fn only_a_bare_word_or_a_slash_is_a_command() {
     }
     for text in ["stop the server at 5", "please stop", "Name: hello", ""] {
         assert!(!command(text), "{text}");
+    }
+}
+
+/// The turn is told what the message is, and what its own task is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_joins_every_task_but_another_persons_or_conversations() {
+    for (head, note) in [
+        (Head::Owner, Some(NOTE)),
+        (Head::Timer, Some(NOTE_ELSEWHERE)),
+        (Head::Agent, Some(NOTE_ELSEWHERE)),
+        (Head::Member, None),
+        (Head::Ask, None),
+    ] {
+        let (f, a) = working_on(head).await;
+        let message = says(&f, "added", "What is the state?").await;
+        let turn = next(&f, &a).await.map(|delivery| delivery.turn_text());
+        let expected = note.map(|note| format!("{note}\n\nWhat is the state?"));
+        assert_eq!(turn, expected, "{head:?}");
+        let state = if note.is_some() { "consumed" } else { "queued" };
+        assert_eq!(inbox(&f, &message).await.0, state, "{head:?}");
+        // The message stays the owner's, and the task gets no author from it.
+        let authors: Vec<Option<String>> = sqlx::query_scalar("SELECT a.author FROM messages m LEFT JOIN message_authors a ON a.message_id=m.id WHERE m.id=?1 OR m.id=(SELECT message_id FROM production_runs WHERE id=?2) ORDER BY m.sequence DESC")
+            .bind(message.message_id.to_string())
+            .bind(a.provider.run.run_id.to_string())
+            .fetch_all(&f.store.pool)
+            .await
+            .unwrap();
+        let own = match head {
+            Head::Owner => Some("owner".to_owned()),
+            Head::Agent => Some("v1_agent".to_owned()),
+            Head::Member => Some("member".to_owned()),
+            Head::Timer | Head::Ask => None,
+        };
+        assert_eq!(authors, [Some("owner".to_owned()), own], "{head:?}");
+    }
+}
+
+/// The stored text of a reply names what it quotes, and goes in whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_joins_with_the_words_it_quotes() {
+    for head in [Head::Owner, Head::Agent] {
+        let (f, a) = working_on(head).await;
+        let text = "[WhatsApp: Chat]\n\n[Replying to Orkestr message: \"Use A or B?\"]\n\nTake B.";
+        let reply = says(&f, "reply", text).await;
+        sql(&f, "INSERT INTO message_reply_to(message_id,reply_to) VALUES(?,json_object('text','Use A or B?','is_own_reply',json('true')))", &[&reply.message_id.to_string()]).await;
+        let delivery = next(&f, &a).await.unwrap();
+        assert_eq!(delivery.text(), text);
+        assert!(delivery.turn_text().ends_with(text), "{head:?}");
+        assert_eq!(inbox(&f, &reply).await.0, "consumed");
     }
 }

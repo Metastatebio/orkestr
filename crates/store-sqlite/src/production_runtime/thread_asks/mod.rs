@@ -73,7 +73,7 @@ fn quote(text: &str) -> String {
         .join("\n")
 }
 /// Must equal the runtime's `ASYNC_QUESTION_PREFIX` (Codex async question).
-const ASYNC_QUESTION_PREFIX: &str = "\u{2753} Question while I keep working:\n\n";
+pub(crate) const ASYNC_QUESTION_PREFIX: &str = "\u{2753} Question while I keep working:\n\n";
 /// The target's raw final as the asking agent should read it.
 fn render_answer(answer: Option<&str>) -> String {
     let answer = answer.unwrap_or_default();

@@ -182,9 +182,29 @@ impl Store {
         crate::ledger::work_turn::record(&mut tx, &input.run_id.to_string(), false)
             .await
             .map_err(db)?;
+        let answer = super::accepted_quote(
+            &mut tx,
+            owner,
+            conversation,
+            &input.completion_event_id.to_string(),
+        )
+        .await
+        .map_err(db)?
+        .flatten()
+        .unwrap_or_default();
+        let waits_again = super::steering::hand_back_unanswered(
+            &mut tx,
+            &input.run_id.to_string(),
+            Some(&answer),
+        )
+        .await?;
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("acceptance-before-commit");
-        tx.commit().await.map_err(db)?;
+        if waits_again.is_empty() {
+            tx.commit().await.map_err(db)?;
+        } else {
+            self.commit_inbox(tx, conversation).await.map_err(db)?;
+        }
         self.changes.wake_acceptance();
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("acceptance-after-commit");

@@ -21,7 +21,7 @@ const CANDIDATES: &str = "SELECT x.*,p.state AS run_state FROM (
    AND NOT EXISTS(SELECT 1 FROM execution_window_queue q WHERE q.message_id=k.message_id AND substr(q.request_key,1,20)='source-continuation:' AND q.state<>'withdrawn') AS withdrawn,
   EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.message_id=k.message_id AND substr(r.request_key,1,18)='source-superseded:') AS superseded,
   EXISTS(SELECT 1 FROM owner_input_retirements r WHERE r.message_id=k.message_id AND substr(r.request_key,1,9)='cut-pass:') AS passed_over,
-  coalesce(i.admitted_run_id,(SELECT s.run_id FROM production_steering s WHERE s.message_id=k.message_id AND s.owner_id=k.owner_id AND s.state IN ('delivery_unknown','acknowledged'))) AS admitted_run_id
+  coalesce(i.admitted_run_id,(SELECT s.run_id FROM production_steering s WHERE s.message_id=k.message_id AND s.owner_id=k.owner_id AND i.state='consumed' AND s.state IN ('delivery_unknown','acknowledged'))) AS admitted_run_id
  FROM ledger_continuations k
  LEFT JOIN messages m ON m.id=k.message_id AND m.owner_id=k.owner_id AND m.conversation_id=k.conversation_id
  LEFT JOIN reasoning_inbox i ON i.message_id=m.id AND i.conversation_id=m.conversation_id

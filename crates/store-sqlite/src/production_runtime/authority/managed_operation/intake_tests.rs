@@ -606,6 +606,25 @@ async fn text_steered_into_the_turn_before_a_request_is_in_its_proof() {
             .unwrap();
         assert_eq!(texts(&proof).len(), seen);
     }
+    // It got no answer there and waits for a turn of its own: the request still
+    // came from it.
+    sqlx::query("UPDATE reasoning_inbox SET state='queued',admitted_run_id=NULL WHERE event_id=(SELECT event_id FROM production_steering)")
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+    let proof = f
+        .store
+        .root_intake(
+            reviewer,
+            &f.owner,
+            &f.conversation,
+            &RootIntakeQuery {
+                operation_id: proofs[2].operation_id,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(texts(&proof).len(), 2);
     f.store.close().await;
     std::fs::remove_dir_all(f.root).unwrap();
 }

@@ -95,6 +95,15 @@ impl Store {
                 None => crate::ledger::whatsapp_turn::annotate(&answers, &message_id, text),
             },
         };
+        let read_before = if legacy {
+            None
+        } else {
+            super::steering::read_before(&mut tx, row.get("id")).await?
+        };
+        let text = match read_before {
+            Some(note) => super::cut_release_note::with_update_note(&text, note),
+            None => text,
+        };
         // ORK-902: input this process released from a release cut's hold,
         // answered after a newer message, is read as such.
         let text = match super::cut_release_note::update_note(&mut tx, &row, &store.changes).await?
