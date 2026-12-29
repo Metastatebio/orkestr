@@ -57,9 +57,11 @@ waits: the messages of that task are not for the chat, which can be a group.
 - Photos sent together arrive as one message each. Those that come within the quiet window
   of a burst (`with_deep_burst_quiet_ms`), and a text right before or after them, are parts
   of one: the turn is told to answer once, after the last part. A file joins only when the
-  window has passed without another part, or a text has followed it. A text that joined
-  before its photo arrived, or a photo that comes later than the window, can still get an
-  answer of its own.
+  window has passed without another part, or a text has followed it. While Core still waits
+  for the next file, it holds the first for up to four windows. The conversation's switch
+  for bursts (`deep_grouping`) turns all of this off. A text that joined before its photo
+  arrived, a photo that comes later, or a part the turn has no more room for can still get
+  an answer of its own.
 - The text says when a file did not arrive, and asks the turn to tell the sender. If the
   copy is still being written, it says that too.
 

@@ -136,6 +136,42 @@ async fn only_a_file_makes_messages_one() {
     assert!(takes(&f, &a).await.unwrap().starts_with(MORE));
 }
 
+/// The next photo is still being fetched when the window has passed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_photo_on_its_way_in_is_waited_for() {
+    let (f, a) = working_quietly(Head::Owner).await;
+    let first = sends_file(&f, "one", "", QUIET_MS + 100).await;
+    sql(&f, "INSERT INTO whatsapp_ingress_events(binding_id,event_id,provider_message_id,sequence,kind,sender_id,participant_id,author_role,author_label,from_me,expects_media,accepted_epoch,grant_generation,observed_at_ms,state,metadata_sha256)
+             SELECT 'binding','two','two',printf('%019d',CAST(sequence AS INTEGER)+1),'message','sender','participant','owner','Owner',0,1,'0000000000000000001',1,printf('%019d',CAST(strftime('%s','now') AS INTEGER)*1000-2000),'reserved',?1 FROM whatsapp_ingress_events WHERE event_id='one'",
+        &[&"0".repeat(64)]).await;
+    assert!(takes(&f, &a).await.is_none());
+    // Not for ever.
+    arrived_ago(&f, &first, 4 * QUIET_MS + 100).await;
+    sql(&f, "UPDATE whatsapp_ingress_events SET observed_at_ms=(SELECT printf('%019d',CAST(strftime('%s',occurred_at) AS INTEGER)*1000) FROM events WHERE id=?) WHERE event_id='two'", &[&first.event_id.to_string()]).await;
+    assert!(takes(&f, &a).await.unwrap().starts_with(NOTE));
+}
+
+/// A part the turn has no room for is not announced, and the owner's switch
+/// for bursts keeps every message on its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_part_that_can_join_is_announced() {
+    let (f, a) = working_quietly(Head::Owner).await;
+    sends_file(&f, "one", "", QUIET_MS + 1_500).await;
+    let long = "x".repeat(DEEP_GROUP_TEXT_BUDGET - COPY.len());
+    let text = sends_text(&f, "long", &long, QUIET_MS + 100).await;
+    assert!(takes(&f, &a).await.unwrap().starts_with(NOTE));
+    assert!(takes(&f, &a).await.is_none());
+    assert!(waits(&f, &text).await);
+
+    let (f, a) = working_quietly(Head::Owner).await;
+    sql(&f, "INSERT INTO conversation_settings(conversation_id,owner_id,revision,provider,honor_no_reply,provider_generation,updated_at_ms,deep_grouping) VALUES(?,?,1,'codex',1,0,0,0)", &[&f.conversation.to_string(), &f.owner.to_string()]).await;
+    sends_file(&f, "one", "", 1_000).await;
+    sends_file(&f, "two", "", 0).await;
+    for _ in 0..2 {
+        assert!(takes(&f, &a).await.unwrap().starts_with(NOTE));
+    }
+}
+
 /// Core says in the text that a copy is late or that the file is missing. The
 /// turn gets those words as they are.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

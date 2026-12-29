@@ -122,8 +122,13 @@ struct Waiting {
 async fn waiting(conn: &mut SqliteConnection, run: &str, quiet_ms: i64) -> Result<Option<Waiting>> {
     let own = own_request("e.binding_id");
     let first = format!("coalesce({},r.message_id)", first_message("r"));
+    // What the turn took in so far, its first message included.
+    let bytes = "(SELECT coalesce(sum(length(CAST(tm.text AS BLOB))),0) FROM reasoning_inbox t
+               JOIN messages tm ON tm.id=t.message_id WHERE t.conversation_id=r.conversation_id AND t.admitted_run_id=r.id)";
+    let inputs = "(SELECT count(*) FROM reasoning_inbox t WHERE t.conversation_id=r.conversation_id AND (t.admitted_run_id=r.id
+               OR EXISTS(SELECT 1 FROM production_steering p WHERE p.event_id=t.event_id AND p.run_id=r.id AND p.state IN ('delivery_unknown','acknowledged'))))";
     let row = sqlx::query(&format!(
-        "SELECT i.event_id,i.message_id,i.sequence,m.text,{own} AS own_request FROM production_runs r
+        "SELECT i.event_id,i.message_id,i.sequence,m.text,{own} AS own_request,{bytes} AS bytes,{inputs} AS inputs FROM production_runs r
           JOIN execution_window_inputs rw ON rw.event_id=r.event_id
           JOIN execution_windows w ON w.id=rw.window_id AND w.state='active'
           JOIN execution_window_inputs wi ON wi.window_id=w.id
@@ -137,10 +142,8 @@ async fn waiting(conn: &mut SqliteConnection, run: &str, quiet_ms: i64) -> Resul
           AND NOT EXISTS(SELECT 1 FROM thread_asks q WHERE q.input_message_id={first})
           AND {OWNER_INPUT}
           AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
-          AND length(CAST(m.text AS BLOB))+(SELECT coalesce(sum(length(CAST(tm.text AS BLOB))),0) FROM reasoning_inbox t
-               JOIN messages tm ON tm.id=t.message_id WHERE t.conversation_id=r.conversation_id AND t.admitted_run_id=r.id)<=?2
-          AND (SELECT count(*) FROM reasoning_inbox t WHERE t.conversation_id=r.conversation_id AND (t.admitted_run_id=r.id
-               OR EXISTS(SELECT 1 FROM production_steering p WHERE p.event_id=t.event_id AND p.run_id=r.id AND p.state IN ('delivery_unknown','acknowledged'))))<?3
+          AND length(CAST(m.text AS BLOB))+{bytes}<=?2
+          AND {inputs}<?3
           AND NOT EXISTS(SELECT 1 FROM reasoning_inbox j
                 JOIN message_authors ja ON ja.message_id=j.message_id AND ja.author IN ('owner','member')
                WHERE j.conversation_id=i.conversation_id AND j.sequence<i.sequence AND j.state IN ('queued','claimed')
@@ -165,7 +168,11 @@ async fn waiting(conn: &mut SqliteConnection, run: &str, quiet_ms: i64) -> Resul
         own_request: row.get("own_request"),
         more: false,
     };
-    match parts(conn, &waiting.event, quiet_ms).await? {
+    let room = (
+        DEEP_GROUP_TEXT_BUDGET as i64 - row.get::<i64, _>("bytes"),
+        DEEP_GROUP_MAX_INPUTS as i64 - row.get::<i64, _>("inputs"),
+    );
+    match parts(conn, &waiting.event, room, quiet_ms).await? {
         Parts::Coming => return Ok(None),
         Parts::More => waiting.more = true,
         Parts::Last => {}
@@ -184,12 +191,20 @@ enum Parts {
 /// Photos sent together are one message each. Those that came at most
 /// `quiet_ms` apart are parts of one, and so is a text right before or after a
 /// file. Texts alone are not held up. The wait ends as that of a burst before a
-/// turn of its own does.
-async fn parts(conn: &mut SqliteConnection, event: &str, quiet_ms: i64) -> Result<Parts> {
+/// turn of its own does, and a photo still on its way in extends it to the most
+/// such a burst may wait. A part for which the turn has no `room` (bytes,
+/// inputs) is not announced. The owner's switch for bursts applies here too.
+async fn parts(
+    conn: &mut SqliteConnection,
+    event: &str,
+    room: (i64, i64),
+    quiet_ms: i64,
+) -> Result<Parts> {
     let rows = sqlx::query(&format!(
         "SELECT m.text,e.expects_media AS file,{ARRIVED_MS} AS arrived_ms,
            (e.kind='message' AND e.state='admitted' AND {OWNER_INPUT}
-             AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds o WHERE o.event_id=i.event_id)) AS typed
+             AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds o WHERE o.event_id=i.event_id)) AS typed,
+           h.conversation_id,he.binding_id,he.sequence AS came_in
           FROM execution_window_inputs hw
           JOIN execution_windows w ON w.id=hw.window_id AND w.state='active'
           JOIN execution_window_inputs wi ON wi.window_id=hw.window_id
@@ -209,16 +224,30 @@ async fn parts(conn: &mut SqliteConnection, event: &str, quiet_ms: i64) -> Resul
     let Some(head) = rows.first() else {
         return Ok(Parts::Last);
     };
+    if quiet_ms <= 0
+        || !crate::conversation_resources::settings::deep_grouping(
+            conn,
+            head.get("conversation_id"),
+        )
+        .await
+        .map_err(db)?
+    {
+        return Ok(Parts::Last);
+    }
     let first: i64 = head.get("arrived_ms");
     let mut newest = first;
     let mut before: bool = head.get("file");
+    let mut bytes = head.get::<&str, _>("text").len() as i64;
     let mut count = 1;
     for row in &rows[1..] {
+        bytes += row.get::<&str, _>("text").len() as i64;
         let (file, arrived): (bool, i64) = (row.get("file"), row.get("arrived_ms"));
         if !(before || file)
             || !row.get::<bool, _>("typed")
             || arrived.saturating_sub(newest) > quiet_ms
             || command(row.get("text"))
+            || bytes > room.0
+            || count >= room.1
         {
             break;
         }
@@ -226,10 +255,30 @@ async fn parts(conn: &mut SqliteConnection, event: &str, quiet_ms: i64) -> Resul
         before = file;
         count += 1;
     }
-    let until = newest
-        .saturating_add(quiet_ms)
-        .min(first.saturating_add(burst_max_wait_ms(quiet_ms)));
-    Ok(if before && now(conn).await? < until {
+    if !before {
+        return Ok(if count > 1 { Parts::More } else { Parts::Last });
+    }
+    let (quiet, longest) = (
+        newest.saturating_add(quiet_ms),
+        first.saturating_add(burst_max_wait_ms(quiet_ms)),
+    );
+    let on_its_way: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_events p WHERE p.binding_id=? AND p.sequence>?
+          AND p.kind='message' AND p.author_role='owner' AND p.expects_media=1
+          AND p.state IN ('reserved','held') AND CAST(p.observed_at_ms AS INTEGER)<=?)",
+    )
+    .bind(head.get::<&str, _>("binding_id"))
+    .bind(head.get::<&str, _>("came_in"))
+    .bind(quiet)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(db)?;
+    let until = if on_its_way {
+        longest
+    } else {
+        quiet.min(longest)
+    };
+    Ok(if now(conn).await? < until {
         Parts::Coming
     } else if count > 1 {
         Parts::More
