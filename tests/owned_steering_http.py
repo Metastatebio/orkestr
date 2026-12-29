@@ -160,6 +160,9 @@ def uncertain(case, mode):
         if status["capabilities"] == {"stop": False, "steer": False}:
             break
         time.sleep(0.005)
+    # The run now ends its turn. It must not wait there, with its lock held,
+    # for an answer that the lost native can no longer give.
+    time.sleep(0.1)
     value = delivery(case)
     assert value["state"] == "delivery_unknown" and value["written_bytes"] > 0
     assert case.request(case.path + "/steer", "POST", request)[:2] == (200, receipt)
