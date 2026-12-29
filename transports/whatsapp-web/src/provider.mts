@@ -63,6 +63,8 @@ export interface Provider extends GroupProvider, ChatSignalProvider {
   /** Returns up to `limit` of the chat's newest messages, oldest first. */
   fetchRecent(chat: string, limit: number): Promise<ProviderMessage[]>;
   fetchById?(messageId: string): Promise<ProviderMessage | undefined>;
+  /** The phone number's `@c.us` ID behind a private `@lid` ID, or undefined when WhatsApp gives none. */
+  phoneNumberId(id: string): Promise<string | undefined>;
   /** The provider's current ACK for a message ID, or undefined when the browser cannot find it. */
   currentAck(messageId: string): Promise<number | undefined>;
 }
@@ -204,6 +206,15 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
     sendMessage: (chat, content, options) => client.sendMessage(chat, content, options),
     fetchRecent: async (chat, limit) => (await client.getChatById(chat)).fetchMessages({ limit }),
     fetchById: messageId => client.getMessageById(messageId),
+    phoneNumberId: async id => {
+      if (!client.pupPage) throw new Error('whatsapp_page_unavailable');
+      const [stored] = await client.pupPage.evaluate(browserPhoneNumberIds, [id]);
+      const phone = phoneWid(stored);
+      if (phone) return phone;
+      // This also asks WhatsApp when the browser has no number stored.
+      const [found] = await client.getContactLidAndPhone([id]);
+      return found?.lid === id ? phoneWid(found.pn) : undefined;
+    },
     currentAck: async messageId => (await client.getMessageById(messageId))?.ack,
     markRead: async (chatId, messageIds) => {
       if (!client.pupPage) throw new Error('whatsapp_page_unavailable');

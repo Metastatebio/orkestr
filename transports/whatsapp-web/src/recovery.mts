@@ -137,6 +137,7 @@ async function readJson(path: string) {
 export class InboundRecovery implements SessionObserver {
   readonly #chats: Map<string, Cursor>;
   readonly #missing: Map<string, number>;
+  readonly #unmatched = new Set<string>();
   #missingStored: string;
   #generation: number | null;
   #tracked = new Map<string, Tracked[]>();
@@ -226,6 +227,14 @@ export class InboundRecovery implements SessionObserver {
       this.#persist().catch(() => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
     }
     if (!this.#awaitingHistory.has(chatId)) this.#track(this.#tracked, chatId, message, final);
+  }
+
+  /** Reports a sender Core does not list, once per chat, sender and problem while this process runs. */
+  senderUnmatched(problem: 'unknown' | 'lookup_failed', bindingId: string, senderId: string) {
+    const line = `ALERT whatsapp_leaf recovery_sender_${problem} chat=${bindingId.slice(0, 8)} sender=${reference(senderId)}`;
+    if (this.#unmatched.has(line)) return;
+    this.#unmatched.add(line);
+    this.options.log(line);
   }
 
   ready(session: ReplaySession) {

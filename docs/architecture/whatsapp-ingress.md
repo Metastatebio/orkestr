@@ -31,6 +31,14 @@ attempt with the held receipt so duplicates cannot spend the budget across
 reconnects or restarts. The leaf can reobserve, stage and complete a pending
 event using its original identity.
 
+A group message without a route is followed by `match_sender`. It names the
+sender and, once the leaf asked WhatsApp, the phone number behind the sender's
+private ID. Core grants an unknown private ID to the participant whose active
+alias in the same enabled binding is that number, with the same role and
+label. It adds no participant and never restores a revoked sender. A Core
+without this request answers `ok: false`, and the leaf keeps the message
+unconfirmed.
+
 At the binding's pending limit, a fresh observation receives `ok: true`
 with `state: backpressure`, the affected scope and a positive
 `retry_after_ms`. Core assigns a sequence when a later attempt can reserve

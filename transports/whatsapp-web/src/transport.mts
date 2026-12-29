@@ -57,6 +57,11 @@ export interface SessionObserver {
    * the deadline, for a reason other than a missing profile. Core received `code`.
    */
   providerFailed?(code: FailureCode, error: unknown, epoch: string): void;
+  /**
+   * A group message's sender is not listed in the chat (`unknown`, the message is dropped), or
+   * the lookup of the sender kept failing (`lookup_failed`, the message stays unconfirmed).
+   */
+  senderUnmatched?(problem: 'unknown' | 'lookup_failed', bindingId: string, senderId: string): void;
   /** A provider send call ended without a usable message. `reason` carries no message content. */
   sendUnclear?(reason: string, epoch: string): void;
   /** Read receipts, "typing…" or Core's list for them started to fail. */
@@ -122,7 +127,12 @@ type InboundObservation = {
 };
 type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown; settled: boolean };
 type Backpressure = { state: 'backpressure'; scope: Scope; retry_after_ms: number };
-type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRoute | null> };
+// Nobody could say yet whether Core serves this sender. The message is not final.
+type Unresolved = { unresolved: true };
+type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRoute | Unresolved | null> };
+
+const SENDER_TRIES = 3;
+const SENDER_RETRY_MS = 1_000;
 
 export class WhatsAppTransport implements ReplaySession {
   readonly #session = new AbortController();
@@ -589,6 +599,7 @@ export class WhatsAppTransport implements ReplaySession {
     // An aborted session yields null without asking Core, so check it first.
     if (this.signal.aborted) return false;
     if (!route) return true;
+    if ('unresolved' in route) return false;
     // Core already holds this event's outcome. A held event can still need its media.
     if (route.settled) return true;
     const { scope } = route;
@@ -637,7 +648,7 @@ export class WhatsAppTransport implements ReplaySession {
     }
   }
 
-  async #routeInbound(observation: InboundObservation, bound: () => void): Promise<InboundRoute | null> {
+  async #routeInbound(observation: InboundObservation, bound: () => void): Promise<InboundRoute | Unresolved | null> {
     const chat = observation.chat_id;
     const lane = this.#observations.get(chat) ?? {};
     this.#observations.set(chat, lane);
@@ -652,7 +663,7 @@ export class WhatsAppTransport implements ReplaySession {
       // While a new observation waits, let existing reservations resume
       // immediately so they can free capacity for the deferred observations.
       const result = await this.#requestInboundRoute(observation, !!previous, bound);
-      if (result && 'sequence' in result) return { route: result };
+      if (result && ('sequence' in result || 'unresolved' in result)) return { route: result };
       if (!result && !previous) return { route: null };
 
       const retry = this.#retryInbound(observation, previous, result, bound);
@@ -675,7 +686,7 @@ export class WhatsAppTransport implements ReplaySession {
 
   async #retryInbound(observation: InboundObservation, previous: ChatObservations['tail'], first: Backpressure | null, bound: () => void) {
     await previous;
-    let result: InboundRoute | Backpressure | null = first;
+    let result: InboundRoute | Backpressure | Unresolved | null = first;
     do {
       if (result && 'retry_after_ms' in result) {
         await delay(result.retry_after_ms, undefined, { signal: this.signal });
@@ -686,10 +697,20 @@ export class WhatsAppTransport implements ReplaySession {
     return result;
   }
 
-  async #requestInboundRoute(observation: InboundObservation, replayOnly: boolean, bound: () => void): Promise<InboundRoute | Backpressure | null> {
+  async #requestInboundRoute(
+    observation: InboundObservation, replayOnly: boolean, bound: () => void, matched = false,
+  ): Promise<InboundRoute | Backpressure | Unresolved | null> {
     const { value, bytes } = await this.core.request('observe_inbound',
       replayOnly ? { ...observation, replay_only: true } : observation);
-    if (bytes.length === 0 && value === null) return null;
+    if (bytes.length === 0 && value === null) {
+      const sender = observation.sender_id;
+      if (replayOnly || matched || observation.change !== 'message' || observation.chat_kind !== 'group' ||
+          observation.from_me || !sender) return null;
+      // This runs in the chat's lane, so later messages keep their place behind this one.
+      const match = await this.#matchSender(observation, sender);
+      if (match === 'unresolved') return { unresolved: true };
+      return match === 'known' ? this.#requestInboundRoute(observation, false, bound, true) : null;
+    }
     if (bytes.length || !record(value) || !boundScope(value.scope) || !sameChat(value.scope, observation)) {
       throw new Error('invalid_core_inbound_scope');
     }
@@ -702,6 +723,43 @@ export class WhatsAppTransport implements ReplaySession {
     if ('state' in value || !sequence(value.sequence)) throw new Error('invalid_core_inbound_route');
     const settled = finalReceipt(value.receipt, observation.event_id, value.sequence);
     return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits, settled };
+  }
+
+  // WhatsApp names a group sender by a private ID that Core may not know yet. Core first says
+  // whether it serves the chat, so WhatsApp is only asked for the phone number of its senders.
+  async #matchSender(observation: InboundObservation, sender: string): Promise<'known' | 'none' | 'unresolved'> {
+    const ask = async (phone: string | null) => {
+      const { value, bytes } = await this.core.request('match_sender', {
+        account_id: observation.account_id, session_epoch: observation.session_epoch, chat_id: observation.chat_id,
+        sender_id: sender, phone_id: phone,
+      });
+      if (!bytes.length && value === null) return null;
+      if (bytes.length || !record(value) || !wireId(value.binding_id) || (value.state !== 'known' && value.state !== 'unknown')) {
+        throw new Error('invalid_core_sender_match');
+      }
+      return { known: value.state === 'known', bindingId: value.binding_id };
+    };
+    let bindingId: string | undefined;
+    for (let left = SENDER_TRIES; left > 0 && !this.signal.aborted && !this.core.signal.aborted; left -= 1) {
+      try {
+        let match = await ask(null);
+        if (match && !match.known) {
+          bindingId = match.bindingId;
+          const phone = sender.endsWith('@lid')
+            ? await timed(() => this.provider.phoneNumberId(sender), this.signal, this.timeoutMs) : undefined;
+          if (phone) match = await ask(phone);
+        }
+        if (!match) return 'none';
+        if (match.known) return 'known';
+        this.observer.senderUnmatched?.('unknown', match.bindingId, sender);
+        return 'none';
+      } catch { /* A failed lookup proves nothing about the sender. */ }
+      if (left > 1) await delay(SENDER_RETRY_MS, undefined, { signal: this.signal }).catch(() => {});
+    }
+    if (bindingId && !this.signal.aborted && !this.core.signal.aborted) {
+      this.observer.senderUnmatched?.('lookup_failed', bindingId, sender);
+    }
+    return 'unresolved';
   }
 
   async #quote(message: ProviderMessage): Promise<Quote> {

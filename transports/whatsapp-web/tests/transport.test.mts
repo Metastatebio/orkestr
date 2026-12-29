@@ -58,6 +58,9 @@ class MockProvider extends EventEmitter<ProviderEvents> implements Provider {
   async fetchRecent(): Promise<ProviderMessage[]> { return []; }
   acks = new Map<string, number>();
   async currentAck(id: string) { return this.acks.get(id); }
+  phoneCalls: string[] = [];
+  phones = new Map<string, string>();
+  async phoneNumberId(id: string): Promise<string | undefined> { this.phoneCalls.push(id); return this.phones.get(id); }
   async markRead() {}
   async typing() {}
   async offline() {}
@@ -980,4 +983,131 @@ test('a stored correlation older than seven days is removed without a report', a
   assert.deepEqual(next.core.acks, []);
   assert.deepEqual(await readdir(first.directory), []);
   await next.transport.close();
+});
+
+/** A Core that lists the member's phone number only, and keeps what it accepted and learned across sessions. */
+function listedByPhone(phone: string) {
+  const senders = new Set([phone]);
+  const taken = new Map<string, string>();
+  const matches: unknown[] = [];
+  const attach = (core: MockCore) => {
+    core.request = async (method, value) => {
+      assert(record(value));
+      core.requests.push({ method, value });
+      const answer = (result: unknown) => ({ value: result, bytes: Buffer.alloc(0) });
+      if (method === 'match_sender') {
+        matches.push(value.phone_id);
+        if (value.chat_id !== scope.chat_id) return answer(null);
+        if (typeof value.phone_id === 'string' && senders.has(value.phone_id)) senders.add(String(value.sender_id));
+        return answer({ state: senders.has(String(value.sender_id)) ? 'known' : 'unknown', binding_id: scope.binding_id });
+      }
+      assert.equal(method, 'observe_inbound');
+      if (value.chat_id !== scope.chat_id || !senders.has(String(value.sender_id))) return answer(null);
+      const id = String(value.provider_message_id);
+      const sequence = taken.get(id) ?? String(taken.size + 1);
+      taken.set(id, sequence);
+      return answer({ scope, sequence, media_limits: null });
+    };
+    return core;
+  };
+  return { attach, taken, matches };
+}
+
+function watched() {
+  const finals: Promise<boolean>[] = [];
+  const problems: string[][] = [];
+  const observer: SessionObserver = {
+    inbound: (_chat, _message, final) => { finals.push(final); },
+    senderUnmatched: (...problem) => { problems.push(problem); },
+  };
+  return { finals, problems, observer };
+}
+
+const named = (id: string) => message({ id: { ...message().id, _serialized: id } });
+const reported = (core: MockCore) => core.reports.filter(r => r.kind === 'inbound_event').map(r => r.provider_message_id);
+
+test('a listed member behind a private ID is matched by phone number, in order and once', async () => {
+  const listed = listedByPhone('10000000001@c.us');
+  const seen = watched();
+  const first = await setup(listed.attach(new MockCore()), epoch, undefined, 1000, seen.observer);
+  first.provider.phones.set('456@lid', '10000000001@c.us');
+  await ready(first);
+  for (const id of ['first', 'second', 'first']) first.provider.emit('message_create', named(id));
+  await setImmediate();
+  assert.equal(seen.finals.length, 3);
+  await Promise.all(seen.finals);
+  assert.deepEqual([...listed.taken], [['first', '1'], ['second', '2']]);
+  assert.deepEqual(reported(first.core), ['first', 'second', 'first']);
+  assert.deepEqual(first.provider.phoneCalls, ['456@lid']);
+  assert.deepEqual(listed.matches, [null, '10000000001@c.us']);
+  assert.deepEqual(seen.problems, []);
+  await first.transport.close();
+
+  // A new session replays the message under the same sequence and asks nothing again.
+  const second = await setup(listed.attach(new MockCore()), nextEpoch);
+  await ready(second);
+  await second.transport.replay(named('first'));
+  assert.equal(listed.taken.size, 2);
+  assert.deepEqual(second.provider.phoneCalls, []);
+  await second.transport.close();
+});
+
+test('an unlisted sender is reported and final, and WhatsApp is not asked about chats Core does not serve', async () => {
+  const listed = listedByPhone('10000000001@c.us');
+  const seen = watched();
+  const fixture = await setup(listed.attach(new MockCore()), epoch, undefined, 1000, seen.observer);
+  fixture.provider.phones.set('456@lid', '10000000002@c.us');
+  await ready(fixture);
+  fixture.provider.emit('message_create', named('other-number'));
+  fixture.provider.emit('message_create', message({ author: '789@lid', id: { ...message().id, _serialized: 'no-number' } }));
+  fixture.provider.emit('message_create', message({ author: '10000000003@c.us', id: { ...message().id, _serialized: 'phone' } }));
+  fixture.provider.emit('message_create', message({ from: '900-901@g.us', id: { ...message().id, _serialized: 'foreign' } }));
+  await setImmediate();
+  assert.deepEqual(await Promise.all(seen.finals), [true, true, true, true]);
+  assert.deepEqual(seen.problems.map(([problem, , sender]) => [problem, sender]).sort(),
+    [['unknown', '10000000003@c.us'], ['unknown', '456@lid'], ['unknown', '789@lid']]);
+  assert.deepEqual(fixture.provider.phoneCalls, ['456@lid', '789@lid']);
+  assert.deepEqual(reported(fixture.core), []);
+  assert.equal(listed.taken.size, 0);
+  await fixture.transport.close();
+});
+
+test('a failed lookup leaves the message unconfirmed until a later session matches it', async () => {
+  const listed = listedByPhone('10000000001@c.us');
+  const seen = watched();
+  const first = await setup(listed.attach(new MockCore()), epoch, undefined, 1000, seen.observer);
+  let calls = 0;
+  first.provider.phoneNumberId = async () => { calls += 1; throw new Error('synthetic_page_failure'); };
+  await ready(first);
+  first.provider.emit('message_create', named('held'));
+  await setImmediate();
+  assert.deepEqual(await Promise.all(seen.finals), [false]);
+  assert.equal(calls, 3);
+  assert.deepEqual(seen.problems, [['lookup_failed', scope.binding_id, '456@lid']]);
+  assert.equal(first.core.signal.aborted, false);
+  await first.transport.close();
+
+  const second = await setup(listed.attach(new MockCore()), nextEpoch);
+  second.provider.phones.set('456@lid', '10000000001@c.us');
+  await ready(second);
+  await second.transport.replay(named('held'));
+  assert.deepEqual([...listed.taken], [['held', '1']]);
+  await second.transport.close();
+});
+
+test('a Core without the sender match keeps the message unconfirmed and the connection open', async () => {
+  const seen = watched();
+  const core = new MockCore();
+  core.request = async method => {
+    if (method === 'match_sender') throw new Error('core_request_incomplete');
+    return { value: null, bytes: Buffer.alloc(0) };
+  };
+  const fixture = await setup(core, epoch, undefined, 1000, seen.observer);
+  await ready(fixture);
+  fixture.provider.emit('message_create', message());
+  await setImmediate();
+  assert.deepEqual(await Promise.all(seen.finals), [false]);
+  assert.deepEqual(seen.problems, []);
+  assert.equal(core.signal.aborted, false);
+  await fixture.transport.close();
 });

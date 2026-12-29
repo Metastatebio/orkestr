@@ -3,6 +3,8 @@ use orkestr_v2_application::IntakeStore;
 use orkestr_v2_contracts::MessageInput;
 use sha2::{Digest, Sha384};
 
+mod sender_match;
+
 const FORWARD: &[u8] = include_bytes!("../../../migrations/0142_whatsapp_ingress.sql");
 const DOWN: &str = include_str!("../../../migrations-down/0142_whatsapp_ingress.down.sql");
 const PIN: &str = include_str!("../../../migrations-down/0142_whatsapp_ingress.sha384");
