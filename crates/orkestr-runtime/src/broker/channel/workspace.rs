@@ -19,6 +19,9 @@ impl WorkspaceState {
     }
 }
 impl BrokerChannel {
+    pub(crate) fn bind_tool_native(&mut self, native: Option<String>) {
+        self.native = native;
+    }
     pub(crate) fn take_pending_workspace_exec(&mut self) -> Option<PendingWorkspaceExecCall> {
         self.workspace_tool.pending.take()
     }
@@ -33,12 +36,7 @@ impl BrokerChannel {
         Ok(())
     }
     pub(crate) fn enable_workspace_exec(&mut self, trusted: bool) -> Result<(), Blocker> {
-        if self.execution_claimed
-            || self.pending.is_some()
-            || self.next != 2
-            || self.offline.enabled
-            || self.desk.enabled
-        {
+        if self.execution_claimed || self.pending.is_some() || self.next != 2 || self.desk.enabled {
             return Err(Blocker::Protocol);
         }
         self.workspace_tool.enabled = true;

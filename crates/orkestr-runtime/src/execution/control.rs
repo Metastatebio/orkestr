@@ -83,7 +83,6 @@ impl CodexPump {
                 }
                 self.source.capacity.abandon();
                 self.source.stream.adopt_stop()?;
-                self.source.tool_write = None;
                 self.source.workspace_write = None;
                 // The stall interrupt's own unfinished write, if any.
                 let writing = self.source.writing.take();
@@ -108,7 +107,6 @@ impl CodexPump {
                 self.source.child.quarantine();
                 return Err(Blocker::Protocol);
             }
-            self.source.tool_write = None;
             self.source.workspace_write = None;
             let (lineage, bytes) = self
                 .source

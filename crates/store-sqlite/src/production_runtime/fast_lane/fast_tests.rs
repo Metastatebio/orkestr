@@ -90,14 +90,6 @@ async fn independent_fast_race_replay_consume_reopen_never_spends_deep_claim() {
     };
     assert_eq!(cap.provider().run.role, Role::Fast);
     assert_eq!(cap.text(), "immutable synthetic owner input");
-    let no_tools = harness::snapshot(&f.store).await;
-    assert!(matches!(
-        f.handle
-            .delegate_offline_python(&f.token, &cap, "forbidden-fast-tool", "print(1)", 1000)
-            .await,
-        Err(RuntimeStoreError::Fenced)
-    ));
-    assert_eq!(no_tools, harness::snapshot(&f.store).await);
     assert!(matches!(
         f.handle.consume_execution(&reservation).await.unwrap(),
         ExecutionConsumption::ReconciliationRequired

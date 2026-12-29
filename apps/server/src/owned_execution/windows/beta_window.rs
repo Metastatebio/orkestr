@@ -137,7 +137,6 @@ impl ConfiguredExecution {
             ),
             owner,
             children: crate::owned_children::ChildSet::default(),
-            offline_python: None,
             workspace_exec,
             initial_grant: Some(grant),
             desk_setup: std::sync::Mutex::new(None),

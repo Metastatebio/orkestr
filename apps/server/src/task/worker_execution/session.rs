@@ -159,11 +159,6 @@ impl WorkerSchedule {
             .authorize_worker_metadata(&self.credential, &self.parent.run_id, &binding)
             .await
             .map_err(|_| "Worker metadata authority refused")?;
-        let open = if self.configuration.offline_python.is_some() {
-            PreparingCodex::open_worker_offline_python_retained
-        } else {
-            PreparingCodex::open_retained
-        };
         // Register before open: even a failed setup may have launched a child.
         // A lost setup handle never becomes a successful cleanup witness.
         self.launch = Some(self.configuration.reaps.launch(&grant, &self.parent)?);
@@ -202,7 +197,7 @@ impl WorkerSchedule {
             .await
             .map_err(|_| "Worker window setup worker lost")?
         } else {
-            open(
+            PreparingCodex::open_retained(
                 self.store.clone(),
                 grant,
                 &launcher,
@@ -325,19 +320,6 @@ impl WorkerSchedule {
             // Host policy cannot widen a legacy owner's requested lifetime.
             _ => (None, None),
         };
-        let tools = match &self.configuration.offline_python {
-            Some(dispatcher) => Some(
-                tools::WorkerTools::prepare(
-                    self.store.clone(),
-                    self.credential.clone(),
-                    &capability,
-                    dispatcher.clone(),
-                    self.configuration.children.clone(),
-                )
-                .await?,
-            ),
-            None => None,
-        };
         let workspace_tools = match &self.configuration.workspace_exec {
             Some(dispatcher) => Some(
                 workspace_tools::WorkspaceTools::prepare(
@@ -376,7 +358,6 @@ impl WorkerSchedule {
                 run,
                 control,
                 controls,
-                tools,
                 workspace_tools,
                 liveness,
                 budget,

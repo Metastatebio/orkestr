@@ -1,18 +1,15 @@
 //! Correlated framing only. These bytes never confer dispatch authority.
 use super::*;
-mod offline;
 mod workspace;
 use workspace::WorkspaceState;
 mod desk;
 use desk::DeskState;
 mod steering;
-use offline::OfflineState;
 
 /// Private owned-pipe framing state; a handle is not an execution capability.
 pub(crate) struct BrokerChannel {
     handle: String,
     plan_snapshots: bool,
-    offline: OfflineState,
     workspace_tool: WorkspaceState,
     desk: DeskState,
     steering: Option<steering::Correlation>,
@@ -54,7 +51,6 @@ impl OwnedMetadataHandle {
         BrokerChannel {
             handle: self._handle,
             plan_snapshots: self.plan_snapshots,
-            offline: OfflineState::default(),
             workspace_tool: WorkspaceState::default(),
             desk: DeskState::default(),
             steering: None,
@@ -91,7 +87,6 @@ impl BrokerChannel {
         let lineage = self.lineage.clone().ok_or(Blocker::Protocol)?;
         let bytes = self.wrap("CancelExecution", frame)?;
         self.cancellation_pending = true;
-        self.offline.cancel();
         self.workspace_tool.cancel();
         self.desk.cancel();
         Ok((lineage, bytes))
@@ -200,7 +195,6 @@ impl BrokerChannel {
             || !self.execution_claimed
             || !self.terminal_observed
             || self.pending.is_some()
-            || self.offline.pending.is_some()
             || self.workspace_tool.pending.is_some()
             || self.desk.pending.is_some()
             || self.active_turn.is_none()
@@ -227,7 +221,6 @@ impl BrokerChannel {
             && !self.turn_tool_called
             && !self.turn_steered
             && self.steering.is_none()
-            && self.offline.pending.is_none()
             && self.workspace_tool.pending.is_none()
             && self.desk.pending.is_none()
             && !self.cancellation_pending
@@ -241,7 +234,6 @@ impl BrokerChannel {
             && self.execution_claimed
             && self.terminal_observed
             && self.steering.is_none()
-            && self.offline.pending.is_none()
             && self.workspace_tool.pending.is_none()
             && self.desk.pending.is_none()
             && !self.cancellation_pending
@@ -259,7 +251,6 @@ impl BrokerChannel {
             && !self.turn_tool_called
             && !self.turn_steered
             && self.steering.is_none()
-            && self.offline.pending.is_none()
             && self.workspace_tool.pending.is_none()
             && self.desk.pending.is_none()
             && !self.cancellation_pending
@@ -366,7 +357,6 @@ impl BrokerChannel {
         // broker's cancellation preparation (or arrive during suffix writes).
         // This exception never admits a correlated ACK or new-turn output.
         let cancelling_output = (self.cancellation_pending
-            || self.offline.result_pending
             || self.workspace_tool.result_pending
             || self.desk.result_pending
             || self.steering.is_some())
@@ -426,7 +416,6 @@ impl BrokerChannel {
                         == Some(self.last_execution_inner))
                 .then(|| frame.clone()));
             }
-            self.validate_offline_terminal(frame)?;
             self.validate_workspace_terminal(frame)?;
             self.validate_desk_terminal(frame)?;
             self.observe_turn(frame)?;
@@ -474,10 +463,6 @@ impl BrokerChannel {
         }
         self.pending = None;
         self.cancellation_pending = false;
-        if self.offline.result_pending {
-            self.offline.result_pending = false;
-            self.offline.pending = None;
-        }
         if self.workspace_tool.result_pending {
             self.workspace_tool.result_pending = false;
             self.workspace_tool.pending = None;

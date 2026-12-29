@@ -1,4 +1,4 @@
-//! Explicit workspace shell authority, separate from provider and offline Python grants.
+//! Explicit workspace shell authority, separate from provider grants.
 use super::*;
 use orkestr_v2_contracts::{ConversationId, RunId};
 use sqlx::sqlite::SqliteRow;

@@ -97,13 +97,8 @@ async fn started(f: &Case, p: &ProviderAdmission) {
         .unwrap();
 }
 #[tokio::test]
-async fn explicit_budget_extends_only_owner_task_and_keeps_tools_stale() {
+async fn explicit_budget_extends_only_owner_task() {
     let (f, cap) = worker().await;
-    let oldtool = f
-        .handle
-        .authorize_offline_python_parent(&f.token, &cap)
-        .await
-        .unwrap();
     let mut generic = f.handle.authorize_running_renewal(&cap).await.unwrap();
     let mut budget = f
         .handle
@@ -146,25 +141,6 @@ async fn explicit_budget_extends_only_owner_task_and_keeps_tools_stale() {
         transition.previous().run.run_id
     );
     assert!(transition.current().run.lease_deadline_ms <= deadline);
-    let tool = f
-        .handle
-        .authorize_offline_python_renewed_parent(&f.token, &budget)
-        .await
-        .unwrap();
-    assert!(f
-        .handle
-        .delegate_offline_python_from_parent(&f.token, &oldtool, "old-tool", "print(1)", 1000)
-        .await
-        .is_err());
-    f.handle
-        .delegate_offline_python_from_parent(&f.token, &tool, "new-tool", "print(1)", 1000)
-        .await
-        .unwrap();
-    assert!(f
-        .handle
-        .authorize_offline_python_renewed_parent(&"cd".repeat(32), &budget)
-        .await
-        .is_err());
     // A refreshed generic issuer cannot extend the now-current delegation bound.
     assert!(matches!(
         f.handle.renew_running(&mut generic).await,
@@ -213,11 +189,6 @@ async fn budget_cas_one_winner_revoke_and_stop_refuse() {
         .await
         .unwrap();
     assert!(f.handle.renew_running(current).await.is_err());
-    assert!(f
-        .handle
-        .authorize_offline_python_renewed_parent(&f.token, current)
-        .await
-        .is_err());
     f.store.revoke_session(&f.token).await.unwrap();
     assert!(matches!(
         f.handle.renew_running(current).await,
@@ -304,11 +275,6 @@ async fn legacy_non_task_worker_and_parent_terminal_cannot_get_or_spend_budget()
         .await
         .unwrap();
     started(&f, cap.provider()).await;
-    assert!(f
-        .handle
-        .authorize_offline_python_renewed_parent(&f.token, &authority)
-        .await
-        .is_err());
     let parentrow=sqlx::query("SELECT p.* FROM production_runs p JOIN worker_provider_delegations d ON d.parent_run_id=p.id WHERE d.admitted_run_id=?")
         .bind(cap.provider().run.run_id.to_string()).fetch_one(&f.store.pool).await.unwrap();
     let parent = crate::production_runtime::admission::envelope(&parentrow).unwrap();
@@ -387,13 +353,8 @@ async fn initial_delegation_is_clipped_before_any_renewal() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn host_budget_fences_before_first_renewal_without_extending_tools() {
+async fn host_budget_fences_before_first_renewal() {
     let (f, cap) = worker().await;
-    let tool = f
-        .handle
-        .authorize_offline_python_parent(&f.token, &cap)
-        .await
-        .unwrap();
     let issuer = f
         .handle
         .authorize_worker_running_renewal(&cap, 1_000)
@@ -411,18 +372,6 @@ async fn host_budget_fences_before_first_renewal_without_extending_tools() {
         })
         .is_err());
     assert!(!called);
-    // Retained tool authority traverses the same durable budget check.
-    assert!(f
-        .handle
-        .delegate_offline_python_from_parent(
-            &f.token,
-            &tool,
-            "expired-budget-tool",
-            "print(1)",
-            1000
-        )
-        .await
-        .is_err());
 }
 
 #[path = "retained_parent_tests.rs"]

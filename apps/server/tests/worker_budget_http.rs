@@ -1,7 +1,7 @@
-//! Real elapsed Worker budgets, using isolated synthetic native and Python peers.
+//! Real elapsed Worker budgets, using isolated synthetic native peers.
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-fn owner_worker_budgets_preserve_deadlines_stop_and_tool_lineage() {
+fn owner_worker_budgets_preserve_deadlines_and_stop() {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),

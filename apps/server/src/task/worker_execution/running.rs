@@ -14,7 +14,6 @@ impl WorkerSchedule {
             .take()
             .map_err(|_| "Worker control handoff unavailable")?
         {
-            let tool_cleanup = running.tools.take().and_then(tools::WorkerTools::cancel);
             let workspace_cleanup = running
                 .workspace_tools
                 .take()
@@ -26,7 +25,6 @@ impl WorkerSchedule {
                 Phase::Stopping(Box::new(Stopping {
                     active,
                     _control: running.control,
-                    tool_cleanup,
                     workspace_cleanup,
                 })),
                 WorkerProgress::Running,
@@ -108,9 +106,6 @@ impl WorkerSchedule {
         if running.workspace_tools.is_some() && renewal_due(&running) {
             running = self.refresh_running(running).await?;
         }
-        if let Some(tools) = &mut running.tools {
-            tools.poll(&mut running.pump).await?;
-        }
         if let Some(tools) = &mut running.workspace_tools {
             tools.poll(&mut running.pump).await?;
         }
@@ -176,7 +171,6 @@ impl WorkerSchedule {
             run,
             control,
             controls,
-            mut tools,
             mut workspace_tools,
             mut liveness,
             budget,
@@ -184,9 +178,6 @@ impl WorkerSchedule {
         let lease = liveness.as_mut().ok_or("Worker renewal issuer missing")?;
         let (next_authority, next_pump) = lease.refresh(self.store.clone(), pump).await?;
         let _ = authority.revoke();
-        if let Some(tools) = &mut tools {
-            tools.refresh_parent(lease.authority()).await?;
-        }
         if let Some(tools) = &mut workspace_tools {
             tools.refresh_parent(lease.authority()).await?;
         }
@@ -196,7 +187,6 @@ impl WorkerSchedule {
             run,
             control,
             controls,
-            tools,
             workspace_tools,
             liveness,
             budget,
@@ -207,20 +197,15 @@ impl WorkerSchedule {
         mut control: Box<Stopping>,
     ) -> Result<(Phase, WorkerProgress), &'static str> {
         use crate::control_dispatch::StopProgress;
-        // Do not persist native Stopped while an offline child still exists.
+        // Do not persist native Stopped while a command child still exists.
         // Abort already requested its owned cleanup; HTTP Stop has committed.
         if control
-            .tool_cleanup
+            .workspace_cleanup
             .as_ref()
             .is_some_and(|tool| !tool.is_reaped())
-            || control
-                .workspace_cleanup
-                .as_ref()
-                .is_some_and(|tool| !tool.is_reaped())
         {
             return Ok((Phase::Stopping(control), WorkerProgress::Running));
         }
-        control.tool_cleanup.take();
         control.workspace_cleanup.take();
         match control.active.tick().await {
             StopProgress::Pending | StopProgress::InterruptAcknowledged => {
@@ -254,10 +239,6 @@ fn renewal_due(running: &Running) -> bool {
         .as_ref()
         .is_some_and(|lease| lease.due(Instant::now()))
         && running.pump.renewal_quiescent()
-        && running
-            .tools
-            .as_ref()
-            .is_none_or(tools::WorkerTools::renewal_quiescent)
         && running
             .workspace_tools
             .as_ref()

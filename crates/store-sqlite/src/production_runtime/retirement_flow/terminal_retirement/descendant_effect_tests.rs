@@ -1,83 +1,5 @@
 use super::descendant_tests::{accept, child, refusal};
-use super::*;
-use crate::production_runtime::{observation_tests::input, tests::setup};
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn tool_terminal_writers_allow_retirement_but_unspent_or_unknown_effects_do_not() {
-    for state in ["delegated", "unknown", "completed", "failed", "cancelled"] {
-        let f = setup().await;
-        let (parent, cap) = child(&f).await;
-        let OfflinePythonAdmission::Fresh(grant) = f
-            .handle
-            .delegate_offline_python(&f.token, &cap, "synthetic-tool", "print(1)", 30_000)
-            .await
-            .unwrap()
-        else {
-            panic!()
-        };
-        if state != "delegated" {
-            let OfflinePythonConsumption::Launch(launch) = f
-                .handle
-                .consume_offline_python(&f.token, grant)
-                .await
-                .unwrap()
-            else {
-                panic!()
-            };
-            f.handle
-                .with_offline_python_fence(&f.token, &launch, || Ok::<_, ()>(()))
-                .unwrap()
-                .unwrap();
-            match state {
-                "completed" | "failed" => {
-                    let outcome = if state == "completed" {
-                        OfflinePythonOutcome::Completed
-                    } else {
-                        OfflinePythonOutcome::Failed
-                    };
-                    f.handle
-                        .finish_offline_python(&f.token, &launch, outcome, &"ab".repeat(32))
-                        .await
-                        .unwrap();
-                }
-                "cancelled" => {
-                    let cancel = f
-                        .handle
-                        .request_cancel(&f.owner, &cap.provider().run.run_id, "tool-stop")
-                        .await
-                        .unwrap();
-                    let mut control = cap.provider().clone();
-                    control.run = cancel.new_fenced_admission;
-                    f.handle
-                        .acknowledge_offline_python_cancel(&f.token, &launch, &control)
-                        .await
-                        .unwrap();
-                    f.handle
-                        .append_provider_event(
-                            &f.owner,
-                            &control,
-                            &input(&control, 2, ProviderEvent::Stopped),
-                        )
-                        .await
-                        .unwrap();
-                }
-                _ => {}
-            }
-        }
-        if state != "cancelled" {
-            accept(&f, cap.provider()).await;
-        }
-        accept(&f, &parent).await;
-        if matches!(state, "delegated" | "unknown") {
-            refusal(&f, &parent).await;
-        } else {
-            f.handle
-                .retire_terminal_supervisor(&f.token, &parent.run.run_id)
-                .await
-                .unwrap();
-        }
-    }
-}
+use crate::production_runtime::tests::setup;
 
 #[tokio::test]
 async fn residual_pending_task_or_live_grant_refuses_without_rewriting_history() {
@@ -126,4 +48,47 @@ async fn residual_pending_task_or_live_grant_refuses_without_rewriting_history()
     sqlx::query("UPDATE worker_provider_delegations SET state='delegated',admitted_run_id=NULL,grant_hash=?")
         .bind("ef".repeat(32)).execute(&f.store.pool).await.unwrap();
     refusal(&f, &parent).await;
+}
+
+/// Nothing writes these two tables any more; a row restored from an old backup
+/// still decides whether its supervisor may retire.
+#[tokio::test]
+async fn a_recorded_tool_call_blocks_retirement_until_its_result_was_delivered() {
+    for (state, result, retires) in [
+        ("delegated", None, false),
+        ("delivery_unknown", None, false),
+        ("completed", Some("delivery_unknown"), false),
+        ("completed", Some("delivered"), true),
+        ("failed", None, true),
+    ] {
+        let f = setup().await;
+        let (parent, cap) = child(&f).await;
+        let digest = "ab".repeat(32);
+        sqlx::query("INSERT INTO worker_tool_delegations(id,owner_id,conversation_id,parent_run_id,parent_session_id,context_id,incarnation_id,parent_binding_generation,parent_lease_generation,parent_dispatch_fence,parent_deadline_ms,operation,request_key,source_digest,source_text,requested_lifetime_ms,expires_at_ms,state,revision,grant_hash,outcome_digest) SELECT 'synthetic-tool',owner_id,conversation_id,id,session_id,context_id,'synthetic-incarnation',1,1,1,lease_deadline_ms,'python_offline_v1','synthetic-key',?1,'print(1)',1000,lease_deadline_ms,?2,1,CASE WHEN ?2='delegated' THEN ?1 END,CASE WHEN ?2 IN ('completed','failed') THEN ?1 END FROM production_runs WHERE id=?3")
+            .bind(&digest)
+            .bind(state)
+            .bind(cap.provider().run.run_id.to_string())
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        if let Some(result) = result {
+            sqlx::query("INSERT INTO worker_tool_results(delegation_id,parent_run_id,request_kind,request_id,call_id,native_thread,native_turn,call_digest,state,output_digest,response_text,response_digest,success,delivery_hash,written_bytes) VALUES('synthetic-tool',?1,'integer','1','call','thread','turn',?2,?3,?2,'text',?2,1,?2,1)")
+                .bind(cap.provider().run.run_id.to_string())
+                .bind(&digest)
+                .bind(result)
+                .execute(&f.store.pool)
+                .await
+                .unwrap();
+        }
+        accept(&f, cap.provider()).await;
+        accept(&f, &parent).await;
+        if retires {
+            f.handle
+                .retire_terminal_supervisor(&f.token, &parent.run.run_id)
+                .await
+                .unwrap();
+        } else {
+            refusal(&f, &parent).await;
+        }
+    }
 }

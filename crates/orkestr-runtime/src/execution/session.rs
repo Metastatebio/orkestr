@@ -209,14 +209,6 @@ impl PreparingCodex {
                         TransportBounds::default(),
                         resources,
                     )?
-                } else if tool_profile == ToolProfile::OfflinePython {
-                    launcher.open_worker_metadata_fd_retained(
-                        store,
-                        grant,
-                        directories,
-                        TransportBounds::default(),
-                        resources,
-                    )?
                 } else if actual_fd {
                     launcher.open_metadata_fd_retained(
                         store,
@@ -237,9 +229,6 @@ impl PreparingCodex {
             || -> Result<_, SetupFailure> {
                 if let Some(trusted) = tool_profile.workspace() {
                     child.enable_workspace_exec(trusted)?;
-                }
-                if tool_profile == ToolProfile::OfflinePython {
-                    child.enable_offline_python()?;
                 }
                 if tool_profile == ToolProfile::DeskLogin {
                     child.enable_desk_login()?;
@@ -276,9 +265,6 @@ impl PreparingCodex {
         }
         if let Some(trusted) = self.tool_profile.workspace() {
             crate::broker::workspace_setup::enable(&mut frame, trusted);
-        }
-        if self.tool_profile == ToolProfile::OfflinePython {
-            crate::broker::offline_setup::enable(&mut frame);
         }
         if self.actual_fd {
             self.writing = Some(super::provider_write::PendingWrite::new(&frame)?);
@@ -346,9 +332,6 @@ impl PreparingCodex {
             let mut channel = handle.into_channel();
             if self.tool_profile == ToolProfile::DeskLogin {
                 channel.enable_desk_login()?;
-            }
-            if self.tool_profile == ToolProfile::OfflinePython {
-                channel.enable_offline_python()?;
             }
             if let Some(trusted) = self.tool_profile.workspace() {
                 channel.enable_workspace_exec(trusted)?;

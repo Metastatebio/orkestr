@@ -15,7 +15,6 @@ impl CodexPump {
     ) -> Result<(), Blocker> {
         let result = (|| {
             if self.source.workspace_write.is_some()
-                || self.source.tool_write.is_some()
                 || self.cursor.pending().is_some()
                 || self.source.failed.is_some()
             {

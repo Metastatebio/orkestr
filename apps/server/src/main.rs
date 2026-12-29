@@ -539,9 +539,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        agent_timer_daily_caps, coordinator_config_path, deep_burst_quiet_ms, PathBuf, Store,
-    };
+    use super::{agent_timer_daily_caps, coordinator_config_path, deep_burst_quiet_ms, PathBuf};
 
     #[test]
     fn coordinator_config_file_override() {
