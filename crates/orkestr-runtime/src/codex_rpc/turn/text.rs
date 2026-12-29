@@ -337,16 +337,17 @@ impl TurnText {
         Some(delivered)
     }
 
-    /// The turn's asynchronous messages that ask nothing, already delivered.
-    fn statements(&self) -> String {
-        let texts: Vec<&str> = self
+    /// The turn's asynchronous messages that ask nothing, already delivered,
+    /// and whether one of them was cut at the bound.
+    fn statements(&self) -> (String, bool) {
+        let sent: Vec<&Item> = self
             .items
             .iter()
             .filter(|item| item.question && item.statement && item.completed)
-            .map(|item| item.text.trim())
-            .filter(|text| !text.is_empty())
+            .filter(|item| !item.text.trim().is_empty())
             .collect();
-        texts.join("\n\n")
+        let texts: Vec<&str> = sent.iter().map(|item| item.text.trim()).collect();
+        (texts.join("\n\n"), sent.iter().any(|item| item.clipped))
     }
 
     /// Questions of this turn the final text does not already contain.
@@ -457,6 +458,7 @@ impl TurnText {
                     let last = self.items.iter().rposition(|item| {
                         item.completed && !item.question && !item.text.trim().is_empty()
                     });
+                    let (sent, cut) = self.statements();
                     let reply = match last {
                         Some(last) => {
                             let prefix = format!("{NO_FINAL_NOTE}\n\n");
@@ -465,9 +467,7 @@ impl TurnText {
                             format!("{prefix}{}", fit(&item.text, room, item.clipped))
                         }
                         // Nothing else was said: the turn's record keeps it.
-                        None if !self.statements().is_empty() => {
-                            fit(&self.statements(), MAX_PROVIDER_PROGRESS_BYTES, false)
-                        }
+                        None if !sent.is_empty() => fit(&sent, MAX_PROVIDER_PROGRESS_BYTES, cut),
                         // Only questions: they are the reply.
                         None if !self.open_questions("").is_empty() => {
                             match self.with_open_questions("") {
@@ -477,7 +477,7 @@ impl TurnText {
                         }
                         None => NO_TEXT_NOTICE.to_owned(),
                     };
-                    let answered = last.is_some() || !self.statements().is_empty();
+                    let answered = last.is_some() || !sent.is_empty();
                     return Ok(Some(match self.with_open_questions(&reply) {
                         Some(text) if answered => text,
                         _ => reply,
