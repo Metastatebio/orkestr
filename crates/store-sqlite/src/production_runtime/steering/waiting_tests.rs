@@ -31,7 +31,7 @@ pub(super) enum Head {
 }
 
 /// The owner's WhatsApp request runs in an active window.
-pub(super) async fn working() -> (Case, CodexSteeringAuthority) {
+pub(in super::super) async fn working() -> (Case, CodexSteeringAuthority) {
     working_on(Head::Owner).await
 }
 
@@ -138,7 +138,7 @@ pub(super) async fn next(f: &Case, a: &CodexSteeringAuthority) -> Option<Box<Con
     f.handle.steer_waiting_owner_input(a).await.unwrap()
 }
 
-pub(super) fn write(f: &Case, delivery: &mut ConsumedSteering) {
+pub(in super::super) fn write(f: &Case, delivery: &mut ConsumedSteering) {
     f.handle
         .with_codex_steering_fence(delivery, 0, 1, || Ok::<_, ()>(1))
         .unwrap()

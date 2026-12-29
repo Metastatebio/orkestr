@@ -99,7 +99,7 @@ impl Steering {
                 "Instructions acknowledged. This does not confirm completion."
             }
             SteeringDeliveryState::Rejected => {
-                "Instructions rejected; work completion is unchanged."
+                "The running work did not take the instructions. They wait for a turn of their own."
             }
         };
         true
