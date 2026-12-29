@@ -85,6 +85,14 @@ pub struct Questions {
     pub scan_cap_logged: bool,
 }
 
+/// The chat added a message to the running turn: its next text answers that.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Added {
+    Noticed,
+    /// What the turn had last written before it.
+    After(String),
+}
+
 /// One input of the binding.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InputState {
@@ -120,6 +128,7 @@ pub struct InputState {
     pub progress_seen: Vec<String>,
     pub progress_at: Option<f64>,
     pub progress_hold: Option<Hold>,
+    pub added: Option<Added>,
     pub questions: Questions,
     pub updates: Option<Updates>,
 }

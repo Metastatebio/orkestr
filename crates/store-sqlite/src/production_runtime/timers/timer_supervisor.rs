@@ -122,6 +122,7 @@ impl Store {
             .bind(&id).bind(&owner).bind(namespace).bind(key).bind(&incarnation).bind(generation).bind(clock+60_000).execute(&mut *tx).await.map_err(db)?;
         let bound = Store {
             deep_burst_quiet_ms: self.deep_burst_quiet_ms,
+            steer_waiting: self.steer_waiting.clone(),
             agent_timer_daily: self.agent_timer_daily,
             goal_completion_pilot: self.goal_completion_pilot.clone(),
             coordinator_config: None,

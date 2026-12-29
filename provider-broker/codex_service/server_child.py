@@ -27,8 +27,9 @@ def main(parent_text):
     if package.identity_split:
         os.umask(0o077)
     environment = package.environment()
-    if "ORKESTR_V2_POSTFIX_CONFIG" in os.environ:
-        environment["ORKESTR_V2_POSTFIX_CONFIG"] = os.environ["ORKESTR_V2_POSTFIX_CONFIG"]
+    for name in ("ORKESTR_V2_POSTFIX_CONFIG", "ORKESTR_V2_STEER_WAITING_OWNER"):
+        if name in os.environ:
+            environment[name] = os.environ[name]
     environment["ORKESTR_V2_BOOTSTRAP_TOKEN"] = bootstrap.decode("ascii")
     os.execve(str(root / "server"), [str(root / "server")], environment)
 

@@ -2,6 +2,8 @@
 use super::*;
 pub(super) struct Correlation {
     id: String,
+    /// The broker request that carries it.
+    pub(super) outer: u64,
     turn: String,
     ack: Option<bool>,
 }
@@ -44,11 +46,13 @@ impl BrokerChannel {
             return Err(Blocker::Protocol);
         }
         let lineage = self.lineage.clone().ok_or(Blocker::Protocol)?;
+        let outer = self.next;
         let bytes = self.wrap("SteerExecution", frame)?;
         self.steering_ids.insert(id.clone());
         self.turn_steered = true;
         self.steering = Some(Correlation {
             id,
+            outer,
             turn: turn.to_owned(),
             ack: None,
         });
@@ -62,6 +66,11 @@ impl BrokerChannel {
         {
             return Err(Blocker::Protocol);
         }
+        if frame.get("error").is_some_and(Value::is_object) {
+            // The native refused it, for example because the turn just ended.
+            correlation.ack = Some(false);
+            return Ok(());
+        }
         let result = frame
             .get("result")
             .and_then(Value::as_object)
@@ -69,11 +78,59 @@ impl BrokerChannel {
         if result.len() != 1
             || result.get("turnId").and_then(Value::as_str) != Some(&correlation.turn)
         {
-            // Unknown/error shapes never become an acknowledgement or a retry.
+            // Unknown shapes never become an acknowledgement or a retry.
             return Err(Blocker::Protocol);
         }
         correlation.ack = Some(true);
         Ok(())
+    }
+    /// The request `value` answers, if that is a steer already written.
+    pub(super) fn steer_reply_id(&self, value: &Value) -> Option<u64> {
+        let id = value.get("id").and_then(Value::as_u64)?;
+        let written = self
+            .steering
+            .as_ref()
+            .is_some_and(|s| s.outer == id && self.pending.map(|p| p.0) != Some(id));
+        (written || self.forgotten_steers.contains(&id)).then_some(id)
+    }
+    /// The broker saw the turn end first: it refused the steer before any
+    /// preparation, so no byte of it may follow.
+    pub(super) fn steer_not_forwarded(&mut self, value: &Value) -> Option<u64> {
+        let id = value.get("id").and_then(Value::as_u64)?;
+        if self.preparation != Some(Preparation::Awaiting)
+            || self.pending.map(|p| p.0) != Some(id)
+            || self.steering.as_ref().map(|s| s.outer) != Some(id)
+            || !value
+                .pointer("/result/frame/error")
+                .is_some_and(Value::is_object)
+        {
+            return None;
+        }
+        self.pending = None;
+        self.preparation = Some(Preparation::Written);
+        Some(id)
+    }
+    /// The turn ended before the first byte of a prepared steer was written.
+    pub(crate) fn withdraw_steering(&mut self, proof: PreparedRequest) -> Result<(), Blocker> {
+        if self.preparation != Some(Preparation::Writing)
+            || self.pending.map(|p| p.0) != Some(proof.outer)
+            || self.steering.as_ref().map(|s| s.outer) != Some(proof.outer)
+        {
+            self.poisoned = true;
+            return Err(Blocker::Protocol);
+        }
+        self.pending = None;
+        self.preparation = Some(Preparation::Written);
+        self.steering = None;
+        Ok(())
+    }
+    /// Stop waiting for the outstanding reply. A late one is dropped.
+    pub(crate) fn forget_steering(&mut self) {
+        if let Some(steer) = self.steering.take() {
+            if steer.ack.is_none() {
+                self.forgotten_steers.insert(steer.outer);
+            }
+        }
     }
     pub(crate) fn steering_ack_ready(&self) -> bool {
         self.steering.as_ref().is_some_and(|s| s.ack.is_some())
@@ -165,6 +222,68 @@ mod tests {
         assert!(c.receive(&ack("turn:1")).unwrap().is_none());
         assert_eq!(c.take_steering_ack(), Some(true));
         assert!(c.steering(ID.into(), "turn:1", json!({"id":ID})).is_err());
+    }
+    fn written(c: &mut BrokerChannel) {
+        begin(c);
+        c.receive(&prepared()).unwrap();
+        let proof = c.take_prepared().unwrap();
+        c.finish_provider_write(proof).unwrap();
+    }
+    fn completed() -> Vec<u8> {
+        json!({"method":"BrokerOutput","params":{"owned_handle":"synthetic_owned","frame":{"method":"turn/completed","params":{"turn":{"id":"turn:1","status":"completed"}}}}}).to_string().into_bytes()
+    }
+    #[test]
+    fn a_refused_steer_is_told_and_the_turn_goes_on() {
+        let mut c = running();
+        written(&mut c);
+        let refusal = json!({"id":3,"result":{"owned_handle":"synthetic_owned","frame":{"id":ID,"error":{"code":-32600}}}}).to_string();
+        assert!(c.receive(refusal.as_bytes()).unwrap().is_none());
+        assert_eq!(c.take_steering_ack(), Some(false));
+        assert!(c.receive(&delta("turn:1")).unwrap().is_some());
+        assert_eq!(c.steering_capacity(), (1, true));
+    }
+    #[test]
+    fn a_steer_the_turn_outran_is_refused_or_withdrawn() {
+        let refusal = json!({"id":3,"result":{"owned_handle":"synthetic_owned","frame":{"id":ID,"error":{"code":0}}}}).to_string();
+        let mut c = running();
+        begin(&mut c);
+        c.receive(&completed()).unwrap();
+        assert!(c.receive(refusal.as_bytes()).unwrap().is_none());
+        assert_eq!(c.take_steering_ack(), Some(false));
+        c.reserve_continuation(8).unwrap();
+
+        let mut c = running();
+        begin(&mut c);
+        c.receive(&prepared()).unwrap();
+        let proof = c.take_prepared().unwrap();
+        c.receive(&completed()).unwrap();
+        c.withdraw_steering(proof).unwrap();
+        c.reserve_continuation(8).unwrap();
+
+        // Once it is prepared, the broker has no refusal of its own left.
+        let mut c = running();
+        begin(&mut c);
+        c.receive(&prepared()).unwrap();
+        assert!(c.receive(refusal.as_bytes()).is_err());
+    }
+    #[test]
+    fn an_outstanding_steer_holds_neither_the_interrupt_nor_the_next_turn() {
+        let mut c = running();
+        written(&mut c);
+        // The reply arrives while the interrupt is still being prepared.
+        c.cancellation(json!({"id":9,"method":"turn/interrupt"}))
+            .unwrap();
+        assert!(c.receive(&ack("turn:1")).unwrap().is_none());
+        assert_eq!(c.take_steering_ack(), Some(true));
+
+        let mut c = running();
+        written(&mut c);
+        c.receive(&completed()).unwrap();
+        c.reserve_continuation(8).unwrap();
+        // Too late for its turn: dropped once, unknown after that.
+        assert!(c.receive(&ack("turn:1")).unwrap().is_none());
+        assert!(!c.steering_ack_ready());
+        assert!(c.receive(&ack("turn:1")).is_err());
     }
     #[test]
     fn premature_ack_foreign_turn_and_duplicate_prepared_poison() {

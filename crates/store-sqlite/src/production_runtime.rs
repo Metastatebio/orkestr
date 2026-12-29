@@ -413,6 +413,7 @@ impl Store {
         tx.commit().await.map_err(db)?;
         Ok(Store {
             deep_burst_quiet_ms: self.deep_burst_quiet_ms,
+            steer_waiting: self.steer_waiting.clone(),
             agent_timer_daily: self.agent_timer_daily,
             goal_completion_pilot: self.goal_completion_pilot.clone(),
             coordinator_config: None,
@@ -443,6 +444,7 @@ impl Store {
     pub async fn reattach_supervisor(&self, store: &Store) -> Result<ProductionSupervisorStore> {
         let result = Store {
             deep_burst_quiet_ms: self.deep_burst_quiet_ms,
+            steer_waiting: self.steer_waiting.clone(),
             agent_timer_daily: self.agent_timer_daily,
             goal_completion_pilot: store.goal_completion_pilot.clone(),
             coordinator_config: None,

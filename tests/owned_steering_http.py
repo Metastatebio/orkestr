@@ -170,6 +170,30 @@ def uncertain(case, mode):
     assert case.request(case.path + "/execution")[1]["capabilities"] == {"stop": False, "steer": False}
 
 
+def turn_goes_on(case, mode, state):
+    """No confirmation, or a refusal: the turn keeps its work and completes."""
+    configure(case)
+    (case.workspace / mode).touch()
+    case.start(configured=True)
+    first = running(case)
+    request = intent(first)
+    receipt = submitted(case, request)
+    wait_for(lambda: any(r["kind"] == "steer" for r in case.trace()), "actual native steer bytes missing")
+    wait_for(lambda: delivery(case)["state"] == state, "unexpected delivery state")
+    time.sleep(6)  # longer than Core waits for the native's answer
+    assert case.phase("running")["run_id"] == first["run_id"]
+    accept(case, 1)
+    assert delivery(case)["state"] == state
+    assert case.request(case.path + "/steer", "POST", request)[:2] == (200, receipt)
+    assert len([r for r in case.trace() if r["kind"] == "steer"]) == 1
+    assert len([r for r in case.trace() if r["kind"] == "spawn"]) == 1
+    if state == "rejected":
+        wait_for(lambda: len([r for r in case.trace() if r["kind"] == "turn"]) == 2, "refused steer got no turn")
+        assert [r["text"] for r in case.trace() if r["kind"] == "turn"][1] == request["text"]
+    else:
+        assert rows(case, "SELECT count(*) FROM production_runs") == [(1,)]
+
+
 def stop_after_ack(case):
     configure(case)
     case.start(configured=True)
@@ -260,10 +284,11 @@ def main():
     args = parser.parse_args()
     results = []
     cases = [success_and_replay, auth_and_scope, ordered_input,
-             lambda c: uncertain(c, "missing-steer-ack"), lambda c: uncertain(c, "wrong-turn-ack"),
+             lambda c: turn_goes_on(c, "missing-steer-ack", "delivery_unknown"),
+             lambda c: turn_goes_on(c, "refuse-steer", "rejected"), lambda c: uncertain(c, "wrong-turn-ack"),
              stop_after_ack, revoke_browser_before_ack, renewal_preserves_steering,
              lifetime_capacity_queues_honestly]
-    names = ["success_and_replay", "auth_and_scope", "ordered_input", "missing_ack_unknown", "foreign_ack_unknown",
+    names = ["success_and_replay", "auth_and_scope", "ordered_input", "missing_ack_turn_goes_on", "refused_steer_is_queued", "foreign_ack_unknown",
              "stop_after_ack", "revoke_browser_before_ack", "renewal_preserves_steering",
              "lifetime_capacity_queues_honestly"]
     for name, operation in zip(names, cases):

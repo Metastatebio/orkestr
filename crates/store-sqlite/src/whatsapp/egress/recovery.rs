@@ -45,6 +45,11 @@ pub struct RecoveryEvidence {
     /// The turn of another message of this chat took the latest attempt in:
     /// that message's answer, continuation or notice speaks for both.
     pub joined: bool,
+    /// It was written into another message's turn, that turn is answered, and
+    /// nothing ever confirmed that the turn read it.
+    pub unconfirmed: bool,
+    /// As above, but the confirmation may still come: nothing to say yet.
+    pub settling: bool,
     /// Ingress roots of the messages the latest attempt's turn took in.
     pub joining: Vec<String>,
     /// A preceding Deep turn is still running, or when it stopped blocking.
@@ -101,6 +106,15 @@ const SUCCESSORS: &str = "
       JOIN source_admission_fences f ON f.message_id=m.id AND f.source_run_id=r.id
       WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.message_id=?3";
 
+/// Seconds since the turn that took input `?1` from the queue was answered, if
+/// it never confirmed the input.
+const UNCONFIRMED_FOR: &str = "
+    SELECT unixepoch()-unixepoch(e.occurred_at) FROM reasoning_inbox i
+      JOIN production_steering s ON s.event_id=i.event_id AND s.run_id=i.admitted_run_id
+      JOIN production_acceptances a ON a.run_id=s.run_id JOIN events e ON e.id=a.event_id
+     WHERE i.event_id=?1 AND s.state='delivery_unknown' AND s.written_bytes>0";
+/// The turn waits this long at most for the confirmation, with a margin.
+const SETTLED_S: i64 = 30;
 /// Whether another message's Deep run took input `?1` in, and that message is
 /// one this binding answers. Anything else leaves the input without an answer
 /// here, so it keeps its own notice.
@@ -109,6 +123,9 @@ const JOINED: &str = "
       JOIN production_runs r ON r.id=i.admitted_run_id
       JOIN messages m ON m.id=r.message_id
      WHERE i.event_id=?1 AND i.state='consumed' AND r.event_id!=i.event_id AND r.role='deep'
+       AND NOT EXISTS(SELECT 1 FROM production_steering s
+                       WHERE s.event_id=i.event_id AND s.state='delivery_unknown' AND (s.written_bytes=0
+                         OR EXISTS(SELECT 1 FROM production_acceptances a WHERE a.run_id=s.run_id)))
        AND (EXISTS(SELECT 1 FROM whatsapp_ingress_events e
                     WHERE e.binding_id=?2 AND e.kind='message' AND e.state='admitted'
                       AND e.message_id=CASE WHEN substr(m.request_key,1,length(?3))=?3
@@ -121,6 +138,8 @@ const JOINING: &str = "
       FROM production_runs r
       JOIN reasoning_inbox i ON i.conversation_id=r.conversation_id
        AND i.sequence>r.scope_sequence AND i.state='consumed' AND i.admitted_run_id=r.id
+       AND NOT EXISTS(SELECT 1 FROM production_steering s
+                       WHERE s.event_id=i.event_id AND s.state='delivery_unknown' AND s.written_bytes=0)
       JOIN messages m ON m.id=i.message_id
      WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.event_id=?3 AND r.role='deep'
      ORDER BY i.sequence";
@@ -212,6 +231,11 @@ impl Store {
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
+        let unconfirmed_for: Option<i64> = sqlx::query_scalar(UNCONFIRMED_FOR)
+            .bind(&latest.event_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
         let joined = sqlx::query_scalar(JOINED)
             .bind(&latest.event_id)
             .bind(binding)
@@ -240,6 +264,8 @@ impl Store {
             attempts,
             runs,
             joined,
+            unconfirmed: unconfirmed_for.is_some_and(|for_s| for_s >= SETTLED_S),
+            settling: unconfirmed_for.is_some_and(|for_s| for_s < SETTLED_S),
             joining,
             waiting_behind,
             waited_until_ms,

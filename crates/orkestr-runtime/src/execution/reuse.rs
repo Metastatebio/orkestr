@@ -65,7 +65,7 @@ impl CodexPump {
         if self.source.failed.is_some()
             || self.source.eof
             || self.source.writing.is_some()
-            || self.source.steering.is_some()
+            || self.source.steering_unwritten()
             || (self.source.tool_write.is_some() || self.source.workspace_write.is_some())
             || (self.pending_offline_python().is_some() || self.pending_workspace_exec().is_some())
             || (self.source.tool_write.is_some() || self.source.workspace_write.is_some())
@@ -82,6 +82,7 @@ impl CodexPump {
         {
             return Err(SubmissionFailure::Protocol(Blocker::Protocol));
         }
+        self.source.forget_steering();
         // Core's fresh consumed same-role run requires the previously occupied
         // binding to have been released. A CompletedProposal cannot be cancelled
         // into Ready; only explicit owner acceptance releases this generation.

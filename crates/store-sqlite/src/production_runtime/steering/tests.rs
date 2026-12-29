@@ -459,7 +459,7 @@ async fn stale_control_forged_authority_and_failed_ledger_insert_leave_no_intake
     );
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn explicit_native_rejection_is_not_completion_and_never_a_new_turn() {
+async fn explicit_native_rejection_is_not_completion_and_returns_the_input_to_the_queue() {
     let (f, a) = running().await;
     let req = request(&f, &a, "reject").await;
     let (_, r) = f
@@ -502,17 +502,112 @@ async fn explicit_native_rejection_is_not_completion_and_never_a_new_turn() {
         .unwrap()
         .unwrap();
     assert_eq!(run.phase, orkestr_v2_contracts::ExecutionPhase::Running);
-    assert!(f
+    let input: (String, String) = sqlx::query_as("SELECT i.state,i.message_id FROM reasoning_inbox i JOIN production_steering s ON s.event_id=i.event_id WHERE s.request_key='reject'")
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(input.0, "queued");
+    // It is claimed like any other input that waits.
+    let claimed = f
         .handle
         .claim_next(
             &f.owner,
             &f.conversation,
             &a.provider.run.session_id,
-            std::time::Duration::from_secs(30)
+            std::time::Duration::from_secs(30),
         )
         .await
         .unwrap()
-        .is_none());
+        .unwrap();
+    assert_eq!(claimed.message_id.to_string(), input.1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_that_crosses_the_end_of_the_turn_is_still_recorded() {
+    for (written, accepted, inbox, state) in [
+        (1, true, "consumed", "acknowledged"),
+        (1, false, "queued", "rejected"),
+        (0, false, "queued", "rejected"),
+    ] {
+        let (f, a) = running().await;
+        let req = request(&f, &a, "late").await;
+        let (_, r) = f
+            .handle
+            .steer_execution_authenticated(&f.token, &f.conversation, &req, Some(&a))
+            .await
+            .unwrap();
+        let SteeringConsumption::Deliver(mut d) =
+            f.handle.consume_codex_steering(r.unwrap()).await.unwrap()
+        else {
+            panic!()
+        };
+        if written > 0 {
+            f.handle
+                .with_codex_steering_fence(&mut d, 0, written, || Ok::<_, ()>(written))
+                .unwrap()
+                .unwrap();
+        }
+        let end = crate::production_runtime::observation_tests::input(
+            &a.provider,
+            2,
+            ProviderEvent::CompletedProposal { synthetic: false },
+        );
+        f.handle
+            .append_provider_event(&f.owner, &a.provider, &end)
+            .await
+            .unwrap();
+        // The ended turn takes no more bytes, only the answer to those it had.
+        assert!(f
+            .handle
+            .with_codex_steering_fence(&mut d, written, 1, || Ok::<_, ()>(1))
+            .is_err());
+        assert_eq!(d.written_bytes(), written);
+        d.poisoned = false;
+        f.handle
+            .acknowledge_codex_steering(*d, written, accepted)
+            .await
+            .unwrap();
+        let recorded: (String, String) = sqlx::query_as("SELECT i.state,s.state FROM production_steering s JOIN reasoning_inbox i ON i.event_id=s.event_id")
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+        assert_eq!(recorded, (inbox.to_owned(), state.to_owned()));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_after_the_browser_signed_out_is_not_recorded() {
+    for accepted in [true, false] {
+        let (f, a) = running().await;
+        let req = request(&f, &a, "signed-out").await;
+        let (_, r) = f
+            .handle
+            .steer_execution_authenticated(&f.token, &f.conversation, &req, Some(&a))
+            .await
+            .unwrap();
+        let SteeringConsumption::Deliver(mut d) =
+            f.handle.consume_codex_steering(r.unwrap()).await.unwrap()
+        else {
+            panic!()
+        };
+        f.handle
+            .with_codex_steering_fence(&mut d, 0, 1, || Ok::<_, ()>(1))
+            .unwrap()
+            .unwrap();
+        sqlx::query("UPDATE auth_sessions SET expires_at=0")
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            f.handle.acknowledge_codex_steering(*d, 1, accepted).await,
+            Err(RuntimeStoreError::Unauthorized)
+        );
+        let state: String = sqlx::query_scalar("SELECT state FROM production_steering")
+            .fetch_one(&f.store.pool)
+            .await
+            .unwrap();
+        assert_eq!(state, "delivery_unknown");
+    }
 }
 
 mod refresh_tests;

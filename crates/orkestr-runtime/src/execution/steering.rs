@@ -1,6 +1,7 @@
 //! A consumed steer is one immutable native frame, never a dispatch retry.
-use super::*;
+use super::{pump::CodexOutput, *};
 use crate::broker::channel::{BrokerChannel, PreparedRequest};
+use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_store_sqlite::{CodexSteeringAuthority, ConsumedSteering, Store};
 use std::sync::Arc;
 
@@ -9,6 +10,10 @@ use std::sync::Arc;
 pub enum SteeringProgress {
     Pending,
     Acknowledged,
+    /// The native refused it: Core returned the input to its queue.
+    Refused,
+    /// Written, but Core could not record the native's answer.
+    Unresolved,
 }
 /// Local transport availability only; Core must separately authorize each request.
 /// Counts belong to the persistent child and survive accepted-turn transfer.
@@ -26,6 +31,9 @@ pub(super) struct SteerWrite {
     written: bool,
 }
 impl SteerWrite {
+    pub(super) fn unprepared(&self) -> bool {
+        self.proof.is_none() && !self.written
+    }
     pub(super) fn prepare(&mut self, channel: &mut BrokerChannel) -> Result<(), Blocker> {
         if self.proof.is_some() || self.written {
             return Err(Blocker::Protocol);
@@ -34,7 +42,34 @@ impl SteerWrite {
         Ok(())
     }
 }
+impl CodexOutput {
+    /// A steer whose frame is not on the provider's pipe in full.
+    pub(super) fn steering_unwritten(&self) -> bool {
+        self.steering.as_ref().is_some_and(|steer| !steer.written)
+    }
+    /// Stop waiting for the answer to a written steer. Core keeps the
+    /// delivery as unknown; nothing writes it again.
+    pub(super) fn forget_steering(&mut self) {
+        if self.steering.take().is_some() {
+            if let Some(channel) = self.broker.as_mut() {
+                channel.forget_steering();
+            }
+        }
+    }
+}
 impl CodexPump {
+    /// Give up on the native's answer to a written steer; the turn goes on.
+    /// A frame that is only partly on the pipe cannot be left behind.
+    pub fn abandon_steering(&mut self) -> Result<(), Blocker> {
+        if self.source.steering_unwritten() {
+            self.source.child.quarantine();
+            self.source.failed = Some(Blocker::Protocol);
+            return Err(Blocker::Protocol);
+        }
+        self.source.forget_steering();
+        Ok(())
+    }
+
     /// Sampling never reserves an ID or creates authority. An exhausted child
     /// remains exhausted across accepted turns and successful lease renewal.
     pub fn steering_readiness(&self) -> SteeringReadiness {
@@ -135,8 +170,40 @@ impl CodexPump {
         }
         result
     }
+    /// The turn ended with a steer on its way: read on until the native, or the
+    /// broker, says what became of it. Nothing more is written.
+    pub async fn settle_steering(&mut self, store: &Store) -> Result<SteeringProgress, Blocker> {
+        if self.step(store).await.is_err() {
+            return Err(Blocker::Protocol);
+        }
+        let unwritten = self.source.steering.as_ref().is_some_and(|steer| {
+            steer.proof.is_some()
+                && steer
+                    .delivery
+                    .as_ref()
+                    .is_some_and(|d| d.written_bytes() == 0)
+        });
+        if !unwritten {
+            return self.poll_steering(store).await;
+        }
+        let write = self.source.steering.take().ok_or(Blocker::Protocol)?;
+        let (Some(proof), Some(delivery)) = (write.proof, write.delivery) else {
+            return Err(Blocker::Protocol);
+        };
+        self.source
+            .broker
+            .as_mut()
+            .ok_or(Blocker::Protocol)?
+            .withdraw_steering(proof)?;
+        recorded(
+            store.acknowledge_codex_steering(*delivery, 0, false).await,
+            false,
+        )
+    }
+
     /// One bounded nonblocking native suffix. Preparation/ACK waits occur
-    /// outside SQLite. Any uncertainty burns the writer and quarantines child.
+    /// outside SQLite. Any uncertainty about the written bytes burns the
+    /// writer and quarantines the child; a missing answer does not.
     pub async fn poll_steering(&mut self, store: &Store) -> Result<SteeringProgress, Blocker> {
         let result = self.poll_steering_inner(store).await;
         if result.is_err() {
@@ -148,8 +215,17 @@ impl CodexPump {
     async fn poll_steering_inner(&mut self, store: &Store) -> Result<SteeringProgress, Blocker> {
         let write = self.source.steering.as_mut().ok_or(Blocker::Protocol)?;
         let channel = self.source.broker.as_mut().ok_or(Blocker::Protocol)?;
-        if write.proof.is_none() && !write.written {
-            return Ok(SteeringProgress::Pending);
+        if write.unprepared() {
+            // Only the broker's own refusal can answer a steer this early.
+            if channel.take_steering_ack().is_none() {
+                return Ok(SteeringProgress::Pending);
+            }
+            let delivery = write.delivery.take().ok_or(Blocker::Protocol)?;
+            self.source.steering = None;
+            return recorded(
+                store.acknowledge_codex_steering(*delivery, 0, false).await,
+                false,
+            );
         }
         let delivery = write.delivery.as_mut().ok_or(Blocker::Protocol)?;
         if !write.written {
@@ -179,20 +255,33 @@ impl CodexPump {
             return Ok(SteeringProgress::Pending);
         };
         let delivery = write.delivery.take().ok_or(Blocker::Protocol)?;
-        store
+        let result = store
             .acknowledge_codex_steering(*delivery, write.bytes.len(), accepted)
-            .await
-            .map_err(|_| Blocker::Protocol)?;
+            .await;
         self.source.steering = None;
-        Ok(SteeringProgress::Acknowledged)
+        recorded(result, accepted)
+    }
+}
+fn recorded(
+    result: Result<(), RuntimeStoreError>,
+    accepted: bool,
+) -> Result<SteeringProgress, Blocker> {
+    match result {
+        Ok(()) if accepted => Ok(SteeringProgress::Acknowledged),
+        Ok(()) => Ok(SteeringProgress::Refused),
+        Err(RuntimeStoreError::Busy | RuntimeStoreError::Unavailable) => {
+            Ok(SteeringProgress::Unresolved)
+        }
+        Err(_) => Err(Blocker::Protocol),
     }
 }
 fn frame(delivery: &ConsumedSteering) -> serde_json::Value {
+    let text = delivery.turn_text();
     let input = super::work_context::render(
         delivery.work_context(),
         delivery.provider().run.role,
-        delivery.text(),
-        delivery.text().to_owned(),
+        &text,
+        text.clone(),
         super::house_rules::configured(),
     );
     json!({"id":delivery.request_id().to_string(),"method":"turn/steer","params":{
