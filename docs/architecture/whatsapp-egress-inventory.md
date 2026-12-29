@@ -123,8 +123,12 @@ footer (quota and queue lines).
 Messages of connected apps (an assistant the owner signed in) are shown from the
 first start with this on, never older ones, and their answers follow without
 progress. Their text goes only to a group whose members are the owner's
-accounts, read live from WhatsApp; a list that cannot be read counts as one with
-other people. To show the full text in such a group too, name its conversation ID
+accounts, read live from WhatsApp. Those are his owner aliases in any chat of the
+sending account, the numbers configured for new chats, and the creator of a group
+Orkestr created. A list that cannot be read counts as one with other people
+(`ALERT whatsapp_egress_members_unread`), and so does a direct chat. An app that
+asks for the delivery itself (`deliver_to_whatsapp: true`) gets its answer sent to
+any group; without the text the group then gets no line about the message. To show the full text in such a group too, name its conversation ID
 in `whatsapp-connected-app-full-text` in Core's home, one per line, the chat's
 name behind it. It is read each time and needs no restart. A damaged list names no
 chat and logs `ALERT whatsapp_egress_connected_app_list_unreadable`. Voice keys stay out.

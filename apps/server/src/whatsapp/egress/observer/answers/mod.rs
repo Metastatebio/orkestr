@@ -88,10 +88,18 @@ pub struct Watch {
     pub internal_context: bool,
     /// The internal context is a host tool result or a note.
     pub host_result: bool,
-    /// The label of the connected app that wrote it: the answer goes only to
-    /// a chat that may see it, without progress.
-    pub connected_app: Option<String>,
+    /// The connected app that wrote it: no progress, and the answer goes only
+    /// to a chat that may see it or when the app asked for that.
+    pub connected_app: Option<AppOrigin>,
     pub progress: Option<super::super::inrun::state::WebWatchState>,
+}
+
+/// The app behind an awaited message.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AppOrigin {
+    pub label: String,
+    /// The app itself asked for the answer to go to WhatsApp.
+    pub delivery_asked: bool,
 }
 
 impl Watch {

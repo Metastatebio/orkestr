@@ -2,7 +2,8 @@
 //!
 //! The text can be private, so it goes only to a group whose members are the
 //! owner and the account Core sends with, by a member list read from WhatsApp
-//! right before. A list that cannot be read counts as one with other people.
+//! right before. A list that cannot be read counts as one with other people,
+//! and so does a direct chat, which has no such list.
 //! For such a group the owner can still ask for the full text: the file
 //! [`FULL_TEXT`] in Core's home lists those chats, one conversation ID per
 //! line, with anything behind it (the chat's name). It is read each time, so
@@ -18,22 +19,37 @@ use rustix::fs::OFlags;
 use std::io::{Error, ErrorKind, Read, Result};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub(super) const FULL_TEXT: &str = "whatsapp-connected-app-full-text";
 const MAX_LIST: u64 = 64 * 1024;
 /// How long one read of the member list may hold up the producer.
-const MEMBERS_DEADLINE: Duration = Duration::from_secs(10);
+const MEMBERS_DEADLINE: Duration = Duration::from_secs(4);
 
-/// The live audience of one binding's chat.
+/// The live audience of one binding's chat, for one pass.
 pub struct AppAudience<'a> {
     shared: &'a EgressShared,
     scope: &'a SendScope,
+    /// The owner's numbers as configured for new chats.
+    numbers: &'a [String],
+    /// A read of this pass failed: the pass asks no more, so several waiting
+    /// messages hold up the other chats only once.
+    unread: AtomicBool,
 }
 
 impl<'a> AppAudience<'a> {
-    pub(super) fn new(shared: &'a EgressShared, scope: &'a SendScope) -> Self {
-        Self { shared, scope }
+    pub(super) fn new(
+        shared: &'a EgressShared,
+        scope: &'a SendScope,
+        numbers: &'a [String],
+    ) -> Self {
+        Self {
+            shared,
+            scope,
+            numbers,
+            unread: AtomicBool::new(false),
+        }
     }
 
     /// Whether the chat may see the text now. An error only while no WhatsApp
@@ -51,10 +67,14 @@ impl<'a> AppAudience<'a> {
                 error.kind()
             ),
         }
-        let owners = store
+        if self.unread.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let mut owners = store
             .whatsapp_owner_accounts(&self.scope.binding_id)
             .await
             .map_err(|_| ViewError::status(503, "store_unavailable"))?;
+        owners.ids.extend_from_slice(self.numbers);
         let no_session = || ViewError::unavailable("whatsapp_session");
         let links = self.shared.links.get().ok_or_else(no_session)?;
         let Ok(chat_id) = WireId::try_from(self.scope.chat_id.clone()) else {
@@ -65,9 +85,31 @@ impl<'a> AppAudience<'a> {
             .group(&self.scope.account_id, command, MEMBERS_DEADLINE)
             .await
         {
-            Ok(GroupResult::Metadata { members, .. }) => Ok(alone(&members, &owners)),
+            Ok(GroupResult::Metadata {
+                creator_id,
+                members,
+                ..
+            }) => {
+                if owners.created_here {
+                    owners
+                        .ids
+                        .extend(creator_id.map(|id| id.as_str().to_owned()));
+                }
+                Ok(alone(&members, &owners.ids))
+            }
             Err(LinkError::NoSession) => Err(no_session()),
-            _ => Ok(false),
+            failed => {
+                self.unread.store(true, Ordering::Relaxed);
+                let reason = match failed {
+                    Err(error) => format!("{error:?}"),
+                    Ok(_) => "Refused".to_owned(),
+                };
+                eprintln!(
+                    "ALERT whatsapp_egress_members_unread binding={} reason={reason}",
+                    super::authority::short(&self.scope.binding_id)
+                );
+                Ok(false)
+            }
         }
     }
 }

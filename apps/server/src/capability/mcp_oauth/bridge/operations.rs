@@ -190,7 +190,7 @@ pub(super) async fn run(
                     thread_id: thread,
                     request_id: &request_id(input),
                     text: string(input, "text"),
-                    deliver_to_whatsapp: input["deliver_to_whatsapp"].as_bool().unwrap_or(true),
+                    deliver_to_whatsapp: input["deliver_to_whatsapp"] == true,
                 },
             )
             .await

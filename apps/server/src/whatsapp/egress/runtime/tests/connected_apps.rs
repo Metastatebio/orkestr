@@ -83,7 +83,7 @@ async fn serve(h: &Harness, members: &Arc<Mutex<Vec<&'static str>>>) -> JoinHand
                     .iter()
                     .map(|id| json!({"participant_id":id,"admin":false}))
                     .collect();
-                json!({"state":"metadata","chat_id":CHAT,"creator_id":null,"members":members})
+                json!({"state":"metadata","chat_id":CHAT,"creator_id":"sender@c.us","members":members})
             };
             report(
                 &mut leaf,
@@ -232,6 +232,11 @@ async fn a_group_with_other_people_gets_one_line_unless_the_owner_names_it() {
     app.write("two", "Private question two.").await;
     deep.answer("Private answer two.").await;
     deep.settled("two-lines").await;
+    // The app's own request for the delivery: the answer without a line.
+    app.send("delivered", "Private question for the group.", true)
+        .await;
+    deep.answer("Answer the app asked for.").await;
+    wait_send_text(&h, "Answer the app asked for.").await;
 
     let list = h.pki.path(FULL_TEXT);
     std::fs::write(&list, format!("{} Synthetic chat\n", app.thread)).unwrap();
@@ -262,6 +267,7 @@ async fn a_group_with_other_people_gets_one_line_unless_the_owner_names_it() {
         &[
             (line, 2),
             ("Private question", 0),
+            ("Answer the app asked for.", 1),
             ("Private answer one.", 0),
             ("Private answer two.", 0),
             ("Shared question three.", 1),
@@ -273,4 +279,71 @@ async fn a_group_with_other_people_gets_one_line_unless_the_owner_names_it() {
     );
     route.shutdown().await;
     leaf.abort();
+}
+
+/// In a chat that names only the owner's number, the sending account counts as
+/// his once Orkestr is known to have created the group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_creator_counts_only_in_a_group_orkestr_created() {
+    let h = Harness::with_manifest_policy(true).await;
+    h.enroll().await;
+    let deep = deep(&h).await;
+    let app = App {
+        token: sign_in(&h, &deep, "fixture-app", "Fixture App").await,
+        thread: deep.conversation.to_string(),
+        h: &h,
+    };
+    let members = Arc::new(Mutex::new(MEMBERS.to_vec()));
+    let route = h.start().await;
+    wait_authority(&route).await;
+    let leaf = serve(&h, &members).await;
+    app.write("one", "Question one.").await;
+    let line = "From Fixture App: new message, text in the app";
+    wait_send_text(&h, line).await;
+    sqlx::query(
+        "INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,
+           v1_thread_id,remote_thread_id,chat_id,stage,created_at_ms,updated_at_ms)
+         VALUES(?,?,?,'Synthetic','fixture-thread',?,?,6,1,1)",
+    )
+    .bind(deep.owner.to_string())
+    .bind(Uuid::new_v4().to_string())
+    .bind(deep.conversation.to_string())
+    .bind(Uuid::new_v4().to_string())
+    .bind(CHAT)
+    .execute(&mut h.db().await)
+    .await
+    .unwrap();
+    app.write("two", "Question two.").await;
+    wait_send_text(&h, "Question two.").await;
+    let texts = deep.settled("creator").await;
+    all(&texts, &[(line, 1), ("Question one.", 0)]);
+    route.shutdown().await;
+    leaf.abort();
+}
+
+/// A session that never answers holds a pass up once, not once per message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_silent_session_holds_up_a_pass_only_once() {
+    let h = chat().await;
+    let deep = deep(&h).await;
+    let app = App {
+        token: sign_in(&h, &deep, "fixture-app", "Fixture App").await,
+        thread: deep.conversation.to_string(),
+        h: &h,
+    };
+    let route = h.start().await;
+    wait_authority(&route).await;
+    for request in ["one", "two", "three", "four"] {
+        app.write(request, "Private question.").await;
+    }
+    deep.settled("before-the-session").await;
+    let (_silent, _) = h.connect().await;
+    // Four reads would take longer than this waits.
+    wait_send_text(&h, "From Fixture App: new message").await;
+    let texts = deep.settled("after-one-wait").await;
+    all(
+        &texts,
+        &[("From Fixture App: new message", 4), ("Private", 0)],
+    );
+    route.shutdown().await;
 }

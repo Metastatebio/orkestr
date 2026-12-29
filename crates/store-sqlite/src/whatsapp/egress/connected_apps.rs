@@ -13,9 +13,18 @@ pub struct ConnectedAppMessage {
     pub admitted_ms: i64,
     /// The label of the app's connection.
     pub app: String,
-    /// The app asked for WhatsApp delivery itself, so [`super::delegated`]
-    /// sends the answer.
-    pub answer_registered: bool,
+    /// The app itself asked for the answer to go to WhatsApp, as the request
+    /// key's last character says.
+    pub delivery_asked: bool,
+}
+
+/// See [`Store::whatsapp_owner_accounts`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OwnerAccounts {
+    pub ids: Vec<String>,
+    /// Orkestr created the group, so its creator is a sending account. In any
+    /// other group the creator can be another person.
+    pub created_here: bool,
 }
 
 impl Store {
@@ -34,9 +43,7 @@ impl Store {
         sqlx::query_as(&format!(
             "SELECT m.id AS message_id,g.client_name AS app,
                     CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms,
-                    EXISTS(SELECT 1 FROM automatic_reply_inputs p
-                       WHERE p.owner_id=m.owner_id AND p.conversation_id=m.conversation_id
-                         AND p.source_namespace=?5 AND p.source_identity=m.id) AS answer_registered
+                    substr(m.request_key,-1)='1' AS delivery_asked
              FROM messages m
              JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
              JOIN message_authors a ON a.message_id=m.id AND a.author='v1_agent'
@@ -52,22 +59,38 @@ impl Store {
         .bind(conversation)
         .bind(binding_id)
         .bind(since)
-        .bind(delegated::SOURCE)
         .fetch_all(&self.pool)
         .await
         .map_err(db)
     }
 
-    /// The accounts that are the owner's in this chat: his own and the one
-    /// Core sends with, as its owner aliases name them.
-    pub async fn whatsapp_owner_accounts(&self, binding_id: &str) -> Result<Vec<String>> {
-        sqlx::query_scalar(
-            "SELECT sender_id FROM whatsapp_ingress_aliases
-             WHERE binding_id=? AND role='owner' AND active=1",
+    /// Whose accounts are the owner's in this chat.
+    ///
+    /// A chat created on Core has no alias for the sending account and may have
+    /// none for the owner's own, so the owner's aliases in every chat of the
+    /// account count.
+    pub async fn whatsapp_owner_accounts(&self, binding_id: &str) -> Result<OwnerAccounts> {
+        let mut conn = self.pool.acquire().await.map_err(db)?;
+        let ids = sqlx::query_scalar(
+            "SELECT DISTINCT a.sender_id FROM whatsapp_ingress_bindings here
+             JOIN whatsapp_ingress_bindings b
+               ON b.account_id=here.account_id AND b.owner_id=here.owner_id
+             JOIN whatsapp_ingress_aliases a ON a.binding_id=b.binding_id
+             WHERE here.binding_id=? AND a.role='owner' AND a.active=1",
         )
         .bind(binding_id)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await
-        .map_err(db)
+        .map_err(db)?;
+        let created_here = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b
+             JOIN whatsapp_chat_provisions p ON p.owner_id=b.owner_id AND p.chat_id=b.chat_id
+             WHERE b.binding_id=?)",
+        )
+        .bind(binding_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+        Ok(OwnerAccounts { ids, created_here })
     }
 }

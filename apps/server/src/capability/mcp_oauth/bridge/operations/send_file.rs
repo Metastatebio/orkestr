@@ -145,7 +145,7 @@ async fn deliver(link: &Link, file: SentFile) -> Result<Value, SendError> {
         thread_id: &link.thread,
         request_id: &link.request,
         text: &link.note,
-        deliver_to_whatsapp: true,
+        deliver_to_whatsapp: false,
     };
     let Call {
         state,

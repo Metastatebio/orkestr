@@ -533,13 +533,17 @@ impl Producer {
             policy: policy.clone(),
             export_root: Some(shared.export_root()),
         };
+        let numbers = app
+            .as_ref()
+            .and_then(|app| app.whatsapp_chats.as_deref())
+            .map_or(&[][..], |chats| chats.participants());
         let view = StoreView {
             store,
             credential,
             owner: tracked.owner.clone(),
             conversation: tracked.conversation.clone(),
             binding_id: Some(binding_id.to_owned()),
-            apps: Some(AppAudience::new(shared, &tracked.scope)),
+            apps: Some(AppAudience::new(shared, &tracked.scope, numbers)),
             runs: row.runs,
         };
         let effects = match app {

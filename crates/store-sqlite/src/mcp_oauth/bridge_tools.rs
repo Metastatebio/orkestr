@@ -724,17 +724,6 @@ impl Store {
         if let Some((file, _)) = file {
             import_in(&mut tx, file).await.map_err(|_| FAILED)?;
         }
-        if request.deliver_to_whatsapp {
-            crate::whatsapp_egress::delegated::register(
-                &mut tx,
-                &grant.owner_id,
-                &thread.conversation_id,
-                &id,
-                &grant.grant_id,
-            )
-            .await
-            .map_err(|_| FAILED)?;
-        }
         self.commit_inbox(tx, &conversation)
             .await
             .map_err(|_| FAILED)?;
