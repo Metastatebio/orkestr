@@ -7,14 +7,22 @@ use orkestr_v2_contracts::{ExecutionAcceptanceRequest, Receipt};
 
 /// The owner's message went into the turn, which read it.
 async fn joined(head: Head) -> (Case, CodexSteeringAuthority, Receipt) {
+    joined_while(head, false).await
+}
+
+/// The turn may be `writing` a text at that moment.
+async fn joined_while(head: Head, writing: bool) -> (Case, CodexSteeringAuthority, Receipt) {
     let (f, a) = working_on(head).await;
     let message = says(&f, "added", "What is the state?").await;
     let mut delivery = next(&f, &a).await.unwrap();
     write(&f, &mut delivery);
+    delivery.taken_while_writing(writing);
     f.handle
         .acknowledge_codex_steering(*delivery, 1, true)
         .await
         .unwrap();
+    // The turn writes its next text later than that.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     (f, a, message)
 }
 
@@ -86,7 +94,12 @@ async fn waits(f: &Case, message: &Receipt) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_silent_end_gives_the_message_a_turn_of_its_own() {
     for head in [Head::Owner, Head::Timer, Head::Agent] {
-        for answer in ["NO_REPLY", " no_reply ", ""] {
+        for answer in [
+            "NO_REPLY",
+            " NO_REPLY\n",
+            orkestr_v2_contracts::NO_TEXT_NOTICE,
+            "",
+        ] {
             let (f, a, message) = joined(head).await;
             let texts: &[&str] = if answer.is_empty() { &[] } else { &[answer] };
             ends(&f, &a, texts).await;
@@ -104,13 +117,63 @@ async fn a_message_answered_during_the_task_is_settled() {
     }
 }
 
-/// What the turn told the chat before it had the message answers nothing.
+/// What the turn was writing when it got the message answers nothing, neither
+/// at once nor as its final answer. What it begins afterwards does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_earlier_text_is_no_answer() {
+async fn a_text_already_begun_is_no_answer() {
+    let (begun, later) = (told("The copy is done."), told("All is well."));
+    for head in [Head::Owner, Head::Timer] {
+        for (texts, back) in [
+            (&[begun.as_str(), "NO_REPLY"][..], true),
+            (&["The copy is done."][..], true),
+            (&["The copy is done.", "NO_REPLY"][..], true),
+            (&[begun.as_str(), later.as_str(), "NO_REPLY"][..], false),
+            (&["The copy is done.", "All is well."][..], false),
+        ] {
+            let (f, a, message) = joined_while(head, true).await;
+            ends(&f, &a, texts).await;
+            assert_eq!(waits(&f, &message).await, back, "{head:?} {texts:?}");
+        }
+    }
+}
+
+/// The recovery follows the message until the turn that took it in has ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_recovery_knows_whether_the_task_still_works() {
     let (f, a, message) = joined(Head::Timer).await;
-    sql(&f, "UPDATE production_steering SET browser_token_hash='core-queue:'||(CAST(substr(browser_token_hash,12) AS INTEGER)+60000)", &[]).await;
-    ends(&f, &a, &[&told("Shall I go on?"), "NO_REPLY"]).await;
-    assert!(waits(&f, &message).await);
+    let (owner, conversation) = (f.owner.to_string(), f.conversation.to_string());
+    let evidence = async || {
+        f.store
+            .whatsapp_recovery_evidence(
+                &f.token,
+                (&owner, &conversation),
+                "binding",
+                &message.message_id.to_string(),
+            )
+            .await
+            .unwrap()
+    };
+    let working = evidence().await;
+    assert!(working.joined && working.joined_live);
+    assert_eq!(working.joined_run, Some(a.provider.run.run_id.to_string()));
+    ends(&f, &a, &["NO_REPLY"]).await;
+    let back = evidence().await;
+    assert!(!back.joined && !back.joined_live && back.joined_run.is_none());
+
+    let (f, a, message) = joined(Head::Timer).await;
+    let (owner, conversation) = (f.owner.to_string(), f.conversation.to_string());
+    ends(&f, &a, &["All is well."]).await;
+    let answered = f
+        .store
+        .whatsapp_recovery_evidence(
+            &f.token,
+            (&owner, &conversation),
+            "binding",
+            &message.message_id.to_string(),
+        )
+        .await
+        .unwrap();
+    assert!(answered.joined && !answered.joined_live);
 }
 
 /// The final answer settles it only where the chat gets that answer.
@@ -131,12 +194,18 @@ async fn a_final_answer_counts_where_the_chat_gets_it() {
 /// The task was refused something only the owner's own turn may do.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_the_task_may_not_carry_out_gets_its_own_turn() {
-    let (f, a, message) = joined(Head::Timer).await;
-    sql(&f, "INSERT INTO thread_ask_audit(owner_id,source_conversation_id,source_run_id,grant_generation,target_conversation_id,request_key,text_digest,outcome,at_ms)
+    let told = told("I am not allowed to.");
+    for texts in [
+        &[told.as_str(), "NO_REPLY"][..],
+        &["I am not allowed to."][..],
+    ] {
+        let (f, a, message) = joined(Head::Timer).await;
+        sql(&f, "INSERT INTO thread_ask_audit(owner_id,source_conversation_id,source_run_id,grant_generation,target_conversation_id,request_key,text_digest,outcome,at_ms)
              SELECT owner_id,conversation_id,id,1,conversation_id,'ask','0000000000000000000000000000000000000000000000000000000000000000','thread_ask_not_owner_commanded',9000000000000 FROM production_runs WHERE id=?",
         &[&a.provider.run.run_id.to_string()]).await;
-    ends(&f, &a, &[&told("I am not allowed to."), "NO_REPLY"]).await;
-    assert!(waits(&f, &message).await);
+        ends(&f, &a, texts).await;
+        assert!(waits(&f, &message).await, "{texts:?}");
+    }
 }
 
 /// The owner's own request is told or continued under its first message;

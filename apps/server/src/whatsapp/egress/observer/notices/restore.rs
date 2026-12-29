@@ -117,6 +117,8 @@ pub(in crate::whatsapp::egress) fn apply(
     (row.phase, row.window) = match latest.retirement.as_deref() {
         Some(EXPIRED_RETIREMENT) => ("waiting_for_window".into(), None),
         Some(reason) if reason != "adapter_readmit" => ("completed".into(), None),
+        // The turn that took it in may still put it back in line.
+        _ if evidence.joined_live => ("waiting_for_window".into(), None),
         _ if evidence.joined => ("completed".into(), None),
         _ if waiting => ("waiting_for_window".into(), None),
         _ => (

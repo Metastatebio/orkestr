@@ -51,7 +51,8 @@ stopped your turn for the request below. Continue it from where it stopped, or s
 you have not seen it yet. Do not repeat a step that is already done; check first if you are not \
 sure. This repetition approves nothing.]\n\n";
 const ADDED: &str =
-    "[The owner added this while you worked on the task above, and you answered it:]";
+    "[The owner added this while you worked on the task below, and you answered it:]";
+const TASK: &str = "[The task:]";
 /// Stands for the end of a request that would not fit under the note.
 const CUT_SHORT: &str = "\n[The end of the request is left out here; read the original message.]";
 /// Longest accepted input (`source::validation`).
@@ -443,7 +444,11 @@ async fn request_of(
             Some(results) => results,
             None => row.get("message_text"),
         };
-        return Ok(format!("{task}\n\n{ADDED}\n\n{}", added.join("\n\n")));
+        // First: the end of a long request is cut off (`under_note`).
+        return Ok(format!(
+            "{ADDED}\n\n{}\n\n{TASK}\n\n{task}",
+            added.join("\n\n")
+        ));
     }
     // The turn may have taken several inputs at once.
     Ok(match continuation_groups::text(tx, &row, &[]).await? {

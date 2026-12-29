@@ -12,9 +12,7 @@ const MAX_DELTA_BYTES: usize = 8192;
 /// Marks a reply taken from the last progress message of a turn that ended
 /// without a final answer.
 pub(crate) const NO_FINAL_NOTE: &str = "(Ended without a final answer; last update:)";
-/// Reply for a completed turn that produced no message at all.
-pub(crate) const NO_TEXT_NOTICE: &str =
-    "(The turn completed without a reply. Ask for a status update if you need one.)";
+pub(crate) use orkestr_v2_contracts::NO_TEXT_NOTICE;
 /// Leads the progress snapshot of an asynchronous question
 /// (`request_user_input_async`: an agent message with `delivery: "async"`).
 /// The question is interim output, never the turn's final answer: delivery
@@ -312,6 +310,14 @@ impl TurnText {
             return Ok(None);
         }
         Ok(self.snapshot(index, true))
+    }
+
+    /// Whether a message of this turn has begun and may still be delivered.
+    pub(super) fn writing(&self) -> bool {
+        self.items
+            .iter()
+            .enumerate()
+            .any(|(index, item)| !item.completed && !self.abandoned(index))
     }
 
     /// Whether this turn delivered (or began) an asynchronous question: owner

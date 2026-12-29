@@ -2,10 +2,12 @@
 //!
 //! A timer, an automatic result or another agent's note may end its turn with
 //! nothing for the chat, and nobody asks again for the owner's message it took
-//! in. So the message counts as settled only if the turn sent the chat a text
-//! after it, or ended with an answer the chat gets. Else it returns to the
-//! queue in the commit that ends the turn, and gets a turn of its own. It is
-//! not offered to a running turn again.
+//! in. So the message counts as settled only if the turn began a text after the
+//! native had confirmed it, the chat got that text, at once or as the final
+//! answer, and the turn was refused nothing that only a turn of the owner may
+//! do. Else it returns to the queue in the commit that ends the turn, and gets a
+//! turn of its own. It is not offered to a running turn again. Core cannot tell
+//! whether such a text speaks of the message: the turn's note asks for that.
 //!
 //! A turn the owner's own WhatsApp message started answers for both. Its
 //! failure, cut or time limit is told or continued under that message; only
@@ -30,18 +32,46 @@ pub(super) fn own_request(binding: &str) -> String {
 /// SQL: when the turn took message `s` from the queue, in ms.
 const TAKEN: &str = "CAST(substr(s.browser_token_hash,12) AS INTEGER)";
 
-/// SQL: run `r` settled message `s` while it worked: it sent the chat a text
-/// after it, and was refused nothing that only a turn of the owner may do.
-fn settled() -> String {
+/// SQL: run `r` was refused, after it had message `s`, what only a turn of the
+/// owner may do. Whatever it answers then, the message is not carried out.
+fn refused() -> String {
     format!(
-        "(EXISTS(SELECT 1 FROM production_payloads p JOIN events pe ON pe.id=p.event_id
-     JOIN production_observations po ON po.event_id=p.event_id AND po.kind='progress'
-    WHERE p.run_id=r.id AND p.owner_id=r.owner_id AND substr(p.text,1,{len})='{ASYNC_QUESTION_PREFIX}'
-     AND CAST(round(unixepoch(pe.occurred_at,'subsec')*1000) AS INTEGER)>={TAKEN})
-   AND NOT EXISTS(SELECT 1 FROM thread_ask_audit x WHERE x.source_conversation_id=r.conversation_id AND x.source_run_id=r.id
-    AND x.outcome='thread_ask_not_owner_commanded' AND x.at_ms>={TAKEN}))",
-        len = ASYNC_QUESTION_PREFIX.chars().count(),
+        "EXISTS(SELECT 1 FROM thread_ask_audit x WHERE x.source_conversation_id=r.conversation_id AND x.source_run_id=r.id
+    AND x.outcome='thread_ask_not_owner_commanded' AND x.at_ms>={TAKEN})"
     )
+}
+
+/// SQL: run `r` wrote a text it had begun after it had message `s`. A text it
+/// was writing at that moment (`:w`) is the first it ends afterwards. `answer`
+/// limits it to texts the chat got at once.
+fn wrote(answer: bool) -> String {
+    let confirmed = "CAST(substr(substr(s.browser_token_hash,12),instr(substr(s.browser_token_hash,12),':')+1) AS INTEGER)";
+    let after = |at: &str| {
+        format!("CAST(round(unixepoch({at}.occurred_at,'subsec')*1000) AS INTEGER)>{confirmed}")
+    };
+    let sent = if answer {
+        format!(
+            "AND substr(p.text,1,{})='{ASYNC_QUESTION_PREFIX}'",
+            ASYNC_QUESTION_PREFIX.chars().count()
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "(s.state='acknowledged' AND instr(substr(s.browser_token_hash,12),':')>0
+   AND EXISTS(SELECT 1 FROM production_payloads p JOIN events pe ON pe.id=p.event_id
+     JOIN production_observations po ON po.event_id=p.event_id AND po.kind='progress'
+    WHERE p.run_id=r.id AND p.owner_id=r.owner_id {sent} AND {}
+     AND (s.browser_token_hash NOT LIKE '%:w' OR EXISTS(SELECT 1 FROM production_observations fo JOIN events fe ON fe.id=fo.event_id
+      WHERE fo.run_id=r.id AND fo.kind='progress' AND fo.run_sequence<po.run_sequence AND {}))))",
+        after("pe"),
+        after("fe")
+    )
+}
+
+/// SQL: run `r` settled message `s` while it worked.
+fn settled() -> String {
+    format!("({} AND NOT {})", wrote(true), refused())
 }
 
 /// SQL: the messages `i` that joined run `r` from the queue, reached it, and
@@ -84,23 +114,25 @@ pub(in crate::production_runtime) async fn hand_back_unanswered(
         return Ok(Vec::new());
     }
     let open = open();
-    let found: Vec<(String, String, bool)> = sqlx::query_as(&format!(
-        "SELECT i.event_id,coalesce((SELECT e.binding_id FROM whatsapp_ingress_events e WHERE e.message_id=i.message_id),''),{} {open} AND r.id=? ORDER BY i.sequence",
-        started_by_another()
+    let found: Vec<(String, String, bool, bool, bool)> = sqlx::query_as(&format!(
+        "SELECT i.event_id,coalesce((SELECT e.binding_id FROM whatsapp_ingress_events e WHERE e.message_id=i.message_id),''),{},{},{} {open} AND r.id=? ORDER BY i.sequence",
+        started_by_another(),
+        refused(),
+        wrote(false)
     ))
     .bind(run)
     .fetch_all(&mut *tx)
     .await
     .map_err(db)?;
     let mut back = Vec::new();
-    for (event, binding, another) in found {
+    for (event, binding, another, refused, wrote) in found {
         let answered = match accepted {
             // Its continuation or notice speaks for the message too.
             None => !another,
-            Some(text) if orkestr_v2_contracts::is_no_reply(text) || text.trim().is_empty() => {
-                false
-            }
-            Some(_) if !another => true,
+            Some(text) if silent(text) => false,
+            // Never confirmed: the recovery tells the owner (`recovery.rs`).
+            Some(_) if !another => wrote || unconfirmed(tx, &event).await?,
+            Some(_) if refused || !wrote => false,
             Some(text) => reaches_chat(tx, run, &binding, text).await?,
         };
         if answered {
@@ -110,6 +142,22 @@ pub(in crate::production_runtime) async fn hand_back_unanswered(
         back.push(event);
     }
     Ok(back)
+}
+
+/// An end that says nothing.
+fn silent(text: &str) -> bool {
+    let text = text.trim();
+    text.is_empty()
+        || orkestr_v2_contracts::is_no_reply(text)
+        || text == orkestr_v2_contracts::NO_TEXT_NOTICE
+}
+
+async fn unconfirmed(tx: &mut SqliteConnection, event: &str) -> Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM production_steering WHERE event_id=? AND state='delivery_unknown')")
+        .bind(event)
+        .fetch_one(tx)
+        .await
+        .map_err(db)
 }
 
 /// Whether the chat `binding` gets the accepted answer `text` of `run`, which

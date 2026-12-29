@@ -49,8 +49,10 @@ Worker task ledger and schema 27 for dormant timers.
 
 `ORKESTR_V2_STEER_WAITING_OWNER` (`off`, `all` or conversation IDs; read at start) lets
 a WhatsApp message the owner sends while a task runs join that running turn: a task of
-their own, or one that a timer, a background result, an agent's note or the web app
-started. A reply goes in with the words it quotes. A message with a file waits.
+their own in that chat, or one that a timer, a background result or an agent's note
+started. A reply goes in with the words it quotes. A message with a file waits. So does
+one behind a task the owner started in the web app: the messages of that task are not for
+the chat, which can be a group.
 
 - Joining gives the task no rights. What a turn may do depends on the message that started
   it; the joined message keeps the owner as its own author, and approves what it says.
@@ -78,11 +80,18 @@ What becomes of a joined message when its turn ends without an answer:
 
 That is the table for a task of the owner's own. In a task that something else started,
 a joined message is settled only if the turn sent the chat a text after it, or ended with
-an answer the chat gets. Else it returns to the queue when the turn ends, in whatever way,
+an answer the chat gets. The turn must have begun that text after the model's side had
+confirmed the message; one it was already writing does not count. Else it returns to the queue when the turn ends, in whatever way,
 and gets a turn of its own, which is told that it was read before
 (`steering/unanswered.rs`). It returns as well if the turn was refused a request to another
 conversation, which only a turn of the owner may make. A silent end (`NO_REPLY`) returns it
-in a task of the owner's own too. The chat can then get a second, short answer.
+in a task of the owner's own too, and so does an end with only a text already begun. The
+chat can then get a second, short answer.
+
+Core cannot tell what a text speaks of. If the turn ignores the message and sends the chat
+only a text about its own task, the message counts as answered. The turn is therefore told
+to answer it explicitly. A text over 32 KiB is sent without the mark that Core looks for:
+the message is then answered a second time.
 
 A turn goes on only with the same model provider. If the conversation was switched to
 another one in between, the chat gets a notice instead.

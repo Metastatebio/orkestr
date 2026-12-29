@@ -316,3 +316,25 @@ fn a_stall_interrupt_that_raced_a_withheld_answer_is_a_policy_failure_never_a_re
     assert!(!drain(&mut stream).contains(&ProviderEvent::FailedWith(ExecutionFailureClass::Policy)));
     assert_eq!(stream.terminal(), Some(&ProviderEvent::Stopped));
 }
+
+/// Decides whether a text can answer a message the turn takes in now.
+#[test]
+fn a_turn_is_writing_from_the_start_of_a_message_to_its_end() {
+    let mut stream = active(4);
+    let mut item = |method: &str, id: &str, text: &str| {
+        stream
+            .receive(
+                &json!({"method":method,"params":{"threadId":"thread-owned","turnId":"turn-owned",
+                    "item":{"type":"agentMessage","id":id,"text":text}}})
+                .to_string(),
+            )
+            .unwrap();
+        stream.writing()
+    };
+    assert!(item("item/started", "first", ""));
+    assert!(!item("item/completed", "first", "Working."));
+    assert!(item("item/started", "dropped", ""));
+    // The stream of `dropped` broke off: a later message ended.
+    assert!(item("item/started", "again", ""));
+    assert!(!item("item/completed", "again", "Still working."));
+}

@@ -43,6 +43,7 @@ fn evidence(attempts: Vec<RecoveryAttempt>) -> RecoveryEvidence {
         attempts,
         runs: vec![],
         joined: false,
+        joined_live: false,
         joined_run: None,
         unconfirmed: false,
         settling: false,
@@ -373,6 +374,46 @@ async fn only_a_message_without_an_answer_gets_the_failure_notice() {
     let (outcome, _, notices) = step(&mut alone_row, &alone, late).await;
     assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
     assert_eq!(notices.len(), 1);
+}
+
+/// A message joined another task, which ended without an answer to it. Its own
+/// turn fails then: the row must still be open for that.
+#[tokio::test]
+async fn a_message_that_came_back_from_another_task_is_still_followed() {
+    let ledger = EgressLedger::default();
+    let mut core = evidence(vec![attempt(1, 1_000)]);
+    core.attempts[0].inbox_state = "consumed".into();
+    core.joined = true;
+    core.joined_live = true;
+    let mut row = rebuild(&core, &ledger);
+    assert_eq!(row.phase, "waiting_for_window");
+
+    core.joined = false;
+    core.joined_live = false;
+    core.attempts[0].inbox_state = "queued".into();
+    core.attempts[0].queue_state = Some("queued".into());
+    core.attempts[0].window_id = None;
+    core.attempts[0].window_state = None;
+    restore::apply(&mut row, &core, &ledger);
+    assert_eq!(row.phase, "waiting_for_window");
+
+    core.attempts[0] = attempt(1, 1_000);
+    core.attempts[0].inbox_state = "consumed".into();
+    core.runs.push(RecoveryRun {
+        run_id: ident(4, 1),
+        terminal_ms: Some(5_000),
+    });
+    restore::apply(&mut row, &core, &ledger);
+    assert_ne!(row.phase, "completed");
+    let (outcome, _, notices) = step(&mut row, &core, 121.0 + RETIRE_WAIT_S).await;
+    assert!(matches!(outcome, Outcome::Refused(_)), "{outcome:?}");
+    assert_eq!(notices.len(), 1);
+
+    // The task answered it: closed once that turn has ended.
+    let mut answered = evidence(vec![attempt(2, 1_000)]);
+    answered.attempts[0].inbox_state = "consumed".into();
+    answered.joined = true;
+    assert_eq!(rebuild(&answered, &ledger).phase, "completed");
 }
 
 /// The turn of two messages is cut by a release: it goes on with both.

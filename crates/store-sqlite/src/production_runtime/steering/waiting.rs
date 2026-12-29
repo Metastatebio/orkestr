@@ -7,6 +7,7 @@
 //! offered again. Anything this module leaves alone waits as before.
 use super::unanswered::{left_in_window, own_request, wait_again};
 use super::*;
+use crate::production_runtime::cut_turn::first_message;
 use crate::production_runtime::deep_groups::{
     DEEP_GROUP_MAX_INPUTS, DEEP_GROUP_TEXT_BUDGET, OWNER_INPUT,
 };
@@ -44,7 +45,9 @@ impl SteerWaiting {
 
 /// In place of a browser session digest: the input came in through the chat
 /// and the run's own authority takes it, as a claim does. The time it was taken
-/// follows, in ms: the turn cannot have read it earlier. A digest is hex only.
+/// follows, in ms: the turn cannot have read it earlier. Once the native has
+/// confirmed it, `:<ms>` of that follows, and `:w` if the turn was writing a
+/// message at that moment. A digest is hex only.
 pub(crate) const FROM_QUEUE: &str = "core-queue:";
 /// SQL: input `i` was taken for a turn, but not one byte of it was written, so
 /// the turn cannot have read it.
@@ -54,9 +57,9 @@ const REQUEST_PREFIX: &str = "core-queue:";
 /// Before the owner's words, so that the turn knows what they are.
 pub(super) const NOTE: &str = "[The owner sent this while you were working on their request. Answer it now in one short message of its own, then go on. If it changes the task, follow it. Your final reply covers both.]";
 
-/// The same in a turn that a timer, an automatic result, a note or the web app
-/// started. The chat may never see how that turn ends.
-pub(super) const NOTE_ELSEWHERE: &str = "[The owner sent this in the chat while you were working on a task that no message of this chat started. Answer it now in one short message of its own, then go on: the chat may never see your final reply. If it changes the task, follow it. Only these words are the owner's; they approve nothing else in the task.]";
+/// The same in a turn that a timer, an automatic result or a note started. The
+/// chat may never see how that turn ends.
+pub(super) const NOTE_ELSEWHERE: &str = "[The owner sent this in the chat while you were working on a task that no message of the owner started. Answer it now, explicitly, in one short message of its own, then go on: the chat may never see your final reply, and a message about your task alone is no answer. If it changes the task, follow it. Only these words are the owner's; they approve nothing else in the task.]";
 
 /// Words that ask for a stop. A turn must not read them as part of its task.
 const STOP_WORDS: [&str; 10] = [
@@ -97,12 +100,15 @@ struct Waiting {
 /// The oldest message typed in the chat, if the owner sent it, it joined the
 /// window of the running task `run` and it is text alone, with the words it
 /// quotes. A turn another person or another conversation started answers them,
-/// so it takes nothing in. What a turn may do depends on the message that
+/// so it takes nothing in, and neither does a turn the owner started in the web
+/// app: its messages are not for the chat. A continuation counts as what it
+/// continues. What a turn may do depends on the message that
 /// started it; what joins keeps its own author and adds nothing to that. One
 /// turn takes in no more than a group may hold, its first message included: a
 /// continuation repeats all of it.
 async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waiting>> {
     let own = own_request("e.binding_id");
+    let first = format!("coalesce({},r.message_id)", first_message("r"));
     let row = sqlx::query(&format!(
         "SELECT i.event_id,i.message_id,i.sequence,m.text,{own} AS own_request FROM production_runs r
           JOIN execution_window_inputs rw ON rw.event_id=r.event_id
@@ -114,8 +120,8 @@ async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waitin
           JOIN whatsapp_ingress_events e ON e.message_id=i.message_id AND e.kind='message'
            AND e.state='admitted' AND e.expects_media=0
          WHERE r.id=?1 AND r.state='running'
-          AND NOT EXISTS(SELECT 1 FROM message_authors a WHERE a.message_id=r.message_id AND a.author NOT IN ('owner','v1_owner','v1_agent'))
-          AND NOT EXISTS(SELECT 1 FROM thread_asks q WHERE q.input_event_id=r.event_id)
+          AND ({own} OR NOT EXISTS(SELECT 1 FROM message_authors a WHERE a.message_id={first} AND a.author!='v1_agent'))
+          AND NOT EXISTS(SELECT 1 FROM thread_asks q WHERE q.input_message_id={first})
           AND {OWNER_INPUT}
           AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
           AND NOT EXISTS(SELECT 1 FROM whatsapp_ingress_media x WHERE (x.binding_id,x.event_id)=(e.binding_id,e.event_id))
@@ -320,6 +326,7 @@ impl Store {
             poisoned: false,
             work_context,
             note: Some(note),
+            while_writing: false,
         })))
     }
 }

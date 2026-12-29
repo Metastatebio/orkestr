@@ -1342,6 +1342,7 @@ mod tests {
                 }],
                 runs: Vec::new(),
                 joined: joined_run.is_some(),
+                joined_live: joined_run.is_some(),
                 joined_run,
                 unconfirmed: false,
                 settling: false,

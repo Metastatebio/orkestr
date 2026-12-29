@@ -24,6 +24,10 @@ pub(super) enum Head {
     Member,
     /// Another conversation's request.
     Ask,
+    /// The turn that goes on with such a request after a release.
+    AskContinued,
+    /// The owner's message in the web app.
+    Web,
 }
 
 /// The owner's WhatsApp request runs in an active window.
@@ -36,10 +40,10 @@ pub(super) async fn working_on(head: Head) -> (Case, CodexSteeringAuthority) {
     f.handle = f.handle.clone().with_steer_waiting(SteerWaiting::All);
     let run = a.provider.run.run_id.to_string();
     let author = match head {
-        Head::Owner => Some("owner"),
+        Head::Owner | Head::Web => Some("owner"),
         Head::Agent => Some("v1_agent"),
         Head::Member => Some("member"),
-        Head::Timer | Head::Ask => None,
+        Head::Timer | Head::Ask | Head::AskContinued => None,
     };
     if let Some(author) = author {
         sql(&f, "INSERT INTO message_authors(message_id,author) SELECT message_id,?2 FROM production_runs WHERE id=?1", &[&run, author]).await;
@@ -67,11 +71,19 @@ pub(super) async fn working_on(head: Head) -> (Case, CodexSteeringAuthority) {
     let provenance = match head {
         Head::Timer => Some("INSERT INTO dormant_timer_inputs(claim_id,owner_id,namespace,generation,input_digest,message_id,event_id,scope_sequence) SELECT 'claim',owner_id,'00000000-0000-4000-8000-000000000001',1,'digest',message_id,event_id,0 FROM production_runs WHERE id=?"),
         Head::Ask => Some("INSERT INTO thread_asks(id,owner_id,source_conversation_id,source_run_id,grant_generation,request_key,target_conversation_id,text_digest,depth,input_message_id,input_event_id,created_ms) SELECT '00000000-0000-4000-8000-000000000002',owner_id,'00000000-0000-4000-8000-000000000003',id,1,'ask',conversation_id,'0000000000000000000000000000000000000000000000000000000000000000',0,message_id,event_id,0 FROM production_runs WHERE id=?"),
-        Head::Owner | Head::Agent | Head::Member => None,
+        Head::AskContinued => Some("INSERT INTO thread_asks(id,owner_id,source_conversation_id,source_run_id,grant_generation,request_key,target_conversation_id,text_digest,depth,input_message_id,input_event_id,created_ms) SELECT '00000000-0000-4000-8000-000000000002',owner_id,'00000000-0000-4000-8000-000000000003',id,1,'ask',conversation_id,'0000000000000000000000000000000000000000000000000000000000000000',0,'00000000-0000-4000-8000-000000000004','00000000-0000-4000-8000-000000000005',0 FROM production_runs WHERE id=?"),
+        Head::Owner | Head::Agent | Head::Member | Head::Web => None,
     };
     if let Some(statement) = provenance {
         sqlx::query(statement)
             .bind(&run)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+    if head == Head::AskContinued {
+        sqlx::query("UPDATE messages SET request_key='timer:release-continue:00000000-0000-4000-8000-000000000004:run' WHERE id=?")
+            .bind(&message)
             .execute(&mut *conn)
             .await
             .unwrap();
@@ -383,13 +395,15 @@ fn only_a_bare_word_or_a_slash_is_a_command() {
 
 /// The turn is told what the message is, and what its own task is not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn it_joins_every_task_but_another_persons_or_conversations() {
+async fn it_joins_every_task_whose_messages_are_for_the_chat() {
     for (head, note) in [
         (Head::Owner, Some(NOTE)),
         (Head::Timer, Some(NOTE_ELSEWHERE)),
         (Head::Agent, Some(NOTE_ELSEWHERE)),
         (Head::Member, None),
         (Head::Ask, None),
+        (Head::AskContinued, None),
+        (Head::Web, None),
     ] {
         let (f, a) = working_on(head).await;
         let message = says(&f, "added", "What is the state?").await;
@@ -406,10 +420,10 @@ async fn it_joins_every_task_but_another_persons_or_conversations() {
             .await
             .unwrap();
         let own = match head {
-            Head::Owner => Some("owner".to_owned()),
+            Head::Owner | Head::Web => Some("owner".to_owned()),
             Head::Agent => Some("v1_agent".to_owned()),
             Head::Member => Some("member".to_owned()),
-            Head::Timer | Head::Ask => None,
+            Head::Timer | Head::Ask | Head::AskContinued => None,
         };
         assert_eq!(authors, [Some("owner".to_owned()), own], "{head:?}");
     }

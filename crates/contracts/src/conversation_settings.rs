@@ -10,6 +10,9 @@ pub const SETTINGS_FOOTER_MAX: usize = 512;
 pub const SETTINGS_RENDER_MAX: usize = 64 * 1024;
 /// The exact whole-message sentinel (after trimming) that requests silence.
 pub const NO_REPLY: &str = "NO_REPLY";
+/// Reply for a completed turn that produced no message at all.
+pub const NO_TEXT_NOTICE: &str =
+    "(The turn completed without a reply. Ask for a status update if you need one.)";
 
 /// V1 `codexReasoningEffort` values (`codex-app-server-common.js`).
 pub const CODEX_EFFORTS: [&str; 8] = [
