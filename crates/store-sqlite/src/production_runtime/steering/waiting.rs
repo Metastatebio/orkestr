@@ -9,8 +9,9 @@ use super::unanswered::{left_in_window, own_request, wait_again};
 use super::*;
 use crate::production_runtime::cut_turn::first_message;
 use crate::production_runtime::deep_groups::{
-    DEEP_GROUP_MAX_INPUTS, DEEP_GROUP_TEXT_BUDGET, OWNER_INPUT,
+    burst_max_wait_ms, ARRIVED_MS, DEEP_GROUP_MAX_INPUTS, DEEP_GROUP_TEXT_BUDGET, OWNER_INPUT,
 };
+use crate::whatsapp_ingress::without_notes;
 
 /// Which conversations add a waiting owner message to the running request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -61,6 +62,13 @@ pub(super) const NOTE: &str = "[The owner sent this while you were working on th
 /// chat may never see how that turn ends.
 pub(super) const NOTE_ELSEWHERE: &str = "[The owner sent this in the chat while you were working on a task that no message of the owner started. Answer it now, explicitly, in one short message of its own, then go on: the chat may never see your final reply, and a message about your task alone is no answer. If it changes the task, follow it. Only these words are the owner's; they approve nothing else in the task.]";
 
+/// Before a part of what the owner sent at once, such as one of several photos,
+/// while the next part waits: the answer to the last part covers all of them.
+const MORE: &str = "[The owner sent this while you were working on their request, and the next part of it follows right away. Do not answer yet: answer once, after the last part, for all parts together. If nothing follows, answer this one. If it changes the task, follow it. Your final reply covers all of it.]";
+
+/// The same in a turn that no message of the owner started.
+const MORE_ELSEWHERE: &str = "[The owner sent this in the chat while you were working on a task that no message of the owner started, and the next part of it follows right away. Do not answer yet: answer once, explicitly, after the last part, in one short message of its own for all parts together. If nothing follows, answer this one. The chat may never see your final reply. If it changes the task, follow it. Only these words are the owner's; they approve nothing else in the task.]";
+
 /// Words that ask for a stop. A turn must not read them as part of its task.
 const STOP_WORDS: [&str; 10] = [
     "stop",
@@ -75,12 +83,14 @@ const STOP_WORDS: [&str; 10] = [
     "durdur",
 ];
 
-/// `/...`, or nothing but a word that asks for a stop.
+/// `/...`, or nothing but a word that asks for a stop. A file that came with
+/// the word changes nothing about it.
 fn command(text: &str) -> bool {
     let bare = |text: &str| {
         text.trim_matches(|c: char| !c.is_alphanumeric())
             .to_lowercase()
     };
+    let text = without_notes(text);
     // A chat of several people names the author first: `Name: text`.
     let tail = text.split_once(": ").map_or(text, |(_, tail)| tail);
     [text, tail]
@@ -95,18 +105,21 @@ struct Waiting {
     text: String,
     /// The owner's own message in the same chat started the turn.
     own_request: bool,
+    /// The next part of what the owner sent at once waits behind it.
+    more: bool,
 }
 
-/// The oldest message typed in the chat, if the owner sent it, it joined the
-/// window of the running task `run` and it is text alone, with the words it
-/// quotes. A turn another person or another conversation started answers them,
-/// so it takes nothing in, and neither does a turn the owner started in the web
-/// app: its messages are not for the chat. A continuation counts as what it
-/// continues. What a turn may do depends on the message that
-/// started it; what joins keeps its own author and adds nothing to that. One
-/// turn takes in no more than a group may hold, its first message included: a
-/// continuation repeats all of it.
-async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waiting>> {
+/// The oldest message typed in the chat, if the owner sent it and it joined the
+/// window of the running task `run`, with the words it quotes and the files it
+/// names: its text says where their copies are. One of several parts sent at
+/// once, a file among them, waits until the last has come (`parts`). A turn
+/// another person or another conversation started answers them, so it takes
+/// nothing in, and neither does a turn the owner started in the web app: its
+/// messages are not for the chat. A continuation counts as what it continues.
+/// What a turn may do depends on the message that started it; what joins keeps
+/// its own author and adds nothing to that. One turn takes in no more than a
+/// group may hold, its first message included: a continuation repeats all of it.
+async fn waiting(conn: &mut SqliteConnection, run: &str, quiet_ms: i64) -> Result<Option<Waiting>> {
     let own = own_request("e.binding_id");
     let first = format!("coalesce({},r.message_id)", first_message("r"));
     let row = sqlx::query(&format!(
@@ -118,13 +131,12 @@ async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waitin
            AND i.state='queued' AND i.sequence>r.scope_sequence
           JOIN messages m ON m.id=i.message_id
           JOIN whatsapp_ingress_events e ON e.message_id=i.message_id AND e.kind='message'
-           AND e.state='admitted' AND e.expects_media=0
+           AND e.state='admitted'
          WHERE r.id=?1 AND r.state='running'
           AND ({own} OR NOT EXISTS(SELECT 1 FROM message_authors a WHERE a.message_id={first} AND a.author!='v1_agent'))
           AND NOT EXISTS(SELECT 1 FROM thread_asks q WHERE q.input_message_id={first})
           AND {OWNER_INPUT}
           AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds h WHERE h.event_id=i.event_id)
-          AND NOT EXISTS(SELECT 1 FROM whatsapp_ingress_media x WHERE (x.binding_id,x.event_id)=(e.binding_id,e.event_id))
           AND length(CAST(m.text AS BLOB))+(SELECT coalesce(sum(length(CAST(tm.text AS BLOB))),0) FROM reasoning_inbox t
                JOIN messages tm ON tm.id=t.message_id WHERE t.conversation_id=r.conversation_id AND t.admitted_run_id=r.id)<=?2
           AND (SELECT count(*) FROM reasoning_inbox t WHERE t.conversation_id=r.conversation_id AND (t.admitted_run_id=r.id
@@ -139,18 +151,91 @@ async fn waiting(conn: &mut SqliteConnection, run: &str) -> Result<Option<Waitin
     .bind(run)
     .bind(DEEP_GROUP_TEXT_BUDGET as i64)
     .bind(DEEP_GROUP_MAX_INPUTS as i64)
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await
     .map_err(db)?;
-    Ok(row
-        .map(|row| Waiting {
-            event: row.get("event_id"),
-            message: row.get("message_id"),
-            sequence: row.get("sequence"),
-            text: row.get("text"),
-            own_request: row.get("own_request"),
-        })
-        .filter(|waiting| !command(&waiting.text)))
+    let Some(row) = row.filter(|row| !command(row.get("text"))) else {
+        return Ok(None);
+    };
+    let mut waiting = Waiting {
+        event: row.get("event_id"),
+        message: row.get("message_id"),
+        sequence: row.get("sequence"),
+        text: row.get("text"),
+        own_request: row.get("own_request"),
+        more: false,
+    };
+    match parts(conn, &waiting.event, quiet_ms).await? {
+        Parts::Coming => return Ok(None),
+        Parts::More => waiting.more = true,
+        Parts::Last => {}
+    }
+    Ok(Some(waiting))
+}
+
+/// What the owner sent at once with a waiting message.
+enum Parts {
+    /// The last one came a moment ago: another may follow.
+    Coming,
+    More,
+    Last,
+}
+
+/// Photos sent together are one message each. Those that came at most
+/// `quiet_ms` apart are parts of one, and so is a text right before or after a
+/// file. Texts alone are not held up. The wait ends as that of a burst before a
+/// turn of its own does.
+async fn parts(conn: &mut SqliteConnection, event: &str, quiet_ms: i64) -> Result<Parts> {
+    let rows = sqlx::query(&format!(
+        "SELECT m.text,e.expects_media AS file,{ARRIVED_MS} AS arrived_ms,
+           (e.kind='message' AND e.state='admitted' AND {OWNER_INPUT}
+             AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds o WHERE o.event_id=i.event_id)) AS typed
+          FROM execution_window_inputs hw
+          JOIN execution_windows w ON w.id=hw.window_id AND w.state='active'
+          JOIN execution_window_inputs wi ON wi.window_id=hw.window_id
+          JOIN reasoning_inbox h ON h.event_id=hw.event_id
+          JOIN reasoning_inbox i ON i.event_id=wi.event_id AND i.conversation_id=h.conversation_id
+           AND i.state='queued' AND i.sequence>=h.sequence
+          JOIN messages m ON m.id=i.message_id
+          JOIN whatsapp_ingress_events he ON he.message_id=h.message_id
+          JOIN whatsapp_ingress_events e ON e.message_id=i.message_id AND e.binding_id=he.binding_id
+         WHERE hw.event_id=? ORDER BY i.sequence LIMIT ?"
+    ))
+    .bind(event)
+    .bind(DEEP_GROUP_MAX_INPUTS as i64)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db)?;
+    let Some(head) = rows.first() else {
+        return Ok(Parts::Last);
+    };
+    let first: i64 = head.get("arrived_ms");
+    let mut newest = first;
+    let mut before: bool = head.get("file");
+    let mut count = 1;
+    for row in &rows[1..] {
+        let (file, arrived): (bool, i64) = (row.get("file"), row.get("arrived_ms"));
+        if !(before || file)
+            || !row.get::<bool, _>("typed")
+            || arrived.saturating_sub(newest) > quiet_ms
+            || command(row.get("text"))
+        {
+            break;
+        }
+        newest = newest.max(arrived);
+        before = file;
+        count += 1;
+    }
+    let until = newest
+        .saturating_add(quiet_ms)
+        .min(first.saturating_add(burst_max_wait_ms(quiet_ms)));
+    Ok(if before && now(conn).await? < until {
+        Parts::Coming
+    } else if count > 1 {
+        Parts::More
+    } else {
+        Parts::Last
+    })
 }
 
 /// The turn did not take `event` in, and it waits again. The owner's Stop of
@@ -224,7 +309,10 @@ impl Store {
         }
         let run_id = run.run_id.to_string();
         let mut read = self.pool.acquire().await.map_err(db)?;
-        if waiting(&mut read, &run_id).await?.is_none() {
+        if waiting(&mut read, &run_id, self.deep_burst_quiet_ms)
+            .await?
+            .is_none()
+        {
             return Ok(None);
         }
         drop(read);
@@ -245,7 +333,10 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await
         .map_err(db)?;
-        let (Some(turn), Some(input)) = (turn, waiting(&mut tx, &run_id).await?) else {
+        let (Some(turn), Some(input)) = (
+            turn,
+            waiting(&mut tx, &run_id, self.deep_burst_quiet_ms).await?,
+        ) else {
             return Ok(None);
         };
         let taken = sqlx::query("UPDATE reasoning_inbox SET state='consumed',admitted_run_id=? WHERE event_id=? AND state='queued'")
@@ -270,10 +361,11 @@ impl Store {
         )
         .await
         .map_err(|_| RuntimeStoreError::Unavailable)?;
-        let note = if input.own_request {
-            NOTE
-        } else {
-            NOTE_ELSEWHERE
+        let note = match (input.own_request, input.more) {
+            (true, false) => NOTE,
+            (true, true) => MORE,
+            (false, false) => NOTE_ELSEWHERE,
+            (false, true) => MORE_ELSEWHERE,
         };
         let note = crate::ledger::whatsapp_turn::annotate(&answers, &input.message, note.into());
         let work_context = crate::ledger::orientation::capture(
@@ -331,6 +423,9 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod files_tests;
 #[cfg(test)]
 #[path = "unanswered_tests.rs"]
 mod unanswered_tests;

@@ -45,12 +45,12 @@ pub const DEFAULT_DEEP_BURST_QUIET_MS: i64 = 2_500;
 pub const MAX_DEEP_BURST_QUIET_MS: i64 = 10_000;
 
 /// A continuous stream never holds its head's Deep turn longer than this.
-fn burst_max_wait_ms(quiet_ms: i64) -> i64 {
+pub(in crate::production_runtime) fn burst_max_wait_ms(quiet_ms: i64) -> i64 {
     quiet_ms.saturating_mul(4)
 }
 
 /// Arrival time (ms since the epoch, Core's clock) of inbox row `i`.
-const ARRIVED_MS: &str = "(SELECT CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER) FROM events e WHERE e.id=i.event_id)";
+pub(in crate::production_runtime) const ARRIVED_MS: &str = "(SELECT CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER) FROM events e WHERE e.id=i.event_id)";
 
 /// The input is a verified owner chat message with its own ordinary turn.
 pub(in crate::production_runtime) const OWNER_INPUT: &str = "EXISTS(SELECT 1 FROM message_authors a WHERE a.message_id=i.message_id AND a.author='owner') AND NOT EXISTS(SELECT 1 FROM dormant_timer_inputs t WHERE t.event_id=i.event_id) AND NOT EXISTS(SELECT 1 FROM production_steering s WHERE s.event_id=i.event_id) AND NOT EXISTS(SELECT 1 FROM thread_asks q WHERE q.input_event_id=i.event_id)";

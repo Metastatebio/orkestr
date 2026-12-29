@@ -348,15 +348,6 @@ async fn what_is_no_plain_message_of_the_owner_waits_as_before() {
         says(&f, "later", "A later message.").await;
         assert!(next(&f, &a).await.is_none(), "{text}");
     }
-    let (f, a) = working().await;
-    says(&f, "photo", "See the photo.").await;
-    sql(
-        &f,
-        "UPDATE whatsapp_ingress_events SET expects_media=1 WHERE event_id='photo'",
-        &[],
-    )
-    .await;
-    assert!(next(&f, &a).await.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

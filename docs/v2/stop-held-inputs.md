@@ -50,9 +50,18 @@ Worker task ledger and schema 27 for dormant timers.
 `ORKESTR_V2_STEER_WAITING_OWNER` (`off`, `all` or conversation IDs; read at start) lets
 a WhatsApp message the owner sends while a task runs join that running turn: a task of
 their own in that chat, or one that a timer, a background result or an agent's note
-started. A reply goes in with the words it quotes. A message with a file waits. So does
-one behind a task the owner started in the web app: the messages of that task are not for
-the chat, which can be a group.
+started. A reply goes in with the words it quotes, and a message with a file with the place
+of Core's copy, which its text names. One behind a task the owner started in the web app
+waits: the messages of that task are not for the chat, which can be a group.
+
+- Photos sent together arrive as one message each. Those that come within the quiet window
+  of a burst (`with_deep_burst_quiet_ms`), and a text right before or after them, are parts
+  of one: the turn is told to answer once, after the last part. A file joins only when the
+  window has passed without another part, or a text has followed it. A text that joined
+  before its photo arrived, or a photo that comes later than the window, can still get an
+  answer of its own.
+- The text says when a file did not arrive, and asks the turn to tell the sender. If the
+  copy is still being written, it says that too.
 
 - Joining gives the task no rights. What a turn may do depends on the message that started
   it; the joined message keeps the owner as its own author, and approves what it says.

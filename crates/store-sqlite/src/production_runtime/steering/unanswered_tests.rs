@@ -47,7 +47,7 @@ async fn writes_from(f: &Case, a: &CodexSteeringAuthority, before: usize, texts:
 }
 
 /// The turn writes `texts`, the last one is its final answer.
-async fn ends(f: &Case, a: &CodexSteeringAuthority, texts: &[&str]) {
+pub(super) async fn ends(f: &Case, a: &CodexSteeringAuthority, texts: &[&str]) {
     ends_from(f, a, 0, texts).await;
 }
 
@@ -87,14 +87,14 @@ async fn ends_from(f: &Case, a: &CodexSteeringAuthority, before: usize, texts: &
         .unwrap();
 }
 
-fn told(text: &str) -> String {
+pub(super) fn told(text: &str) -> String {
     format!(
         "{}{text}",
         crate::production_runtime::thread_asks::ASYNC_QUESTION_PREFIX
     )
 }
 
-async fn waits(f: &Case, message: &Receipt) -> bool {
+pub(super) async fn waits(f: &Case, message: &Receipt) -> bool {
     let (state, run) = inbox(f, message).await;
     assert_eq!(state == "queued", run.is_none());
     state == "queued"

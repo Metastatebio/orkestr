@@ -28,6 +28,7 @@ pub(crate) mod command;
 pub(crate) use command::host_call_kind;
 mod completion;
 pub(crate) mod media;
+pub(crate) use media::without_notes;
 mod refused;
 
 pub(crate) const INGRESS_REQUEST_PREFIX: &str = "whatsapp-ingress:";
