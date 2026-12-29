@@ -656,7 +656,9 @@ class LedgerWaits(unittest.TestCase):
         for text in ('[Automatic continuation by the system, not an owner message]',
                      "standing authority of this chat's scheduled timers", 'approves nothing',
                      'Sends or outreach to third parties, money, production changes, credentials and deletions',
-                     "unless this chat's rules record the owner's standing permission for it",
+                     "unless the file named in the Chat rules line quotes the owner's standing "
+                     "permission for it with its source. Never edit that file",
+                     'a permission you wrote yourself',
                      'same step again after a technical failure or rollback',
                      'request-publish --kind approval', 'Current server limits, pause and Stop',
                      'never invent evidence'):
