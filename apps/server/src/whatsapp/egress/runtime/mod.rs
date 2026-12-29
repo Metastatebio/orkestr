@@ -17,6 +17,7 @@
 //! `--whatsapp-egress-blockers` count is not zero.
 
 mod authority;
+pub mod connected_apps;
 mod dispatch;
 mod footer;
 mod produce;
@@ -81,6 +82,8 @@ pub struct EgressShared {
     export_root: PathBuf,
     /// Core's home directory, which keeps the record of [`since`].
     home: PathBuf,
+    /// The account's leaf sessions, once the runtime runs.
+    links: std::sync::OnceLock<LeafLinks>,
     /// See [`since`]; empty until a route is granted, and where a time could
     /// not be read or recorded.
     answers_since: RwLock<AnswersSince>,
@@ -112,6 +115,7 @@ impl EgressShared {
             cut_generation,
             export_root,
             home,
+            links: std::sync::OnceLock::new(),
             answers_since: RwLock::default(),
             bindings: RwLock::new(bindings),
             authority: RwLock::new(None),
@@ -224,10 +228,12 @@ impl EgressShared {
         let AnswersSince {
             host_results,
             notes,
+            connected_apps,
         } = &mut *current;
         for (since, file, alert) in [
             (host_results, since::FILE, "host_result"),
             (notes, since::NOTES, "note"),
+            (connected_apps, since::CONNECTED_APPS, "connected_app"),
         ] {
             if since.is_none() {
                 let now_ms = crate::deploy_drain::now_ms();
@@ -300,6 +306,7 @@ impl EgressRuntime {
         credential: EgressCredential,
         app: Option<crate::AppState>,
     ) -> Self {
+        let _ = shared.links.set(links.clone());
         let (stop, stopped) = watch::channel(false);
         let window = app
             .as_ref()

@@ -18,6 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 mod archive;
+mod connected_apps;
 mod cut_notice;
 mod host_results;
 mod intake_dispatch;

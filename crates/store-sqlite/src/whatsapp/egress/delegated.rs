@@ -1,7 +1,7 @@
 //! Preserve the eligible WhatsApp route of an MCP request and queue its exact
 //! accepted reply through the native sender's existing outbox.
 use super::*;
-const SOURCE: &str = "b9e8a836-4197-4a2b-9533-645cfedd180a";
+pub(super) const SOURCE: &str = "b9e8a836-4197-4a2b-9533-645cfedd180a";
 
 pub(crate) async fn register(
     tx: &mut SqliteConnection,

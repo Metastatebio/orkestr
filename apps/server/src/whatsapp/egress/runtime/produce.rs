@@ -38,6 +38,7 @@
 //! its rehearsal require `open` to equal `bindings`.
 
 use super::authority::{short, EgressAuthority};
+use super::connected_apps::AppAudience;
 use super::footer::{self, Telemetry};
 use super::EgressHandle;
 use crate::whatsapp::egress::observer::{
@@ -538,6 +539,7 @@ impl Producer {
             owner: tracked.owner.clone(),
             conversation: tracked.conversation.clone(),
             binding_id: Some(binding_id.to_owned()),
+            apps: Some(AppAudience::new(shared, &tracked.scope)),
             runs: row.runs,
         };
         let effects = match app {

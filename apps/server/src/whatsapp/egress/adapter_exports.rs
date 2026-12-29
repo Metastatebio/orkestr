@@ -286,6 +286,45 @@ pub fn web_text(text: &str, attachments: bool) -> String {
     body
 }
 
+/// What the chat sees of a connected app's message at most.
+const APP_LINES: usize = 6;
+const APP_CHARS: usize = 500;
+
+/// The label of an app's connection on one line. The app chose it itself, so
+/// it cannot bring WhatsApp formatting or a second line.
+pub fn app_label(name: &str) -> String {
+    let plain = |c: &char| !c.is_control() && !"*_~`[]<>".contains(*c);
+    let name: String = py_join_split(name).chars().filter(plain).collect();
+    let name = take_chars(py_strip(&name), 40);
+    if name.is_empty() {
+        "a connected app".to_owned()
+    } else {
+        py_rstrip(&name).to_owned()
+    }
+}
+
+/// The line about a connected app's message whose text stays in the app.
+pub fn app_notice(app: &str) -> String {
+    format!("From {app}: new message, text in the app")
+}
+
+/// A connected app's message for WhatsApp, a long one shortened.
+pub fn app_text(app: &str, text: &str, attachments: bool) -> String {
+    let body = web_text(text, attachments);
+    if body.is_empty() {
+        return app_notice(app);
+    }
+    let lines: Vec<&str> = body.lines().take(APP_LINES).collect();
+    let short = take_chars(&lines.join("\n"), APP_CHARS);
+    if short.chars().count() == body.chars().count() {
+        return format!("From {app}: {body}");
+    }
+    format!(
+        "From {app}: {} \u{2026}\n\nFull text in the app",
+        py_rstrip(&short)
+    )
+}
+
 /// `Ledger.enqueue_web` excerpt: whitespace runs collapsed, at most 60
 /// characters with an ellipsis.
 pub fn web_excerpt(text: &str) -> String {

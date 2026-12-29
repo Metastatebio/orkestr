@@ -110,7 +110,8 @@ footer (quota and queue lines).
 | `post_agent` | A pending agent post (label `question` maps to an assistant question) | Same | Post text, scrub, goals line | Timer `timer_reply` | Same |
 | `post_work_status` | A coordinator background post (`codex-coordinator-background-<ts>-<hex>`) | Same, plus work admission | Post text, no goals | Timer `progress` (`work-status`), sent only if admitted within 300 s | Same; withdrawn when the deadline passes |
 | `post_weekly_overview` | Core's weekly goals overview (`weekly-overview:<week>:<deadline>`) | Same | As `post_operator` | As `post_operator`; Core only, checked again before the send | Same; withdrawn after the deadline in its key |
-| `web_mirror` | An owner web or API message the adapter did not admit | Conversation snapshot rows with `origin` web/api | App file notes → `📎 You shared…`, 3,500 characters, scrub | Timer, parent `🖥️ (web)`, export is a notice | `uuid5(WEB, mirror:<id>)` |
+| `web_mirror` | An owner web or API message the adapter did not admit, or a connected app's message in the owner's own group | Conversation snapshot rows with `origin` web/api | App file notes → `📎 You shared…`, 3,500 characters, scrub; a connected app's message `From <app>:`, 6 lines and 500 characters | Timer, parent `🖥️ (web)`, export is a notice | `uuid5(WEB, mirror:<id>)` |
+| `connected_app_notice` | A connected app's message in a chat that also has other people | Core's admission record and the live member list | One line with the app's label, without the message; the same for the answer when someone joined after the message was shown | Timer; Core only | Same IDs as `web_mirror` and `web_answer` |
 | `web_answer` | Acceptance of that message's Deep run | Matched runs, `/accepted-results`, payload | Reply settings, reply files, Needs you, goals line | Timer, parent `🖥️ (web) ↩ <excerpt>` | `uuid5(WEB, answer:<id>)`; after 5 h kept only while the message waits, its run works, or its answer was accepted in the last 5 h; dropped after a failed run |
 | `web_answer_noted` | That answer is silent and the message was an operator note | Same | `Noted.` | Timer | Same ID as `web_answer` |
 | `web_progress` | A new progress payload of that run (`progress_updates`, the first 3 at least 60 s apart, then the newest at most every 10 min) | Run status, payload | 3,500 characters, scrub | Timer `progress`, parent `🖥️ (web) progress: <excerpt>` | `uuid5(WEB, progress:<id>:<payload>)` |
@@ -118,6 +119,15 @@ footer (quota and queue lines).
 | `task_update` | Acceptance of an internal-context turn or a message correction | Snapshot rows, internal-context registry | As `web_answer` | Timer, `task-update` / `task-update-progress` | Same |
 | `host_result_answer` | Acceptance of the turn a host tool result or a note from another thread or the operator session started | Core's admission records of the host tool broker or the note | As `web_answer`, no progress | Timer, `task-update`; Core only, checked again before each send | `uuid5(WEB, answer-reply:<id>)`; kept as `web_answer`; refused only when recorded before these answers were switched on or when the chat is no longer the only one |
 | `local_reply_mirror` | A nonempty final or refusal of a V1-local input with `group_mirror` | Export of that input | `↩` header (localized), 80-character excerpt, file names; connected assistant silent final → `Noted.` | Timer, `local-reply` | `uuid5(LOCAL_REPLY, …)` |
+
+Messages of connected apps (an assistant the owner signed in) are shown from the
+first start with this on, never older ones, and their answers follow without
+progress. Their text goes only to a group whose members are the owner's
+accounts, read live from WhatsApp; a list that cannot be read counts as one with
+other people. To show the full text in such a group too, name its conversation ID
+in `whatsapp-connected-app-full-text` in Core's home, one per line, the chat's
+name behind it. It is read each time and needs no restart. A damaged list names no
+chat and logs `ALERT whatsapp_egress_connected_app_list_unreadable`. Voice keys stay out.
 
 ### In-run lines
 
@@ -328,6 +338,7 @@ keeps this table equal to the registry.
 | `post_work_status` | mirror | core |
 | `post_weekly_overview` | mirror | core |
 | `web_mirror` | mirror | core |
+| `connected_app_notice` | mirror | core |
 | `web_answer` | mirror | core |
 | `web_answer_noted` | mirror | core |
 | `web_progress` | mirror | core |

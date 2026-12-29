@@ -6,6 +6,7 @@
 //! (the execution route's `controls`) are not part of any observer input and
 //! are left out.
 
+use super::super::runtime::connected_apps::AppAudience;
 use super::view::{CoreView, GoalFooter, ViewError, ViewResult};
 use orkestr_v2_application::{runtime::RuntimeStoreError, IntakeStore, StoreError};
 use orkestr_v2_contracts::{ConversationId, OwnerId, PayloadId, RenderReplyResponse, RunId};
@@ -22,6 +23,9 @@ pub struct StoreView<'a> {
     pub conversation: ConversationId,
     /// The WhatsApp binding whose admitted inputs [`CoreView::whatsapp_inputs`] lists.
     pub binding_id: Option<String>,
+    /// Who is in the binding's chat now; without it a connected app's text
+    /// stays out of the chat.
+    pub apps: Option<AppAudience<'a>>,
     /// From the work read that woke this pass.
     pub runs: RunLeases,
 }
@@ -110,6 +114,27 @@ impl CoreView for StoreView<'_> {
             )
             .await
             .map_err(runtime)
+    }
+
+    async fn connected_app_messages(
+        &self,
+        since: Option<i64>,
+    ) -> ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::ConnectedAppMessage>> {
+        let Some(binding) = self.binding_id.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let (owner, conversation) = (self.owner.to_string(), self.conversation.to_string());
+        self.store
+            .whatsapp_connected_app_messages(&owner, &conversation, binding, since)
+            .await
+            .map_err(runtime)
+    }
+
+    async fn sees_app_texts(&self) -> ViewResult<bool> {
+        match &self.apps {
+            Some(apps) => apps.sees_text(self.store, &self.conversation).await,
+            None => Ok(false),
+        }
     }
 
     async fn internal_input(&self, message: &str) -> ViewResult<bool> {

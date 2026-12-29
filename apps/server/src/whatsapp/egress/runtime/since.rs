@@ -1,5 +1,6 @@
-//! When this Core home first sent answers to host tool results, and to notes
-//! from another thread or the operator session. Each has its own record.
+//! When this Core home first sent answers to host tool results, to notes from
+//! another thread or the operator session, and first showed the messages of
+//! connected apps. Each has its own record.
 //!
 //! Answers to messages admitted earlier were missed by older releases and are
 //! not sent later, all at once. The record is written when Core first has a
@@ -16,6 +17,7 @@ use std::path::Path;
 
 pub(super) const FILE: &str = "whatsapp-host-result-answers-since";
 pub(super) const NOTES: &str = "whatsapp-note-answers-since";
+pub(super) const CONNECTED_APPS: &str = "whatsapp-connected-apps-since";
 const FORMAT: &str = "orkestr-host-result-answers-since-v1";
 const MAX_RECORD: u64 = 256;
 

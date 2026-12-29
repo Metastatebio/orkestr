@@ -82,6 +82,7 @@ pub async fn discover<V: CoreView>(
             thread_name: labels.thread_name,
             internal_context: false,
             host_result: false,
+            connected_app: None,
             progress: None,
         };
         let known = state

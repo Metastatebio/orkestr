@@ -880,6 +880,7 @@ async fn store_view_mirrors_a_real_web_message_once_and_skips_a_readmission() {
         owner: c.owner.clone(),
         conversation: c.conversation.clone(),
         binding_id: Some(scope.binding_id.clone()),
+        apps: None,
         runs: Default::default(),
     };
     let driver = binding(&c, scope, BindingPolicy::new(relay(), 0), None);

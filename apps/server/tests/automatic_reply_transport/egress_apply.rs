@@ -98,6 +98,7 @@ async fn awaiting_deep_proposal_is_accepted_and_queued_once() {
         owner: c.owner.clone(),
         conversation: c.conversation.clone(),
         binding_id: Some(ingress.scope.binding_id.clone()),
+        apps: None,
         runs: Default::default(),
     };
     let driver = binding(&c, ingress.scope, BindingPolicy::new(relay(), 0), None);

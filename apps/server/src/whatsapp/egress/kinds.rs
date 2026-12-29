@@ -169,6 +169,13 @@ pub const KINDS: &[Kind] = &[
         identity::WEB,
         Status::Core,
     ),
+    // Core only: Legacy never showed the messages of connected apps.
+    entry(
+        "connected_app_notice",
+        Family::Mirror,
+        identity::WEB,
+        Status::Core,
+    ),
     entry(
         "web_answer",
         Family::Mirror,
