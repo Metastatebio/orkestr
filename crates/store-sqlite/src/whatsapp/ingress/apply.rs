@@ -10,8 +10,8 @@ use orkestr_v2_contracts::whatsapp_transport::ingress::{
 };
 use orkestr_v2_contracts::whatsapp_transport::{InboundChange, Quote};
 use orkestr_v2_contracts::{
-    InputAuthor, MessageId, MessageInput, MessageRevisionKind, MessageRevisionRequest,
-    MessageRevisionSource, ReplyTo,
+    without_core_marks, InputAuthor, MessageId, MessageInput, MessageRevisionKind,
+    MessageRevisionRequest, MessageRevisionSource, ReplyTo,
 };
 use sqlx::SqliteConnection;
 
@@ -127,7 +127,8 @@ pub(super) async fn commit_input(
     let compose = |text: &str| {
         let label = &item.author_label;
         let rendered = render(label, author, labelled, text, reply.as_ref(), &notes);
-        chat_rules::prefix(line.as_deref(), rendered)
+        // Only Core names the rules of a chat, never the words of a message.
+        chat_rules::prefix(line.as_deref(), without_core_marks(&rendered))
     };
     let mut words = compose(text);
     if words.len() > MESSAGE_BYTES && !notes.is_empty() {
