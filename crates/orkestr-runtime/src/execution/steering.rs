@@ -181,7 +181,12 @@ impl CodexPump {
                     .is_some_and(|d| d.written_bytes() == 0)
         });
         if !unwritten {
-            return self.poll_steering(store).await;
+            let progress = self.poll_steering(store).await?;
+            if progress == SteeringProgress::Pending && self.source.eof {
+                // The native is gone: no answer can follow.
+                return Err(Blocker::Protocol);
+            }
+            return Ok(progress);
         }
         let write = self.source.steering.take().ok_or(Blocker::Protocol)?;
         let (Some(proof), Some(delivery)) = (write.proof, write.delivery) else {
