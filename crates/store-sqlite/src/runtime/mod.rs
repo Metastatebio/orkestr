@@ -8,6 +8,7 @@ use uuid::Uuid;
 mod bindings;
 mod claims;
 pub(crate) mod envelope;
+pub(crate) mod inbox_order;
 pub(crate) mod ledger;
 
 /// The canonical claim's result, including when a time-gated head can next

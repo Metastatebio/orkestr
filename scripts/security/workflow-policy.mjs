@@ -28,9 +28,11 @@ function permissions(value) {
 }
 // Image cache admission, release provenance collection and the question whether the
 // merge queue has tested a pushed commit use read-only Actions metadata.
-function actionsReadPermissions(job, filename) {
+function actionsReadPermissions(job, filename, id) {
   const value = job.permissions;
-  if (!["v2-image.yml", "release-debs.yml", "v2-rust.yml"].includes(filename) || !record(value) || !("actions" in value)) return false;
+  const queueQuestion = ["ci.yml", "v2-browser.yml"].includes(filename) && id === "queue";
+  if (!(queueQuestion || ["v2-image.yml", "release-debs.yml", "v2-rust.yml"].includes(filename)) ||
+    !record(value) || !("actions" in value)) return false;
   requirePolicy(Object.keys(value).sort().join(",") === "actions,contents" &&
     value.contents === "read" && value.actions === "read", "workflow_permissions");
   return true;
@@ -185,11 +187,11 @@ export function validateWorkflow(source, filename = "") {
     }
   }
   let actions = 0;
-  for (const job of Object.values(workflow.jobs)) {
+  for (const [id, job] of Object.entries(workflow.jobs)) {
     requirePolicy(record(job), "workflow_runner");
     requirePolicy(!["uses", "secrets", "container", "services", "environment"].some(key => key in job), "workflow_privileged_job");
     if ("permissions" in job && (iosSimulator || (!attestationJob(job) && !publishJob(job, filename) &&
-        !cachePruneJob(job, filename) && !actionsReadPermissions(job, filename)))) permissions(job.permissions);
+        !cachePruneJob(job, filename) && !actionsReadPermissions(job, filename, id)))) permissions(job.permissions);
     requirePolicy(githubHostedRunners.has(job["runs-on"]) || (iosSimulator && job["runs-on"] === "macos-15") ||
       awsRunnerJob(job, filename), "workflow_runner");
     requirePolicy(!job["continue-on-error"], "workflow_ignored_failure");

@@ -148,6 +148,35 @@ async fn a_turn_that_was_stopped_or_followed_is_not_offered() {
     case.finish().await;
 }
 
+/// The owner's message ran before a timer occurrence that had arrived first.
+/// The occurrence is the later turn, whatever the arrival order says.
+#[tokio::test]
+async fn a_broken_turn_that_a_newer_message_had_passed_is_offered() {
+    let case = LedgerCase::new().await;
+    let c = case.conversation("Broken").await;
+    case.timer_input(&c, "daily").await;
+    let author = Some(InputAuthor::Owner);
+    let asked = case.message(&c, "asked", "First this", author, true).await;
+    case.start_turn(&c, "turn-1").await;
+    assert_eq!(case.running_run(&c).await.1, asked);
+    case.finish_turn(&c, "turn-1").await;
+    case.start_turn(&c, "turn-2").await;
+    let run = case.running_run(&c).await.0;
+    case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
+    // A lost process leaves no Stop boundary.
+    execute(&case, "DELETE FROM production_held_inputs", &[]).await;
+    execute(&case, "DELETE FROM production_stop_boundaries", &[]).await;
+    let status = (case.store())
+        .execution_status(case.owner(), &c)
+        .await
+        .unwrap();
+    assert_eq!(status.unwrap().run_id, Some(RunId(run)), "the last turn");
+    let row = (run, BrokenCause::Interrupted, true);
+    assert_eq!(shown(&case, soon()).await, [row]);
+    assert!(start(&case, &c, run).await);
+    case.finish().await;
+}
+
 #[tokio::test]
 async fn a_paused_timer_chat_or_task_keeps_its_line_without_a_button() {
     let case = LedgerCase::new().await;

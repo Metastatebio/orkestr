@@ -176,7 +176,7 @@ test("publish run allowlist accepts docker/builtins only", () => {
 test("the image gate depends on the native candidates and publishing remains tag-only", async () => {
   const read = async name => parse(await fs.readFile(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8"));
   const image = await read("v2-image.yml");
-  assert.deepEqual(image.jobs.image.needs, ["linux-image-amd64", "linux-image-arm64"]);
+  assert.deepEqual(image.jobs.image.needs, ["queue", "linux-image-amd64", "linux-image-arm64"]);
   assert.match(image.jobs.image.steps[0].run, /test "\$AMD64" = success/);
   const publish = await read("v2-publish.yml");
   assert.deepEqual(publish.on.push.tags, ["v2.0.0-beta.*"]);
@@ -218,8 +218,9 @@ test("proposed landing contract preserves scans and requires durable evidence ga
     assert.ok(workflow.jobs[check]);
   }
   const secretGate = workflow.jobs["secret-policy"];
-  assert.equal(secretGate.if, "${{ always() && !cancelled() }}");
-  assert.equal(secretGate.needs, "secret-scan");
+  const unlessQueued = "needs.queue.outputs.queue-tested != 'true'";
+  assert.equal(secretGate.if, `\${{ always() && !cancelled() && ${unlessQueued} }}`);
+  assert.deepEqual(secretGate.needs, ["queue", "secret-scan"]);
   const secretEvidence = secretGate.steps[0];
   assert.match(secretEvidence.env.RESULT, /\.result/);
   assert.match(secretEvidence.env.EVIDENCE_ID, /outputs\.evidence-id/);
@@ -227,8 +228,9 @@ test("proposed landing contract preserves scans and requires durable evidence ga
   assert.match(secretEvidence.run, /test "\$RESULT" = success/);
 
   const dependencyGate = workflow.jobs["dependency-policy"];
-  assert.equal(dependencyGate.if, undefined);
-  assert.equal(dependencyGate.needs, undefined);
+  // Only a push of a commit the merge queue has checked skips the gate.
+  assert.equal(dependencyGate.if, `\${{ !cancelled() && ${unlessQueued} }}`);
+  assert.equal(dependencyGate.needs, "queue");
   assert.notEqual(dependencyGate["continue-on-error"], true);
   const scan = dependencyGate.steps.find(step => step.name?.startsWith("Exact lockfile"));
   assert.match(scan.run, /process\.exitCode = blocking \? 2 : 0/);

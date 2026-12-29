@@ -90,7 +90,34 @@ The merge queue lands the commit it tested. A push to `integration` therefore
 skips the four Rust parts when a merge-queue run of that commit is green. It
 runs them when one of their dependency caches is missing or older than the last
 change to `Cargo.lock` or `rust-toolchain.toml`, because only a push may save
-those caches. The images, the browser test and the short checks run on every push.
+those caches.
+
+The image, browser and general CI workflows ask the same question in a short
+hosted `queue` job. When the merge-queue run of the pushed commit is green, the
+push builds no image, runs no browser test and runs no general check: the
+release imports the queue run's files. The image jobs still run when the
+dependency image cache for the current inputs is missing, and the browser test
+when its Rust cache is missing or old. A push that did not come through the
+queue, a manual run and the schedule run everything. Hygiene runs on every
+push.
+
+A release that imports the push run of a queue-checked commit needs "Re-run all
+jobs" on **both** `v2-image.yml` and `ci.yml`: the import requires the CI checks
+to have succeeded in the push run, not to be skipped. Merge nothing until both
+re-runs are done, because a re-run shares the concurrency group of pushes to
+`integration`: the next push cancels it, and it cancels a push run still in
+progress. `packaging/release/produce_product_debs.py` accepts a native source
+(with or without enrolled capability packages) only from a push run unless it
+is a rollback, so for those the re-run is the only way; the queue import is no
+substitute.
+
+Locked releases also accept only push runs that really built their files. Before
+such a release, or one with a new native source, set the repository variable
+`ORKESTR_PUSH_RUNS_EVERYTHING` to `on` before the commit is merged: every push
+to `integration` then builds the images and runs the browser and general checks;
+the Rust parts keep their own rule. Remove it afterwards, as a step of the same
+release: nothing reminds anyone. The variable affects only runs that start after
+it is set.
 
 ## Ephemeral AWS runners
 

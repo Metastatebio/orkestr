@@ -30,6 +30,23 @@ fn queued_input() -> String {
     )
 }
 
+/// The last canonical Deep run of the current session. Inputs need not run in
+/// arrival order; every turn advances the binding generation.
+pub(crate) const LAST_RUN: &str = "SELECT r.id,r.state FROM session_bindings b CROSS JOIN production_runs r
+    ON r.rowid=(SELECT n.rowid FROM production_runs n WHERE n.session_id=b.id ORDER BY n.binding_generation DESC,n.rowid DESC LIMIT 1)
+    WHERE b.owner_id=? AND b.conversation_id=? AND b.role='deep' AND b.deep_slot=0 AND b.state!='retired' LIMIT 1";
+
+#[cfg(test)]
+#[tokio::test]
+async fn the_last_run_is_found_through_its_session() {
+    crate::query_plan_tests::assert_indexed(
+        LAST_RUN,
+        2,
+        &["production_runs_session_generation (session_id=?)"],
+    )
+    .await;
+}
+
 // Start at the proposal for the exact run so a status refresh can seek its event.
 const PENDING_COMPLETIONS: &str = "SELECT o.event_id FROM production_observations o
     CROSS JOIN events e ON e.id=o.event_id
@@ -111,8 +128,18 @@ impl Store {
             } else {
                 String::new()
             };
-            sqlx::query(&format!("SELECT id,state FROM production_runs WHERE owner_id=? AND conversation_id=? AND role='deep'{canonical} ORDER BY scope_sequence DESC LIMIT 1"))
-                .bind(owner.to_string()).bind(conversation.to_string()).fetch_optional(&mut *tx).await.map_err(db)?
+            // A session without a run yet leaves the one before it.
+            let last = sqlx::query(LAST_RUN)
+                .bind(owner.to_string())
+                .bind(conversation.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db)?;
+            match last {
+                Some(row) => Some(row),
+                None => sqlx::query(&format!("SELECT id,state FROM production_runs WHERE owner_id=? AND conversation_id=? AND role='deep'{canonical} ORDER BY scope_sequence DESC LIMIT 1"))
+                    .bind(owner.to_string()).bind(conversation.to_string()).fetch_optional(&mut *tx).await.map_err(db)?,
+            }
         };
         let has_queue = if exact_run.is_some() || fast_only {
             false

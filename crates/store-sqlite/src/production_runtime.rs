@@ -116,6 +116,9 @@ mod fast_continuity;
 mod fast_digest;
 #[path = "production_runtime/fast_lane/fast_rules.rs"]
 pub(crate) mod fast_rules;
+#[cfg(test)]
+#[path = "production_runtime/deep_lane/owner_first_tests.rs"]
+mod owner_first_tests;
 pub use fast_rules::{FAST_INPUT_BUDGET, FAST_NOTE_RESERVE};
 #[path = "production_runtime/fast_lane/fast_slots.rs"]
 mod fast_slots;
@@ -242,6 +245,7 @@ mod status_projection;
 pub use execution_window::{
     ConversationStatusSnapshot, LiveMapConversationSnapshot, WindowQueueSnapshot,
 };
+pub(crate) use status_projection::LAST_RUN;
 pub(crate) use status_projection::QUEUE_INTENT;
 #[path = "production_runtime/stopping/stop.rs"]
 mod stop;
