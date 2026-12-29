@@ -359,6 +359,9 @@ async fn the_owner_of_another_chat_is_no_proof() {
         thread: deep.conversation.to_string(),
         h: &h,
     };
+    let route = h.start().await;
+    wait_authority(&route).await;
+    // Taking the account wants an egress binding for each chat; these have none.
     let mut db = h.db().await;
     for (chat, owners) in [
         ("own-1", &MEMBERS[..]),
@@ -389,8 +392,6 @@ async fn the_owner_of_another_chat_is_no_proof() {
         }
     }
     let members = Arc::new(Mutex::new(vec!["owner@c.us", "sender@c.us", "guest@c.us"]));
-    let route = h.start().await;
-    wait_authority(&route).await;
     let leaf = serve(&h, &members).await;
     app.write("one", "Private question.").await;
     let line = "From Fixture App: new message, text in the app";
