@@ -178,6 +178,9 @@ pub struct LedgerGoal {
     pub state: GoalState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<GoalPace>,
+    /// Goal sessions in a row without a step, when the goal is stuck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck_sessions: Option<u32>,
     pub revision: i64,
     #[serde(default)]
     pub updated_ms: Option<i64>,

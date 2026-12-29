@@ -62,6 +62,18 @@ There is one overview per week, also after a restart or when the setting changes
 another chat. If WhatsApp is down, the message waits. 28 hours after its time (Tuesday
 noon) it is no longer sent and stays only in the app.
 
+## Daily list of what waits for you
+
+At 18:00 in the zone of the same setting, Core writes a second short list into the same
+chat, also without an AI run: every open question with the name of its chat, the oldest
+first, then the blockers on you in chats without a question. After 12 lines it gives only
+the number of the others. Answer in the chat that asks, in your own words.
+
+It is sent at most once a day, and only when it says something the last list did not.
+Nothing open means no message. An answered or closed question is not listed; a goal that
+waits for a later date comes back on that date. If WhatsApp is down until 22:00, the list
+stays only in the app. If Core is down from 18:00 to 18:30, there is none that day.
+
 ## Final reply footer
 
 Routine goal and task summaries are off by default. An opted-in final group

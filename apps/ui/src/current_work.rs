@@ -118,6 +118,9 @@ fn Goals(conversation: String, goals: Vec<LedgerGoal>) -> Element {
                         if let Some(due) = &goal.state.due { "by {due} · " }
                         {goal.pace.map(|pace| pace.label())}
                     }
+                    if let Some(sessions) = goal.stuck_sessions {
+                        p { class: "ledger-meta", "Stuck: {sessions} sessions without a step" }
+                    }
                     if let AdvisoryCheck::Date { date, .. } = &goal.work_fields.next_check {
                         p { class: "ledger-meta", "Next check: {date}" }
                     }

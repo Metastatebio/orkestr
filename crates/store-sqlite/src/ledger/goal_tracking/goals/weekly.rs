@@ -8,8 +8,8 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// From Monday 08:00 to Tuesday 12:00. After that the overview is not sent to
 /// WhatsApp any more, and one that is not written yet is skipped.
 const WEEKLY_OVERVIEW_OPEN_MS: i64 = 28 * 60 * 60 * 1000;
-/// Starts the request key of the post: `weekly-overview:<ISO week>:<deadline>`.
-/// Only Core writes such a key, one per week.
+/// Starts the request key of the post: `weekly-overview:<ISO week>:<deadline>`, and of
+/// the daily list in `needs_you.rs`. Only Core writes such a key, one per week or day.
 pub const WEEKLY_OVERVIEW_KEY: &str = "weekly-overview:";
 /// Goals listed by name. With the other lines the overview has at most 12.
 const NAMED: usize = 7;
@@ -99,7 +99,7 @@ pub(crate) async fn write_weekly_overview(
         .ok_or(ResourceError::NotFound)
 }
 
-async fn written(c: &mut Conn, owner: &str, key: &str) -> Result<bool> {
+pub(super) async fn written(c: &mut Conn, owner: &str, key: &str) -> Result<bool> {
     let week = key.rsplit_once(':').map_or(key, |(week, _)| week);
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM conversation_posts WHERE owner_id=? AND request_key GLOB ?)",
@@ -111,6 +111,16 @@ async fn written(c: &mut Conn, owner: &str, key: &str) -> Result<bool> {
     .map_err(unavailable)
 }
 
+/// One line of at most `max` characters.
+pub(super) fn short(text: &str, max: usize) -> String {
+    let clean = text.replace(char::is_control, " ");
+    let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
+}
+
 /// `goals` are the stored state, the chat and whether it changed this week.
 fn compose(
     goals: &[(String, String, bool)],
@@ -118,14 +128,6 @@ fn compose(
     needs_you: u64,
     list_link: &str,
 ) -> Result<String> {
-    let short = |text: &str| -> String {
-        let clean = text.replace(char::is_control, " ");
-        let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-        match line.char_indices().nth(80) {
-            Some((end, _)) => format!("{}…", &line[..end]),
-            None => line,
-        }
-    };
     let (mut late, mut named, mut counts) = (Vec::new(), Vec::new(), [0; 4]);
     for (state, chat, changed) in goals {
         let goal: GoalState = serde_json::from_str(state).map_err(unavailable)?;
@@ -133,7 +135,7 @@ fn compose(
             continue;
         };
         counts[pace as usize] += 1;
-        let mut line = format!("{} ({})", short(&goal.title), short(chat));
+        let mut line = format!("{} ({})", short(&goal.title, 80), short(chat, 80));
         if let Some(due) = &goal.due {
             let day = due.rsplit('-').collect::<Vec<_>>().join(".");
             line.push_str(&format!(", by {day}"));

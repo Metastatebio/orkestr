@@ -11,7 +11,8 @@ use crate::timers::{
 };
 
 impl Store {
-    /// Write this week's goals overview into its chat when it is due. True
+    /// Write this week's goals overview, or today's list of what waits for the
+    /// owner, into the owner's chat when it is due. True
     /// when this call wrote it; a second call or a restart adds nothing.
     pub async fn post_weekly_overview(
         &self,
@@ -29,9 +30,14 @@ impl Store {
         let now = crate::conversation_resources::now_ms();
         // Read before taking the writer lock; the write checks the week again.
         let mut read = self.pool.begin().await.map_err(db)?;
-        let draft = ledger::draft_weekly_overview(&mut read, owner, setting, list_link, now)
+        let mut draft = ledger::draft_weekly_overview(&mut read, owner, setting, list_link, now)
             .await
             .map_err(refused)?;
+        if draft.is_none() {
+            draft = ledger::draft_needs_you(&mut read, owner, setting, list_link, now)
+                .await
+                .map_err(refused)?;
+        }
         drop(read);
         let Some(draft) = draft else {
             return Ok(false);

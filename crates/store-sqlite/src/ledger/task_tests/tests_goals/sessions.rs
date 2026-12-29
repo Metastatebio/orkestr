@@ -164,6 +164,101 @@ async fn a_chat_works_on_its_goals_once_a_day_in_turn() {
 }
 
 #[tokio::test]
+async fn a_goal_without_a_step_is_stuck_after_three_sessions() {
+    let lab = Lab::new().await;
+    let id = goal(&lab, "Goal").await;
+    let task = lab.task("step").await;
+    let link = json!({"kind": "task.set_goal", "task_id": task, "goal_id": id,
+        "expected_revision": lab.detail(task).await.task.revision});
+    lab.owner("link", command(link)).await.unwrap();
+    let mark = json!({"kind": "work.progress.record", "subject": {"kind": "goal", "id": id},
+        "expected_revision": page(&lab).await.goals[0].revision, "progress_kind": "deliverable", "summary": "Report sent",
+        "evidence": {"kind": "message", "source_id": lab.input, "source_ms": 1,
+            "reason": "Synthetic", "verification": {"kind": "reported"}}});
+    lab.agent("mark", command(mark)).await.unwrap();
+    lab.agent("complete", complete(task)).await.unwrap();
+    lab.case.finish_turn(&lab.c, "turn-1").await;
+    pass(&lab, lab_now()).await;
+
+    let mut day = 0;
+    let stuck = async || page(&lab).await.goals[0].stuck_sessions;
+    let mut session = async || {
+        let (due, _) = planned(&lab).await;
+        let text = pass(&lab, due).await.remove(0);
+        day += 1;
+        run(&lab, &format!("day-{day}")).await;
+        text.contains("This goal is stuck: 3 sessions without a step")
+    };
+    for sessions in 1..=3 {
+        assert!(!session().await, "{sessions}");
+        assert_eq!(stuck().await, (sessions == 3).then_some(3));
+    }
+    assert!(session().await);
+    assert_eq!(stuck().await, Some(4));
+
+    // Each kind of step ends it: evidence for the goal, a completed task linked to it.
+    let last = "(SELECT max(due_ms)+1 FROM dormant_timer_claims)";
+    set_sql(&lab, "DROP TRIGGER ledger_evidence_fixed").await;
+    for step in [
+        format!("UPDATE ledger_evidence_refs SET recorded_ms={last}"),
+        format!("UPDATE ledger_tasks SET completion=json_set(completion,'$.completed_ms',{last})"),
+    ] {
+        set_sql(&lab, &step).await;
+        assert_eq!(stuck().await, None, "{step}");
+        for _ in 0..3 {
+            assert!(!session().await);
+        }
+        assert_eq!(stuck().await, Some(3));
+    }
+    // A session that was not told how to record a step does not count.
+    set_sql(
+        &lab,
+        "UPDATE messages SET text='An older release wrote this.'",
+    )
+    .await;
+    assert_eq!(stuck().await, None);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_goal_that_waits_for_the_owner_needs_a_question() {
+    const ASK: &str = "no question to him is open in this chat";
+    let lab = Lab::new().await;
+    let id = goal(&lab, "Goal").await;
+    let on = |owner: &str| json!({"blockers": [{"text": "Sign the form", "owner": owner}]});
+    lab.agent("on-chat", update(id, on("chat:Other")))
+        .await
+        .unwrap();
+    pass(&lab, lab_now()).await;
+    let (due, _) = planned(&lab).await;
+    let text = async |now| {
+        let mut c = lab.store().pool.acquire().await.unwrap();
+        let (owner, timer) = (lab.case.owner().to_string(), timer(&lab).await.namespace);
+        let next = goal_session::session(&mut c, &owner, &lab.c.to_string(), &timer, now);
+        next.await.unwrap().unwrap().1
+    };
+    assert!(!text(due).await.contains(ASK));
+    lab.agent("on-owner", update(id, on("owner")))
+        .await
+        .unwrap();
+    assert!(text(due).await.contains(ASK));
+    let open = lab.open("ask", ask("form", None)).await;
+    assert!(!text(due).await.contains(ASK));
+    lab.owner(
+        "answer",
+        respond(
+            open.id,
+            open.revision,
+            crate::ledger::tests_fixture::text("Yes"),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(text(due).await.contains(ASK));
+    lab.finish().await;
+}
+
+#[tokio::test]
 async fn a_late_run_is_left_out_and_a_waiting_one_gives_way() {
     let lab = Lab::new().await;
     let id = goal(&lab, "Goal").await;
