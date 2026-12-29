@@ -6,8 +6,8 @@ import unittest
 from protocol import CLIPPED_NOTE, MAX_OUTPUT_FRAME, MAX_REPLY_BYTES, Refused, clip_utf8, encode
 from test_protocol import opened, ready, request, turn
 
-RUNTIME_CLIP = (pathlib.Path(__file__).resolve().parent.parent
-                / "crates/orkestr-runtime/src/codex_rpc/turn/clip.rs")
+RUNTIME_TEXTS = (pathlib.Path(__file__).resolve().parent.parent
+                 / "crates/contracts/src/conversation_settings.rs")
 
 
 def turkish_reply(size=MAX_REPLY_BYTES + 19):
@@ -327,9 +327,9 @@ class OutputItems(unittest.TestCase):
         self.assertEqual(clip_utf8(sample, 9), (sample, False))
 
     def test_runtime_appends_the_same_note(self):
-        if not RUNTIME_CLIP.exists():
+        if not RUNTIME_TEXTS.exists():
             self.skipTest("Runtime source is not part of this tree")
-        self.assertIn(json.dumps(CLIPPED_NOTE), RUNTIME_CLIP.read_text())
+        self.assertIn(json.dumps(CLIPPED_NOTE), RUNTIME_TEXTS.read_text())
 
     def test_non_agent_items_never_become_tool_authority(self):
         channel = active()
