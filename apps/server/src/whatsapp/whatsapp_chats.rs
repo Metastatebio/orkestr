@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 pub const CONFIG_ENV: &str = "ORKESTR_V2_WHATSAPP_CHATS_CONFIG";
 const MAX_PARTICIPANTS: usize = 16;
 
-/// Installed files still carry settings of the retired adapter route: unknown keys are ignored.
+/// Installed files carry keys Core does not know: unknown keys are ignored.
 #[derive(Deserialize)]
 struct FileConfig {
     /// Owner WhatsApp ids added to every new group (`<digits>@c.us`).
@@ -561,13 +561,8 @@ mod onboarding_tests {
     }
 
     #[test]
-    fn an_installed_file_with_retired_adapter_settings_still_loads() {
-        let chats = config(json!({
-            "adapter_url": "http://127.0.0.1:1", "adapter_token": "a".repeat(32),
-            "remote_backend": "synthetic-v2", "fast_reply_policy": "owner_only",
-            "receiving_account_id": "a", "reply_account_id": "a", "reply_prefix": null,
-        }))
-        .unwrap();
+    fn a_minimal_file_loads_with_defaults_and_unknown_settings_are_ignored() {
+        let chats = config(json!({"unknown": 1})).unwrap();
         assert_eq!(
             (chats.max_outstanding_inputs(), chats.attachments()),
             (24, true)

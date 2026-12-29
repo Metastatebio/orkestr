@@ -423,13 +423,14 @@ async fn the_chat_changes_the_rhythm_like_that_of_any_timer() {
     pass(&lab, start).await;
     let (_, before) = planned(&lab).await;
     let change = AgentTimerCreate {
-        request_key: "three-times".into(),
+        request_key: "every-four-hours".into(),
         label: "work on goals".into(),
+        // Around the clock and without clock changes: the next one is always four hours later.
         schedule: AgentTimerSchedule::Calendar {
-            timezone: "Europe/Berlin".into(),
+            timezone: "UTC".into(),
             weekdays: vec![],
-            start_minute: 9 * 60 + 5,
-            end_minute: 17 * 60 + 5,
+            start_minute: 5,
+            end_minute: 20 * 60 + 5,
             every_hours: 4,
             minutes: vec![5],
         },
