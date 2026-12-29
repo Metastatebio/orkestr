@@ -280,7 +280,10 @@ async fn cancelled_command_acknowledgement_never_restores_execution_authority() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn duplicate_grant_and_reopened_store_cannot_reissue_consumed_authority() {
     let x = fixture().await;
-    let grant = delegated(&x, 1).await;
+    // The longest lifetime: opening the store again can take seconds on a busy
+    // machine, and an expired grant is refused before its state is read.
+    let lifetime_ms = 30_000;
+    let grant = delegated_for(&x, 1, lifetime_ms).await;
     let duplicate = duplicate(&grant);
     let WorkspaceExecConsumption::Launch(launch) =
         x.f.handle
@@ -322,7 +325,7 @@ async fn duplicate_grant_and_reopened_store_cannot_reissue_consumed_authority() 
                 &x.parent,
                 &call(1),
                 "printf operational",
-                5000
+                lifetime_ms
             )
             .await
             .unwrap(),

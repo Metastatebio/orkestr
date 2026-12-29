@@ -182,6 +182,9 @@ fn call(number: u64) -> WorkspaceExecNativeCall {
     }
 }
 async fn delegated(x: &Fixture, number: u64) -> WorkspaceExecDelegation {
+    delegated_for(x, number, 5000).await
+}
+async fn delegated_for(x: &Fixture, number: u64, lifetime_ms: u32) -> WorkspaceExecDelegation {
     let WorkspaceExecAdmission::Fresh(grant) =
         x.f.handle
             .delegate_native_workspace_exec(
@@ -189,7 +192,7 @@ async fn delegated(x: &Fixture, number: u64) -> WorkspaceExecDelegation {
                 &x.parent,
                 &call(number),
                 "printf operational",
-                5000,
+                lifetime_ms,
             )
             .await
             .unwrap()
