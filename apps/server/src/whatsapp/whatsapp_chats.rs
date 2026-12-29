@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 pub const CONFIG_ENV: &str = "ORKESTR_V2_WHATSAPP_CHATS_CONFIG";
 const MAX_PARTICIPANTS: usize = 16;
 
-/// Unknown keys are ignored.
+/// Installed files carry keys Core does not know: unknown keys are ignored.
 #[derive(Deserialize)]
 struct FileConfig {
     /// Owner WhatsApp ids added to every new group (`<digits>@c.us`).
