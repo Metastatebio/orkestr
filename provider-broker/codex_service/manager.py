@@ -87,8 +87,9 @@ class Manager:
     def start(self):
         require(not self.closed and self.child is None, "manager_already_started")
         environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **self.package.whatsapp_environment()}
-        if "ORKESTR_V2_POSTFIX_CONFIG" in os.environ:
-            environment["ORKESTR_V2_POSTFIX_CONFIG"] = os.environ["ORKESTR_V2_POSTFIX_CONFIG"]
+        for name in ("ORKESTR_V2_POSTFIX_CONFIG", "ORKESTR_V2_STEER_WAITING_OWNER"):
+            if name in os.environ:
+                environment[name] = os.environ[name]
         require(ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0, "root_subreaper")
         package = self.package
         from .qualification import start

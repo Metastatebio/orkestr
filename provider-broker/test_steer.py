@@ -3,7 +3,7 @@ import copy
 import unittest
 from protocol import Refused
 import test_control
-from test_protocol import request
+from test_protocol import request, turn
 
 
 def steer():
@@ -39,7 +39,7 @@ class SteerTests(unittest.TestCase):
             with self.assertRaises(Refused):request(self.active(),frame,'SteerExecution',7)
         for method in ('BrokerMetadata','CommitExecution'):
             with self.assertRaises(Refused):request(self.active(),steer(),method,7)
-        for state in ('terminal','cancelled','worker','tool'):
+        for state in ('cancelled','worker','tool'):
             channel=self.active()
             if state=='worker':channel.role='worker'
             elif state=='tool':channel.tool_enabled=True
@@ -54,4 +54,29 @@ class SteerTests(unittest.TestCase):
         with self.assertRaises(Refused):request(channel,copy.deepcopy(steer()),'SteerExecution',8)
         channel.provider({'method':'turn/completed','params':{'threadId':'synthetic-native',
             'turn':{'id':'synthetic-turn','status':'completed'}}})
-        with self.assertRaises(Refused):channel.provider({'id':steer()['id'],'result':{'turnId':'synthetic-turn'}})
+        # The reply may cross the end of its turn. It is told once.
+        reply=channel.provider({'id':steer()['id'],'result':{'turnId':'synthetic-turn'}})
+        self.assertEqual(reply['id'],7)
+        self.assertIsNone(channel.provider({'id':steer()['id'],'result':{'turnId':'synthetic-turn'}}))
+
+    def test_a_steer_after_the_end_of_the_turn_is_refused_and_not_forwarded(self):
+        channel=self.active();channel.terminal=True
+        forwarded,reply=request(channel,steer(),'SteerExecution',7)
+        self.assertIsNone(forwarded)
+        self.assertEqual((reply['id'],reply['result']['frame']),(7,{'id':steer()['id'],'error':{'code':0}}))
+        with self.assertRaises(Refused):request(channel,steer(),'SteerExecution',8)
+
+    def test_refusal_is_closed_and_an_outstanding_reply_holds_nothing_up(self):
+        channel=self.active();request(channel,steer(),'SteerExecution',7)
+        reply=channel.provider({'id':steer()['id'],'error':{'code':-32600,'message':'private detail'}})
+        self.assertEqual(reply['result']['frame'],{'id':steer()['id'],'error':{'code':-32600}})
+        channel=self.active();request(channel,steer(),'SteerExecution',7)
+        interrupt={'id':5,'method':'turn/interrupt','params':{'threadId':'synthetic-native','turnId':'synthetic-turn'}}
+        self.assertEqual(request(channel,interrupt,'CancelExecution',8),(interrupt,None))
+        self.assertEqual(channel.provider({'id':5,'result':{}})['id'],8)
+        channel=self.active();request(channel,steer(),'SteerExecution',7)
+        channel.provider({'method':'turn/completed','params':{'threadId':'synthetic-native',
+            'turn':{'id':'synthetic-turn','status':'completed'}}})
+        following=turn();following['id']=8;following['params']['clientUserMessageId']='synthetic-message-2'
+        request(channel,following,'CommitExecution',8)
+        self.assertIsNone(channel.provider({'id':steer()['id'],'result':{'turnId':'synthetic-turn'}}))

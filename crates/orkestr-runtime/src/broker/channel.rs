@@ -14,6 +14,8 @@ pub(crate) struct BrokerChannel {
     desk: DeskState,
     steering: Option<steering::Correlation>,
     steering_ids: std::collections::HashSet<String>,
+    /// Requests of steers nobody waits for any more; their replies are dropped.
+    forgotten_steers: std::collections::HashSet<u64>,
     native: Option<String>,
     lineage: Option<std::sync::Arc<()>>,
     next: u64,
@@ -55,6 +57,7 @@ impl OwnedMetadataHandle {
             desk: DeskState::default(),
             steering: None,
             steering_ids: std::collections::HashSet::new(),
+            forgotten_steers: std::collections::HashSet::new(),
             native: None,
             lineage: self.lineage,
             next: 2,
@@ -125,6 +128,15 @@ impl BrokerChannel {
             return Err(Blocker::Protocol);
         }
         self.preparation = Some(Preparation::Written);
+        if self
+            .steering
+            .as_ref()
+            .is_some_and(|steer| steer.outer == proof.outer)
+        {
+            // Its reply is told apart by ID: tool results, an interrupt and
+            // the end of the turn do not wait for it.
+            self.pending = None;
+        }
         Ok(())
     }
 
@@ -205,6 +217,7 @@ impl BrokerChannel {
             self.poisoned = true;
             return Err(Blocker::Protocol);
         }
+        self.forget_steering();
         self.retired_turns
             .insert(self.active_turn.take().ok_or(Blocker::Protocol)?);
         self.terminal_observed = false;
@@ -362,10 +375,14 @@ impl BrokerChannel {
             || self.steering.is_some())
             && self.active_turn.is_some()
             && value.get("method").and_then(Value::as_str) == Some("BrokerOutput");
+        let steer_reply = self
+            .steer_reply_id(&value)
+            .or_else(|| self.steer_not_forwarded(&value));
         if self.pending.is_some()
             && self.preparation.is_some()
             && self.preparation != Some(Preparation::Written)
             && !cancelling_output
+            && steer_reply.is_none()
         {
             return Err(Blocker::Protocol);
         }
@@ -421,7 +438,10 @@ impl BrokerChannel {
             self.observe_turn(frame)?;
             return Ok(Some(frame.clone()));
         }
-        let (outer, inner) = self.pending.ok_or(Blocker::Protocol)?;
+        let (outer, inner) = match steer_reply {
+            Some(outer) => (outer, None),
+            None => self.pending.ok_or(Blocker::Protocol)?,
+        };
         if value.get("id").and_then(Value::as_u64) != Some(outer) {
             return Err(Blocker::Protocol);
         }
@@ -432,9 +452,10 @@ impl BrokerChannel {
             return Err(Blocker::Protocol);
         }
         let frame = result.get("frame").ok_or(Blocker::Protocol)?;
-        if self.steering.is_some() {
-            self.receive_steering(frame)?;
-            self.pending = None;
+        if steer_reply.is_some() {
+            if !self.forgotten_steers.remove(&outer) {
+                self.receive_steering(frame)?;
+            }
             return Ok(None);
         }
         match inner {

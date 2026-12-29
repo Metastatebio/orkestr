@@ -56,7 +56,7 @@ pub(super) fn clean(text: &str, most: usize) -> String {
 
 /// `text` on one line, unless something in it looks like a password or secret.
 pub(super) fn safe(text: &str) -> Option<String> {
-    let text = clean(text, 4000);
+    let text = clean(text, usize::MAX);
     (!text.contains("[left out]") && !text.contains("[redacted]")).then_some(text)
 }
 
@@ -210,6 +210,7 @@ fn passwords_and_secrets_are_left_out_of_what_is_told() {
     assert_eq!(clean(text, 200), "Hello [left out] Bye Bearer [redacted]");
     assert_eq!(clean("abcdef", 3), "abc…");
     assert_eq!(safe("My OTP is 1234").or(safe("a\nnew parola")), None);
+    assert_eq!(safe(&format!("{}\nMy PIN\nparola", "x".repeat(5000))), None);
     assert_eq!(safe(" Our\nfootprint ").unwrap(), "Our footprint");
     let items = std::iter::repeat_with(|| json!("x".repeat(998))).take(5);
     assert_eq!(fitting(items).len(), 2);

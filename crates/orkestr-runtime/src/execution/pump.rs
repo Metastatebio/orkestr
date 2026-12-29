@@ -166,7 +166,7 @@ impl CodexOutput {
             return Ok(());
         }
         let broker = self.broker.as_mut().ok_or(Blocker::Protocol)?;
-        if let Some(steering) = self.steering.as_mut() {
+        if let Some(steering) = self.steering.as_mut().filter(|steer| steer.unprepared()) {
             steering.prepare(broker)
         } else if let Some(tool) = self.workspace_write.as_mut() {
             tool.prepare(broker)

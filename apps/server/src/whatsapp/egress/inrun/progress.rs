@@ -17,7 +17,7 @@ use super::ledger::{self, RecordKind};
 use super::pytext::{int, len};
 use super::questions::{export_question, repeats_question, QUESTION_PREFIX};
 use super::run::{provider_identity, PayloadRead, RunStatus};
-use super::state::{Hold, InputState, WebWatchState};
+use super::state::{Added, Hold, InputState, WebWatchState};
 use super::updates;
 use super::{Chat, Emit, InRunKind, PassError, Policy, PseudoParent, RunReads};
 
@@ -103,6 +103,29 @@ fn read(reads: &dyn RunReads, payload_id: &str) -> Result<super::run::Payload, P
     }
 }
 
+/// Whether the run's newest text is the first one it began after the chat added
+/// a message to it. That one does not wait for the pace of the notes.
+fn answers_added(input: &mut InputState, status: &RunStatus, reads: &dyn RunReads) -> bool {
+    let Some(added) = &input.added else {
+        return false;
+    };
+    let text = match status.payload_id.as_deref().map(|id| reads.payload(id)) {
+        Some(PayloadRead::Found(payload)) => payload.text.unwrap_or_default(),
+        Some(_) => return false,
+        None => String::new(),
+    };
+    match added {
+        // A text the turn still writes on is the old one.
+        Added::After(old) if old.is_empty() || !text.starts_with(old.as_str()) => {
+            !py_strip(&text).is_empty()
+        }
+        _ => {
+            input.added = Some(Added::After(text));
+            false
+        }
+    }
+}
+
 /// `Worker.capture_progress`: export a distinct intermediate payload of the
 /// input's own running run, bounded and spaced.
 pub fn capture_progress(
@@ -120,6 +143,7 @@ pub fn capture_progress(
         return Ok(());
     };
     let run = status.run_id.as_deref();
+    let answers_added = answers_added(input, status, reads);
     let Some(payload_id) = status.payload_id.as_deref() else {
         return Ok(());
     };
@@ -140,7 +164,7 @@ pub fn capture_progress(
         return Ok(());
     }
     let last = input.progress_at.or(input.admitted_at).unwrap_or(now);
-    if !note_due(policy, input.progress_seen.len(), last, now) {
+    if !answers_added && !note_due(policy, input.progress_seen.len(), last, now) {
         return Ok(());
     }
     if still_held(input.progress_hold.as_ref(), payload_id, now) {
@@ -178,9 +202,14 @@ pub fn capture_progress(
     };
     let text = cut(text);
     // `Ledger.add_progress`: at most three progress notes per input.
-    if !policy.long_task_notes && ledger::progress_notes(&chat.records, &input.id) >= PROGRESS_LIMIT
+    if !answers_added
+        && !policy.long_task_notes
+        && ledger::progress_notes(&chat.records, &input.id) >= PROGRESS_LIMIT
     {
         return Ok(());
+    }
+    if answers_added {
+        input.added = None;
     }
     let source_key = input_source_key(&input.id, payload_id);
     let mut identity = provider_identity(run, Some(status));

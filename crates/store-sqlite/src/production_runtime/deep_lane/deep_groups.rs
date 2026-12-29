@@ -53,7 +53,7 @@ fn burst_max_wait_ms(quiet_ms: i64) -> i64 {
 const ARRIVED_MS: &str = "(SELECT CAST((julianday(e.occurred_at)-2440587.5)*86400000 AS INTEGER) FROM events e WHERE e.id=i.event_id)";
 
 /// The input is a verified owner chat message with its own ordinary turn.
-const OWNER_INPUT: &str = "EXISTS(SELECT 1 FROM message_authors a WHERE a.message_id=i.message_id AND a.author='owner') AND NOT EXISTS(SELECT 1 FROM dormant_timer_inputs t WHERE t.event_id=i.event_id) AND NOT EXISTS(SELECT 1 FROM production_steering s WHERE s.event_id=i.event_id) AND NOT EXISTS(SELECT 1 FROM thread_asks q WHERE q.input_event_id=i.event_id)";
+pub(in crate::production_runtime) const OWNER_INPUT: &str = "EXISTS(SELECT 1 FROM message_authors a WHERE a.message_id=i.message_id AND a.author='owner') AND NOT EXISTS(SELECT 1 FROM dormant_timer_inputs t WHERE t.event_id=i.event_id) AND NOT EXISTS(SELECT 1 FROM production_steering s WHERE s.event_id=i.event_id) AND NOT EXISTS(SELECT 1 FROM thread_asks q WHERE q.input_event_id=i.event_id)";
 
 /// The queued inputs behind `head`, in arrival order, with what grouping
 /// needs to know about each (see `form`).
@@ -252,7 +252,7 @@ async fn members(
     head: i64,
     run: &str,
 ) -> Result<Vec<SqliteRow>> {
-    let rows = sqlx::query(&format!("SELECT i.sequence,i.message_id,i.event_id,m.text,m.request_key,coalesce({ARRIVED_MS},0) AS arrived_ms FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id WHERE i.conversation_id=? AND i.sequence>=? AND i.admitted_run_id=? AND i.state='consumed' ORDER BY i.sequence LIMIT ?"))
+    let rows = sqlx::query(&format!("SELECT i.sequence,i.message_id,i.event_id,m.text,m.request_key,coalesce({ARRIVED_MS},0) AS arrived_ms FROM reasoning_inbox i JOIN messages m ON m.id=i.message_id WHERE i.conversation_id=? AND i.sequence>=? AND i.admitted_run_id=? AND i.state='consumed' AND NOT {UNWRITTEN} ORDER BY i.sequence LIMIT ?"))
         .bind(conversation).bind(head).bind(run).bind(DEEP_GROUP_MAX_INPUTS as i64 + 1)
         .fetch_all(&mut *conn).await.map_err(db)?;
     Ok(if rows.len() >= 2 { rows } else { Vec::new() })

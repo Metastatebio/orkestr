@@ -443,11 +443,11 @@ async fn a_key_opens_only_the_voice_routes_and_only_an_open_voice_chat() {
     for body in [
         json!({"request_id":"empty","text":"  "}),
         json!({"request_id":"more","text":"Hi","owner_input_source":"web_composer"}),
-        json!({"request_id":"long","text":"x".repeat(4001)}),
         json!({"text":"Hi"}),
     ] {
         let (status, refused) = call(&lab.app, &key, TURN, Some(body)).await;
         assert_eq!((status, &refused["status"]), (400, &json!("invalid")));
+        assert_eq!(refused.get("code"), None);
     }
     let (status, today) = call(&lab.app, &key, TODAY, None).await;
     assert_eq!((status, &today["inbox"]["rows"]), (200, &json!([])));
@@ -535,6 +535,27 @@ async fn a_note_goes_only_to_the_very_chat_the_model_was_told_of() {
     let sent = store.mcp_voice_note(&key, &resource, "q", MODEL, (chat, "Hi"), say, now_ms());
     assert_eq!(sent.await, Err("this_chat_changed"));
     assert_eq!(lab.notes().await, []);
+}
+
+#[tokio::test]
+async fn a_question_too_long_and_one_with_a_secret_have_their_own_codes() {
+    let lab = lab(|_, _| say("Hi.")).await;
+    let key = lab.key("Watch").await;
+    // The limit counts bytes.
+    assert_eq!(lab.ask(&key, "fits", &"ü".repeat(2000)).await.0, 200);
+    let long = "ü".repeat(2000) + "x";
+    let secret = "My password is hunter2";
+    for (id, text, expected, code) in [
+        ("long", long.clone(), 413, "too_long"),
+        ("secret", secret.into(), 400, "secret"),
+        ("both", format!("{long}\n{secret}"), 400, "secret"),
+    ] {
+        let (status, refused) = lab.ask(&key, id, &text).await;
+        assert_eq!((status, &refused["code"]), (expected, &json!(code)), "{id}");
+        assert_eq!(refused["status"], "invalid", "{id}");
+        assert!(refused["spoken"].is_string(), "{id}");
+    }
+    assert_eq!(lab.told.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

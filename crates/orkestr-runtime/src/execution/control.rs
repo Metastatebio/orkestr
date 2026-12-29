@@ -77,10 +77,11 @@ impl CodexPump {
                     self.source.scope.clone(),
                 )
                 .map_err(|_| Blocker::StaleLease)?;
-                if self.source.steering.is_some() {
+                if self.source.steering_unwritten() {
                     self.source.child.quarantine();
                     return Err(Blocker::Protocol);
                 }
+                self.source.forget_steering();
                 self.source.capacity.abandon();
                 self.source.stream.adopt_stop()?;
                 self.source.workspace_write = None;
@@ -101,12 +102,13 @@ impl CodexPump {
             let writing = PendingWrite::new(&frame)?;
             // The issued cancellation retires a pending tool locally. Any
             // unfinished result write is quarantined by channel correlation.
-            if self.source.steering.is_some() {
-                // An unresolved consumed steer cannot be retried or relabelled
-                // as an interrupt. Core already committed cancellation.
+            if self.source.steering_unwritten() {
+                // A steer that is only partly written cannot be retried or
+                // followed by an interrupt. Core already committed cancellation.
                 self.source.child.quarantine();
                 return Err(Blocker::Protocol);
             }
+            self.source.forget_steering();
             self.source.workspace_write = None;
             let (lineage, bytes) = self
                 .source

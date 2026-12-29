@@ -126,7 +126,11 @@ again.
 
 Each answer has a `status` (`answered`, `working`, `failed`, `none`) and
 `spoken`, up to 600 characters without Markdown; `more` says that the voice chat
-has the rest. Refusals carry a `spoken` sentence too.
+has the rest. Refusals carry a `spoken` sentence too. Two of them also have a
+`code`: `secret` (400) for a question that looks like it holds a password or
+secret, and `too_long` (413) for one over 4000 bytes. One that is both is a
+`secret`, so the app may keep the words of a `too_long` one. A body over 64 KiB
+is not read; it gets 400 without a code.
 
 The app can sign in instead of asking for a pasted key: the same consent flow with
 PKCE, one of the fixed clients `orkestr-voice-iphone` and `orkestr-voice-watch`,

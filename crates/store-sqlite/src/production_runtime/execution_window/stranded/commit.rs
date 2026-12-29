@@ -110,7 +110,10 @@ pub(super) async fn commit_turns(
             .bind(event).bind(run).bind(clock)
             .execute(&mut *tx).await.map_err(db)?;
     }
-    super::release_inputs(tx, &id, p.window_id, &plan.release, false).await?;
+    let mut release = plan.release.clone();
+    release
+        .extend(crate::production_runtime::steering::hand_back_unwritten(tx, &p.window_id).await?);
+    super::release_inputs(tx, &id, p.window_id, &release, false).await?;
     // Post-condition: the whole context is now canonically terminal.
     let unresolved: i64 = sqlx::query_scalar("SELECT count(*) FROM production_runs r WHERE r.context_id=? AND NOT EXISTS(SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=r.id)")
         .bind(&plan.context).fetch_one(&mut *tx).await.map_err(db)?;
@@ -178,6 +181,6 @@ pub(super) async fn commit_turns(
         return Err(RuntimeStoreError::Fenced);
     }
     // Only now no window is left that could still use a claim of theirs.
-    super::requeue::requeue_released(tx, &plan.release).await?;
+    super::requeue::requeue_released(tx, &release).await?;
     Ok(released)
 }

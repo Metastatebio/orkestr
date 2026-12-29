@@ -178,6 +178,7 @@ impl Store {
         if !matches!(outcome.as_str(), "accepted" | "stopped") {
             return Err(RuntimeStoreError::Fenced);
         }
+        crate::production_runtime::steering::hand_back_unwritten(&mut tx, &window).await?;
         // The manager can already own the join key and event. Keep that
         // association intact after a platform Stop.
         let keep_joins = outcome == "stopped"

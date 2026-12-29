@@ -576,6 +576,36 @@ async fn text_steered_into_the_turn_before_a_request_is_in_its_proof() {
         .await
         .unwrap();
     assert_eq!(texts(&first), ["Synthetic owner input"]);
+    // A text that waited in the queue first counts from when the turn took it,
+    // however early it came in.
+    let filed = proofs[2].recorded_at_ms;
+    for (taken, seen) in [(filed + 1, 1), (filed - 1, 2)] {
+        sqlx::query(
+            "UPDATE production_steering SET written_bytes=1,browser_token_hash='core-queue:'||?",
+        )
+        .bind(taken)
+        .execute(&f.store.pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE reasoning_inbox SET admitted_run_id=?1 WHERE event_id=(SELECT event_id FROM production_steering)")
+            .bind(parent.parent.run.run_id.to_string())
+            .execute(&f.store.pool)
+            .await
+            .unwrap();
+        let proof = f
+            .store
+            .root_intake(
+                reviewer,
+                &f.owner,
+                &f.conversation,
+                &RootIntakeQuery {
+                    operation_id: proofs[2].operation_id,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(texts(&proof).len(), seen);
+    }
     f.store.close().await;
     std::fs::remove_dir_all(f.root).unwrap();
 }

@@ -59,6 +59,7 @@ async fn populated_schema44_copy_first_upgrade_preserves_every_old_row_and_has_n
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         workspace_check: None,
         deep_burst_quiet_ms: 0,
+        steer_waiting: Default::default(),
         agent_timer_daily: Default::default(),
         goal_completion_pilot: None,
         coordinator_config: None,

@@ -6,7 +6,7 @@ use crate::Store;
 /// Admission re-checks source continuations, ledger continuations, cut
 /// retries and the order of the queue, reading tables the historical schema lacks. CHECK(0) forbids
 /// every insert.
-const ADMISSION_GUARDS: [(&str, &str); 6] = [
+const ADMISSION_GUARDS: [(&str, &str); 7] = [
     (
         "source_admission_fences",
         "CREATE TABLE source_admission_fences (message_id TEXT CHECK(0), source_run_id TEXT, expected_provider_generation INTEGER, source_native_session_id TEXT, source_provider TEXT, source_binding_generation INTEGER)",
@@ -30,6 +30,11 @@ const ADMISSION_GUARDS: [(&str, &str); 6] = [
     (
         "thread_asks",
         "CREATE TABLE thread_asks (input_event_id TEXT CHECK(0), reply_event_id TEXT)",
+    ),
+    // The inputs of a turn leave out one that was never written into it.
+    (
+        "production_steering",
+        "CREATE TABLE production_steering (event_id TEXT CHECK(0), state TEXT, written_bytes INTEGER)",
     ),
 ];
 
