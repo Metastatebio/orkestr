@@ -458,7 +458,7 @@ pub(super) fn split_lost(text: &str) -> (&str, &str) {
 }
 
 /// A composed text up to its file notes (`lost_note`, `notes`).
-pub(super) fn without_notes(text: &str) -> &str {
+pub(crate) fn without_notes(text: &str) -> &str {
     let files = format!("\n\n[{WHATSAPP_FILES} ");
     let end = [LOST, files.as_str()]
         .iter()
