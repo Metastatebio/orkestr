@@ -60,6 +60,14 @@ impl Store {
                 continue;
             };
             let actor = responsible(&row, &page.goals, &work);
+            // A wait is news for the owner only when he must act or a deadline is near.
+            let deadline = (work.detail.as_deref()).is_some_and(|d| d.starts_with("Deadline near"));
+            if work.state == ThreadWorkState::Waiting
+                && actor.as_deref() != Some("You")
+                && !deadline
+            {
+                continue;
+            }
             let done = row
                 .completion
                 .as_deref()
@@ -138,6 +146,44 @@ mod tests {
         assert!(!serde_json::to_string(&rows)
             .unwrap()
             .contains("private-question"));
+        lab.finish().await;
+    }
+
+    #[tokio::test]
+    async fn a_wait_is_reported_only_when_the_owner_must_act() {
+        let lab = Lab::new().await;
+        let task = lab.task("one").await;
+        let day = lab_now() / 86_400_000 + 2;
+        lab.agent("wait", wait(task, day * 86_400_000))
+            .await
+            .unwrap();
+        lab.case.finish_turn(&lab.c, "turn-1").await;
+        let read = async || {
+            let store = lab.store();
+            let rows = store.ledger_whatsapp_activity(lab.case.adapter(), lab.case.owner(), &lab.c);
+            rows.await.unwrap().unwrap()
+        };
+        assert!(read().await.is_empty());
+
+        let label =
+            "SELECT 'Waiting until '||strftime('%Y-%m-%d %H:%M UTC',until_ms/1000,'unixepoch')
+            ||' · '||description FROM ledger_dependencies";
+        let label: String = sqlx::query_scalar(label)
+            .fetch_one(&lab.store().pool)
+            .await
+            .unwrap();
+        let fields = serde_json::json!({"kind": "work.fields.update",
+            "subject": {"kind": "task", "id": task},
+            "expected_revision": lab.detail(task).await.task.revision,
+            "wait": {"kind": "conditions", "conditions": [{"condition": "Access is given",
+                "actor": {"kind": "owner"}, "reason": label}]}});
+        lab.owner("fields", serde_json::from_value(fields).unwrap())
+            .await
+            .unwrap();
+        let rows = read().await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].work.state, ThreadWorkState::Waiting);
+        assert_eq!(rows[0].actor.as_deref(), Some("You"));
         lab.finish().await;
     }
 }
