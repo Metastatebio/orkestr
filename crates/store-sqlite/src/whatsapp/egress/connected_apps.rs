@@ -62,17 +62,23 @@ impl Store {
 
     /// Whose accounts are the owner's in this chat.
     ///
-    /// A chat created on Core has no alias for the sending account and may have
-    /// none for the owner's own, so the owner's aliases in every chat of the
-    /// account count.
+    /// The owner role alone is no proof: a chat someone else runs names him as
+    /// its owner. A chat created on Core, in turn, may name no number at all. So
+    /// an account counts when more than half of the sending account's chats that
+    /// name owner numbers name this one.
     pub async fn whatsapp_owner_accounts(&self, binding_id: &str) -> Result<OwnerAccounts> {
         let mut conn = self.pool.acquire().await.map_err(db)?;
         let ids = sqlx::query_scalar(
-            "SELECT DISTINCT a.sender_id FROM whatsapp_ingress_bindings here
-             JOIN whatsapp_ingress_bindings b
-               ON b.account_id=here.account_id AND b.owner_id=here.owner_id
-             JOIN whatsapp_ingress_aliases a ON a.binding_id=b.binding_id
-             WHERE here.binding_id=? AND a.role='owner' AND a.active=1",
+            "WITH named AS (SELECT DISTINCT a.binding_id,a.sender_id
+               FROM whatsapp_ingress_bindings here
+               JOIN whatsapp_ingress_bindings b
+                 ON b.account_id=here.account_id AND b.owner_id=here.owner_id
+                AND b.state='enabled'
+               JOIN whatsapp_ingress_aliases a ON a.binding_id=b.binding_id
+               WHERE here.binding_id=? AND a.role='owner' AND a.active=1
+                 AND instr(a.sender_id,'@')>0)
+             SELECT sender_id FROM named GROUP BY sender_id
+             HAVING count(*)*2>(SELECT count(DISTINCT binding_id) FROM named)",
         )
         .bind(binding_id)
         .fetch_all(&mut *conn)

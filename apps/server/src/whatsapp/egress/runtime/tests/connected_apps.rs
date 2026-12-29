@@ -347,3 +347,59 @@ async fn a_silent_session_holds_up_a_pass_only_once() {
     );
     route.shutdown().await;
 }
+
+/// Someone who runs another chat has the owner role there. He is still a guest
+/// in the owner's group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owner_of_another_chat_is_no_proof() {
+    let h = chat().await;
+    let deep = deep(&h).await;
+    let app = App {
+        token: sign_in(&h, &deep, "fixture-app", "Fixture App").await,
+        thread: deep.conversation.to_string(),
+        h: &h,
+    };
+    let mut db = h.db().await;
+    for (chat, owners) in [
+        ("own-1", &MEMBERS[..]),
+        ("own-2", &MEMBERS[..]),
+        ("other", &["guest@c.us", "sender@c.us"][..]),
+    ] {
+        sqlx::query(
+            "INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,
+                conversation_id,state,pending_limit)
+             SELECT ?1,account_id,?1||'@g.us',chat_kind,owner_id,conversation_id,'enabled',8
+             FROM whatsapp_ingress_bindings WHERE binding_id=?2",
+        )
+        .bind(chat)
+        .bind(BINDING)
+        .execute(&mut db)
+        .await
+        .unwrap();
+        for owner in owners {
+            sqlx::query(
+                "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label,active)
+                 VALUES(?,?,'owner','owner','Owner',1)",
+            )
+            .bind(chat)
+            .bind(owner)
+            .execute(&mut db)
+            .await
+            .unwrap();
+        }
+    }
+    let members = Arc::new(Mutex::new(vec!["owner@c.us", "sender@c.us", "guest@c.us"]));
+    let route = h.start().await;
+    wait_authority(&route).await;
+    let leaf = serve(&h, &members).await;
+    app.write("one", "Private question.").await;
+    let line = "From Fixture App: new message, text in the app";
+    wait_send_text(&h, line).await;
+    *members.lock().unwrap() = MEMBERS.to_vec();
+    app.write("two", "Question to the owner's own group.").await;
+    wait_send_text(&h, "Question to the owner's own group.").await;
+    let texts = deep.settled("guest").await;
+    all(&texts, &[(line, 1), ("Private question.", 0)]);
+    route.shutdown().await;
+    leaf.abort();
+}

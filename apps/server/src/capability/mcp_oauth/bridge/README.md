@@ -190,7 +190,8 @@ Core does not own now, reports
 `known: false`, `complete: false` and null times. The answer can still list
 older messages that Core received under an earlier cut.
 
-To compare both complete discovery arrays again (the file tools differ), run
+To compare both complete discovery arrays again (the file tools and the description of
+`send_message` differ), run
 `node tests/check_v1_mcp_schemas.mjs /path/to/legacy-checkout`
 with dependencies installed from that checkout's lockfile. Tests use synthetic
 bearers and do not require a Legacy service, vault, provider or WhatsApp login.

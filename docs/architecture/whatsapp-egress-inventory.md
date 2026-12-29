@@ -123,8 +123,8 @@ footer (quota and queue lines).
 Messages of connected apps (an assistant the owner signed in) are shown from the
 first start with this on, never older ones, and their answers follow without
 progress. Their text goes only to a group whose members are the owner's
-accounts, read live from WhatsApp. Those are his owner aliases in any chat of the
-sending account, the numbers configured for new chats, and the creator of a group
+accounts, read live from WhatsApp. Those are the owner numbers that more than
+half of the sending account's chats name, the numbers configured for new chats, and the creator of a group
 Orkestr created. A list that cannot be read counts as one with other people
 (`ALERT whatsapp_egress_members_unread`), and so does a direct chat. What
 the app says about WhatsApp delivery (`deliver_to_whatsapp`) changes none of this. To show the full text in such a group too, name its conversation ID
