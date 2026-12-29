@@ -17,7 +17,7 @@ import { GroupJournal } from '../src/group-journal.mjs';
 import type { CorePort, Frame } from '../src/core-peer.mjs';
 import { chromeArgs, createProvider, type Provider, type ProviderEvents, type ProviderMessage } from '../src/provider.mjs';
 import { InboundRecovery } from '../src/recovery.mjs';
-import { WhatsAppTransport, type SessionObserver } from '../src/transport.mjs';
+import { WhatsAppTransport, type Final, type SessionObserver } from '../src/transport.mjs';
 import { MAX_CONTROL_BYTES, record, sha256, validateEnvelope } from '../src/wire.mjs';
 
 const scope: Scope = { account_id: 'fixture-account', chat_id: '100-200@g.us', chat_kind: 'group', binding_id: 'fixture-binding' };
@@ -1014,7 +1014,7 @@ function listedByPhone(phone: string) {
 }
 
 function watched() {
-  const finals: Promise<boolean>[] = [];
+  const finals: Promise<Final>[] = [];
   const problems: string[][] = [];
   const observer: SessionObserver = {
     inbound: (_chat, _message, final) => { finals.push(final); },
@@ -1072,7 +1072,7 @@ test('an unlisted sender is reported and final, and WhatsApp is not asked about 
   await fixture.transport.close();
 });
 
-test('a failed lookup leaves the message unconfirmed until a later session matches it', async () => {
+test('a failed lookup holds the message until a later session matches it', async () => {
   const listed = listedByPhone('10000000001@c.us');
   const seen = watched();
   const first = await setup(listed.attach(new MockCore()), epoch, undefined, 1000, seen.observer);
@@ -1081,7 +1081,7 @@ test('a failed lookup leaves the message unconfirmed until a later session match
   await ready(first);
   first.provider.emit('message_create', named('held'));
   await setImmediate();
-  assert.deepEqual(await Promise.all(seen.finals), [false]);
+  assert.deepEqual(await Promise.all(seen.finals), ['held']);
   assert.equal(calls, 3);
   assert.deepEqual(seen.problems, [['lookup_failed', scope.binding_id, '456@lid']]);
   assert.equal(first.core.signal.aborted, false);
@@ -1095,7 +1095,7 @@ test('a failed lookup leaves the message unconfirmed until a later session match
   await second.transport.close();
 });
 
-test('a Core without the sender match keeps the message unconfirmed and the connection open', async () => {
+test('a Core without the sender match holds the message and keeps the connection open', async () => {
   const seen = watched();
   const core = new MockCore();
   core.request = async method => {
@@ -1106,42 +1106,92 @@ test('a Core without the sender match keeps the message unconfirmed and the conn
   await ready(fixture);
   fixture.provider.emit('message_create', message());
   await setImmediate();
-  assert.deepEqual(await Promise.all(seen.finals), [false]);
+  assert.deepEqual(await Promise.all(seen.finals), ['held']);
   assert.deepEqual(seen.problems, []);
   assert.equal(core.signal.aborted, false);
   await fixture.transport.close();
 });
 
-test('a failed lookup in a chat without a cursor is replayed by the next session', async () => {
+async function recovering(maxMessagesPerChat: number) {
   const stateDirectory = await mkdtemp(join(tmpdir(), 'orkestr-wa-recovery-'));
   temporaryDirectories.push(stateDirectory);
+  const lines: string[] = [];
   const recovery = await InboundRecovery.open({ accountId: scope.account_id, stateDirectory, cutCursor: null,
-    maxMessagesPerChat: 5, log: () => {} });
+    maxMessagesPerChat, log: line => lines.push(line) });
+  const finals: Promise<Final>[] = [];
   const observer: SessionObserver = {
     ready: session => recovery.ready(session),
     bound: (chat, item) => recovery.bound(chat, item),
-    inbound: (chat, item, final) => recovery.inbound(chat, item, final),
+    inbound: (chat, item, final) => { finals.push(final); recovery.inbound(chat, item, final); },
     senderUnmatched: (...problem) => recovery.senderUnmatched(...problem),
   };
-  const listed = listedByPhone('10000000001@c.us');
-  const first = await setup(listed.attach(new MockCore()), epoch, undefined, 1000, observer);
-  let calls = 0;
-  first.provider.phoneNumberId = async () => { calls += 1; throw new Error('synthetic_page_failure'); };
+  return { recovery, observer, finals, lines, state: join(stateDirectory, 'inbound-cursor.json') };
+}
+
+test('a failed lookup in a chat without a cursor is offered again and does not hold up the chat', async () => {
+  const { recovery, observer, finals, lines, state } = await recovering(5);
+  const known = '10000000001@c.us';
+  const at = (id: string, seconds: number, author = known) =>
+    message({ author, id: { ...message().id, _serialized: id }, timestamp: 1_700_000_000 + seconds });
+  const listed = listedByPhone(known);
+  const settle = (core: MockCore) => {
+    const answer = core.request;
+    // Core has the outcome of every message the leaf reported.
+    core.request = async (method, value) => {
+      const result = await answer(method, value);
+      if (method === 'observe_inbound' && record(value) && value.replay_only === true && record(result.value)) {
+        const event = String(value.event_id);
+        return { ...result, value: { ...result.value, receipt: { event_id: event, sequence: result.value.sequence,
+          disposition: { state: 'admitted', event_id: event, message_id: 'synthetic' } } } };
+      }
+      return result;
+    };
+    return core;
+  };
+  const first = await setup(settle(listed.attach(new MockCore())), epoch, undefined, 1000, observer);
+  first.provider.phoneNumberId = async () => { throw new Error('synthetic_page_failure'); };
   await ready(first);
-  first.provider.emit('message_create', named('first-ever'));
-  for (let waited = 0; calls < 3 && waited < 100; waited += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  await recovery.flush();
+  const history = [at('held', 0, '456@lid'), ...[1, 2, 3, 4, 5, 6].map(n => at(`good-${n}`, n))];
+  for (const item of history) first.provider.emit('message_create', item);
   await setImmediate();
+  assert.deepEqual(await Promise.all(finals), ['held', true, true, true, true, true, true]);
   await first.transport.close();
   await recovery.flush();
-  assert.equal(calls, 3);
-  assert.deepEqual(recovery.cursors().get(scope.chat_id), { after_ms: 1_700_000_000_000 - 1, boundary_ids: [] });
+  const stored = JSON.parse(await readFile(state, 'utf8')).chats[scope.chat_id];
+  assert.equal(stored.after_ms, 1_700_000_006_000);
+  assert.deepEqual(stored.pending_ids, ['held']);
 
-  const second = await setup(listed.attach(new MockCore()), nextEpoch, undefined, 1000, observer);
-  second.provider.phones.set('456@lid', '10000000001@c.us');
-  second.provider.fetchRecent = async () => [named('first-ever')];
+  // The next session finds the number, and the message that came while offline is in its window.
+  const second = await setup(settle(listed.attach(new MockCore())), nextEpoch, undefined, 1000, observer);
+  second.provider.phones.set('456@lid', known);
+  const all = [...history, at('offline', 7)];
+  second.provider.fetchRecent = async () => all.slice(-5);
+  Object.assign(second.provider, { fetchById: async (id: string) => all.find(item => item.id._serialized === id) });
   await ready(second);
   await recovery.flush();
-  assert.deepEqual([...listed.taken], [['first-ever', '1']]);
-  assert.deepEqual(reported(second.core), ['first-ever']);
+  assert(!lines.some(line => line.includes('recovery_window_exceeded')));
+  assert.deepEqual(reported(second.core).sort(), ['held', 'offline']);
+  assert.equal(listed.taken.size, 8);
+  const after = JSON.parse(await readFile(state, 'utf8')).chats[scope.chat_id];
+  assert.equal(after.after_ms, 1_700_000_007_000);
+  assert.equal(after.pending_ids, undefined);
   await second.transport.close();
+});
+
+test('a missing number is not asked for with every message, and a group notice asks nothing', async () => {
+  const listed = listedByPhone('10000000001@c.us');
+  const seen = watched();
+  const fixture = await setup(listed.attach(new MockCore()), epoch, undefined, 1000, seen.observer);
+  await ready(fixture);
+  fixture.provider.emit('message_create', message({ type: whatsapp.MessageTypes.GROUP_NOTIFICATION }));
+  await setImmediate();
+  await Promise.all(seen.finals);
+  assert.deepEqual(listed.matches, []);
+  for (const id of ['one', 'two']) fixture.provider.emit('message_create', named(id));
+  await setImmediate();
+  await Promise.all(seen.finals);
+  assert.deepEqual(listed.matches, [null, null]);
+  assert.deepEqual(fixture.provider.phoneCalls, ['456@lid']);
+  await fixture.transport.close();
 });

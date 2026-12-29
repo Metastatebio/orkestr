@@ -31,12 +31,18 @@ const UNCLEAR_SEND_MS = 60_000;
 const FINAL_RECEIPTS = new Set(['admitted', 'revised', 'refused']);
 const CORRELATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * Whether Core's result for a message is final. `held`: its sender could not be looked up. The
+ * message must be offered again by its ID, but it does not hold up the rest of the chat.
+ */
+export type Final = boolean | 'held';
+
 /** The ready session's entry points for replaying provider history. */
 export interface ReplaySession {
   readonly signal: AbortSignal;
   readonly epoch: string;
   /** Feeds a message through the live inbound path. Resolves true once Core's result for it is final. */
-  replay(message: ProviderMessage): Promise<boolean>;
+  replay(message: ProviderMessage): Promise<Final>;
   fetchById?(messageId: string): Promise<ProviderMessage | undefined>;
   fetchRecent(chatId: string, limit: number): Promise<ProviderMessage[]>;
   /** Queues live callbacks for these chats until `release`, so replayed history keeps its place before them. */
@@ -51,7 +57,7 @@ export interface SessionObserver {
   /** Core serves this chat: it returned a scope or a sender match for an initial message in it. */
   bound?(chatId: string, message: ProviderMessage): void;
   /** A live initial message. `final` resolves true once Core's result for it is final. */
-  inbound?(chatId: string, message: ProviderMessage, final: Promise<boolean>): void;
+  inbound?(chatId: string, message: ProviderMessage, final: Promise<Final>): void;
   /**
    * The provider failed to start, or did not report ready or authentication required within
    * the deadline, for a reason other than a missing profile. Core received `code`.
@@ -133,6 +139,7 @@ type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRout
 
 const SENDER_TRIES = 3;
 const SENDER_RETRY_MS = 1_000;
+const NO_NUMBER_KEPT_MS = 10 * 60_000;
 
 export class WhatsAppTransport implements ReplaySession {
   readonly #session = new AbortController();
@@ -150,6 +157,8 @@ export class WhatsAppTransport implements ReplaySession {
   #sessionSequence = 0n;
   #closing: Promise<void> | undefined;
   #startupTimer: NodeJS.Timeout | undefined;
+
+  readonly #phones = new Map<string, { phone: string | undefined; until: number }>();
 
   constructor(
     private readonly core: CorePort,
@@ -329,7 +338,7 @@ export class WhatsAppTransport implements ReplaySession {
     clearTimeout(timer);
   }
 
-  async replay(message: ProviderMessage) {
+  async replay(message: ProviderMessage): Promise<Final> {
     if (this.signal.aborted || this.core.signal.aborted) return false;
     try {
       return await this.#inbound(message, 'message');
@@ -571,7 +580,7 @@ export class WhatsAppTransport implements ReplaySession {
 
   // Resolves true when Core's result is final: no route, a final receipt, or
   // a provider message that has no forwardable identity.
-  async #inbound(message: ProviderMessage, type: 'message' | 'edit' | 'delete', editText?: string, revoked?: ProviderMessage) {
+  async #inbound(message: ProviderMessage, type: 'message' | 'edit' | 'delete', editText?: string, revoked?: ProviderMessage): Promise<Final> {
     if (this.#state !== 'ready') return false;
     const chatId = message.fromMe ? message.to : message.from;
     const kind = chatKind(chatId);
@@ -599,7 +608,7 @@ export class WhatsAppTransport implements ReplaySession {
     // An aborted session yields null without asking Core, so check it first.
     if (this.signal.aborted) return false;
     if (!route) return true;
-    if ('unresolved' in route) return false;
+    if ('unresolved' in route) return this.core.signal.aborted ? false : 'held';
     // Core already holds this event's outcome. A held event can still need its media.
     if (route.settled) return true;
     const { scope } = route;
@@ -705,7 +714,7 @@ export class WhatsAppTransport implements ReplaySession {
     if (bytes.length === 0 && value === null) {
       const sender = observation.sender_id;
       if (replayOnly || matched || observation.change !== 'message' || observation.chat_kind !== 'group' ||
-          observation.from_me || !sender) return null;
+          observation.from_me || !sender || (observation.provider_class !== 'chat' && !observation.media_kind)) return null;
       // This runs in the chat's lane, so later messages keep their place behind this one.
       const match = await this.#matchSender(observation, sender, bound);
       if (match === 'unresolved') return { unresolved: true };
@@ -723,6 +732,15 @@ export class WhatsAppTransport implements ReplaySession {
     if ('state' in value || !sequence(value.sequence)) throw new Error('invalid_core_inbound_route');
     const settled = finalReceipt(value.receipt, observation.event_id, value.sequence);
     return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits, settled };
+  }
+
+  // A number stays with its private ID. That WhatsApp has none is asked again after some minutes.
+  async #phoneOf(sender: string): Promise<string | undefined> {
+    const kept = this.#phones.get(sender);
+    if (kept && (kept.phone || Date.now() < kept.until)) return kept.phone;
+    const phone = await timed(() => this.provider.phoneNumberId(sender), this.signal, this.timeoutMs);
+    this.#phones.set(sender, { phone, until: Date.now() + NO_NUMBER_KEPT_MS });
+    return phone;
   }
 
   // WhatsApp names a group sender by a private ID that Core may not know yet. Core first says
@@ -749,8 +767,7 @@ export class WhatsAppTransport implements ReplaySession {
         if (match) bound();
         if (match && !match.known) {
           bindingId = match.bindingId;
-          const phone = sender.endsWith('@lid')
-            ? await timed(() => this.provider.phoneNumberId(sender), this.signal, this.timeoutMs) : undefined;
+          const phone = sender.endsWith('@lid') ? await this.#phoneOf(sender) : undefined;
           if (phone) match = await ask(phone);
         }
         if (!match) return 'none';

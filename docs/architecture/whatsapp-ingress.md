@@ -36,8 +36,8 @@ sender and, once the leaf asked WhatsApp, the phone number behind the sender's
 private ID. Core grants an unknown private ID to the participant whose active
 alias in the same enabled binding is that number, with the same role and
 label. It adds no participant and never restores a revoked sender. A Core
-without this request answers `ok: false`, and the leaf keeps the message
-unconfirmed.
+without this request answers `ok: false`, and the leaf offers the
+message again in a later session.
 
 At the binding's pending limit, a fresh observation receives `ok: true`
 with `state: backpressure`, the affected scope and a positive
