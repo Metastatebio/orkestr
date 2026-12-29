@@ -1,55 +1,8 @@
-//! Preserve the eligible WhatsApp route of an MCP request and queue its exact
-//! accepted reply through the native sender's existing outbox.
+//! Queue the accepted reply of an MCP request with a registered WhatsApp route
+//! through the native sender's existing outbox. Nothing registers one any more:
+//! the observer sends the answers to connected apps ([`super::connected_apps`]).
 use super::*;
 const SOURCE: &str = "b9e8a836-4197-4a2b-9533-645cfedd180a";
-
-pub(crate) async fn register(
-    tx: &mut SqliteConnection,
-    owner: &str,
-    conversation: &str,
-    message: &str,
-    grant: &str,
-) -> Result<()> {
-    let candidate = sqlx::query(
-        "SELECT r.id,r.generation,r.permission_revision,b.binding_id,b.generation AS binding_generation
-           FROM automatic_reply_routes r
-           JOIN whatsapp_egress_bindings b ON b.owner_id=r.owner_id AND b.conversation_id=r.conversation_id
-             AND b.account_id=r.account_scope
-           JOIN whatsapp_ingress_bindings i USING(binding_id)
-           JOIN whatsapp_sender_accounts a ON a.account_id=b.account_id
-           JOIN production_supervisors supervisor ON supervisor.context_id=r.context_id AND supervisor.incarnation_id=r.incarnation_id
-          WHERE r.owner_id=? AND r.conversation_id=? AND r.enabled=1 AND b.enabled=1
-            AND a.owner_kind='core' AND i.state='enabled' AND i.grant_generation=b.generation
-            AND (b.owner_id,b.conversation_id,b.account_id,b.chat_id,b.chat_kind)
-                =(i.owner_id,i.conversation_id,i.account_id,i.chat_id,i.chat_kind)
-          LIMIT 2",
-    ).bind(owner).bind(conversation).fetch_all(&mut *tx).await.map_err(db)?;
-    let [route] = candidate.as_slice() else {
-        return Ok(());
-    };
-    let evidence = serde_json::json!({
-        "grant":grant, "permissionRevision":route.get::<i64,_>("permission_revision"),
-        "binding":route.get::<&str,_>("binding_id"),
-        "bindingGeneration":route.get::<i64,_>("binding_generation"),
-    });
-    sqlx::query(
-        "INSERT INTO automatic_reply_inputs(id,owner_id,conversation_id,source_namespace,
-         source_identity,route_id,route_generation,provenance_json,dormant,held)
-         VALUES (?,?,?,?,?,?,?,?,0,0)",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(owner)
-    .bind(conversation)
-    .bind(SOURCE)
-    .bind(message)
-    .bind(route.get::<&str, _>("id"))
-    .bind(route.get::<i64, _>("generation"))
-    .bind(evidence.to_string())
-    .execute(tx)
-    .await
-    .map_err(db)?;
-    Ok(())
-}
 
 pub(crate) async fn registered(
     tx: &mut SqliteConnection,

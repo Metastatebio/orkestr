@@ -2,6 +2,7 @@
 
 mod answer_state;
 mod attachment;
+mod connected_apps;
 mod coverage;
 pub(crate) mod delegated;
 mod dispatch;
@@ -27,6 +28,7 @@ use uuid::Uuid;
 
 pub use answer_state::{AnswerState, StatusState, STATUS_LINES};
 pub use attachment::AttachmentClaim;
+pub use connected_apps::{ConnectedAppMessage, OwnerAccounts};
 pub(crate) use coverage::{
     append_core_chat_in, handover_cut_matches_in, no_cut_in, open_cut_in, open_cut_member_in,
     open_handover_cut_in,

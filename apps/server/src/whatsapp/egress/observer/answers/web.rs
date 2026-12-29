@@ -11,7 +11,8 @@
 //! mirror, and so are notes from another thread or the operator session. A
 //! host result or note qualifies by Core's own admission records, once per
 //! message, only for the conversation's one chat and only from the recorded
-//! start of these answers on. Only its final answer is sent, no progress. When
+//! start of these answers on. Only its final answer is sent, no progress. The
+//! messages of connected apps are shown by [`super::apps`]. When
 //! the owner replies to an input the chat is never shown, the mirror leaves
 //! out its excerpt.
 
@@ -26,7 +27,9 @@ use super::accepted::{self, phase, refused, run_id, DEEP_TERMINAL_PHASES};
 use super::inputs::ANSWER_MAX_MS;
 use super::{kind_of, Emit, State, Watch};
 use fancy_regex::Regex;
-use orkestr_v2_store_sqlite::whatsapp_egress::{HostResult, HOST_RESULT_ANSWER};
+use orkestr_v2_store_sqlite::whatsapp_egress::{
+    ConnectedAppMessage, HostResult, HOST_RESULT_ANSWER,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -50,7 +53,7 @@ fn operator_note(text: &str) -> bool {
     OPERATOR_NOTE.is_match(&head).unwrap_or(false)
 }
 
-fn has_watch(state: &State, message_id: &str) -> bool {
+pub(super) fn has_watch(state: &State, message_id: &str) -> bool {
     state.watches.iter().any(|w| w.message_id == message_id)
 }
 
@@ -74,6 +77,7 @@ fn await_internal(state: &mut State, row: &Value, excerpt: &str, since_ms: i64) 
         thread_name: None,
         internal_context: true,
         host_result: false,
+        connected_app: None,
         progress: None,
     });
 }
@@ -145,6 +149,7 @@ pub async fn discover<V: CoreView>(
         // Read after the page: one read before it can lack a message that was
         // admitted in between, and the cursor would pass that message.
         let mut host_results: Option<Vec<HostResult>> = None;
+        let mut apps: Option<Vec<ConnectedAppMessage>> = None;
         let rows = value
             .get("messages")
             .and_then(Value::as_array)
@@ -204,6 +209,14 @@ pub async fn discover<V: CoreView>(
                     state
                         .watches
                         .retain(|w| w.message_id != message_id || !answered(pass, w));
+                } else {
+                    let row = (message_id, sequence, text);
+                    match from_app(pass, state, &mut apps, row).await {
+                        Ok(shown) => out.extend(shown),
+                        // Keep what this pass found; the row is read again.
+                        Err(_) if !out.is_empty() => return Ok(out),
+                        Err(error) => return Err(error),
+                    }
                 }
             }
             if matches!(origin, Some("web" | "api"))
@@ -240,6 +253,27 @@ pub async fn discover<V: CoreView>(
     }
     state.behind = true;
     Ok(out)
+}
+
+/// A connected app's message, read once per page into `apps`.
+async fn from_app<V: CoreView>(
+    pass: &Pass<'_, V>,
+    state: &mut State,
+    apps: &mut Option<Vec<ConnectedAppMessage>>,
+    (message_id, sequence, text): (&str, i64, &str),
+) -> Result<Option<Emit>, ObserverError> {
+    if apps.is_none() {
+        let since = pass.binding.policy.answers_since.connected_apps;
+        *apps = Some(pass.view.connected_app_messages(since).await?);
+    }
+    let found = apps
+        .iter()
+        .flatten()
+        .find(|message| message.message_id == message_id);
+    match found {
+        Some(message) => super::apps::show(pass, state, message, sequence, text).await,
+        None => Ok(None),
+    }
 }
 
 /// The message ID the owner's reply quotes, and the text without the line that
@@ -281,6 +315,7 @@ fn mirror<V>(
         thread_name: None,
         internal_context: false,
         host_result: false,
+        connected_app: None,
         progress: None,
     };
     if has_watch(state, message_id) || answered(pass, &watch) {
@@ -453,6 +488,7 @@ async fn drive_one<V: CoreView>(
     let deep = accepted::deep_statuses(view, &watch.runs).await?;
     if let Some(done) = deep.iter().rev().find(|d| phase(d) == Some("completed")) {
         let answer = web_answer(pass, watch, run_id(done)).await?;
+        let answer = super::apps::guard(pass, watch, answer).await?;
         shared.answers += 1;
         return Ok(Some(answer));
     }
@@ -462,7 +498,7 @@ async fn drive_one<V: CoreView>(
         .filter(|d| !phase(d).is_some_and(|p| DEEP_TERMINAL_PHASES.contains(&p)))
     {
         live = true;
-        if !watch.host_result && shared.caught_up {
+        if !watch.host_result && watch.connected_app.is_none() && shared.caught_up {
             if let Some(note) = web_progress(pass, watch, status).await? {
                 shared.out.push(note);
                 if !replaced.is_empty() {
@@ -482,9 +518,8 @@ async fn drive_one<V: CoreView>(
         }
         if let Some(text) = policy_notice(last, &watch.runs) {
             let identity = policy_identity(last);
-            return Ok(Some(vec![
-                answer(pass, watch, &text, None, identity, false).await,
-            ]));
+            let notice = vec![answer(pass, watch, &text, None, identity, false).await];
+            return Ok(Some(super::apps::guard(pass, watch, notice).await?));
         }
         let phase = phase(last).map_or("None".to_owned(), str::to_owned);
         return Ok(Some(vec![dropped(watch, &format!("deep_{phase}"))]));

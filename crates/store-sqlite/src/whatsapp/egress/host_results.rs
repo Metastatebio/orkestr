@@ -24,10 +24,12 @@ pub const HOST_RESULT_ANSWER: &str = "host_result_answer";
 pub struct AnswersSince {
     pub host_results: Option<i64>,
     pub notes: Option<i64>,
+    /// The messages of connected apps, shown together with their answers.
+    pub connected_apps: Option<i64>,
 }
 
 /// The binding `?3` is the only enabled chat of conversation `?2`.
-const ONLY_CHAT: &str = "EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
+pub(super) const ONLY_CHAT: &str = "EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
       WHERE b.binding_id=?3 AND b.owner_id=?1 AND b.conversation_id=?2 AND b.enabled=1)
   AND NOT EXISTS(SELECT 1 FROM whatsapp_egress_bindings b
       WHERE b.binding_id!=?3 AND b.owner_id=?1 AND b.conversation_id=?2 AND b.enabled=1)";
@@ -126,6 +128,7 @@ pub(crate) async fn answered_inputs(
     let since = AnswersSince {
         host_results: Some(0),
         notes: Some(0),
+        connected_apps: None,
     };
     let found = host_results(conn, owner, conversation, binding_id, since).await?;
     Ok(found.into_iter().map(|input| input.message_id).collect())

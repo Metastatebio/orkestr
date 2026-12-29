@@ -11,6 +11,7 @@
 //! holds.
 
 pub mod accepted;
+mod apps;
 pub mod inputs;
 pub mod thread_ask;
 pub mod timers;
@@ -87,6 +88,9 @@ pub struct Watch {
     pub internal_context: bool,
     /// The internal context is a host tool result or a note.
     pub host_result: bool,
+    /// The label of the connected app that wrote it: the answer goes only to
+    /// a chat that may see it, without progress.
+    pub connected_app: Option<String>,
     pub progress: Option<super::super::inrun::state::WebWatchState>,
 }
 

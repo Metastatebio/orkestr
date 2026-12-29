@@ -95,6 +95,22 @@ pub trait CoreView: Sync {
         async { Ok(Vec::new()) }
     }
 
+    /// The messages of connected apps admitted since their start, unless this
+    /// is not the conversation's only chat.
+    fn connected_app_messages(
+        &self,
+        _since: Option<i64>,
+    ) -> impl Future<
+        Output = ViewResult<Vec<orkestr_v2_store_sqlite::whatsapp_egress::ConnectedAppMessage>>,
+    > + Send {
+        async { Ok(Vec::new()) }
+    }
+
+    /// Whether the chat may see the text of such a message and its answer.
+    fn sees_app_texts(&self) -> impl Future<Output = ViewResult<bool>> + Send {
+        async { Ok(false) }
+    }
+
     /// Whether `message` is an input the chat is never shown.
     fn internal_input(&self, _message: &str) -> impl Future<Output = ViewResult<bool>> + Send {
         async { Ok(false) }

@@ -340,7 +340,7 @@ impl<'a> Deep<'a> {
     /// everything admitted so far. The pass that sends the first may have read
     /// the messages before the last one was admitted; it reads the posts only
     /// once, so the second needs a pass of its own. Returns every send's text.
-    async fn settled(&self, marker: &str) -> Vec<String> {
+    pub(super) async fn settled(&self, marker: &str) -> Vec<String> {
         self.post(&Uuid::new_v4().to_string()).await;
         self.post(marker).await;
         sqlx::query_scalar("SELECT json_extract(action_json,'$.text') FROM whatsapp_sends")
@@ -375,7 +375,7 @@ impl<'a> Deep<'a> {
     }
 }
 
-fn count(texts: &[String], needle: &str) -> usize {
+pub(super) fn count(texts: &[String], needle: &str) -> usize {
     texts.iter().filter(|text| text.contains(needle)).count()
 }
 
