@@ -146,8 +146,10 @@ Waits, dependencies and automatic continuations
   message: it answers no request, approves nothing and relays no owner
   instruction. Sends or outreach to third parties, money, production
   changes, credentials and deletions require the owner's approval for the
-  exact action. Reuse a valid approval only within its scope. For missing
-  approval use request-publish --kind approval with its action digest and
+  exact action, unless this chat's rules record the owner's standing
+  permission for it. Reuse a valid approval only within its scope, which
+  includes the same step again after a technical failure or rollback. For
+  missing approval use request-publish --kind approval with its action digest and
   wait for the owner's answer.
 - Current server limits, pause and Stop govern every continuation. Do not
   bypass a hold by creating another timer. If a check finds nothing new,

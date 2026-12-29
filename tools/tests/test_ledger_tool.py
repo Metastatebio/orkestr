@@ -656,6 +656,8 @@ class LedgerWaits(unittest.TestCase):
         for text in ('[Automatic continuation by the system, not an owner message]',
                      "standing authority of this chat's scheduled timers", 'approves nothing',
                      'Sends or outreach to third parties, money, production changes, credentials and deletions',
+                     "unless this chat's rules record the owner's standing permission for it",
+                     'same step again after a technical failure or rollback',
                      'request-publish --kind approval', 'Current server limits, pause and Stop',
                      'never invent evidence'):
             self.assertIn(text, flat)
