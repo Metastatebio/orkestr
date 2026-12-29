@@ -88,7 +88,10 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String
     .fetch_all(c)
     .await
     .map_err(unavailable)?;
-    for (id, chat, state) in goals.into_iter().filter(|(id, ..)| !asked.contains(id)) {
+    for (id, chat, state) in goals {
+        if asked.contains(&id) {
+            continue;
+        }
         let state: GoalState = serde_json::from_str(&state).map_err(unavailable)?;
         for blocker in &state.blockers {
             if matches!(blocker, GoalBlocker::Named(b) if b.on() == Some(BlockedOn::Owner)) {

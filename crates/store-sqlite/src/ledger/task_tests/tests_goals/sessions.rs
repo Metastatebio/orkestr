@@ -233,8 +233,9 @@ async fn a_goal_that_waits_for_the_owner_needs_a_question() {
     let (due, _) = planned(&lab).await;
     let text = async |now| {
         let mut c = lab.store().pool.acquire().await.unwrap();
+        let chat = lab.c.to_string();
         let (owner, timer) = (lab.case.owner().to_string(), timer(&lab).await.namespace);
-        let next = goal_session::session(&mut c, &owner, &lab.c.to_string(), &timer, now);
+        let next = goal_session::session(&mut c, &owner, &chat, &timer, now);
         next.await.unwrap().unwrap().1
     };
     assert!(!text(due).await.contains(ASK));
