@@ -23,9 +23,9 @@ The wait operation follows that input's own run within 45 seconds of receiving
 the request, including body extraction and OAuth checks. The
 message and its answer are shown in the thread's WhatsApp group
 ([inventory](../../../../../../docs/architecture/whatsapp-egress-inventory.md)):
-in the owner's own group always, in a group with other people one line without
-the text, or the answer alone when the call says `deliver_to_whatsapp: true`.
-Leaving the field out is no such request, and neither is sending a file.
+in full in the owner's own group, as one line without the text in a group with
+other people, unless the owner named that group for the full text. The field
+`deliver_to_whatsapp` is still accepted and changes nothing.
 The Core metrics listener exposes cumulative operation and error counts.
 For the route switch it also counts each tool call by protocol era, operation
 and outcome (`orkestr_mcp_tool_calls_total`: `ok`, `tool_error`, `unknown_tool`,

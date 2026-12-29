@@ -4,19 +4,16 @@
 //! answer. A chat with other people gets one line without the text and no
 //! answer: what the app wrote, or the answer to it, can be private. Whether the
 //! chat has other people is read when the message is shown and again before
-//! its answer; if someone came in between, one line stands for the answer. When
-//! the app itself asked for WhatsApp delivery the answer goes to any chat, and
-//! one with other people gets no line. The lines have a kind of their own, so a
-//! later pass or start knows that nothing more is due, also when the other
-//! people have left since.
+//! its answer; if someone came in between, one line stands for the answer. The
+//! lines have a kind of their own, so a later pass or start knows that nothing
+//! more is due, also when the other people have left since. What the app says
+//! about WhatsApp delivery changes none of this.
 use super::super::super::adapter_exports::{self, app_label, app_notice, app_text, web_excerpt};
 use super::super::{CoreView, ObserverError, Pass};
-use super::{kind_of, web, AppOrigin, Emit, State, Watch};
+use super::{kind_of, web, Emit, State, Watch};
 use orkestr_v2_store_sqlite::whatsapp_egress::ConnectedAppMessage;
 
 const NOTICE: &str = "connected_app_notice";
-/// How long a message whose app asked for the delivery can still be shown.
-const ASKED_SHOWN_MS: i64 = 60 * 60 * 1000;
 
 /// Shows `message` with its `text`, unless it was, and awaits its answer.
 pub(super) async fn show<V: CoreView>(
@@ -50,10 +47,7 @@ pub(super) async fn show<V: CoreView>(
         thread_name: None,
         internal_context: false,
         host_result: false,
-        connected_app: Some(AppOrigin {
-            label: app.clone(),
-            delivery_asked: message.delivery_asked,
-        }),
+        connected_app: Some(app.clone()),
         progress: None,
     };
     let told = [&id, &withheld(pass, &watch, &app).id.to_string()]
@@ -64,22 +58,18 @@ pub(super) async fn show<V: CoreView>(
     }
     let mut shown = None;
     if !pass.ledger.contains("web_mirror", &id) {
-        // Such a message can stay without any line, which a later start cannot
-        // tell from one not shown yet.
-        let late = message.delivery_asked && pass.now_ms - message.admitted_ms > ASKED_SHOWN_MS;
-        if !late && pass.view.sees_app_texts().await? {
-            shown = Some(Emit::Pseudo {
-                files: Vec::new(),
-                kind: kind_of("web_mirror"),
-                export: export(&body),
-            });
-        } else if !message.delivery_asked {
+        if !pass.view.sees_app_texts().await? {
             return Ok(Some(Emit::Pseudo {
                 files: Vec::new(),
                 kind: kind_of(NOTICE),
                 export: export(&app_notice(&app)),
             }));
         }
+        shown = Some(Emit::Pseudo {
+            files: Vec::new(),
+            kind: kind_of("web_mirror"),
+            export: export(&body),
+        });
     }
     state.watches.push(watch);
     Ok(shown)
@@ -97,13 +87,13 @@ pub(super) async fn guard<V: CoreView>(
     let sent = answer
         .iter()
         .any(|emit| matches!(emit, Emit::Pseudo { .. }));
-    if app.delivery_asked || !sent || pass.view.sees_app_texts().await? {
+    if !sent || pass.view.sees_app_texts().await? {
         return Ok(answer);
     }
     Ok(vec![Emit::Pseudo {
         files: Vec::new(),
         kind: kind_of(NOTICE),
-        export: withheld(pass, watch, &app.label),
+        export: withheld(pass, watch, app),
     }])
 }
 

@@ -723,27 +723,6 @@ async fn a_chat_created_on_core_is_listed_written_to_and_followed_by_its_own_id(
     call("comment_on_thread", comment).await;
     let history = call("read_thread", json!({"thread_id":chat})).await;
     assert_eq!(history["messages"].as_array().unwrap().len(), 2);
-    // Only a call that says so asks for WhatsApp delivery (the key's last mark).
-    for (request, asked) in [("open", None), ("asked", Some(true))] {
-        let mut message = json!({"thread_id":chat,"text":request,"request_id":request});
-        if let Some(asked) = asked {
-            message["deliver_to_whatsapp"] = json!(asked);
-        }
-        call("send_message", message).await;
-    }
-    let mut db = <sqlx::SqliteConnection as sqlx::Connection>::connect_with(
-        &sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("core.sqlite3")),
-    )
-    .await
-    .unwrap();
-    let marks: Vec<String> = sqlx::query_scalar(
-        "SELECT text||':'||substr(request_key,-1) FROM messages
-         WHERE text IN ('open','asked') ORDER BY sequence",
-    )
-    .fetch_all(&mut db)
-    .await
-    .unwrap();
-    assert_eq!(marks, ["open:0", "asked:1"]);
     let status = call("get_thread_status", json!({"thread_id":chat})).await;
     assert_eq!(status["threadId"], chat);
     let changes = call("read_changes", json!({"cursor":cursor})).await;

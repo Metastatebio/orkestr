@@ -232,11 +232,11 @@ async fn a_group_with_other_people_gets_one_line_unless_the_owner_names_it() {
     app.write("two", "Private question two.").await;
     deep.answer("Private answer two.").await;
     deep.settled("two-lines").await;
-    // The app's own request for the delivery: the answer without a line.
+    // The app's own request for the delivery changes nothing.
     app.send("delivered", "Private question for the group.", true)
         .await;
-    deep.answer("Answer the app asked for.").await;
-    wait_send_text(&h, "Answer the app asked for.").await;
+    deep.answer("Private answer for the group.").await;
+    deep.settled("three-lines").await;
 
     let list = h.pki.path(FULL_TEXT);
     std::fs::write(&list, format!("{} Synthetic chat\n", app.thread)).unwrap();
@@ -265,9 +265,9 @@ async fn a_group_with_other_people_gets_one_line_unless_the_owner_names_it() {
     all(
         &texts,
         &[
-            (line, 2),
+            (line, 3),
             ("Private question", 0),
-            ("Answer the app asked for.", 1),
+            ("Private answer for", 0),
             ("Private answer one.", 0),
             ("Private answer two.", 0),
             ("Shared question three.", 1),

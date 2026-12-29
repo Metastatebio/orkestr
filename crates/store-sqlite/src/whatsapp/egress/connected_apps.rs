@@ -13,9 +13,6 @@ pub struct ConnectedAppMessage {
     pub admitted_ms: i64,
     /// The label of the app's connection.
     pub app: String,
-    /// The app itself asked for the answer to go to WhatsApp, as the request
-    /// key's last character says.
-    pub delivery_asked: bool,
 }
 
 /// See [`Store::whatsapp_owner_accounts`].
@@ -42,8 +39,7 @@ impl Store {
         };
         sqlx::query_as(&format!(
             "SELECT m.id AS message_id,g.client_name AS app,
-                    CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms,
-                    substr(m.request_key,-1)='1' AS delivery_asked
+                    CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms
              FROM messages m
              JOIN events e ON e.message_id=m.id AND e.kind='message_accepted'
              JOIN message_authors a ON a.message_id=m.id AND a.author='v1_agent'
