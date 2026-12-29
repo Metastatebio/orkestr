@@ -748,3 +748,45 @@ fn async_delivery_cannot_change_or_be_unknown() {
         item("item/completed", "b", "Second", json!("final_answer")),
     );
 }
+
+/// Core compares the end of a turn with what it wrote before: whatever the end
+/// adds or repeats, the turn's own words come out as they were.
+#[test]
+fn the_words_of_every_composed_end_are_those_the_turn_wrote() {
+    use orkestr_v2_contracts::own_words;
+    let end = |frames: Vec<Value>| {
+        let mut stream = active();
+        for frame in frames {
+            receive(&mut stream, frame);
+        }
+        let events = receive(&mut stream, done());
+        own_words(progress(&events)[0]).to_owned()
+    };
+    let whole = |id: &str, text: &str, phase: &str| item("item/completed", id, text, json!(phase));
+    let asked = || question("q", "Which period?");
+    assert_eq!(
+        end(vec![asked(), whole("a", "NO_REPLY", "final_answer")]),
+        "NO_REPLY"
+    );
+    assert_eq!(
+        end(vec![
+            asked(),
+            whole("a", "Five pages read.", "final_answer")
+        ]),
+        "Five pages read."
+    );
+    assert_eq!(end(vec![asked()]), "");
+    assert_eq!(end(vec![]), "");
+    assert_eq!(end(vec![whole("c", "Reading.", "commentary")]), "Reading.");
+    assert_eq!(
+        end(vec![whole("c", "Reading.", "commentary"), asked()]),
+        "Reading."
+    );
+    assert_eq!(
+        end(vec![statement("s", "The sum is 51."), asked()]),
+        "The sum is 51."
+    );
+    let mut cut = statement("s", "The sum is 51.");
+    cut["params"]["item"]["clipped"] = json!(true);
+    assert_eq!(end(vec![cut]), "The sum is 51.");
+}

@@ -45,8 +45,7 @@ pub struct RecoveryEvidence {
     /// The turn of another message of this chat took the latest attempt in:
     /// that message's answer, continuation or notice speaks for both.
     pub joined: bool,
-    /// That turn took it in while it worked and has not ended: it may still hand
-    /// it back.
+    /// That turn took it in while it worked and may still hand it back.
     pub joined_live: bool,
     /// The turn that took the latest attempt in while it worked. What it sends
     /// the chat before its end is told under this message too.
@@ -142,13 +141,17 @@ const JOINED: &str = "
          OR EXISTS(SELECT 1 FROM production_steering q
                     WHERE q.event_id=i.event_id AND q.run_id=r.id
                       AND substr(q.browser_token_hash,1,11)='core-queue:')))";
-/// Whether the turn that took input `?1` in while it worked goes on.
+/// Whether the turn that took input `?1` in while it worked may still hand it
+/// back: it goes on, or it broke off and its window is not closed yet.
 const JOINED_LIVE: &str = "
     SELECT EXISTS(SELECT 1 FROM reasoning_inbox i
       JOIN production_steering s ON s.event_id=i.event_id AND s.run_id=i.admitted_run_id
       JOIN production_runs r ON r.id=s.run_id
      WHERE i.event_id=?1 AND i.state='consumed' AND substr(s.browser_token_hash,1,11)='core-queue:'
-       AND r.state IN ('starting','running','cancel_requested','awaiting_acceptance'))";
+       AND (r.state IN ('starting','running','cancel_requested','awaiting_acceptance')
+         OR (r.state!='succeeded' AND EXISTS(SELECT 1 FROM execution_window_inputs wi
+              JOIN execution_windows w ON w.id=wi.window_id
+             WHERE wi.event_id=i.event_id AND w.state!='closed'))))";
 /// The turn that took input `?1` in while it worked.
 const JOINED_RUN: &str = "
     SELECT s.run_id FROM reasoning_inbox i

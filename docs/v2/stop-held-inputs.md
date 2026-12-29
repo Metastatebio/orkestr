@@ -81,7 +81,8 @@ What becomes of a joined message when its turn ends without an answer:
 That is the table for a task of the owner's own. In a task that something else started,
 a joined message is settled only if the turn sent the chat a text after it, or ended with
 an answer the chat gets. The turn must have begun that text after the model's side had
-confirmed the message; one it was already writing does not count. Else it returns to the queue when the turn ends, in whatever way,
+confirmed the message; one it was already writing does not count, and neither does an end
+that only repeats an earlier text. Else it returns to the queue when the turn ends, in whatever way,
 and gets a turn of its own, which is told that it was read before
 (`steering/unanswered.rs`). It returns as well if the turn was refused a request to another
 conversation, which only a turn of the owner may make. A silent end (`NO_REPLY`) returns it

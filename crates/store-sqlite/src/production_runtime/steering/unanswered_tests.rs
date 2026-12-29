@@ -28,13 +28,18 @@ async fn joined_while(head: Head, writing: bool) -> (Case, CodexSteeringAuthorit
 
 /// The turn writes `texts` one after the other.
 async fn writes(f: &Case, a: &CodexSteeringAuthority, texts: &[&str]) {
+    writes_from(f, a, 0, texts).await;
+}
+
+/// The same after `before` texts.
+async fn writes_from(f: &Case, a: &CodexSteeringAuthority, before: usize, texts: &[&str]) {
     for (at, text) in texts.iter().enumerate() {
         let progress = ProviderEvent::Progress((*text).into());
         f.handle
             .append_provider_event(
                 &f.owner,
                 &a.provider,
-                &event(&a.provider, 2 + at as u64, progress),
+                &event(&a.provider, 2 + (before + at) as u64, progress),
             )
             .await
             .unwrap();
@@ -43,7 +48,11 @@ async fn writes(f: &Case, a: &CodexSteeringAuthority, texts: &[&str]) {
 
 /// The turn writes `texts`, the last one is its final answer.
 async fn ends(f: &Case, a: &CodexSteeringAuthority, texts: &[&str]) {
-    writes(f, a, texts).await;
+    ends_from(f, a, 0, texts).await;
+}
+
+async fn ends_from(f: &Case, a: &CodexSteeringAuthority, before: usize, texts: &[&str]) {
+    writes_from(f, a, before, texts).await;
     let done = f
         .handle
         .append_provider_event(
@@ -51,7 +60,7 @@ async fn ends(f: &Case, a: &CodexSteeringAuthority, texts: &[&str]) {
             &a.provider,
             &event(
                 &a.provider,
-                2 + texts.len() as u64,
+                2 + (before + texts.len()) as u64,
                 ProviderEvent::CompletedProposal { synthetic: false },
             ),
         )
@@ -137,6 +146,77 @@ async fn a_text_already_begun_is_no_answer() {
     }
 }
 
+/// The end of a turn repeats what it wrote before: that is as old as it was.
+/// The texts are those `TurnText::finish` composes (`codex_output.rs`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_end_that_repeats_an_old_text_is_no_answer() {
+    use orkestr_v2_contracts::{NO_FINAL_NOTE, OPEN_QUESTIONS_HEADING};
+    let asked = format!("{OPEN_QUESTIONS_HEADING}\n1. Which one?");
+    let question = told("Which one?");
+    let statement = told("The copy runs.");
+    let (silent, with_question, last) = (
+        format!("NO_REPLY\n\n{asked}"),
+        format!("The copy is done.\n\n{asked}"),
+        format!("{NO_FINAL_NOTE}\n\nCopying."),
+    );
+    for head in [Head::Owner, Head::Timer] {
+        for (before, writing, after, back) in [
+            (
+                &[question.as_str()][..],
+                false,
+                &[silent.as_str()][..],
+                true,
+            ),
+            (
+                &[statement.as_str()][..],
+                false,
+                &["The copy runs."][..],
+                true,
+            ),
+            (&["Copying."][..], false, &[last.as_str()][..], true),
+            (&[question.as_str()][..], false, &[asked.as_str()][..], true),
+            (
+                &[question.as_str()][..],
+                true,
+                &["The copy is done.", with_question.as_str()][..],
+                true,
+            ),
+            // The same ends, with words the turn began afterwards.
+            (
+                &[question.as_str()][..],
+                false,
+                &["The copy is done.", with_question.as_str()][..],
+                false,
+            ),
+            (
+                &[statement.as_str()][..],
+                false,
+                &["Copying.", last.as_str()][..],
+                false,
+            ),
+        ] {
+            let (f, a) = working_on(head).await;
+            let message = says(&f, "added", "What is the state?").await;
+            writes(&f, &a, before).await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            let mut delivery = next(&f, &a).await.unwrap();
+            write(&f, &mut delivery);
+            delivery.taken_while_writing(writing);
+            f.handle
+                .acknowledge_codex_steering(*delivery, 1, true)
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            ends_from(&f, &a, before.len(), after).await;
+            assert_eq!(
+                waits(&f, &message).await,
+                back,
+                "{head:?} {before:?} {after:?}"
+            );
+        }
+    }
+}
+
 /// The recovery follows the message until the turn that took it in has ended.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_recovery_knows_whether_the_task_still_works() {
@@ -156,6 +236,13 @@ async fn the_recovery_knows_whether_the_task_still_works() {
     let working = evidence().await;
     assert!(working.joined && working.joined_live);
     assert_eq!(working.joined_run, Some(a.provider.run.run_id.to_string()));
+    // Core was replaced: the message comes back when the window ends.
+    sql(&f, "UPDATE production_runs SET state='blocked'", &[]).await;
+    assert!(evidence().await.joined_live);
+    sql(&f, "UPDATE execution_windows SET state='closed'", &[]).await;
+    assert!(!evidence().await.joined_live);
+    sql(&f, "UPDATE execution_windows SET state='active'", &[]).await;
+    sql(&f, "UPDATE production_runs SET state='running'", &[]).await;
     ends(&f, &a, &["NO_REPLY"]).await;
     let back = evidence().await;
     assert!(!back.joined && !back.joined_live && back.joined_run.is_none());
