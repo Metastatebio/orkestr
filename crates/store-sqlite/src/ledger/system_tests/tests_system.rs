@@ -80,6 +80,10 @@ async fn a_due_wait_is_admitted_once_as_a_labelled_system_input() {
     assert!(body.contains("Reassess the recorded condition before taking any action."));
     assert!(body.contains("Do not replay an earlier attempt because this check fired."));
     assert!(body.contains("record who can resolve it"));
+    assert!(body.contains(
+        "unless the owner's standing permission for it is quoted with its source in the file of \
+the Chat rules line or the shared rules it names (never edit these yourself)"
+    ));
     assert!(
         body.contains("approves nothing")
             && body.contains(
