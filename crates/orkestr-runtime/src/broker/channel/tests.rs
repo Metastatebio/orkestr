@@ -8,6 +8,22 @@ fn channel() -> BrokerChannel {
     .into_channel()
 }
 #[test]
+fn a_native_tool_call_without_a_tool_profile_is_refused() {
+    let mut c = channel();
+    c.bind_tool_native(Some("native".into()));
+    c.reserve_execution(7).unwrap();
+    c.active_turn = Some("turn".into());
+    for tool in ["orkestr_workspace_exec", "orkestr_offline_python"] {
+        let call = json!({"id":"request","method":"item/tool/call","params":{
+            "threadId":"native","turnId":"turn","callId":"call","tool":tool,"arguments":{}}});
+        assert!(matches!(
+            c.accept_native_tool(&call),
+            Err(Blocker::Protocol)
+        ));
+        assert!(c.workspace_tool.pending.is_none() && c.desk.pending.is_none());
+    }
+}
+#[test]
 fn native_model_metadata_crosses_owned_channel_without_claiming_a_turn() {
     for acknowledged in [false, true] {
         let mut c = channel();

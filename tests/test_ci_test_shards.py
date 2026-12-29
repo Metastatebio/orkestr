@@ -112,7 +112,7 @@ class CommandTests(unittest.TestCase):
         # (ORK-791). A long test without a weight counts default_seconds and can
         # land beside other long tests: that shard ran a minute past the others.
         measured = {
-            "owner_worker_budgets_preserve_deadlines_stop_and_tool_lineage": 152,
+            "owner_worker_budgets_preserve_deadlines_and_stop": 152,
             "production_runtime::process_tests::actual_process_crashes_preserve_atomic_ack_and_never_reissue_dispatch": 54,
             "ordinary_durable_timer_binary_logout_restart_crash_and_revocation": 71,
             "same_owned_process_survives_natural_lease_and_original_control_still_stops": 59,
