@@ -140,9 +140,7 @@ The packager copies only the path.
                   "v2_url": "http://127.0.0.1:<V2 port>"}}
 ```
 
-`max_outstanding_inputs` defaults to 24. Settings of the retired adapter route
-(`adapter_url`, `adapter_token`, `remote_backend`, `fast_reply_policy` and the
-account ids) are ignored. `rules_dir` is optional. When it is set, it must be an absolute
+`max_outstanding_inputs` defaults to 24. Unknown settings are ignored. `rules_dir` is optional. When it is set, it must be an absolute
 directory that the service user can write, and that the agents can read. `agent_timers` is optional and needs `rules_dir`; its paths are plain
 absolute paths (they appear in a shell command) and `v2_url` is a loopback
 URL. `grant_dir` belongs to the service user and is neither group- nor
