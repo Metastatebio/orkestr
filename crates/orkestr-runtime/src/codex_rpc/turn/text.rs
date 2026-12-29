@@ -22,7 +22,8 @@ pub(crate) const NO_TEXT_NOTICE: &str =
 /// at once, while the turn continues to its single final answer.
 pub const ASYNC_QUESTION_PREFIX: &str = "\u{2753} Question while I keep working:\n\n";
 /// Heads the questions repeated at the end of the final answer, so the
-/// conversation record keeps every question the turn asked.
+/// conversation record keeps every question the turn asked. A message sent the
+/// same way that asks nothing (`send_message_to_user_async`) is not repeated.
 pub(crate) const OPEN_QUESTIONS_HEADING: &str = "\u{2753} Questions asked during this turn:";
 
 /// Static reason for a refused turn (diagnostics only; never provider text).
@@ -47,6 +48,8 @@ struct Item {
     deltas: bool,
     /// `delivery: "async"`: an interim question, never the final answer.
     question: bool,
+    /// An asynchronous message that asks nothing: delivered already.
+    statement: bool,
     /// The native text exceeded the progress bound: `text` holds its longest
     /// bounded prefix (later deltas are dropped) and is delivered with
     /// `CLIPPED_NOTE`.
@@ -91,6 +94,16 @@ fn async_question(item: &Value) -> Result<bool, Blocker> {
     }
 }
 
+/// The broker's closed mark of an asynchronous message without questions:
+/// absent, or exactly `true`. Without the mark the message counts as a question.
+fn statement_mark(item: &Value) -> Result<bool, Blocker> {
+    match item.get("statement") {
+        None => Ok(false),
+        Some(Value::Bool(true)) => Ok(true),
+        _ => Err(refused("agent message statement mark")),
+    }
+}
+
 /// The broker's closed mark of an agent message it cut at the bound: absent,
 /// or exactly `true`.
 fn clipped_mark(item: &Value) -> Result<bool, Blocker> {
@@ -115,6 +128,7 @@ impl TurnText {
             completed: false,
             deltas: false,
             question: false,
+            statement: false,
             clipped: false,
             next_snapshot: 1,
         });
@@ -230,6 +244,7 @@ impl TurnText {
         }
         let phase = phase(value)?;
         let question = async_question(value)?;
+        let statement = statement_mark(value)?;
         let cut = clipped_mark(value)?;
         let completed = method == "item/completed";
         let index = match self
@@ -259,6 +274,7 @@ impl TurnText {
         }
         item.phase = phase.or(item.phase);
         item.question = question;
+        item.statement = statement;
         if completed {
             // A completed snapshot must agree with all observed deltas. A model
             // may provide a full completed item without streaming any deltas.
@@ -321,11 +337,23 @@ impl TurnText {
         Some(delivered)
     }
 
+    /// The turn's asynchronous messages that ask nothing, already delivered.
+    fn statements(&self) -> String {
+        let texts: Vec<&str> = self
+            .items
+            .iter()
+            .filter(|item| item.question && item.statement && item.completed)
+            .map(|item| item.text.trim())
+            .filter(|text| !text.is_empty())
+            .collect();
+        texts.join("\n\n")
+    }
+
     /// Questions of this turn the final text does not already contain.
     fn open_questions(&self, final_text: &str) -> Vec<&str> {
         self.items
             .iter()
-            .filter(|item| item.question && item.completed)
+            .filter(|item| item.question && !item.statement && item.completed)
             .map(|item| item.text.trim())
             .filter(|text| !text.is_empty() && !final_text.contains(*text))
             .collect()
@@ -436,6 +464,10 @@ impl TurnText {
                             let room = MAX_PROVIDER_PROGRESS_BYTES - prefix.len();
                             format!("{prefix}{}", fit(&item.text, room, item.clipped))
                         }
+                        // Nothing else was said: the turn's record keeps it.
+                        None if !self.statements().is_empty() => {
+                            fit(&self.statements(), MAX_PROVIDER_PROGRESS_BYTES, false)
+                        }
                         // Only questions: they are the reply.
                         None if !self.open_questions("").is_empty() => {
                             match self.with_open_questions("") {
@@ -445,8 +477,9 @@ impl TurnText {
                         }
                         None => NO_TEXT_NOTICE.to_owned(),
                     };
-                    return Ok(Some(match (last, self.with_open_questions(&reply)) {
-                        (Some(_), Some(text)) => text,
+                    let answered = last.is_some() || !self.statements().is_empty();
+                    return Ok(Some(match self.with_open_questions(&reply) {
+                        Some(text) if answered => text,
                         _ => reply,
                     }));
                 }
