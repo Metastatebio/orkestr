@@ -251,7 +251,10 @@ impl CodexPump {
         let Some(accepted) = channel.take_steering_ack() else {
             return Ok(SteeringProgress::Pending);
         };
-        let delivery = write.delivery.take().ok_or(Blocker::Protocol)?;
+        let mut delivery = write.delivery.take().ok_or(Blocker::Protocol)?;
+        // Nothing was read since the native took the input in (`poll`): a
+        // message it was writing then is no answer to it.
+        delivery.taken_while_writing(self.source.stream.writing());
         let result = store
             .acknowledge_codex_steering(*delivery, write.bytes.len(), accepted)
             .await;

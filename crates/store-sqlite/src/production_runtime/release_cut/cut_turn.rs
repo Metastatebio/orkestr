@@ -50,6 +50,9 @@ const NOTE: &str = "[Automatic message from the system, not from the owner: an O
 stopped your turn for the request below. Continue it from where it stopped, or start it now if \
 you have not seen it yet. Do not repeat a step that is already done; check first if you are not \
 sure. This repetition approves nothing.]\n\n";
+const ADDED: &str =
+    "[The owner added this while you worked on the task below, and you answered it:]";
+const TASK: &str = "[The task:]";
 /// Stands for the end of a request that would not fit under the note.
 const CUT_SHORT: &str = "\n[The end of the request is left out here; read the original message.]";
 /// Longest accepted input (`source::validation`).
@@ -423,6 +426,30 @@ async fn request_of(
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
+    // What the owner added while the turn worked is not part of its task, and the
+    // task is not the owner's: the text says which words are whose.
+    let added: Vec<String> = sqlx::query_scalar("SELECT m.text FROM production_runs r
+          JOIN production_steering s ON s.owner_id=r.owner_id AND s.conversation_id=r.conversation_id AND s.run_id=r.id
+          JOIN reasoning_inbox i ON i.event_id=s.event_id AND i.admitted_run_id=r.id
+          JOIN messages m ON m.id=i.message_id
+         WHERE r.id=? AND i.state='consumed' AND s.written_bytes>0
+          AND NOT EXISTS(SELECT 1 FROM message_authors a WHERE a.message_id=r.message_id AND a.author='owner')
+         ORDER BY i.sequence")
+        .bind(run.to_string())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+    if !added.is_empty() {
+        let task: String = match continuation_groups::text(tx, &row, &[]).await? {
+            Some(results) => results,
+            None => row.get("message_text"),
+        };
+        // First: the end of a long request is cut off (`under_note`).
+        return Ok(format!(
+            "{ADDED}\n\n{}\n\n{TASK}\n\n{task}",
+            added.join("\n\n")
+        ));
+    }
     // The turn may have taken several inputs at once.
     Ok(match continuation_groups::text(tx, &row, &[]).await? {
         Some(results) => results,

@@ -27,7 +27,9 @@ pub struct ConsumedSteering {
     pub(super) work_context: orkestr_v2_contracts::ledger::AgentWorkContext,
     pub(super) current_work: Option<serde_json::Value>,
     /// What the turn is told about the input, before the input itself.
-    pub(super) note: Option<&'static str>,
+    pub(super) note: Option<String>,
+    /// The turn was writing a message when the native took the input in.
+    pub(super) while_writing: bool,
 }
 pub enum SteeringConsumption {
     Deliver(Box<ConsumedSteering>),
@@ -53,9 +55,14 @@ impl ConsumedSteering {
     pub fn text(&self) -> &str {
         &self.reservation.text
     }
+    /// Said before the native's answer is recorded: a message the turn had
+    /// begun by then does not answer the input.
+    pub fn taken_while_writing(&mut self, writing: bool) {
+        self.while_writing = writing;
+    }
     /// What the native reads: the input, after Core's note if it has one.
     pub fn turn_text(&self) -> String {
-        match self.note {
+        match &self.note {
             Some(note) => format!("{note}\n\n{}", self.text()),
             None => self.text().to_owned(),
         }

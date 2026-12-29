@@ -2,6 +2,7 @@
 use super::clip::{clip, fit};
 use crate::ports::Blocker;
 use orkestr_v2_application::runtime::MAX_PROVIDER_PROGRESS_BYTES;
+use orkestr_v2_contracts::{NO_FINAL_NOTE, NO_TEXT_NOTICE, OPEN_QUESTIONS_HEADING};
 use serde_json::Value;
 
 const MAX_ITEMS: usize = 128;
@@ -9,22 +10,12 @@ const MAX_ITEMS: usize = 128;
 /// Natives stream a few tokens per delta; a whole message may reach
 /// `MAX_PROVIDER_PROGRESS_BYTES`.
 const MAX_DELTA_BYTES: usize = 8192;
-/// Marks a reply taken from the last progress message of a turn that ended
-/// without a final answer.
-pub(crate) const NO_FINAL_NOTE: &str = "(Ended without a final answer; last update:)";
-/// Reply for a completed turn that produced no message at all.
-pub(crate) const NO_TEXT_NOTICE: &str =
-    "(The turn completed without a reply. Ask for a status update if you need one.)";
 /// Leads the progress snapshot of an asynchronous question
 /// (`request_user_input_async`: an agent message with `delivery: "async"`).
 /// The question is interim output, never the turn's final answer: delivery
 /// layers (the WhatsApp adapter) recognize this exact prefix and send it on
 /// at once, while the turn continues to its single final answer.
 pub const ASYNC_QUESTION_PREFIX: &str = "\u{2753} Question while I keep working:\n\n";
-/// Heads the questions repeated at the end of the final answer, so the
-/// conversation record keeps every question the turn asked. A message sent the
-/// same way that asks nothing (`send_message_to_user_async`) is not repeated.
-pub(crate) const OPEN_QUESTIONS_HEADING: &str = "\u{2753} Questions asked during this turn:";
 
 /// Static reason for a refused turn (diagnostics only; never provider text).
 fn refused(reason: &'static str) -> Blocker {
@@ -312,6 +303,14 @@ impl TurnText {
             return Ok(None);
         }
         Ok(self.snapshot(index, true))
+    }
+
+    /// Whether a message of this turn has begun and may still be delivered.
+    pub(super) fn writing(&self) -> bool {
+        self.items
+            .iter()
+            .enumerate()
+            .any(|(index, item)| !item.completed && !self.abandoned(index))
     }
 
     /// Whether this turn delivered (or began) an asynchronous question: owner

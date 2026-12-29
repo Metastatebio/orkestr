@@ -131,6 +131,24 @@ fn view_error(error: super::ViewError) -> recovery::CoreError {
     }
 }
 
+/// The oldest message that is not closed. One that joined a turn which still
+/// works needs nothing until that turn has ended, and holds up no other.
+async fn first_open<V: CoreView>(
+    pass: &Pass<'_, V>,
+    state: &State,
+) -> Result<Option<usize>, ObserverError> {
+    for (index, row) in state.rows.iter().enumerate() {
+        if row.phase == "completed" {
+            continue;
+        }
+        let evidence = pass.view.whatsapp_recovery(&row.remote_id).await?;
+        if !evidence.is_some_and(|evidence| evidence.joined_live) {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
 /// A message behind `first` that needs a word of its own, whatever still
 /// holds the first one: it was closed as expired by an earlier release of
 /// Core, or it waits long and its chat was not told yet.
@@ -146,6 +164,9 @@ async fn waiting_behind<V: CoreView>(
         let Some(evidence) = pass.view.whatsapp_recovery(&row.remote_id).await? else {
             continue;
         };
+        if evidence.joined_live {
+            continue;
+        }
         let mut waiting = row.clone();
         restore::apply(&mut waiting, &evidence, pass.ledger);
         let Some(latest) = evidence.attempts.last() else {
@@ -211,7 +232,7 @@ pub async fn step_with<V: CoreView, E: Effects>(
             row.phase = "completed".into();
         }
     }
-    let Some(first) = state.rows.iter().position(|r| r.phase != "completed") else {
+    let Some(first) = first_open(pass, state).await? else {
         return Ok(Vec::new());
     };
     let index = waiting_behind(pass, state, first).await?.unwrap_or(first);

@@ -31,10 +31,11 @@ const ADMISSION_GUARDS: [(&str, &str); 7] = [
         "thread_asks",
         "CREATE TABLE thread_asks (input_event_id TEXT CHECK(0), reply_event_id TEXT)",
     ),
-    // The inputs of a turn leave out one that was never written into it.
+    // The inputs of a turn leave out one that was never written into it, and
+    // the end of a turn looks for the messages that joined it.
     (
         "production_steering",
-        "CREATE TABLE production_steering (event_id TEXT CHECK(0), state TEXT, written_bytes INTEGER)",
+        "CREATE TABLE production_steering (event_id TEXT CHECK(0), owner_id TEXT, conversation_id TEXT, run_id TEXT, state TEXT, written_bytes INTEGER)",
     ),
 ];
 

@@ -141,6 +141,7 @@ impl Store {
             poisoned: false,
             work_context,
             note: None,
+            while_writing: false,
         })))
     }
     /// Bounded actual provider-FD write only; no framing queue or ACK wait.
@@ -243,6 +244,20 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(db)?;
+        if accepted {
+            // From here on the turn can answer it (`unanswered.rs`).
+            let at = now(&mut tx).await?;
+            let writing = if delivery.while_writing { ":w" } else { "" };
+            sqlx::query("UPDATE production_steering SET browser_token_hash=browser_token_hash||':'||?||? WHERE id=? AND substr(browser_token_hash,1,length(?))=?")
+                .bind(at)
+                .bind(writing)
+                .bind(delivery.reservation.id.to_string())
+                .bind(FROM_QUEUE)
+                .bind(FROM_QUEUE)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
         if !accepted {
             let requeued = sqlx::query("UPDATE reasoning_inbox SET state='queued',admitted_run_id=NULL WHERE event_id=(SELECT event_id FROM production_steering WHERE id=?) AND state='consumed' AND (admitted_run_id IS NULL OR admitted_run_id=?)")
                 .bind(delivery.reservation.id.to_string())

@@ -36,6 +36,7 @@ pub use dispatch::DispatchCandidate;
 pub use evidence::{AckCorrelation, CorrelatedOutcome, DeliveryState, ProviderAck};
 pub(crate) use hold_receipts::release_stop_hold;
 pub use hold_receipts::NativeHoldInterval;
+pub(crate) use host_results::answered_inputs;
 pub use host_results::{AnswersSince, HostResult, HOST_RESULT_ANSWER};
 pub use ledger::{parse_effect, EgressRecord, IngressInput, MAX_EFFECTS, MAX_LEDGER_PAGE};
 pub(crate) use local_origins::record_local_origin;

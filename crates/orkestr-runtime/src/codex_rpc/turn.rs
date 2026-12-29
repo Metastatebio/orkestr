@@ -110,6 +110,11 @@ impl TurnStream {
         }
         Ok(())
     }
+    /// Whether a message of this turn has begun and is not complete.
+    pub(crate) fn writing(&self) -> bool {
+        self.text.writing()
+    }
+
     /// Whether the turn is acknowledged, started, still silent and open.
     pub(crate) fn stalled_candidate(&self) -> bool {
         !self.poisoned

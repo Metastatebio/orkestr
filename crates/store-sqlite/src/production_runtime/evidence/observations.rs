@@ -200,9 +200,21 @@ impl Store {
                 .await
                 .map_err(db)?;
         }
+        let waits_again = if matches!(target, "cancelled" | "failed" | "blocked") {
+            super::steering::hand_back_unanswered(&mut tx, &input.run_id.to_string(), None).await?
+        } else {
+            Vec::new()
+        };
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("observation-before-commit");
-        tx.commit().await.map_err(db)?;
+        if waits_again.is_empty() {
+            tx.commit().await.map_err(db)?;
+        } else {
+            store
+                .commit_inbox(tx, &provider.run.conversation_id)
+                .await
+                .map_err(db)?;
+        }
         if matches!(target, "awaiting_acceptance" | "cancelled") {
             store.changes.wake_acceptance();
         }
