@@ -44,3 +44,27 @@ Upgrade applies historical Deep Stop boundaries to still-unconsumed rows only;
 no completed history is undone. Independent process/upgrade qualification is
 separate from authored transaction tests. Schema 26 is reserved for the delegated
 Worker task ledger and schema 27 for dormant timers.
+
+## Stop from WhatsApp, and messages that join a running task
+
+`ORKESTR_V2_STEER_WAITING_OWNER` (`off`, `all` or conversation IDs; read at start) lets
+a WhatsApp message the owner sends while their request runs join that running turn.
+
+- WhatsApp has no forced Stop. `stop` and `/stop` are ordinary text there. Where the
+  setting is on, they join the running turn like any other message, and the model ends
+  its task because it was asked to. Where it is off, they wait until the turn has ended.
+- The forced Stop is the Stop button in the web app. It ends the run whether or not
+  messages joined it, and does not depend on the model.
+- `steering/waiting.rs` leaves out a bare stop word or a `/` command, but it compares the
+  stored text, which starts with the lines Core puts before a WhatsApp message. It
+  therefore does not leave them out there. This is intended for now: left out, they would
+  wait behind the very task they are meant to stop.
+
+What becomes of a joined message when its turn ends without an answer:
+
+| End of the turn | Joined message |
+|---|---|
+| Release | goes on in a new turn, with every message the turn took in |
+| Time limit or server interruption | the same, once |
+| Not yet written to the turn | waits in the queue again |
+| The run fails | is not repeated: the chat gets one notice for the whole turn |
