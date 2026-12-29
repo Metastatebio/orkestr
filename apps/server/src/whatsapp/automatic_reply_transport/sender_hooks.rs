@@ -60,7 +60,7 @@ impl ReplyTransport<'_> {
                 &meta.owner,
                 &meta.conversation,
                 PostListing::Keyed(WEEKLY_OVERVIEW_KEY),
-                2,
+                3,
             )
             .await
             .map_err(|_| RuntimeStoreError::Unavailable)?;

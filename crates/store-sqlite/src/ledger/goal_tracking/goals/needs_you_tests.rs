@@ -1,0 +1,150 @@
+use super::*;
+use crate::ledger::tests_fixture::*;
+use serde_json::json;
+
+const LINK: &str = "https://core.example.test/#ledger";
+
+fn at(text: &str) -> i64 {
+    text.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+}
+
+fn setting(conversation: ConversationId) -> WeeklyOverview {
+    WeeklyOverview {
+        conversation,
+        timezone: "Europe/Berlin".into(),
+        weekday: 1,
+        minute_of_day: 480,
+    }
+}
+
+#[test]
+fn the_list_is_due_at_six_in_the_evening_in_berlin() {
+    let setting = setting(ConversationId(Uuid::new_v4()));
+    let key = |day: &str, end| Some(format!("weekly-overview:needs-you:{day}:{}", at(end)));
+    // 18:00 in Berlin is 17:00Z in winter and 16:00Z in summer.
+    for (now, expected) in [
+        ("2026-12-30T16:59:59Z", None),
+        (
+            "2026-12-30T17:00:00Z",
+            key("2026-12-30", "2026-12-30T21:00:00Z"),
+        ),
+        (
+            "2026-12-30T17:29:59Z",
+            key("2026-12-30", "2026-12-30T21:00:00Z"),
+        ),
+        ("2026-12-30T17:30:00Z", None),
+        (
+            "2027-07-05T16:00:00Z",
+            key("2027-07-05", "2027-07-05T20:00:00Z"),
+        ),
+    ] {
+        assert_eq!(due(&setting, at(now)).unwrap(), expected, "{now}");
+    }
+}
+
+#[test]
+fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
+    assert_eq!(compose(&[], LINK), Ok(None));
+    let items: Vec<_> = (1..=14)
+        .map(|n| {
+            (
+                "Synthetic\nchat".to_owned(),
+                format!("Question {n}? {}", "ä".repeat(300)),
+            )
+        })
+        .collect();
+    let text = compose(&items, LINK).unwrap().unwrap();
+    assert_eq!(text.lines().count(), 16);
+    assert!(text.starts_with("*Waiting for you*\n- Synthetic chat: Question 1? ä"));
+    assert!(text.ends_with(&format!(
+        "ä…\n+2 more\nAnswer in that chat in your own words. A clear yes is enough.\nList: {LINK}"
+    )));
+}
+
+#[tokio::test]
+async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
+    let lab = Lab::new().await;
+    let setting = setting(lab.c.clone());
+    let tomorrow = read::owner_date(now_ms() + 24 * 60 * 60 * 1000);
+    let evening = |day: i64| {
+        let zone = "Europe/Berlin";
+        zoned::next(
+            zone,
+            None,
+            MINUTE_OF_DAY,
+            now_ms() + day * 24 * 60 * 60 * 1000,
+        )
+        .unwrap()
+    };
+    let draft = async |now| {
+        let mut c = lab.store().pool.acquire().await.unwrap();
+        let draft = draft_needs_you(&mut c, lab.case.owner(), &setting, LINK, now).await;
+        draft.unwrap()
+    };
+    let write = async |now| {
+        let draft = draft(now).await.unwrap();
+        let mut tx = lab.store().pool.begin().await.unwrap();
+        let (owner, chat) = (lab.case.owner().to_string(), lab.c.to_string());
+        crate::conversation_posts::insert_core_alert_post(
+            &mut tx, &owner, &chat, &draft.0, &draft.1, now,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        draft.1
+    };
+    assert_eq!(draft(evening(0)).await, None, "nothing is open");
+
+    // A blocker on the owner is listed; one on somebody else is not.
+    let id = LedgerGoalId(Uuid::new_v4());
+    let goal = |fields: serde_json::Value| {
+        let mut fields = fields;
+        fields["kind"] = json!("goal.update");
+        fields["goal_id"] = json!(id);
+        serde_json::from_value::<LedgerCommand>(fields).unwrap()
+    };
+    let blockers = json!([{"text": "Sign the form", "owner": "owner"},
+        {"text": "Send the file", "owner": "person:Somebody"}]);
+    let fields = json!({"title": "Goal", "status": "active", "blockers": blockers});
+    lab.agent("goal", goal(fields)).await.unwrap();
+    let text = write(evening(0)).await;
+    assert!(text.contains(": Sign the form\n") && !text.contains("Send the file"));
+    assert_eq!(draft(evening(0) + 60_000).await, None, "once a day");
+    assert_eq!(draft(evening(1)).await, None, "nothing new");
+
+    // The question takes the place of the blocker, and leaves with its answer.
+    let open = lab.open("ask", ask("form", None)).await;
+    let text = write(evening(1)).await;
+    assert!(text.contains(": Which value for form?\n") && !text.contains("Sign the form"));
+    lab.owner(
+        "answer",
+        respond(
+            open.id,
+            open.revision,
+            crate::ledger::tests_fixture::text("Yes"),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(draft(evening(2)).await.unwrap().1.contains("Sign the form"));
+
+    // Postponed: out until its date.
+    let revision: i64 = lab.count("SELECT revision FROM ledger_goals").await;
+    let wait = json!({"kind": "work.fields.update", "subject": {"kind": "goal", "id": id},
+        "expected_revision": revision,
+        "next_check": {"kind": "date", "date": tomorrow, "timezone": "Europe/Berlin"}});
+    lab.owner("wait", serde_json::from_value(wait).unwrap())
+        .await
+        .unwrap();
+    let mut c = lab.store().pool.acquire().await.unwrap();
+    let owner = lab.case.owner().to_string();
+    assert_eq!(open_items(&mut c, &owner, 0).await, 0);
+    assert_eq!(open_items(&mut c, &owner, 1).await, 1);
+    drop(c);
+    lab.finish().await;
+}
+
+async fn open_items(c: &mut Conn, owner: &str, days: i64) -> usize {
+    let now = now_ms() + days * 24 * 60 * 60 * 1000;
+    open(c, owner, now).await.unwrap().len()
+}

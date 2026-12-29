@@ -7,6 +7,8 @@ mod all;
 mod decisions;
 #[path = "goals/history.rs"]
 mod history;
+#[path = "goals/needs_you.rs"]
+mod needs_you;
 #[path = "goals/observations.rs"]
 mod observations;
 #[path = "goals/order.rs"]
@@ -27,6 +29,7 @@ mod weekly;
 mod whatsapp;
 
 pub(super) use decisions::{apply_answer, is_goal_request, propose, verify_answer_route};
+pub(crate) use needs_you::draft_needs_you;
 pub(super) use observations::record_event;
 pub(crate) use order::take_notice;
 pub(super) use order::ORDER as GOAL_ORDER;

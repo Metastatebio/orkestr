@@ -92,6 +92,14 @@ runs by the clock only and never on mail.
   without a session, then the owner's order. A goal whose check date has not come is passed
   over. The run records its result, next step and blockers in the goal. When more is
   possible today, it may plan one more run with a one-time timer.
+- **When it needs somebody.** The owner gets one question in the chat. If a blocker is on
+  the owner and no question is open, the text says so. Another chat gets one note with a date
+  for the reply; the blocker then says "asked DATE, reply by DATE", and the goal waits until
+  that date. Both are rules in the text; Core does not count notes.
+- **When it is stuck.** A step is progress recorded with evidence for the goal or a linked
+  task, or a completed linked task. After three finished runs without one the text says to go
+  another way or to ask, and the goal list shows "Stuck". Core counts this from its records
+  and stores nothing. Runs from a release without this rule do not count.
 - **When a run is left out.** No goal is due, or it is more than two hours late. One that
   waits in line is dropped at its start if the owner wrote or the goal changed meanwhile.
   The next run comes at its usual time.

@@ -283,8 +283,8 @@ pub(crate) use binding::on_admission as bind_natural_reply_on_admission;
 pub(crate) use caller::Caller;
 pub(crate) use command::ledger_apply;
 pub(crate) use goals::{
-    draft_weekly_overview, enabled as goals_enabled, take_notice as take_goal_notice,
-    write_weekly_overview,
+    draft_needs_you, draft_weekly_overview, enabled as goals_enabled,
+    take_notice as take_goal_notice, write_weekly_overview,
 };
 pub use goals::{WeeklyOverview, WEEKLY_OVERVIEW_KEY};
 pub use request_source_rollback::*;

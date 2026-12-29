@@ -17,8 +17,10 @@ pub(super) fn columns() -> String {
     format!(
         "g.id,g.state,g.source_failure,g.revision,g.last_actor,g.last_agent_run_id,
         {LINKED_PAUSE} AS linked_paused,{LATEST_PROPOSAL} AS request_id,
+        {} AS without_step,
         (SELECT occurred_ms FROM ledger_goal_events e WHERE e.owner_id=g.owner_id AND e.goal_id=g.id
-         ORDER BY e.sequence DESC LIMIT 1) AS updated_ms"
+         ORDER BY e.sequence DESC LIMIT 1) AS updated_ms",
+        super::session::without_step()
     )
 }
 
@@ -28,6 +30,7 @@ pub(super) struct GoalRead {
     goal: StoredGoal,
     linked_paused: bool,
     request_id: Option<String>,
+    without_step: i64,
     updated_ms: Option<i64>,
 }
 
@@ -79,9 +82,12 @@ impl GoalRead {
         let subject = WorkSubject::Goal { id };
         let work_fields = work::summary_fields(c, owner, subject).await?;
         let last_verified_progress = work::progress_on_subject(c, owner, subject, true).await?;
+        let stuck_sessions =
+            super::session::stuck(self.without_step).filter(|_| state.status == GoalStatus::Active);
         Ok(LedgerGoal {
             id,
             pace,
+            stuck_sessions,
             state,
             revision: row.revision,
             updated_ms: self.updated_ms,
