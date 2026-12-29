@@ -205,40 +205,81 @@ impl Store {
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         check_binding_owner(&mut tx, owner, binding_id).await?;
-        let conflicting: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_aliases WHERE binding_id=? AND (
-                (participant_id=? AND (role<>? OR label<>?)) OR
-                (participant_id<>? AND role='owner' AND ?='owner'))) ",
-        )
-        .bind(binding_id)
-        .bind(grant.participant_id)
-        .bind(grant.role.as_str())
-        .bind(grant.label)
-        .bind(grant.participant_id)
-        .bind(grant.role.as_str())
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db)?;
-        if conflicting {
-            return Err(StoreError::Conflict);
-        }
-        let row = sqlx::query(
-            "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label)
-             VALUES(?,?,?,?,?)
-             ON CONFLICT(binding_id,sender_id) DO NOTHING",
-        )
-        .bind(binding_id)
-        .bind(grant.sender_id)
-        .bind(grant.participant_id)
-        .bind(grant.role.as_str())
-        .bind(grant.label)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-        if row.rows_affected() == 0 {
-            return Err(StoreError::Conflict);
-        }
+        insert_alias(&mut tx, binding_id, grant).await?;
         tx.commit().await.map_err(db)
+    }
+
+    /// Whether `sender_id` is an active sender of the enabled group binding.
+    /// WhatsApp names a group sender by a private ID, and `phone_id` is the
+    /// number WhatsApp gives for it. An unknown private ID is granted to the
+    /// participant whose active alias in this binding is exactly that number,
+    /// with the same role and label. No other participant gains access, and a
+    /// revoked sender stays revoked.
+    pub async fn match_whatsapp_sender(
+        &self,
+        session: &Session<'_>,
+        scope: &BindingScope<'_>,
+        sender_id: &str,
+        phone_id: Option<&str>,
+    ) -> Result<bool> {
+        if scope.chat_kind != ChatKind::Group
+            || !wire_id(sender_id)
+            || phone_id.is_some_and(|phone| !wire_id(phone))
+        {
+            return Err(StoreError::Invalid);
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        verify_session(&mut tx, session).await?;
+        let known: Option<bool> = sqlx::query_scalar(
+            "SELECT active FROM whatsapp_ingress_aliases WHERE binding_id=? AND sender_id=?",
+        )
+        .bind(scope.binding_id)
+        .bind(sender_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        if let Some(active) = known {
+            return Ok(active);
+        }
+        let Some(phone) =
+            phone_id.filter(|phone| sender_id.ends_with("@lid") && phone.ends_with("@c.us"))
+        else {
+            return Ok(false);
+        };
+        let member: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT a.participant_id,a.role,a.label FROM whatsapp_ingress_aliases a
+             JOIN whatsapp_ingress_bindings b ON b.binding_id=a.binding_id
+             WHERE b.binding_id=? AND b.account_id=? AND b.chat_id=? AND b.chat_kind='group'
+               AND b.state='enabled' AND a.sender_id=? AND a.active=1",
+        )
+        .bind(scope.binding_id)
+        .bind(session.account_id)
+        .bind(scope.chat_id)
+        .bind(phone)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        let Some((participant, role, label)) = member else {
+            return Ok(false);
+        };
+        let grant = AliasGrant {
+            sender_id,
+            participant_id: &participant,
+            role: if role == AuthorRole::Owner.as_str() {
+                AuthorRole::Owner
+            } else {
+                AuthorRole::Member
+            },
+            label: &label,
+        };
+        match insert_alias(&mut tx, scope.binding_id, &grant).await {
+            Ok(()) => {}
+            // The participant's rows disagree on role or label: a person decides.
+            Err(StoreError::Conflict) => return Ok(false),
+            Err(error) => return Err(error),
+        }
+        tx.commit().await.map_err(db)?;
+        Ok(true)
     }
 
     pub async fn revoke_whatsapp_alias(
@@ -315,6 +356,47 @@ async fn check_binding_owner(
     .map_err(db)?;
     if !valid {
         return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+async fn insert_alias(
+    tx: &mut sqlx::SqliteConnection,
+    binding_id: &str,
+    grant: &AliasGrant<'_>,
+) -> Result<()> {
+    let conflicting: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_aliases WHERE binding_id=? AND (
+            (participant_id=? AND (role<>? OR label<>?)) OR
+            (participant_id<>? AND role='owner' AND ?='owner'))) ",
+    )
+    .bind(binding_id)
+    .bind(grant.participant_id)
+    .bind(grant.role.as_str())
+    .bind(grant.label)
+    .bind(grant.participant_id)
+    .bind(grant.role.as_str())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if conflicting {
+        return Err(StoreError::Conflict);
+    }
+    let row = sqlx::query(
+        "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label)
+         VALUES(?,?,?,?,?)
+         ON CONFLICT(binding_id,sender_id) DO NOTHING",
+    )
+    .bind(binding_id)
+    .bind(grant.sender_id)
+    .bind(grant.participant_id)
+    .bind(grant.role.as_str())
+    .bind(grant.label)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    if row.rows_affected() == 0 {
+        return Err(StoreError::Conflict);
     }
     Ok(())
 }

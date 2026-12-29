@@ -892,3 +892,121 @@ async fn a_leaf_report_that_stays_busy_closes_the_connection() {
     assert_ne!(sender_state(&scratch).await, "ready");
     store.close().await;
 }
+
+#[tokio::test]
+async fn an_unknown_private_sender_is_matched_by_number_and_observed_again() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0.join("core.sqlite")).await.unwrap();
+    let (owner, chat) = setup_peer(&store).await;
+    store
+        .grant_whatsapp_binding(&BindingGrant {
+            scope: BindingScope {
+                binding_id: "group-binding",
+                chat_id: "3000@g.us",
+                chat_kind: intake::ChatKind::Group,
+            },
+            account_id: "fixture-account",
+            owner: &owner,
+            conversation: &chat,
+            pending_limit: 8,
+            attachments_enabled: true,
+            read_receipts_enabled: true,
+        })
+        .await
+        .unwrap();
+    for (sender_id, participant_id, role, label) in [
+        ("2000@c.us", "fixture-owner", AuthorRole::Owner, "Owner"),
+        ("4000@c.us", "fixture-member", AuthorRole::Member, "Member"),
+    ] {
+        store
+            .grant_whatsapp_alias(
+                &owner,
+                "group-binding",
+                &AliasGrant {
+                    sender_id,
+                    participant_id,
+                    role,
+                    label,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    store
+        .set_whatsapp_intake(&owner, "group-binding", BindingState::Enabled, false)
+        .await
+        .unwrap();
+    let (mut client, server) = tokio::io::duplex(8192);
+    let serving = tokio::spawn(serve_frames(
+        server,
+        Peer {
+            store: store.clone(),
+            peer: "fixture-peer".into(),
+            session: None,
+            links: LeafLinks::default(),
+            link: None,
+            refusals: None,
+            egress: None,
+            copies: CopyWait::default(),
+        },
+    ));
+    let session = send(
+        &mut client,
+        rpc("grant_session", json!({"account_id":"fixture-account"})),
+        &[],
+    )
+    .await;
+    let epoch = session["value"]["session_epoch"].clone();
+    let observed = rpc(
+        "observe_inbound",
+        json!({
+            "account_id":"fixture-account","chat_id":"3000@g.us","chat_kind":"group",
+            "session_epoch":epoch,"event_id":"event-private","provider_message_id":"source-private",
+            "sender_id":"5000@lid","from_me":false,"observed_at_ms":"1","change":"message",
+            "provider_class":"chat","media_kind":null
+        }),
+    );
+    let ask = |chat: &str, phone: Value| {
+        rpc(
+            "match_sender",
+            json!({"account_id":"fixture-account","session_epoch":epoch,"chat_id":chat,
+                "sender_id":"5000@lid","phone_id":phone}),
+        )
+    };
+    assert_eq!(
+        send(&mut client, observed.clone(), &[]).await["value"],
+        Value::Null
+    );
+    let unknown = json!({"state":"unknown","binding_id":"group-binding"});
+    for (request, answer) in [
+        (ask("9000@g.us", Value::Null), Value::Null),
+        (ask("3000@g.us", Value::Null), unknown.clone()),
+        (ask("3000@g.us", json!("4001@c.us")), unknown),
+        (
+            ask("3000@g.us", json!("4000@c.us")),
+            json!({"state":"known","binding_id":"group-binding"}),
+        ),
+    ] {
+        let response = send(&mut client, request, &[]).await;
+        assert_eq!(
+            (&response["ok"], &response["value"]),
+            (&json!(true), &answer)
+        );
+    }
+    for _ in 0..2 {
+        let route = send(&mut client, observed.clone(), &[]).await;
+        assert_eq!(route["value"]["sequence"], "1", "{route}");
+        assert_eq!(route["value"]["scope"]["binding_id"], "group-binding");
+    }
+    store
+        .revoke_whatsapp_alias(&owner, "group-binding", "5000@lid")
+        .await
+        .unwrap();
+    let revoked = send(&mut client, ask("3000@g.us", json!("4000@c.us")), &[]).await;
+    assert_eq!(
+        (&revoked["ok"], &revoked["value"]),
+        (&json!(true), &Value::Null)
+    );
+    drop(client);
+    serving.await.unwrap().unwrap();
+}

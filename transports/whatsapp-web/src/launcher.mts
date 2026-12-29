@@ -43,6 +43,7 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
     ready: session => inbound.ready(session),
     bound: (chatId, message) => inbound.bound(chatId, message),
     inbound: (chatId, message, final) => inbound.inbound(chatId, message, final),
+    senderUnmatched: (problem, bindingId, senderId) => inbound.senderUnmatched(problem, bindingId, senderId),
     providerFailed: (code, error, epoch) => {
       log(`ALERT whatsapp_leaf provider_failed epoch=${epoch} code=${code} detail=${failureDetail(error)}`);
     },

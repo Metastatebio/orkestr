@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { countChanges, editTime, writeGapReport, writePrivateFile, type GapChange, type GapChangeCounts } from './gap-changes.mjs';
 import type { ProviderMessage } from './provider.mjs';
-import { chatKind, type ReplaySession, type SessionObserver } from './transport.mjs';
+import { chatKind, type Final, type ReplaySession, type SessionObserver } from './transport.mjs';
 import { record, sha256, wireId } from './wire.mjs';
 
 export const RECOVERY_STATE_FORMAT = 'orkestr-whatsapp-recovery-v1';
@@ -29,7 +29,7 @@ type Cursor = {
 };
 type ObservedChange = { change: GapChange; version?: EditVersion };
 // One session's unconfirmed messages in a chat, oldest first.
-type Tracked = { id: string; time: number; final?: boolean };
+type Tracked = { id: string; time: number; final?: Final };
 
 export interface RecoveryOptions {
   accountId: string;
@@ -137,6 +137,7 @@ async function readJson(path: string) {
 export class InboundRecovery implements SessionObserver {
   readonly #chats: Map<string, Cursor>;
   readonly #missing: Map<string, number>;
+  readonly #unmatched = new Set<string>();
   #missingStored: string;
   #generation: number | null;
   #tracked = new Map<string, Tracked[]>();
@@ -215,7 +216,7 @@ export class InboundRecovery implements SessionObserver {
     await this.#persist().catch(() => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
   }
 
-  inbound(chatId: string, message: ProviderMessage, final: Promise<boolean>) {
+  inbound(chatId: string, message: ProviderMessage, final: Promise<Final>) {
     const cursor = this.#chats.get(chatId);
     const time = providerTime(message);
     const id = message.id?._serialized;
@@ -226,6 +227,14 @@ export class InboundRecovery implements SessionObserver {
       this.#persist().catch(() => this.options.log('ALERT whatsapp_leaf recovery_state_write_failed'));
     }
     if (!this.#awaitingHistory.has(chatId)) this.#track(this.#tracked, chatId, message, final);
+  }
+
+  /** Reports a sender Core does not list, once per chat, sender and problem while this process runs. */
+  senderUnmatched(problem: 'unknown' | 'lookup_failed', bindingId: string, senderId: string) {
+    const line = `ALERT whatsapp_leaf recovery_sender_${problem} chat=${bindingId.slice(0, 8)} sender=${reference(senderId)}`;
+    if (this.#unmatched.has(line)) return;
+    this.#unmatched.add(line);
+    this.options.log(line);
   }
 
   ready(session: ReplaySession) {
@@ -255,7 +264,7 @@ export class InboundRecovery implements SessionObserver {
   async #replay(session: ReplaySession, chats: string[], tracked: Map<string, Tracked[]>): Promise<RecoveryPass> {
     const limit = this.options.maxMessagesPerChat;
     const pass = { chats: 0, replayed: 0, settled: 0, failed: 0, windowExceeded: 0 };
-    const outcomes: Promise<boolean>[] = [];
+    const outcomes: Promise<Final>[] = [];
     const changes = new Map<string, ObservedChange[]>();
     let resolveReport!: (written: boolean) => void;
     const reportWritten = new Promise<boolean>(resolve => { resolveReport = resolve; });
@@ -366,7 +375,7 @@ export class InboundRecovery implements SessionObserver {
     this.#reporting = reporting;
     const { written, counts } = await reporting;
     resolveReport(written);
-    for (const final of await Promise.all(outcomes)) if (final) pass.settled += 1;
+    for (const final of await Promise.all(outcomes)) if (final === true) pass.settled += 1;
     await this.#persist();
     await this.#persistMissing();
     return { ...pass, changes: counts };
@@ -425,7 +434,7 @@ export class InboundRecovery implements SessionObserver {
 
   // A message in a chat without a cursor stays listed until its result, so the
   // first message of a newly bound chat is covered once `bound` adds the cursor.
-  #track(tracked: Map<string, Tracked[]>, chat: string, message: ProviderMessage, final: Promise<boolean>) {
+  #track(tracked: Map<string, Tracked[]>, chat: string, message: ProviderMessage, final: Promise<Final>) {
     const cursor = this.#chats.get(chat);
     const time = providerTime(message);
     const id = message.id?._serialized;
@@ -456,14 +465,16 @@ export class InboundRecovery implements SessionObserver {
     while (list.length) {
       const [first] = list as [Tracked];
       if (fresh(cursor, first.time, first.id)) {
-        if (first.final !== true) break;
+        if (!first.final) break;
         if (first.time > cursor.after) {
           cursor.after = first.time;
           cursor.boundary = new Set([first.id]);
         } else if (first.time === cursor.after) {
           cursor.boundary.add(first.id);
         }
-        cursor.pending.delete(first.id);
+        // A held message is offered again by its ID, stored together with the cursor that passes it.
+        if (first.final === 'held') cursor.pending.add(first.id);
+        else cursor.pending.delete(first.id);
         cursor.reportedEdits.delete(first.id);
         moved = true;
       }

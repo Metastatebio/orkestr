@@ -162,6 +162,18 @@ struct Request {
     value: Value,
 }
 
+/// The group sender Core had no route for, with the phone number WhatsApp
+/// gives for that private ID once the leaf asked for it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatchSender {
+    account_id: WireId,
+    session_epoch: Decimal,
+    chat_id: WireId,
+    sender_id: WireId,
+    phone_id: Option<WireId>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum RequestKind {
@@ -205,6 +217,8 @@ impl Peer {
                 Ok(result)
             }
             "observe_inbound" if bytes.is_empty() => self.observe(decode(value)?).await,
+            // Asked after `observe_inbound` had no route for a group message.
+            "match_sender" if bytes.is_empty() => self.match_sender(decode(value)?).await,
             "stage_attachment" => {
                 let inbound: StageInboundAttachment = decode(value)?;
                 let session = self.session(&inbound.scope.account_id, &inbound.session_epoch)?;
@@ -416,6 +430,47 @@ impl Peer {
             receipt,
             media_limits: media.map(|_| intake::media_limits()),
         })
+    }
+
+    /// `null`: Core does not serve the group, or the sender was revoked.
+    /// `known`: observe the message again. `unknown`: nobody listed.
+    async fn match_sender(&self, asked: MatchSender) -> Result<Value> {
+        let session = self.session(&asked.account_id, &asked.session_epoch)?;
+        let route = self
+            .store
+            .whatsapp_ingress_route(
+                asked.account_id.as_str(),
+                asked.chat_id.as_str(),
+                intake::ChatKind::Group,
+            )
+            .await?;
+        let Some((binding_id, _)) = route else {
+            return Ok(Value::Null);
+        };
+        let sender = asked.sender_id.as_str();
+        let known = self
+            .store
+            .match_whatsapp_sender(
+                &session,
+                &BindingScope {
+                    binding_id: &binding_id,
+                    chat_id: asked.chat_id.as_str(),
+                    chat_kind: intake::ChatKind::Group,
+                },
+                sender,
+                asked.phone_id.as_ref().map(WireId::as_str),
+            )
+            .await?;
+        if !known
+            && self
+                .store
+                .whatsapp_ingress_sender(&binding_id, sender)
+                .await?
+                == Some(false)
+        {
+            return Ok(Value::Null);
+        }
+        Ok(json!({ "state": if known { "known" } else { "unknown" }, "binding_id": binding_id }))
     }
 
     async fn end_deleted(&self, session: &Session<'_>, event: &ObserveInbound) -> Result<()> {

@@ -63,6 +63,7 @@ class FakeProvider extends EventEmitter<ProviderEvents> implements Provider {
   async sendMessage(): Promise<undefined> { throw new Error('unexpected_send'); }
   async fetchRecent() { return []; }
   async currentAck() { return undefined; }
+  async phoneNumberId() { return undefined; }
   async createGroup(name: string, participants: readonly string[]) {
     this.calls.push('createGroup');
     this.creates.push([name, participants]);

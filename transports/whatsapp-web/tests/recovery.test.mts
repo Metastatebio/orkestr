@@ -351,3 +351,19 @@ test('retries wait until every other chat is done and hold only their own live m
   assert.deepEqual(steps.slice(0, 6), [...reads, `read ${group}`, `release ${group}`]);
   assert.deepEqual(steps.slice(6).sort(), [...reads, ...broken.map(chat => `release ${chat}`)].sort());
 });
+
+test('an unmatched sender is logged once per chat and sender without its ID', async t => {
+  const stateDirectory = await temporaryDirectory(t);
+  await chmod(stateDirectory, 0o700);
+  const lines: string[] = [];
+  const recovery = await InboundRecovery.open({ accountId: 'fixture', stateDirectory, cutCursor: null, maxMessagesPerChat: 5,
+    log: line => lines.push(line) });
+  recovery.senderUnmatched('unknown', 'binding-one', '456@lid');
+  recovery.senderUnmatched('unknown', 'binding-one', '456@lid');
+  recovery.senderUnmatched('unknown', 'another-binding', '456@lid');
+  recovery.senderUnmatched('lookup_failed', 'binding-one', '456@lid');
+  assert.equal(lines.length, 3);
+  assert.match(lines[0]!, /^ALERT whatsapp_leaf recovery_sender_unknown chat=binding- sender=[0-9a-f]{12}$/);
+  assert.match(lines[2]!, /^ALERT whatsapp_leaf recovery_sender_lookup_failed chat=binding- sender=[0-9a-f]{12}$/);
+  assert(lines.every(line => !line.includes('456')));
+});
