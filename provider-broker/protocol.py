@@ -444,9 +444,12 @@ def agent_item(item):
              "phase": item.get("phase")}
     if clipped:
         clean["clipped"] = True
-    # `request_user_input_async`: an interim question, not the turn's final.
+    # Interim output, not the turn's final: `request_user_input_async` carries its
+    # questions, `send_message_to_user_async` carries none and asks nothing.
     if item.get("delivery") == "async":
         clean["delivery"] = "async"
+        if not item.get("questions"):
+            clean["statement"] = True
     return clean
 
 

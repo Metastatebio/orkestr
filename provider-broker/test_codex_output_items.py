@@ -176,6 +176,11 @@ class OutputItems(unittest.TestCase):
         clean = active().provider(frame)["params"]["frame"]["params"]["item"]
         self.assertEqual(clean, {"type": "agentMessage", "id": "answer", "text": "Whole answer.",
                                  "phase": "final_answer", "delivery": "async"})
+        for questions in (None, []):
+            frame["params"]["item"]["questions"] = questions
+            clean = active().provider(frame)["params"]["frame"]["params"]["item"]
+            self.assertEqual(clean, {"type": "agentMessage", "id": "answer", "text": "Whole answer.",
+                                     "phase": "final_answer", "delivery": "async", "statement": True})
         frame["params"]["item"]["delivery"] = "later"
         with self.assertRaises(Refused):
             active().provider(frame)

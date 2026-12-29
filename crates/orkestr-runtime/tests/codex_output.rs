@@ -648,8 +648,73 @@ fn async_question_with_item_lifecycle_and_questions_only_turn_reply_with_the_que
     assert!(reply.ends_with("1. Which period?"));
 }
 
+/// `send_message_to_user_async` (Codex 0.180) as the broker forwards it: the
+/// same item without questions, marked as a statement.
+fn statement(id: &str, text: &str) -> Value {
+    let mut value = item("item/completed", id, text, json!("final_answer"));
+    value["params"]["item"]["delivery"] = json!("async");
+    value["params"]["item"]["statement"] = json!(true);
+    value
+}
+
+#[test]
+fn an_answer_sent_during_the_turn_is_not_repeated_but_an_open_question_is() {
+    let mut stream = active();
+    let sent = receive(&mut stream, statement("s", "The sum is 51."));
+    assert_eq!(
+        progress(&sent),
+        vec![format!("{ASYNC_QUESTION_PREFIX}The sum is 51.").as_str()]
+    );
+    let answer = completed_item(
+        &mut stream,
+        "answer",
+        "Five pages read.",
+        json!("final_answer"),
+    );
+    assert_eq!(progress(&answer).last(), Some(&"Five pages read."));
+    // The answer is the latest progress already: the end adds nothing to it.
+    assert!(progress(&receive(&mut stream, done())).is_empty());
+    stream.finish().unwrap();
+
+    let mut stream = active();
+    receive(&mut stream, statement("s", "The sum is 51."));
+    receive(&mut stream, question("q", "Which period?"));
+    completed_item(
+        &mut stream,
+        "answer",
+        "Five pages read.",
+        json!("final_answer"),
+    );
+    let events = receive(&mut stream, done());
+    let reply = progress(&events)[0];
+    assert!(reply.starts_with("Five pages read."));
+    assert!(reply.ends_with("1. Which period?"));
+    assert!(!reply.contains("51"));
+}
+
+#[test]
+fn a_turn_with_only_a_sent_message_keeps_it_as_its_reply() {
+    let mut stream = active();
+    receive(&mut stream, statement("s", "The sum is 51."));
+    assert_eq!(
+        progress(&receive(&mut stream, done())),
+        vec!["The sum is 51."]
+    );
+
+    let mut stream = active();
+    receive(&mut stream, statement("s", "The sum is 51."));
+    receive(&mut stream, question("q", "Which period?"));
+    let events = receive(&mut stream, done());
+    let reply = progress(&events)[0];
+    assert!(reply.starts_with("The sum is 51."));
+    assert!(reply.ends_with("1. Which period?"));
+}
+
 #[test]
 fn async_delivery_cannot_change_or_be_unknown() {
+    let mut bad = statement("s", "Sent.");
+    bad["params"]["item"]["statement"] = json!("yes");
+    refuse(&mut active(), bad);
     let mut bad = question("q", "Which?");
     bad["params"]["item"]["delivery"] = json!("later");
     refuse(&mut active(), bad);
