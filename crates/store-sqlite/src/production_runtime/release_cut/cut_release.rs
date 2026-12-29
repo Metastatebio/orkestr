@@ -89,11 +89,14 @@ pub(crate) fn occurred_ms(e: &str) -> String {
     format!("CAST(ROUND(unixepoch({e}.occurred_at,'subsec')*1000) AS INTEGER)")
 }
 
-/// A person's input (`a` message_authors, `s` message_request_sources): the
-/// owner (also unattributed from the owner's browser), a group participant
-/// or a local agent. Not an automatic result or external content.
+/// A person's input (`m` messages, `a` message_authors, `s`
+/// message_request_sources): the owner (also unattributed from the owner's
+/// browser), a group participant or a local agent. Not an automatic result or
+/// external content. What the owner sent to a running turn in the app has
+/// neither author nor source; its steering record says where it came from.
 pub(crate) const PERSON_INPUT: &str =
-    "COALESCE(a.author,s.session_kind,'') IN ('owner','v1_owner','browser','member','v1_agent')";
+    "(COALESCE(a.author,s.session_kind,'') IN ('owner','v1_owner','browser','member','v1_agent')
+   OR EXISTS(SELECT 1 FROM production_steering st WHERE st.message_id=m.id AND substr(st.browser_token_hash,1,11)!='core-queue:'))";
 
 /// A cut Core may release, for the server to accept or not.
 #[derive(Debug, Clone, PartialEq, Eq)]

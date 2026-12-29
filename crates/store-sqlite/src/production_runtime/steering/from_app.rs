@@ -5,6 +5,11 @@
 //! window lists it. So it goes back in line here, as the messages from the chat
 //! do (`waiting.rs`), if not one byte of it was written. One that was written
 //! may have been read: it is not run a second time, and the owner is told.
+//!
+//! A Stop whose boundary is already written holds the message; after a release
+//! cut the pass over its holds lets it go (`cut_release.rs`). A platform cut
+//! writes its boundary later in the same commit and only for inputs of the
+//! window, so there the message is back in line at once.
 use super::unanswered::wait_again;
 use super::*;
 use crate::production_runtime::execution_window::{keep_order, requeue_unheld};

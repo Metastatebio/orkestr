@@ -2,7 +2,7 @@
 use super::super::tests::request;
 use super::super::waiting::{hand_back_unwritten, waiting_tests as chat};
 use super::*;
-use crate::production_runtime::tests::Case;
+use crate::production_runtime::{cut_release::CutPassRule, tests::Case};
 
 /// How far the message got before the task was lost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,4 +122,51 @@ async fn an_unread_message_stays_held_behind_a_stop() {
             .await
             .unwrap();
     assert_eq!(held, 1);
+}
+
+/// A release stopped the task: the pass over its holds lets the message go,
+/// also one that was never handed to the task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_release_cut_lets_an_unread_message_go_once() {
+    let (f, a, event) = sent(Got::Consumed).await;
+    // This one waits behind the first and was only queued.
+    let input = request(&f, &a, "second").await;
+    let (second, _) = f
+        .handle
+        .steer_execution_authenticated(&f.token, &f.conversation, &input, Some(&a))
+        .await
+        .unwrap();
+    assert_eq!(second.disposition, SteeringDisposition::QueuedOrdered);
+    let stop = request(&f, &a, "release-synthetic").await.control;
+    f.handle
+        .stop_execution_authenticated(&f.token, &f.conversation, &stop)
+        .await
+        .unwrap();
+    window_ends(&f).await;
+    assert_eq!(outcome(&f, &event).await.2, 0);
+    let boundary: String = sqlx::query_scalar("SELECT event_id FROM production_stop_boundaries")
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap();
+    let rule = CutPassRule {
+        wait_for_resume: false,
+        last: false,
+    };
+    let mut released = Vec::new();
+    for _ in 0..2 {
+        let pass = f
+            .store
+            .release_cut_holds(&boundary, rule, &Default::default(), 50)
+            .await
+            .unwrap();
+        released.extend(pass.released.into_iter().map(|hold| hold.event_id));
+    }
+    let second = second.event_id.to_string();
+    assert_eq!(released, [event.clone(), second.clone()]);
+    for (event, delivery) in [(&event, "rejected"), (&second, "queued")] {
+        assert_eq!(
+            outcome(&f, event).await,
+            ("queued".into(), delivery.into(), 1, 0)
+        );
+    }
 }
