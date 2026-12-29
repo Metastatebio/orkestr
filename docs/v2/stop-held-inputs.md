@@ -52,7 +52,9 @@ a WhatsApp message the owner sends while their request runs join that running tu
 
 - WhatsApp has no forced Stop. `stop` and `/stop` are ordinary text there. Where the
   setting is on, they join the running turn like any other message, and the model ends
-  its task because it was asked to. Where it is off, they wait until the turn has ended.
+  its task because it was asked to. Only a Codex turn that the owner's own WhatsApp
+  message started takes them in. During a turn of a timer, a host result or another
+  conversation's request, and where the setting is off, they wait until it has ended.
 - The forced Stop is the Stop button in the web app. It ends the run whether or not
   messages joined it, and does not depend on the model.
 - `steering/waiting.rs` leaves out a bare stop word or a `/` command, but it compares the
@@ -68,3 +70,6 @@ What becomes of a joined message when its turn ends without an answer:
 | Time limit or server interruption | the same, once |
 | Not yet written to the turn | waits in the queue again |
 | The run fails | is not repeated: the chat gets one notice for the whole turn |
+
+A turn goes on only with the same model provider. If the conversation was switched to
+another one in between, the chat gets a notice instead.
