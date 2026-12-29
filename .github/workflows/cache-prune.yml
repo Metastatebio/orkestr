@@ -4,8 +4,11 @@ name: Cache prune
 # a trusted-branch cache export or a train image build is never refused for
 # cache pressure. Deletes the least recently accessed caches until the total
 # reported by `gh cache list` (the live list, not the lagging usage API) is
-# under the budget. Caches that belong to a ref with a queued or running
-# workflow run are never deleted. Only this workflow holds actions: write.
+# under the budget. A Rust dependency cache that a newer one of the same job has
+# replaced on the same ref goes first. Caches of a ref with a queued or running
+# workflow run are otherwise kept while they were used in the last 24 hours;
+# `integration` almost always has a live run, so without the age limit none of
+# its caches could ever be deleted. Only this workflow holds actions: write.
 on:
   schedule:
     - cron: '23 */6 * * *'
@@ -42,7 +45,7 @@ jobs:
           set -euo pipefail
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
-          gh cache list --limit 10000 --json id,key,ref,sizeInBytes,lastAccessedAt > "$work/caches.json"
+          gh cache list --limit 10000 --json id,key,ref,sizeInBytes,createdAt,lastAccessedAt > "$work/caches.json"
           {
             gh api "repos/$GH_REPO/actions/runs?status=in_progress&per_page=100"
             gh api "repos/$GH_REPO/actions/runs?status=queued&per_page=100"
@@ -55,12 +58,20 @@ jobs:
                 else empty end),
               "refs/heads/\(.head_branch)", "refs/tags/\(.head_branch)" ] | unique) as $refs
             | ($runs[0] | [ .[] | .head_sha ] | unique) as $shas
-            | def protected: . as $c | ($refs | index($c.ref)) != null
-                or ([$shas[] | select(. != null and . != "") | . as $s | ($c.key | contains($s))] | any);
-            . as $all
+            | . as $all
+            # rust-cache keys end in the lock hash: all but the newest of one job and ref are replaced.
+            | ([ $all[] | select(.key | test("^v0-rust-.*-[0-9a-f]{8}$")) ]
+               | group_by([.ref, (.key | sub("-[0-9a-f]{8}$"; ""))])
+               | map(sort_by(.createdAt)[:-1][] | .id)) as $replaced
+            | def replaced: .id as $i | ($replaced | index($i)) != null;
+              def recent: (now - (.lastAccessedAt | sub("\\.[0-9]+"; "") | fromdate)) < 86400;
+              def protected: . as $c
+                | (($refs | index($c.ref)) != null and ($c | recent) and ($c | replaced | not))
+                  or ([$shas[] | select(. != null and . != "") | . as $s | ($c.key | contains($s))] | any);
+            $all
             | ($all | map(.sizeInBytes) | add // 0) as $total
             | {total: $total, count: ($all | length), protected: ($all | map(select(protected)) | length),
-               plan: ([foreach ($all | sort_by(.lastAccessedAt)[]) as $c ({left: $total, pick: null};
+               plan: ([foreach ($all | sort_by([(if replaced then 0 else 1 end), .lastAccessedAt])[]) as $c ({left: $total, pick: null};
                    if .left > $budget and ($c | protected | not)
                    then {left: (.left - $c.sizeInBytes), pick: $c}
                    else {left: .left, pick: null} end; .pick) | select(. != null)])}
@@ -85,5 +96,5 @@ jobs:
           echo "after: $((total - freed)) bytes (budget $BUDGET_BYTES), freed $freed, failed deletions $failed, dry_run=${DRY_RUN:-false}"
           if [ "$failed" -gt 0 ]; then exit 1; fi
           if [ "$((total - freed))" -gt "$BUDGET_BYTES" ]; then
-            echo "::warning::cache still above budget: the remaining caches belong to live runs"
+            echo "::warning::cache still above budget: the remaining caches are in use by live runs"
           fi
