@@ -189,11 +189,12 @@ enum Parts {
 }
 
 /// Photos sent together are one message each. Those that came at most
-/// `quiet_ms` apart are parts of one, and so is a text right before or after a
-/// file. Texts alone are not held up. The wait ends as that of a burst before a
-/// turn of its own does, and a photo still on its way in extends it to the most
-/// such a burst may wait. A part for which the turn has no `room` (bytes,
-/// inputs) is not announced. The owner's switch for bursts applies here too.
+/// `quiet_ms` apart, however long Core then fetched them, are parts of one, and
+/// so is a text right before or after a file. Texts alone are not held up. The
+/// wait ends as that of a burst before a turn of its own does, and a photo still
+/// on its way in extends it to the most such a burst may wait. A part for which
+/// the turn has no `room` (bytes, inputs) is not announced. The owner's switch
+/// for bursts applies here too.
 async fn parts(
     conn: &mut SqliteConnection,
     event: &str,
@@ -202,7 +203,7 @@ async fn parts(
 ) -> Result<Parts> {
     let rows = sqlx::query(&format!(
         "SELECT m.text,e.expects_media AS file,{ARRIVED_MS} AS arrived_ms,
-           (e.kind='message' AND e.state='admitted' AND {OWNER_INPUT}
+           CAST(e.observed_at_ms AS INTEGER) AS observed_ms,(e.kind='message' AND e.state='admitted' AND {OWNER_INPUT}
              AND NOT EXISTS(SELECT 1 FROM ordinary_input_holds o WHERE o.event_id=i.event_id)) AS typed,
            h.conversation_id,he.binding_id,he.sequence AS came_in
           FROM execution_window_inputs hw
@@ -242,9 +243,10 @@ async fn parts(
     for row in &rows[1..] {
         bytes += row.get::<&str, _>("text").len() as i64;
         let (file, arrived): (bool, i64) = (row.get("file"), row.get("arrived_ms"));
+        let came = arrived.min(row.get("observed_ms"));
         if !(before || file)
             || !row.get::<bool, _>("typed")
-            || arrived.saturating_sub(newest) > quiet_ms
+            || came.saturating_sub(newest) > quiet_ms
             || command(row.get("text"))
             || bytes > room.0
             || count >= room.1
@@ -262,10 +264,13 @@ async fn parts(
         newest.saturating_add(quiet_ms),
         first.saturating_add(burst_max_wait_ms(quiet_ms)),
     );
+    // Still being fetched, or admitted and not yet in the window.
     let on_its_way: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_events p WHERE p.binding_id=? AND p.sequence>?
           AND p.kind='message' AND p.author_role='owner' AND p.expects_media=1
-          AND p.state IN ('reserved','held') AND CAST(p.observed_at_ms AS INTEGER)<=?)",
+          AND CAST(p.observed_at_ms AS INTEGER)<=?
+          AND (p.state IN ('reserved','held') OR EXISTS(SELECT 1 FROM reasoning_inbox i WHERE i.event_id=p.accepted_event_id AND i.state='queued'
+           AND NOT EXISTS(SELECT 1 FROM execution_window_inputs wi WHERE wi.event_id=i.event_id))))",
     )
     .bind(head.get::<&str, _>("binding_id"))
     .bind(head.get::<&str, _>("came_in"))

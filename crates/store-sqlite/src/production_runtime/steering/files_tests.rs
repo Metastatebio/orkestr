@@ -14,8 +14,13 @@ async fn working_quietly(head: Head) -> (Case, CodexSteeringAuthority) {
     (f, a)
 }
 
-/// Core recorded the message as arriving `ms` milliseconds ago.
+/// The message came `ms` milliseconds ago, and Core admitted it at once.
 async fn arrived_ago(f: &Case, message: &Receipt, ms: i64) {
+    fetched(f, message, ms, ms).await;
+}
+
+/// It came `observed` milliseconds ago and was admitted `ms` ago.
+async fn fetched(f: &Case, message: &Receipt, observed: i64, ms: i64) {
     let ago = format!("-{}.{:03} seconds", ms / 1000, ms % 1000);
     sql(
         f,
@@ -23,6 +28,8 @@ async fn arrived_ago(f: &Case, message: &Receipt, ms: i64) {
         &[&ago, &message.event_id.to_string()],
     )
     .await;
+    sql(f, "UPDATE whatsapp_ingress_events SET observed_at_ms=(SELECT printf('%019d',CAST(round(unixepoch(occurred_at,'subsec')*1000) AS INTEGER)-CAST(?1 AS INTEGER)) FROM events WHERE id=?2) WHERE accepted_event_id=?2",
+        &[&(observed - ms).to_string(), &message.event_id.to_string()]).await;
 }
 
 async fn sends_file(f: &Case, key: &str, caption: &str, ago: i64) -> Receipt {
@@ -149,6 +156,41 @@ async fn a_photo_on_its_way_in_is_waited_for() {
     arrived_ago(&f, &first, 4 * QUIET_MS + 100).await;
     sql(&f, "UPDATE whatsapp_ingress_events SET observed_at_ms=(SELECT printf('%019d',CAST(strftime('%s',occurred_at) AS INTEGER)*1000) FROM events WHERE id=?) WHERE event_id='two'", &[&first.event_id.to_string()]).await;
     assert!(takes(&f, &a).await.unwrap().starts_with(NOTE));
+}
+
+/// A photo counts from when it came, not from when Core had fetched it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_photo_that_took_long_to_fetch_is_a_part_too() {
+    for (observed, note) in [(6_000, MORE), (2_900, NOTE)] {
+        let (f, a) = working_quietly(Head::Owner).await;
+        sends_file(&f, "one", "", 7_000).await;
+        let second = sends_file(&f, "two", "", 0).await;
+        // Four seconds or more after the first.
+        fetched(&f, &second, observed, 2_600).await;
+        let question = sends_text(&f, "question", "Which is better?", 0).await;
+        fetched(&f, &question, 2_600, 2_500).await;
+        for note in [note, MORE, NOTE] {
+            let told = takes(&f, &a).await.unwrap();
+            assert!(told.starts_with(note), "{observed}: {told}");
+        }
+    }
+}
+
+/// Between its admission and its place in the window the next photo counts as
+/// on its way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_photo_not_yet_in_the_window_is_waited_for() {
+    let (f, a) = working_quietly(Head::Owner).await;
+    sends_file(&f, "one", "", QUIET_MS + 1_500).await;
+    let second = sends_file(&f, "two", "", QUIET_MS + 100).await;
+    let mut conn = f.store.pool.acquire().await.unwrap();
+    sqlx::query("DELETE FROM execution_window_inputs WHERE event_id=?")
+        .bind(second.event_id.to_string())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    assert!(takes(&f, &a).await.is_none());
 }
 
 /// A part the turn has no room for is not announced, and the owner's switch
