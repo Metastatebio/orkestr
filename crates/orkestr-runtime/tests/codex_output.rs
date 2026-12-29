@@ -701,6 +701,16 @@ fn a_turn_with_only_a_sent_message_keeps_it_as_its_reply() {
         vec!["The sum is 51."]
     );
 
+    // A message the broker cut says so in the reply as well.
+    let mut stream = active();
+    let mut cut = statement("s", "The sum is 51.");
+    cut["params"]["item"]["clipped"] = json!(true);
+    receive(&mut stream, cut);
+    assert_eq!(
+        progress(&receive(&mut stream, done())),
+        vec![format!("The sum is 51.{CLIPPED_NOTE}").as_str()]
+    );
+
     let mut stream = active();
     receive(&mut stream, statement("s", "The sum is 51."));
     receive(&mut stream, question("q", "Which period?"));
