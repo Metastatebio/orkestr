@@ -318,7 +318,7 @@ pub(crate) async fn insert_operator_or_coordinator_post(
 
 /// Record the visible post and return whether this delivery is new.
 pub(crate) async fn insert_core_alert_post(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::SqliteConnection,
     owner: &str,
     conversation: &str,
     key: &str,
@@ -337,7 +337,7 @@ pub(crate) async fn insert_core_alert_post(
     .bind(now)
     .bind(owner)
     .bind(conversation)
-    .execute(&mut **tx)
+    .execute(tx)
     .await
     .map_err(unavailable)?;
     Ok(result.rows_affected() == 1)

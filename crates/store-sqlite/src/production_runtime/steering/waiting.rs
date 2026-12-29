@@ -311,7 +311,8 @@ pub(super) async fn hold_behind_stop(tx: &mut SqliteConnection, event: &str) -> 
 /// The window ends and Core lost its process before it wrote a message it had
 /// taken for the turn: the message waits again, like one never taken. So does
 /// one that was written, if nothing answers it (`unanswered.rs`). Returns the
-/// inputs, for the caller to release.
+/// inputs, for the caller to release. What was sent to the turn in the app is
+/// settled here too (`from_app.rs`); no window lists it.
 pub(in crate::production_runtime) async fn hand_back_unwritten(
     tx: &mut SqliteConnection,
     window: &Uuid,
@@ -340,6 +341,7 @@ pub(in crate::production_runtime) async fn hand_back_unwritten(
         wait_again(tx, &event).await?;
         events.push(event);
     }
+    super::from_app::settle(tx, window).await?;
     Ok(events)
 }
 
@@ -485,4 +487,4 @@ mod files_tests;
 mod unanswered_tests;
 #[cfg(test)]
 #[path = "waiting_tests.rs"]
-mod waiting_tests;
+pub(super) mod waiting_tests;

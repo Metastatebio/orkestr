@@ -7,6 +7,7 @@ use orkestr_v2_contracts::{
 };
 mod admission;
 mod delivery;
+mod from_app;
 mod refresh;
 mod types;
 mod unanswered;
