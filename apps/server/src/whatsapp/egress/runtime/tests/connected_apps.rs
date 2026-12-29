@@ -303,7 +303,7 @@ async fn the_creator_counts_only_in_a_group_orkestr_created() {
     sqlx::query(
         "INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,
            v1_thread_id,remote_thread_id,chat_id,stage,created_at_ms,updated_at_ms)
-         VALUES(?,?,?,'Synthetic','fixture-thread',?,?,6,1,1)",
+         VALUES(?,?,?,'Synthetic','whatsapp-core:fixture',?,?,6,1,1)",
     )
     .bind(deep.owner.to_string())
     .bind(Uuid::new_v4().to_string())
