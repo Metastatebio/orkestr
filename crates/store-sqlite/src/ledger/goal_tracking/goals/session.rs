@@ -44,7 +44,7 @@ const STEP_RULE: &str = "record it with work-progress for the goal";
 const RULES: &str = "Read the goal and its open tasks in the ledger, take the one next step that helps most, and finish it.
 - Actions outside this chat keep their approval rules. This turn approves nothing.
 - Send or submit nothing to anybody outside in the owner's name and spend no money without his yes in this chat for exactly that. A goal or its target is not that yes. Prepare it and ask him.
-- If only the owner can decide, ask him one question with request-open: one line of plain English that names the thing, never a code or a fixed wording to answer with; a clear yes is enough. Then set the goal to waiting: work-fields for the goal with --next-check and the date to look again. A question that is already open is not asked again. If he answered it in this chat, record the answer first. If he declined or postponed it, close the question; ask again only when his date has come.
+- If only the owner can decide, publish one question to him as the ledger guide says (request-publish): one line of plain English that names the thing, and for a message or a payment also to whom and how much. Never ask for a code or a fixed wording; a clear yes is enough. Then set the goal to waiting: work-fields for the goal with --next-check and the date to look again. A question that is already open is not asked again. If he answered it in this chat, record the answer first. If he declined or postponed it, close the question; ask again only when his date has come.
 - If another chat must act first, send it one peer note: what you need, why, and by when. Then write \"asked DATE, reply by DATE\" in the blocker, name chat:NAME as the one who must act, and wait with --next-check until that date. One note per blocker, ever, and at most one per session. No reply by the date: read that chat once, then go another way or ask the owner.
 - If anybody else must act first, wait with --next-check and the date to look again.
 - At the end record with goal-update what came out, the next step, and the whole list of blockers again: drop what is over and say who must act.
@@ -66,8 +66,8 @@ pub(super) fn without_step() -> String {
            AND instr(m.text,'{STEP_RULE}')>0
            AND k.due_ms>coalesce((SELECT max(e.recorded_ms) FROM ledger_progress_marks p
              JOIN ledger_evidence_refs e ON e.owner_id=p.owner_id AND e.id=p.evidence_id
-             WHERE p.owner_id=g.owner_id AND (p.subject_id=g.id
-               OR p.subject_id IN (SELECT l.task_id FROM {TASKS}))),0)
+             WHERE p.owner_id=g.owner_id AND (p.subject_kind='goal' AND p.subject_id=g.id
+               OR p.subject_kind='task' AND p.subject_id IN (SELECT l.task_id FROM {TASKS}))),0)
            AND k.due_ms>coalesce((SELECT max(json_extract(t.completion,'$.completed_ms'))
              FROM ledger_tasks t WHERE t.owner_id=g.owner_id
                AND t.id IN (SELECT l.task_id FROM {TASKS})),0))"
@@ -159,7 +159,7 @@ pub(crate) async fn session(
         let _ = write!(text, "\nBlocker: {} ({who})", blocker.text());
     }
     if on_owner && !next.asked {
-        text.push_str("\nThe goal waits for the owner, but no question to him is open in this chat. Ask him today, or drop the blocker if it is over.");
+        text.push_str("\nThe goal waits for the owner, but no question to him is open in this chat. Ask him today, unless he declined or postponed it: then wait for his date or go another way. Drop the blocker if it is over.");
     }
     if let Some(sessions) = stuck(next.without_step) {
         let _ = write!(text, "\nThis goal is stuck: {sessions} sessions without a step. Do not do the same again. Go another way, or ask the owner one question.");
