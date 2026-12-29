@@ -1131,8 +1131,10 @@ async function recovering(maxMessagesPerChat: number) {
 test('a failed lookup in a chat without a cursor is offered again and does not hold up the chat', async () => {
   const { recovery, observer, finals, lines, state } = await recovering(5);
   const known = '10000000001@c.us';
+  // Pending messages older than seven days are given up.
+  const start = Math.floor(Date.now() / 1000) - 60;
   const at = (id: string, seconds: number, author = known) =>
-    message({ author, id: { ...message().id, _serialized: id }, timestamp: 1_700_000_000 + seconds });
+    message({ author, id: { ...message().id, _serialized: id }, timestamp: start + seconds });
   const listed = listedByPhone(known);
   const settle = (core: MockCore) => {
     const answer = core.request;
@@ -1159,7 +1161,7 @@ test('a failed lookup in a chat without a cursor is offered again and does not h
   await first.transport.close();
   await recovery.flush();
   const stored = JSON.parse(await readFile(state, 'utf8')).chats[scope.chat_id];
-  assert.equal(stored.after_ms, 1_700_000_006_000);
+  assert.equal(stored.after_ms, (start + 6) * 1000);
   assert.deepEqual(stored.pending_ids, ['held']);
 
   // The next session finds the number, and the message that came while offline is in its window.
@@ -1174,7 +1176,7 @@ test('a failed lookup in a chat without a cursor is offered again and does not h
   assert.deepEqual(reported(second.core).sort(), ['held', 'offline']);
   assert.equal(listed.taken.size, 8);
   const after = JSON.parse(await readFile(state, 'utf8')).chats[scope.chat_id];
-  assert.equal(after.after_ms, 1_700_000_007_000);
+  assert.equal(after.after_ms, (start + 7) * 1000);
   assert.equal(after.pending_ids, undefined);
   await second.transport.close();
 });
