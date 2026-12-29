@@ -50,7 +50,8 @@ def main():
     completed = False
     started = False
     extra_progress = False
-    timeout = time.monotonic() + 40
+    # Fixture-only lifetime for elapsed lease renewal; no product code reads it.
+    timeout = time.monotonic() + (120 if (workspace / "long-lifetime").exists() else 40)
     while time.monotonic() < timeout:
         if active is not None and not started:
             if not (workspace / f"hold-{role}-started").exists() or (workspace / f"release-{role}-started").exists():

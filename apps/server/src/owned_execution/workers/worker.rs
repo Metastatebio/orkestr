@@ -12,25 +12,20 @@ impl ConfiguredExecution {
             .worker
             .as_ref()
             .map(|policy| {
-                let (launcher, launcher_sha256) = policy.broker_launcher().unwrap_or((
-                    self.config.launcher.as_path(),
-                    self.config.launcher_sha256.as_str(),
-                ));
                 WorkerSchedule::prepare(
                     self.store.clone(),
                     self.token.clone(),
                     WorkerConfiguration {
                         policy: policy.clone(),
                         provider_routing: self.config.provider_routing.clone(),
-                        launcher: launcher.to_owned(),
-                        launcher_sha256: launcher_sha256.to_owned(),
+                        launcher: self.config.launcher.clone(),
+                        launcher_sha256: self.config.launcher_sha256.clone(),
                         workspace: self.config.workspace.clone(),
                         directory: self.directory.clone(),
                         controls: self.control.clone(),
                         children: self.children.clone(),
                         reaps: self.worker_reaps.clone(),
                         tasks: self.tasks.clone(),
-                        offline_python: self.offline_python.clone(),
                         workspace_exec: self.workspace_exec.clone(),
                         workspace_grant: self.workspace_grant.clone(),
                         window: self.window_workers.clone(),

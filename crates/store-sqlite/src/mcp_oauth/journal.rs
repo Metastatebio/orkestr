@@ -1,5 +1,5 @@
 //! Owner-scoped thread-bridge invalidations and cursor handoff.
-use super::{is_hash, secret_hash, THREADS};
+use super::{secret_hash, THREADS};
 use crate::{db, Store};
 use orkestr_v2_application::{Result, StoreError};
 use serde::{Deserialize, Serialize};
@@ -7,18 +7,6 @@ use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
 const RETAINED_CHANGES: i64 = 10_000;
-const LAST_CURSOR: i64 = 9_007_199_254_740_991;
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct V1Journal {
-    /// The owner-specific epoch that V1 returns in every cursor.
-    pub epoch: String,
-    /// Last cursor excluded from the exported window (zero for a full export).
-    pub after: i64,
-    pub current: i64,
-    pub changes: Vec<JournalChange>,
-}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum ChangeKind {
@@ -80,23 +68,6 @@ pub struct JournalEvent {
     pub origin_agent_id: Option<String>,
 }
 
-fn identifier(value: &str, max: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= max
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-}
-
-// V1's requestedMessageId allows namespaced IDs in addition to generated UUIDs.
-fn message_identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 160
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
-}
-
 async fn insert(conn: &mut SqliteConnection, owner: &str, change: &JournalChange) -> Result<()> {
     sqlx::query(
         "INSERT INTO mcp_bridge_changes(owner_id,cursor,thread_id,message_id,kind,origin_agent_id)
@@ -112,61 +83,6 @@ async fn insert(conn: &mut SqliteConnection, owner: &str, change: &JournalChange
     .await
     .map_err(db)?;
     Ok(())
-}
-
-pub(super) async fn import(
-    conn: &mut SqliteConnection,
-    owner: &str,
-    source: &V1Journal,
-) -> Result<u32> {
-    let count = source.changes.len() as i64;
-    if !is_hash(&source.epoch)
-        || source.after < 0
-        || !(source.after..=LAST_CURSOR).contains(&source.current)
-        || source.current - source.after != count
-        || source.changes.iter().enumerate().any(|(i, event)| {
-            event.cursor != source.after + i as i64 + 1
-                || !identifier(&event.thread_id, 128)
-                || !message_identifier(&event.message_id)
-                || !event
-                    .origin_agent_id
-                    .as_deref()
-                    .is_none_or(|id| identifier(id, 100))
-        })
-    {
-        return Err(StoreError::Invalid);
-    }
-    let digest = secret_hash(&serde_json::to_string(source).map_err(|_| StoreError::Invalid)?);
-    let known: Option<Option<String>> =
-        sqlx::query_scalar("SELECT import_digest FROM mcp_bridge_journal WHERE owner_id=?")
-            .bind(owner)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-    if let Some(known) = known {
-        return if known.as_deref() == Some(&digest) {
-            Ok(0)
-        } else {
-            Err(StoreError::Conflict)
-        };
-    }
-    let floor = source.after.max(source.current - RETAINED_CHANGES);
-    sqlx::query(
-        "INSERT INTO mcp_bridge_journal(owner_id,epoch,cursor,retention_floor,import_digest)
-         VALUES (?,?,?,?,?)",
-    )
-    .bind(owner)
-    .bind(&source.epoch)
-    .bind(source.current)
-    .bind(floor)
-    .bind(digest)
-    .execute(&mut *conn)
-    .await
-    .map_err(db)?;
-    for change in source.changes.iter().skip((floor - source.after) as usize) {
-        insert(conn, owner, change).await?;
-    }
-    Ok((source.current - floor) as u32)
 }
 
 async fn start(conn: &mut SqliteConnection, owner: &str) -> Result<()> {

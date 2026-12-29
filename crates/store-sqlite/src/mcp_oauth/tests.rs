@@ -105,7 +105,6 @@ async fn authorization_code_flow_stores_only_hashes_and_rotates_refresh_tokens()
         Some(secret_hash(&secret).as_str())
     );
 
-    assert_eq!(store.mcp_single_owner().await.unwrap(), Some(owner.clone()));
     let grant = grant(&owner, "mcp_fixture");
     store.mcp_upsert_grant(&grant).await.unwrap();
     let all = scopes(&SCOPES);
@@ -596,351 +595,6 @@ async fn registration_keeps_the_newest_two_hundred_clients() {
     ));
 }
 
-fn v1_grant(client_id: &str, expires: &str) -> V1Grant {
-    let agent_id = agent_id_for_client(client_id);
-    V1Grant {
-        id: grant_id_for_agent(&agent_id),
-        enabled: true,
-        owner_user_id: "v1-owner".into(),
-        agent_id,
-        client_id: client_id.into(),
-        agent_name: "Fixture assistant".into(),
-        issuer: "orkestr".into(),
-        auth_method: "orkestr-oauth".into(),
-        observe: Some(V1Permission::Word("all".into())),
-        reply: Some(V1Permission::Word("all".into())),
-        message: Some(V1Permission::Word("all".into())),
-        files: V1Files::default(),
-        whatsapp_read: vec!["orkestr".into()],
-        created_at: "2026-10-02T10:00:00.000Z".into(),
-        expires_at: expires.into(),
-    }
-}
-
-fn v1_token(raw: &str, kind: &str, client: &str, expires: &str, scopes: &[&str]) -> V1Token {
-    V1Token {
-        client_id: client.into(),
-        user_id: "v1-owner".into(),
-        grant_id: grant_id_for_agent(&agent_id_for_client(client)),
-        resource: RESOURCE.into(),
-        scopes: scopes.iter().map(|s| s.to_string()).collect(),
-        kind: kind.into(),
-        hash: secret_hash(raw),
-        expires_at: expires.into(),
-    }
-}
-
-const ALL: [&str; 3] = ["threads:read", "threads:comment", "threads:message"];
-const DOC: &str = "https://client.example.test/meta.json";
-const DISABLED: &str = "https://disabled.example.test/meta.json";
-
-#[tokio::test]
-async fn v1_import_keeps_hashes_scopes_grants_and_expiry_without_widening() {
-    let (store, owner) = store().await;
-    let state = V1OAuthState {
-        journal: None,
-        clients: vec![V1Client {
-            client_id: "mcp_registered".into(),
-            client_name: "Fixture assistant".into(),
-            redirect_uris: vec!["https://client.example.test/callback".into()],
-            auth_method: "client_secret_basic".into(),
-            secret_hash: secret_hash("mcs_fixture"),
-            created_at: "2026-12-12T17:56:00.000Z".into(),
-        }],
-        tokens: vec![
-            // Grant expires 2026-12-31: the 30-day refresh token is clamped.
-            v1_token(
-                "mrt_short",
-                "refresh",
-                "mcp_registered",
-                "2027-01-11T00:00:00.000Z",
-                &ALL,
-            ),
-            v1_token(
-                "mat_short",
-                "access",
-                "mcp_registered",
-                "2026-12-19T00:30:00.000Z",
-                &ALL,
-            ),
-            v1_token(
-                "mrt_long",
-                "refresh",
-                DOC,
-                "2027-01-15T00:00:00.000Z",
-                &["threads:read"],
-            ),
-            v1_token(
-                "mrt_expired",
-                "refresh",
-                DOC,
-                "2026-12-18T00:00:00.000Z",
-                &ALL,
-            ),
-            v1_token(
-                "mrt_disabled",
-                "refresh",
-                DISABLED,
-                "2027-01-15T00:00:00.000Z",
-                &ALL,
-            ),
-        ],
-    };
-    let mut disabled = v1_grant(DISABLED, "2027-03-12T00:00:00.000Z");
-    disabled.enabled = false;
-    let mut local = v1_grant("local-agent", "2027-03-12T00:00:00.000Z");
-    local.auth_method = "fixture-adapter".into();
-    let mut issuer = v1_grant("other-issuer", "2027-03-12T00:00:00.000Z");
-    issuer.issuer = "fixture-issuer".into();
-    let mut agent = v1_grant("agent-mismatch", "2027-03-12T00:00:00.000Z");
-    agent.agent_id = "someone-else".into();
-    let mut foreign = v1_grant("foreign-owner", "2027-03-12T00:00:00.000Z");
-    foreign.owner_user_id = "someone-else".into();
-    let grants = vec![
-        v1_grant("mcp_registered", "2026-12-31T00:00:00.000Z"),
-        v1_grant(DOC, "2027-03-12T00:00:00.000Z"),
-        disabled,
-        local,
-        issuer,
-        agent,
-        foreign,
-    ];
-    let report = store
-        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
-        .await
-        .unwrap();
-    assert_eq!(
-        report,
-        ImportReport {
-            clients: 1,
-            grants: 2,
-            tokens: 3,
-            skipped_grants: 5,
-            skipped_tokens: 2,
-            ..ImportReport::default()
-        }
-    );
-
-    let short_expiry = 1_798_675_200_000; // 2026-12-31T00:00:00Z
-    let principal = store
-        .mcp_principal("mat_short", RESOURCE, NOW + 1)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(principal.scopes, scopes(&ALL));
-    assert_eq!(principal.grant.grant_id, "grant_mcp_registered");
-    assert_eq!(principal.grant.whatsapp_read, vec!["orkestr".to_string()]);
-    let refresh_expiry: i64 =
-        sqlx::query_scalar("SELECT expires_at_ms FROM mcp_oauth_tokens WHERE token_hash = ?")
-            .bind(secret_hash("mrt_short"))
-            .fetch_one(&store.pool)
-            .await
-            .unwrap();
-    assert_eq!(refresh_expiry, short_expiry, "bound to the grant's expiry");
-    assert_eq!(
-        store
-            .mcp_principal("mat_short", RESOURCE, short_expiry)
-            .await
-            .unwrap(),
-        None,
-        "the 2026-12-31 grant still ends access"
-    );
-
-    // An imported refresh token rotates for its client with its exact scopes.
-    let rotated = store
-        .mcp_refresh("mrt_long", DOC, || NOW + 5)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(rotated.scopes, scopes(&["threads:read"]));
-    assert!(store
-        .mcp_refresh("mrt_disabled", DISABLED, || NOW)
-        .await
-        .unwrap()
-        .is_none());
-    assert!(store
-        .mcp_refresh("mrt_expired", DOC, || NOW)
-        .await
-        .unwrap()
-        .is_none());
-    let client = store.mcp_client("mcp_registered").await.unwrap().unwrap();
-    assert_eq!(client.secret_hash, Some(secret_hash("mcs_fixture")));
-
-    // Re-running the same import changes nothing.
-    let again = store
-        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 6)
-        .await
-        .unwrap();
-    assert_eq!((again.clients, again.grants), (0, 0));
-    let dump = stored_values(&store).await;
-    for raw in ["mrt_short", "mat_short", "mrt_long", "mcs_fixture"] {
-        assert!(!dump.contains(raw), "raw value stored");
-    }
-}
-
-#[tokio::test]
-async fn v1_reimport_preserves_spent_and_revoked_token_tombstones() {
-    let (store, owner) = store().await;
-    let expiry = "2027-02-01T00:00:00Z";
-    let grants = [v1_grant("mcp_a", expiry)];
-    let scopes = ["threads:read"];
-    let state = V1OAuthState {
-        journal: None,
-        clients: vec![],
-        tokens: vec![
-            v1_token("old-refresh", "refresh", "mcp_a", expiry, &scopes),
-            v1_token("old-access", "access", "mcp_a", expiry, &scopes),
-        ],
-    };
-    store
-        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
-        .await
-        .unwrap();
-    let pair = store
-        .mcp_refresh("old-refresh", "mcp_a", || NOW + 1)
-        .await
-        .unwrap()
-        .unwrap();
-    let repeated = store
-        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 2)
-        .await
-        .unwrap();
-    assert_eq!(repeated.tokens, 0);
-    assert_eq!(
-        store
-            .mcp_refresh("old-refresh", "mcp_a", || NOW + 1 + RETRY_MS)
-            .await
-            .unwrap(),
-        None
-    );
-    let repeated = store
-        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW + 4)
-        .await
-        .unwrap();
-    assert_eq!(repeated.tokens, 0);
-    for token in ["old-access", &pair.access_token] {
-        assert_eq!(
-            store.mcp_principal(token, RESOURCE, NOW + 5).await.unwrap(),
-            None
-        );
-    }
-    assert_eq!(
-        store
-            .mcp_refresh(&pair.refresh_token, "mcp_a", || NOW + 5)
-            .await
-            .unwrap(),
-        None
-    );
-}
-
-/// V1 answers a refresh token it already rotated with a plain refusal. After
-/// a second import a late duplicate of one must not end the renewed connection.
-#[tokio::test]
-async fn a_late_duplicate_of_a_token_v1_rotated_keeps_the_reimported_connection() {
-    let (store, owner) = store().await;
-    let expiry = "2027-02-01T00:00:00Z";
-    let grants = [v1_grant("mcp_a", expiry)];
-    for name in ["old", "new"] {
-        let state = V1OAuthState {
-            tokens: ["refresh", "access"]
-                .map(|kind| {
-                    v1_token(
-                        &format!("{name}-{kind}"),
-                        kind,
-                        "mcp_a",
-                        expiry,
-                        &["threads:read"],
-                    )
-                })
-                .into(),
-            ..Default::default()
-        };
-        store
-            .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
-            .await
-            .unwrap();
-    }
-    let refresh = |token| store.mcp_refresh(token, "mcp_a", || NOW + 1);
-    assert_eq!(refresh("old-refresh").await.unwrap(), None);
-    let principal = |token| store.mcp_principal(token, RESOURCE, NOW + 1);
-    assert_eq!(principal("old-access").await.unwrap(), None);
-    assert!(principal("new-access").await.unwrap().is_some());
-    assert!(refresh("new-refresh").await.unwrap().is_some());
-}
-
-#[tokio::test]
-async fn v1_import_refuses_widened_or_mismatched_tokens_and_commits_nothing() {
-    let (store, owner) = store().await;
-    let grants = vec![v1_grant("mcp_a", "2026-12-31T00:00:00.000Z")];
-    let live = "2026-12-19T01:00:00.000Z";
-    let read = ["threads:read"];
-    for (name, token) in [
-        (
-            "unknown scope",
-            v1_token(
-                "t1",
-                "access",
-                "mcp_a",
-                live,
-                &["threads:read", "threads:admin"],
-            ),
-        ),
-        (
-            "other client",
-            V1Token {
-                client_id: "mcp_b".into(),
-                ..v1_token("t2", "access", "mcp_a", live, &read)
-            },
-        ),
-        (
-            "bad hash",
-            V1Token {
-                hash: "not-a-hash".into(),
-                ..v1_token("t3", "access", "mcp_a", live, &read)
-            },
-        ),
-        (
-            "other resource",
-            V1Token {
-                resource: "https://other.example.test/mcp".into(),
-                ..v1_token("t4", "access", "mcp_a", live, &read)
-            },
-        ),
-        ("no scope", v1_token("t5", "access", "mcp_a", live, &[])),
-    ] {
-        let state = V1OAuthState {
-            journal: None,
-            clients: vec![],
-            tokens: vec![token],
-        };
-        let result = store
-            .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
-            .await;
-        assert!(matches!(result, Err(StoreError::Invalid)), "{name}");
-        let rows: i64 = sqlx::query_scalar(
-            "SELECT (SELECT count(*) FROM delegated_agent_grants) + (SELECT count(*) FROM mcp_oauth_tokens)",
-        )
-        .fetch_one(&store.pool)
-        .await
-        .unwrap();
-        assert_eq!(rows, 0, "{name}: nothing committed");
-    }
-    assert!(matches!(
-        store
-            .mcp_import_v1(
-                &V1OAuthState::default(),
-                &grants,
-                "missing-owner",
-                "v1-owner",
-                RESOURCE,
-                NOW
-            )
-            .await,
-        Err(StoreError::Invalid)
-    ));
-}
-
-/// The conversation every owner starts with.
 async fn home(store: &Store) -> String {
     sqlx::query_scalar("SELECT id FROM conversations WHERE standalone = 0")
         .fetch_one(&store.pool)
@@ -1204,40 +858,42 @@ async fn all_covers_the_owners_visible_conversations() {
 }
 
 #[tokio::test]
-async fn v1_journal_handoff_keeps_tombstones_origin_and_bounded_cursors() {
+async fn the_journal_keeps_a_bounded_window_with_origin_and_deletions() {
     let (store, owner) = store().await;
-    let epoch = secret_hash("synthetic-v1-owner-epoch");
+    let epoch = secret_hash("synthetic-epoch");
     let namespaced = "codex:turn-9:item_42.final";
-    let maximum = format!("remote:{}id:final", "aB_9-".repeat(29));
-    assert_eq!(maximum.len(), 160);
-    let state = V1OAuthState {
-        journal: Some(V1Journal {
-            epoch: epoch.clone(),
-            after: 100,
-            current: 10_101,
-            changes: (101..=10_101)
-                .map(|cursor| JournalChange {
-                    cursor,
-                    thread_id: "fixture-thread".into(),
-                    message_id: match cursor {
-                        102 => namespaced.into(),
-                        103 => maximum.clone(),
-                        _ => format!("message-{cursor}"),
-                    },
-                    kind: if cursor == 102 {
-                        ChangeKind::Deleted
-                    } else {
-                        ChangeKind::Created
-                    },
-                    origin_agent_id: Some("delegated-fixture".into()),
-                })
-                .collect(),
-        }),
-        ..Default::default()
-    };
-    let run = || store.mcp_import_v1(&state, &[], &owner, "v1-owner", RESOURCE, NOW);
-    assert_eq!(run().await.unwrap().journal_changes, 10_000);
-    assert_eq!(run().await.unwrap().journal_changes, 0);
+    sqlx::query(
+        "INSERT INTO mcp_bridge_journal(owner_id,epoch,cursor,retention_floor) VALUES (?,?,10100,100)",
+    )
+    .bind(&owner)
+    .bind(&epoch)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    for (cursor, message, kind) in [
+        (101, "message-101", "message.created"),
+        (102, namespaced, "message.deleted"),
+    ] {
+        sqlx::query("INSERT INTO mcp_bridge_changes(owner_id,cursor,thread_id,message_id,kind,origin_agent_id) VALUES (?,?,'fixture-thread',?,?,'delegated-fixture')")
+            .bind(&owner)
+            .bind(cursor)
+            .bind(message)
+            .bind(kind)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    // The next change moves the window by one: cursor 100 and change 101 are gone.
+    journal::record(
+        &mut store.pool.acquire().await.unwrap(),
+        &owner,
+        "fixture-thread",
+        "message-new",
+        ChangeKind::Created,
+        None,
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         store
             .mcp_bridge_journal(&owner, &format!("{epoch}:100"), 1)
@@ -1261,7 +917,7 @@ async fn v1_journal_handoff_keeps_tombstones_origin_and_bounded_cursors() {
         .mcp_bridge_journal(&owner, &page.cursor, 1)
         .await
         .unwrap();
-    assert_eq!(page.events[0].message_id, maximum);
+    assert_eq!(page.events[0].message_id, "message-new");
 }
 
 #[tokio::test]
@@ -1363,132 +1019,6 @@ async fn principal_requires_the_grants_client_and_agent() {
         store.mcp_upsert_grant(&mismatched).await,
         Err(StoreError::Invalid)
     ));
-}
-
-#[tokio::test]
-async fn import_v1_file_policies_are_normalized_and_invalid_input_is_atomic() {
-    let (store, owner) = store().await;
-    let expires = "2026-12-31T23:59:59Z";
-    let mut grants = vec![
-        v1_grant("absent", expires),
-        v1_grant("explicit", expires),
-        v1_grant("listed", expires),
-        v1_grant("denied", expires),
-    ];
-    for (grant, raw) in
-        grants
-            .iter_mut()
-            .skip(1)
-            .zip([r#""all""#, r#"["thread-b", "thread-a", "thread-b"]"#, "[]"])
-    {
-        grant.files = serde_json::from_str(raw).unwrap();
-    }
-    let state = V1OAuthState {
-        tokens: grants
-            .iter()
-            .map(|grant| {
-                v1_token(
-                    &grant.client_id,
-                    "access",
-                    &grant.client_id,
-                    expires,
-                    &["threads:read"],
-                )
-            })
-            .collect(),
-        ..Default::default()
-    };
-    let mut malformed = v1_grant("malformed", expires);
-    for raw in ["null", "false", "{}", r#""unknown""#, r#"["thread-a", 4]"#] {
-        malformed.files = serde_json::from_str(raw).unwrap();
-        let mut batch = grants.clone();
-        batch.push(malformed.clone());
-        assert!(matches!(
-            store
-                .mcp_import_v1(&state, &batch, &owner, "v1-owner", RESOURCE, NOW)
-                .await,
-            Err(StoreError::Invalid)
-        ));
-        assert!(store
-            .mcp_principal("absent", RESOURCE, NOW)
-            .await
-            .unwrap()
-            .is_none());
-    }
-    store
-        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
-        .await
-        .unwrap();
-    for (token, allowed, other, normalized) in [
-        ("absent", true, true, r#""all""#),
-        ("explicit", true, true, r#""all""#),
-        ("listed", true, false, r#"["thread-a","thread-b"]"#),
-        ("denied", false, false, "[]"),
-    ] {
-        let principal = store
-            .mcp_principal(token, RESOURCE, NOW)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(principal.grant.files.allows("thread-a"), allowed);
-        assert_eq!(principal.grant.files.allows("other"), other);
-        let raw: String =
-            sqlx::query_scalar("SELECT files FROM delegated_agent_grants WHERE grant_id = ?")
-                .bind(principal.grant.grant_id)
-                .fetch_one(&store.pool)
-                .await
-                .unwrap();
-        assert_eq!(raw, normalized);
-    }
-    assert!(
-        sqlx::query("UPDATE delegated_agent_grants SET files = '\"unknown\"'")
-            .execute(&store.pool)
-            .await
-            .is_err()
-    );
-    // A wider file policy for a grant Core used is refused for that grant only:
-    // the imported copy is revoked and its tokens are withheld.
-    let listed = grants[2].id.clone();
-    store
-        .mcp_issue_tokens(
-            &grants[2].client_id,
-            &listed,
-            RESOURCE,
-            &["threads:read".to_owned()],
-            NOW,
-        )
-        .await
-        .unwrap();
-    grants[2].files = V1Files::Valid(FilePermission::All);
-    let report = store
-        .mcp_import_v1(&state, &grants, &owner, "v1-owner", RESOURCE, NOW)
-        .await
-        .unwrap();
-    assert_eq!(
-        (
-            report.refused_grants,
-            report.revoked_grants,
-            report.withheld_tokens
-        ),
-        (1, 1, 1)
-    );
-    assert!(store
-        .mcp_principal("listed", RESOURCE, NOW)
-        .await
-        .unwrap()
-        .is_none());
-    let revoked: Option<i64> =
-        sqlx::query_scalar("SELECT revoked_at_ms FROM delegated_agent_grants WHERE grant_id = ?")
-            .bind(&listed)
-            .fetch_one(&store.pool)
-            .await
-            .unwrap();
-    assert!(revoked.is_some());
-    assert!(store
-        .mcp_principal("absent", RESOURCE, NOW)
-        .await
-        .unwrap()
-        .is_some());
 }
 
 /// Reverse the unused MCP OAuth schema so an isolated fixture can rewind

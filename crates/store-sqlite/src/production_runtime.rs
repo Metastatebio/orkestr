@@ -286,8 +286,6 @@ pub use timer_issuer::TimerSchedulerIssuer;
 pub use whatsapp_egress::{
     whatsapp_egress_fence, whatsapp_egress_route_id, EgressRoute, WHATSAPP_EGRESS_SESSION_S,
 };
-mod worker_tool;
-pub use worker_tool::*;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 mod workspace_exec;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]

@@ -8,6 +8,29 @@ fn channel() -> BrokerChannel {
     .into_channel()
 }
 #[test]
+fn a_native_tool_call_is_accepted_only_with_a_tool_profile() {
+    for enabled in [true, false] {
+        let mut c = channel();
+        c.bind_tool_native(Some("native".into()));
+        if enabled {
+            c.enable_workspace_exec(false).unwrap();
+        }
+        c.reserve_execution(7).unwrap();
+        c.receive(
+            json!({"id":2,"result":{"owned_handle":"synthetic_owned","frame":{
+            "id":7,"result":{"turn":{"id":"turn","status":"inProgress"}}}}})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        let call = json!({"id":"request","method":"item/tool/call","params":{
+            "threadId":"native","turnId":"turn","callId":"call",
+            "tool":"orkestr_workspace_exec","arguments":{"command":"print(1)"}}});
+        assert_eq!(c.accept_native_tool(&call).is_ok(), enabled);
+        assert_eq!(c.pending_workspace_exec().is_some(), enabled);
+    }
+}
+#[test]
 fn native_model_metadata_crosses_owned_channel_without_claiming_a_turn() {
     for acknowledged in [false, true] {
         let mut c = channel();

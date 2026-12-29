@@ -24,7 +24,6 @@ pub use whatsapp::automatic_reply_transport;
 #[cfg(unix)]
 pub use whatsapp::route as whatsapp_route;
 
-pub use capability::mcp_oauth::import_v1 as import_v1_mcp_oauth;
 use capability::{
     app_links_http, capability_read_http, capability_registry_http, google_connect,
     intelligence_http, local_files_http, mcp_oauth, memory_service, sites_http,
@@ -59,7 +58,7 @@ use message::{
     message_times_http,
 };
 pub use message::{attachment_keys_http, encrypted_upload_ingest, message_attachments};
-pub use native::{claude_execution, offline_python, owned_children};
+pub use native::{claude_execution, owned_children};
 use native::{delegated_process, native_attach, native_attach_http, workspace_exec};
 pub use provider::provider_quota_http;
 use provider::{fast_role_settings_http, provider_payload, provider_policy, provider_sign_in_http};

@@ -93,18 +93,13 @@ mod runtime;
 pub use production_runtime::DeskLoginSetup;
 pub use production_runtime::{
     auto_accept_request_key, AutomaticReplyProducer, BoundSessionMetadata,
-    ClaudeProcessInitialization, ClosedExecutionWindowRetirement, CompletedToolDelivery,
-    ConsumedOfflinePython, ConsumedProviderDispatch, ExecutionConsumption,
-    ExecutionWindowBootstrap, ExecutionWindowCredential, ExecutionWindowRetirement,
-    FastAdmissionInput, FastSource, InputState, LedgerSystemTick, LeftInput,
-    OfflinePythonAdmission, OfflinePythonConsumption, OfflinePythonDelegation,
-    OfflinePythonNativeCall, OfflinePythonNativeRequestId, OfflinePythonOutcome,
-    OfflinePythonOutput, OfflinePythonParent, OfflinePythonReceipt, OfflinePythonResultConsumption,
-    OfflinePythonResultPreparation, OfflinePythonResultReservation, OfflinePythonState,
-    OperatorProviderPolicy, ProductionSupervisorStore, ReadySessionTransition, RenewalRefusalInfo,
-    RenewalStage, RetiredExecutionWindowContext, RunLeaseTransition, RunRenewalAuthority,
-    StrandedExecutionWindow, StrandedExecutionWindowPlan, ThreadAskCursor, ThreadAskTick,
-    TimerSchedulerIssuer, WaitingInputs, WorkerAdmissionInput, WorkerDelegation,
+    ClaudeProcessInitialization, ClosedExecutionWindowRetirement, ConsumedProviderDispatch,
+    ExecutionConsumption, ExecutionWindowBootstrap, ExecutionWindowCredential,
+    ExecutionWindowRetirement, FastAdmissionInput, FastSource, InputState, LedgerSystemTick,
+    LeftInput, OperatorProviderPolicy, ProductionSupervisorStore, ReadySessionTransition,
+    RenewalRefusalInfo, RenewalStage, RetiredExecutionWindowContext, RunLeaseTransition,
+    RunRenewalAuthority, StrandedExecutionWindow, StrandedExecutionWindowPlan, ThreadAskCursor,
+    ThreadAskTick, TimerSchedulerIssuer, WaitingInputs, WorkerAdmissionInput, WorkerDelegation,
     WorkerDelegationReceipt, WorkerDelegationResult, WorkerDelegationState, WorkerTaskClaim,
     DEFAULT_DEEP_BURST_QUIET_MS, EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
     EXECUTION_WINDOW_MAX_LIFETIME_MS, FAST_INPUT_BUDGET, FAST_NOTE_RESERVE,
@@ -257,29 +252,6 @@ impl Store {
         Self::connect_validated(path, false, false)
             .await
             .map_err(OpenError::into_store_error)
-    }
-    /// Open the database of a running Core for one short write. `open` and
-    /// `open_current` copy the whole database while they hold its write lock,
-    /// so a running Core's writers would time out. This checks the exact
-    /// current schema on the database itself, only reads, and neither creates
-    /// nor migrates anything. Its commits leave checkpoints to Core.
-    pub async fn open_beside_running(path: &Path) -> Result<Self> {
-        paths::validate(path)?;
-        preflight::no_rollback_journal(path).map_err(OpenError::into_store_error)?;
-        let options = Self::options(path).pragma("wal_autocheckpoint", "0");
-        let store = Self::connect(options, false)
-            .await
-            .map_err(OpenError::into_store_error)?;
-        let checked = async {
-            let mut connection = store.pool.acquire().await.map_err(OpenError::db)?;
-            preflight::identify_current(&mut connection).await
-        }
-        .await;
-        if let Err(error) = checked {
-            store.close().await;
-            return Err(error.into_store_error());
-        }
-        Ok(store)
     }
     fn options(path: &Path) -> SqliteConnectOptions {
         SqliteConnectOptions::new()

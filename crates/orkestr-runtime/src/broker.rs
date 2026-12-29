@@ -9,8 +9,6 @@ pub(crate) mod claude;
 )]
 pub(crate) mod claude_initialize;
 pub mod desk_tool;
-pub(crate) mod offline_setup;
-pub mod offline_tool;
 pub(crate) mod workspace_setup;
 pub mod workspace_tool;
 use crate::ports::Blocker;

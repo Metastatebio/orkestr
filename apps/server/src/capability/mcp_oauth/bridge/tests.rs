@@ -149,25 +149,14 @@ async fn linked_fixture(provisioned: bool) -> (TempDir, AppState, Grant, String,
     }
     let cursor = raw[0]["expected"]["changesCursor"].as_str().unwrap();
     let (epoch, _) = cursor.split_once(':').unwrap();
-    store
-        .mcp_import_v1(
-            &orkestr_v2_store_sqlite::mcp_oauth::V1OAuthState {
-                journal: Some(orkestr_v2_store_sqlite::mcp_oauth::V1Journal {
-                    epoch: epoch.into(),
-                    after: 2,
-                    current: 2,
-                    changes: Vec::new(),
-                }),
-                ..Default::default()
-            },
-            &[],
-            &owner.to_string(),
-            "fixture-owner",
-            "http://localhost/mcp",
-            now_ms(),
-        )
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO mcp_bridge_journal(owner_id,epoch,cursor,retention_floor) VALUES(?,?,2,2)",
+    )
+    .bind(owner.to_string())
+    .bind(epoch)
+    .execute(&mut db)
+    .await
+    .unwrap();
     let now = now_ms();
     let grant = Grant {
         grant_id: "grant_mcp_fixture".into(),

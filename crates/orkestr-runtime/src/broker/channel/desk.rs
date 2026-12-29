@@ -22,7 +22,6 @@ impl BrokerChannel {
         if self.execution_claimed
             || self.pending.is_some()
             || self.next != 2
-            || self.offline.enabled
             || self.workspace_tool.enabled
         {
             return Err(Blocker::Protocol);
@@ -36,10 +35,9 @@ impl BrokerChannel {
     pub(super) fn accept_native_tool(&mut self, frame: &Value) -> Result<(), Blocker> {
         if self.desk.enabled {
             self.accept_desk_call(frame)
-        } else if self.workspace_tool.enabled {
-            self.accept_workspace_call(frame)
         } else {
-            self.accept_offline_call(frame)
+            // Refused there unless the workspace profile is enabled.
+            self.accept_workspace_call(frame)
         }
     }
     fn accept_desk_call(&mut self, frame: &Value) -> Result<(), Blocker> {

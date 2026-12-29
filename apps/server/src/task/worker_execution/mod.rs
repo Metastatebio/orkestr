@@ -9,7 +9,6 @@ mod retirement;
 mod running;
 mod session;
 mod tasks;
-mod tools;
 mod window;
 mod workspace_tools;
 pub use configuration::WorkerConfiguration;
@@ -63,7 +62,6 @@ struct Running {
     run: RunId,
     control: crate::control_registry::RunControl,
     controls: crate::control_dispatch::ControlReceiver,
-    tools: Option<tools::WorkerTools>,
     workspace_tools: Option<workspace_tools::WorkspaceTools>,
     liveness: Option<liveness::WorkerLease>,
     budget: Option<budget::RunBudget>,
@@ -72,7 +70,6 @@ struct Stopping {
     active: crate::control_dispatch::ActiveControl,
     // Retain registration through Stop drive and any pending reconciliation.
     _control: crate::control_registry::RunControl,
-    tool_cleanup: Option<tools::ToolCleanup>,
     workspace_cleanup: Option<workspace_tools::ToolCleanup>,
 }
 

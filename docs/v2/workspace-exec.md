@@ -11,8 +11,8 @@ of those paths or permissions comes from browser fields or model arguments.
 The tool accepts exactly one bounded `command` string; cwd is always
 `/workspace`, with fixed environment and no network access.
 
-Core persists an explicit workspace-execution opt-in, separate from both
-provider dispatch and offline Python. A read-only workspace grant alone cannot
+Core persists an explicit workspace-execution opt-in, separate from
+provider dispatch. A read-only workspace grant alone cannot
 launch a command. Every delegation and consumed launch retains the exact Worker,
 owner, conversation, incarnation, project generation and native call identity.
 The spawn callback receives the same retained directory descriptor after

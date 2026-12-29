@@ -182,11 +182,9 @@ mod tests {
             .unwrap()
             .start(start, 120_000)
             .expired(start + Duration::from_secs(120)));
-        assert!(!owner.offline_python_enabled());
         let configured = WorkerPolicy::window_workspace_tasks();
         configured.validate().unwrap();
         assert_eq!(configured.execution_budget().unwrap().max_run_ms, 300_000);
-        assert!(!configured.offline_python_enabled());
     }
 
     #[test]

@@ -14,7 +14,7 @@
  "tests": {
   "production_runtime::execution_window::role_tests::stranded::failures::property::every_stranded_shape_becomes_terminal_after_the_grace": 230,
   "production_runtime::execution_window::role_tests::stranded::failures::property::every_stranded_shape_becomes_terminal_within_the_grace_once_the_owner_accepts": 230,
-  "owner_worker_budgets_preserve_deadlines_stop_and_tool_lineage": 153,
+  "owner_worker_budgets_preserve_deadlines_and_stop": 153,
   "ordinary_durable_timer_binary_logout_restart_crash_and_revocation": 72,
   "same_owned_process_survives_natural_lease_and_original_control_still_stops": 69,
   "steering_is_scoped_durable_and_never_replayed_after_uncertainty": 60,
@@ -30,7 +30,6 @@
   "ordinary_fast_stopped_restart_and_unproven_restart_refusals": 29,
   "http_and_crash_recovery": 24,
   "ordinary_claude_http_initialization_observation_acceptance_and_refusal": 23,
-  "owned_worker_tools_preserve_parent_scope_and_require_terminal_evidence": 23,
   "revocation_reaps_the_renewed_child_without_fabricating_terminal_evidence": 23,
   "trusted_run_and_idle_budgets_stop_and_preserve_unjoined_queue_eligibility": 23,
   "independent_conversation_controls_and_joined_shutdown": 17,

@@ -178,10 +178,8 @@ impl CodexOutput {
         let role = self.admission.role;
         let policy = self.capacity.policy.clone().unwrap_or_default();
         let (from, to) = self.fallback_pair(&policy);
-        let quiet = self.steering.is_none()
-            && self.tool_write.is_none()
-            && self.workspace_write.is_none()
-            && self.writing.is_none();
+        let quiet =
+            self.steering.is_none() && self.workspace_write.is_none() && self.writing.is_none();
         let side_effect_free = clean
             && quiet
             && self
@@ -266,7 +264,6 @@ impl CodexOutput {
                 .is_none_or(|started| started.elapsed() < after)
             || self.writing.is_some()
             || self.steering.is_some()
-            || self.tool_write.is_some()
             || self.workspace_write.is_some()
             || !self.stream.stalled_candidate()
             || !self

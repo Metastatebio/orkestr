@@ -11,7 +11,6 @@ mod chats;
 mod comments;
 #[cfg(unix)]
 mod files;
-mod import;
 pub(crate) mod journal;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -37,8 +36,7 @@ pub use chats::Chat;
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};
 #[cfg(unix)]
 pub use files::{ChatFile, FilesSeen, SentFile, StoredFile, FILE_MAX_BYTES};
-pub use import::{ImportReport, V1Client, V1Files, V1Grant, V1OAuthState, V1Permission, V1Token};
-pub use journal::{ChangeKind, JournalChange, JournalEvent, JournalPage, V1Journal};
+pub use journal::{ChangeKind, JournalEvent, JournalPage};
 pub use voice::question_key as voice_question_key;
 
 /// Scopes a remote MCP client can hold, in the order they are offered.
@@ -461,14 +459,6 @@ impl Store {
         .fetch_one(&self.pool)
         .await
         .map_err(db)
-    }
-
-    /// The installation's owner; `owners` holds at most one row.
-    pub async fn mcp_single_owner(&self) -> Result<Option<String>> {
-        sqlx::query_scalar("SELECT id FROM owners LIMIT 1")
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db)
     }
 
     /// Register a dynamic client. Evicts the oldest registered clients beyond

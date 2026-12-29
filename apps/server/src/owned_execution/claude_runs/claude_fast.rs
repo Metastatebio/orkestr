@@ -60,7 +60,6 @@ impl ConfiguredExecution {
             tasks: self.tasks.clone(),
             children: self.children.clone(),
             worker_reaps: self.worker_reaps.clone(),
-            offline_python: None,
             workspace_exec: None,
             initial_grant: None,
             desk_setup: std::sync::Mutex::new(None),

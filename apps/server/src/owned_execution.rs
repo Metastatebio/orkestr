@@ -128,7 +128,6 @@ pub struct ConfiguredExecution {
     tasks: crate::worker_tasks::WorkerTaskAccess,
     children: crate::owned_children::ChildSet,
     worker_reaps: crate::worker_execution::WorkerReaps,
-    offline_python: Option<std::sync::Arc<crate::offline_python::OfflinePythonDispatcher>>,
     workspace_exec: Option<std::sync::Arc<crate::workspace_exec::WorkspaceExecDispatcher>>,
     initial_grant: Option<BoundSessionMetadata>,
     desk_setup: std::sync::Mutex<Option<orkestr_v2_store_sqlite::DeskLoginSetup>>,
@@ -258,16 +257,6 @@ impl ConfiguredExecution {
                 .await
                 .map_err(|_| "workspace restart binding refused")?;
         }
-        let offline_python = config
-            .worker
-            .as_ref()
-            .filter(|policy| policy.offline_python_enabled())
-            .map(|_| {
-                crate::offline_python::OfflinePythonDispatcher::opt_in(bound.clone(), token.clone())
-                    .map(std::sync::Arc::new)
-            })
-            .transpose()
-            .map_err(|_| "offline Worker sandbox is unavailable")?;
         let control = crate::control_registry::ControlRegistry::new(
             owner.clone(),
             config.conversation_id.clone(),
@@ -290,7 +279,6 @@ impl ConfiguredExecution {
             control,
             tasks,
             children: crate::owned_children::ChildSet::default(),
-            offline_python,
             workspace_exec: None,
             worker_reaps,
             initial_grant,
