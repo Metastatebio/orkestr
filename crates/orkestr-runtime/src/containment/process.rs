@@ -36,9 +36,7 @@ pub(super) struct Process {
     pub(super) workspace: std::path::PathBuf,
     pub(super) max_frame: usize,
     pub(super) broker_launcher: AtomicBool,
-    pub(super) workspace_exec: AtomicBool,
     pub(super) desk_login: AtomicBool,
-    pub(super) workspace_exec_trusted: AtomicBool,
     pub(super) broker_lineage: Arc<()>,
     pub(super) managed_required: bool,
 }
@@ -81,42 +79,12 @@ impl Process {
         args: &[std::ffi::OsString],
         directories: &super::ChildDirectories,
         bounds: super::TransportBounds,
-        active: &Arc<AtomicUsize>,
-        reaper: &Reaper,
-        provider_fd: bool,
-        resume_native: Option<super::resume_bootstrap::ResumeBootstrap<'_>>,
-    ) -> Result<Arc<Self>, Error> {
-        Self::spawn_config_workspace(
-            program,
-            args,
-            directories,
-            bounds,
-            active,
-            reaper,
-            provider_fd,
-            resume_native,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn spawn_config_workspace(
-        program: &std::path::Path,
-        args: &[std::ffi::OsString],
-        directories: &super::ChildDirectories,
-        bounds: super::TransportBounds,
         _active: &Arc<AtomicUsize>,
         reaper: &Reaper,
         provider_fd: bool,
         resume_native: Option<super::resume_bootstrap::ResumeBootstrap<'_>>,
-        workspace: Option<super::workspace_launch::WorkspaceDescriptor>,
     ) -> Result<Arc<Self>, Error> {
         use std::os::fd::AsRawFd;
-        let logical_workspace = if workspace.is_some() {
-            std::path::PathBuf::from("/workspace")
-        } else {
-            directories.workspace().to_owned()
-        };
         let pair = if provider_fd {
             Some(super::provider_fd::Handoff::pair()?)
         } else {
@@ -150,31 +118,18 @@ impl Process {
         if directories.managed_workspace() && managed_config.is_none() {
             return Err(Error::AuthorityProtocol);
         }
-        let workspace_worker = managed_config.as_ref().is_some_and(|config| {
-            config.role.starts_with("worker-")
-                && !resuming
-                && args
-                    == [
-                        "open-owned-workspace-worker-session",
-                        "--protocol",
-                        "orkestr-v2-provider-broker-v1",
-                    ]
-                    .map(std::ffi::OsString::from)
-        });
         if managed_config.is_some()
-            && (workspace.is_some()
-                || !workspace_worker
-                    && args
-                        != [
-                            if resuming {
-                                "resume-owned-session"
-                            } else {
-                                "open-owned-session"
-                            },
-                            "--protocol",
-                            "orkestr-v2-provider-broker-v1",
-                        ]
-                        .map(std::ffi::OsString::from))
+            && args
+                != [
+                    if resuming {
+                        "resume-owned-session"
+                    } else {
+                        "open-owned-session"
+                    },
+                    "--protocol",
+                    "orkestr-v2-provider-broker-v1",
+                ]
+                .map(std::ffi::OsString::from)
         {
             return Err(Error::Unsupported);
         }
@@ -186,7 +141,6 @@ impl Process {
             _ => return Err(Error::AuthorityProtocol),
         };
         if let Some(prepared) = managed.as_mut() {
-            prepared.transfer.set_workspace_worker(workspace_worker)?;
             if let Some(bootstrap) = &bootstrap {
                 prepared.transfer.attach_resume(bootstrap)?;
             }
@@ -200,7 +154,7 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        if workspace.is_some() || managed.is_some() {
+        if managed.is_some() {
             command.current_dir("/");
             directories.configure_without_cwd(&mut command);
         } else {
@@ -224,9 +178,6 @@ impl Process {
             if let Some(prepared) = &managed {
                 sys::inherit_lifecycle(&mut command, prepared.lifecycle.as_raw_fd())?;
             }
-        }
-        if let Some(workspace) = workspace {
-            workspace.configure(&mut command).map_err(|_| Error::Io)?;
         }
         #[cfg(unix)]
         {
@@ -272,12 +223,10 @@ impl Process {
                 managed_launch,
             }),
             reaper: reaper.clone(),
-            workspace: logical_workspace,
+            workspace: directories.workspace().to_owned(),
             max_frame: bounds.max_frame_bytes,
             broker_launcher: AtomicBool::new(false),
-            workspace_exec: AtomicBool::new(false),
             desk_login: AtomicBool::new(false),
-            workspace_exec_trusted: AtomicBool::new(false),
             broker_lineage: Arc::new(()),
             managed_required,
         }))

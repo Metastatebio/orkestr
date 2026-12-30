@@ -1,5 +1,7 @@
-//! Locator narrowing preserves both providers, history and owner fencing.
+//! A restart finds its own supervisor without reading other chats' history.
 use super::*;
+use sqlx::SqliteConnection;
+use std::sync::atomic::Ordering;
 
 async fn add_scope(
     tx: &mut SqliteConnection,
@@ -36,7 +38,7 @@ async fn members(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scoped_context_locators_preserve_exact_membership_and_duplicate_counts() {
-    let (w, _, _, _, _) = root_window().await;
+    let w = Window::open().await;
     let config = fixtures::config(ProductionTakeover::First);
     let owner = w.f.owner.to_string();
     let conversation = w.f.conversation.to_string();
@@ -172,4 +174,116 @@ async fn scoped_context_locators_preserve_exact_membership_and_duplicate_counts(
     .await;
     assert_eq!(a, b);
     tx.rollback().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_does_not_scan_other_supervisors() {
+    let w = Window::open().await;
+    let fast = w.ready_fast().await;
+    w.activate().await;
+    let fast_run = w
+        .bound
+        .admit_fast(
+            w.credential.credential(),
+            &FastAdmissionInput {
+                source_message_id: w.source.input_message_id.clone(),
+                source_event_id: w.source.input_event_id.clone(),
+                fast_binding_id: fast.session_id,
+                expected_binding_generation: fast.generation,
+                request_key: "handoff-fast".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let fast = w.consume(&fast_run).await;
+    let claim = w
+        .bound
+        .claim_next(
+            &w.f.owner,
+            &w.f.conversation,
+            &w.roles.deep.session_id,
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let deep = w
+        .bound
+        .admit_run(
+            &claim,
+            &w.roles.deep.session_id,
+            w.roles.deep.generation,
+            "handoff-deep",
+        )
+        .await
+        .unwrap();
+    let deep = w.consume(&deep).await;
+    accept(&w, fast.provider(), "handoff-accept-fast").await;
+    accept(&w, deep.provider(), "handoff-accept-deep").await;
+    w.bound
+        .begin_execution_window_retirement(
+            w.credential.credential(),
+            w.status.window_id,
+            1,
+            "role-test-boot",
+        )
+        .await
+        .unwrap();
+    w.bound
+        .retire_terminal_supervisor(w.credential.credential(), &deep.provider().run.run_id)
+        .await
+        .unwrap();
+    let (retired, handoff) = w
+        .bound
+        .retire_execution_window(
+            w.credential.credential(),
+            w.status.window_id,
+            1,
+            "role-test-boot",
+            &deep.provider().run.run_id,
+        )
+        .await
+        .unwrap();
+    let mut request = input(&w.f, "handoff-next").await;
+    request.expected_generation = 1;
+    request.predecessor_window_id = Some(w.status.window_id);
+    let next = w
+        .f
+        .store
+        .admit_execution_window_authenticated(&w.browser_credential, &w.f.conversation, &request)
+        .await
+        .unwrap();
+    let credential = retired
+        .issue_execution_window_credential(
+            handoff.credential(),
+            next.status.window_id,
+            2,
+            "role-test-boot",
+            next.status.expires_at_ms,
+            &"b".repeat(64),
+        )
+        .await
+        .unwrap();
+    // Other conversations may own many independent supervisor scopes.
+    // They have no windows/readiness in this conversation and must not
+    // multiply the cost of its existential membership checks.
+    sqlx::query("WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<8192) INSERT INTO production_supervisors(context_id,owner_id,provider_kind,namespace,supervisor_key,incarnation_id,generation,lease_deadline_ms) SELECT printf('10000000-0000-4000-8000-%012x',n),?,'codex',printf('synthetic-unrelated-%d',n),'other-supervisor',printf('20000000-0000-4000-8000-%012x',n),1,1 FROM history")
+        .bind(w.f.owner.to_string()).execute(&w.f.store.pool).await.unwrap();
+    let (store, operations) = counting_store(&w.f).await;
+    let (_, metadata) = store
+        .reattach_terminal_supervisor(
+            credential.credential(),
+            fixtures::config(ProductionTakeover::ExpiredPredecessor {
+                incarnation_id: retired.supervisor_incarnation().unwrap().into(),
+            }),
+            &deep.provider().run.run_id,
+        )
+        .await
+        .unwrap();
+    assert_eq!(metadata.binding().session_id, w.roles.deep.session_id);
+    let work = operations.load(Ordering::SeqCst);
+    assert!(
+        work < 64,
+        "restart work grew with other supervisors: {work}"
+    );
 }

@@ -33,7 +33,6 @@ async fn execution(with_source: bool) -> (ConfiguredExecution, PathBuf) {
         launcher: PathBuf::from("/usr/bin/true"),
         launcher_sha256: "0".repeat(64),
         workspace: root.clone(),
-        workspace_authority: None,
         namespace: "synthetic-fast".into(),
         supervisor_key: "synthetic-fast".into(),
         provider: config::Provider::Codex,

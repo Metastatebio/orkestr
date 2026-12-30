@@ -17,21 +17,7 @@ impl Store {
         if owner != &context.owner || owner != &provider.run.owner_id {
             return Err(RuntimeStoreError::Unauthorized);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = if provider.run.purpose == AdmissionPurpose::Execution {
-            Some(fenced_at(
-                "workspace_binding",
-                &provider.run,
-                self.check_binding_before_writer(&provider.binding).await,
-            )?)
-        } else {
-            None
-        };
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = workspace.as_deref().unwrap_or(self);
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
+        let mut tx = self.begin_writer().await?;
         // Authenticate principal and exact issued historical envelope BEFORE
         // receipt lookup, but defer current expiry/incarnation checks for replay.
         fenced_at(
@@ -98,7 +84,7 @@ impl Store {
         let row = fenced_at(
             "authorized_run",
             &provider.run,
-            store.production_authorized_run(&mut tx, provider).await,
+            self.production_authorized_run(&mut tx, provider).await,
         )?;
         let stopping = matches!(input.event, ProviderEvent::Stopped);
         let purpose = if stopping {
@@ -130,7 +116,7 @@ impl Store {
             fenced_at(
                 "observed_native",
                 &provider.run,
-                store.require_observed_native(&mut tx, provider).await,
+                self.require_observed_native(&mut tx, provider).await,
             )?;
         }
         let next: i64 = sqlx::query_scalar(
@@ -210,13 +196,12 @@ impl Store {
         if waits_again.is_empty() {
             tx.commit().await.map_err(db)?;
         } else {
-            store
-                .commit_inbox(tx, &provider.run.conversation_id)
+            self.commit_inbox(tx, &provider.run.conversation_id)
                 .await
                 .map_err(db)?;
         }
         if matches!(target, "awaiting_acceptance" | "cancelled") {
-            store.changes.wake_acceptance();
+            self.changes.wake_acceptance();
         }
         #[cfg(all(test, unix))]
         super::process_tests::checkpoint("observation-after-commit");

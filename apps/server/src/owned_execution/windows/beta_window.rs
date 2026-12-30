@@ -8,7 +8,6 @@ pub(crate) struct WindowSetup {
     pub store: Store,
     pub token: String,
     pub metadata: BoundSessionMetadata,
-    pub workspace: Option<Arc<orkestr_v2_store_sqlite::WorkspaceGrant>>,
 }
 
 impl ConfiguredExecution {
@@ -21,7 +20,7 @@ impl ConfiguredExecution {
     ) -> Result<Self, &'static str> {
         config.validate()?;
         // A Claude conversation runs only its Deep role in this window: no
-        // Codex Fast companion or descriptor workspace profile.
+        // Codex Fast companion.
         let claude = match provider {
             orkestr_v2_application::runtime::ProviderKind::Codex => None,
             orkestr_v2_application::runtime::ProviderKind::Claude => Some(
@@ -36,44 +35,7 @@ impl ConfiguredExecution {
             store,
             token,
             metadata: grant,
-            workspace: workspace_grant,
         } = setup;
-        match config.workspace_profile().filter(|_| claude.is_none()) {
-            Some(profile) => {
-                let workspace = workspace_grant.as_ref().ok_or("workspace grant missing")?;
-                store
-                    .install_workspace_exec(&token, workspace)
-                    .await
-                    .map_err(|_| "workspace execution installation refused")?;
-                let jobs = home.join(format!("workspace-jobs-{}", profile.project_id));
-                if config.identity_split.is_some() {
-                    let trusted = profile.trusted.as_ref();
-                    crate::workspace_exec::check_managed(
-                        trusted.ok_or("managed command profile missing")?,
-                        &jobs,
-                    )?;
-                } else {
-                    let trusted = profile.trusted_profile(
-                        home,
-                        std::iter::once(config.workspace.clone()).chain(
-                            config
-                                .roles
-                                .iter()
-                                .flat_map(|roles| roles.launches().map(|r| r.workspace.clone())),
-                        ),
-                        config.host_full_access.as_ref(),
-                    )?;
-                    crate::workspace_exec::check(
-                        &profile.cgroup_root,
-                        &profile.toolchain_root,
-                        trusted,
-                        &jobs,
-                    )?;
-                }
-            }
-            None if workspace_grant.is_none() => {}
-            None => return Err("workspace profile scope changed"),
-        }
         let directory = directory::window_deep(home, &config.conversation_id)?;
         let owner = config.owner_id.clone();
         let mut factory = Self {
@@ -88,7 +50,6 @@ impl ConfiguredExecution {
                     c.launcher_sha256.clone()
                 }),
                 workspace: claude.map_or(config.workspace.clone(), |c| c.workspace.clone()),
-                workspace_authority: None,
                 namespace: config.namespace.clone(),
                 supervisor_key: config.supervisor_key.clone(),
                 provider: if claude.is_some() {
@@ -116,7 +77,6 @@ impl ConfiguredExecution {
             initial_grant: Some(grant),
             desk_setup: std::sync::Mutex::new(None),
             managed_setup: std::sync::Mutex::new(None),
-            workspace_grant,
             window: Some(context),
             companion: None,
             window_activated: std::sync::atomic::AtomicBool::new(false),

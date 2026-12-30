@@ -1,7 +1,5 @@
 //! Correlated framing only. These bytes never confer dispatch authority.
 use super::*;
-mod workspace;
-use workspace::WorkspaceState;
 mod desk;
 use desk::DeskState;
 mod steering;
@@ -10,7 +8,6 @@ mod steering;
 pub(crate) struct BrokerChannel {
     handle: String,
     plan_snapshots: bool,
-    workspace_tool: WorkspaceState,
     desk: DeskState,
     steering: Option<steering::Correlation>,
     steering_ids: std::collections::HashSet<String>,
@@ -53,7 +50,6 @@ impl OwnedMetadataHandle {
         BrokerChannel {
             handle: self._handle,
             plan_snapshots: self.plan_snapshots,
-            workspace_tool: WorkspaceState::default(),
             desk: DeskState::default(),
             steering: None,
             steering_ids: std::collections::HashSet::new(),
@@ -90,7 +86,6 @@ impl BrokerChannel {
         let lineage = self.lineage.clone().ok_or(Blocker::Protocol)?;
         let bytes = self.wrap("CancelExecution", frame)?;
         self.cancellation_pending = true;
-        self.workspace_tool.cancel();
         self.desk.cancel();
         Ok((lineage, bytes))
     }
@@ -207,7 +202,6 @@ impl BrokerChannel {
             || !self.execution_claimed
             || !self.terminal_observed
             || self.pending.is_some()
-            || self.workspace_tool.pending.is_some()
             || self.desk.pending.is_some()
             || self.active_turn.is_none()
             || self.preparation.is_some_and(|p| p != Preparation::Written)
@@ -234,7 +228,6 @@ impl BrokerChannel {
             && !self.turn_tool_called
             && !self.turn_steered
             && self.steering.is_none()
-            && self.workspace_tool.pending.is_none()
             && self.desk.pending.is_none()
             && !self.cancellation_pending
     }
@@ -247,7 +240,6 @@ impl BrokerChannel {
             && self.execution_claimed
             && self.terminal_observed
             && self.steering.is_none()
-            && self.workspace_tool.pending.is_none()
             && self.desk.pending.is_none()
             && !self.cancellation_pending
     }
@@ -264,7 +256,6 @@ impl BrokerChannel {
             && !self.turn_tool_called
             && !self.turn_steered
             && self.steering.is_none()
-            && self.workspace_tool.pending.is_none()
             && self.desk.pending.is_none()
             && !self.cancellation_pending
     }
@@ -369,12 +360,10 @@ impl BrokerChannel {
         // Notifications from the already-written active turn can precede the
         // broker's cancellation preparation (or arrive during suffix writes).
         // This exception never admits a correlated ACK or new-turn output.
-        let cancelling_output = (self.cancellation_pending
-            || self.workspace_tool.result_pending
-            || self.desk.result_pending
-            || self.steering.is_some())
-            && self.active_turn.is_some()
-            && value.get("method").and_then(Value::as_str) == Some("BrokerOutput");
+        let cancelling_output =
+            (self.cancellation_pending || self.desk.result_pending || self.steering.is_some())
+                && self.active_turn.is_some()
+                && value.get("method").and_then(Value::as_str) == Some("BrokerOutput");
         let steer_reply = self
             .steer_reply_id(&value)
             .or_else(|| self.steer_not_forwarded(&value));
@@ -433,7 +422,6 @@ impl BrokerChannel {
                         == Some(self.last_execution_inner))
                 .then(|| frame.clone()));
             }
-            self.validate_workspace_terminal(frame)?;
             self.validate_desk_terminal(frame)?;
             self.observe_turn(frame)?;
             return Ok(Some(frame.clone()));
@@ -484,10 +472,6 @@ impl BrokerChannel {
         }
         self.pending = None;
         self.cancellation_pending = false;
-        if self.workspace_tool.result_pending {
-            self.workspace_tool.result_pending = false;
-            self.workspace_tool.pending = None;
-        }
         if self.desk.result_pending {
             self.desk.result_pending = false;
             self.desk.pending = None;

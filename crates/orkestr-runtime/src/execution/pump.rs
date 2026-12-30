@@ -21,7 +21,6 @@ pub(super) struct CodexOutput {
     pub(super) eof: bool,
     pub(super) broker: Option<crate::broker::channel::BrokerChannel>,
     pub(super) steering: Option<super::steering::SteerWrite>,
-    pub(super) workspace_write: Option<super::workspace_result::WorkspaceResultWrite>,
     pub(super) desk_write: Option<super::desk_result::DeskResultWrite>,
     pub(super) writing: Option<super::provider_write::PendingWrite>,
     pub(super) native_model: Option<String>,
@@ -58,13 +57,6 @@ impl Provider for CodexOutput {
             return Ok(None);
         }
         if self.broker.as_ref().is_some_and(|b| b.steering_ack_ready()) {
-            return Ok(None);
-        }
-        if self
-            .workspace_write
-            .as_ref()
-            .is_some_and(|w| w.prepared() && !w.finished())
-        {
             return Ok(None);
         }
         if let Some(writing) = self.writing.as_mut() {
@@ -168,8 +160,6 @@ impl CodexOutput {
         let broker = self.broker.as_mut().ok_or(Blocker::Protocol)?;
         if let Some(steering) = self.steering.as_mut().filter(|steer| steer.unprepared()) {
             steering.prepare(broker)
-        } else if let Some(tool) = self.workspace_write.as_mut() {
-            tool.prepare(broker)
         } else if let Some(tool) = self.desk_write.as_mut() {
             tool.prepare(broker)
         } else {
@@ -229,7 +219,6 @@ impl CodexPump {
                 eof: false,
                 broker: None,
                 writing: None,
-                workspace_write: None,
                 desk_write: None,
                 steering: None,
                 native_model: None,

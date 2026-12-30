@@ -95,16 +95,8 @@ impl Store {
         &self,
         reservation: SteeringReservation,
     ) -> Result<SteeringConsumption> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_binding_before_writer(&reservation.authority.provider.binding)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        let row = issued(store, &mut tx, &reservation).await?;
+        let mut tx = self.begin_writer().await?;
+        let row = issued(self, &mut tx, &reservation).await?;
         if matches!(
             row.get::<&str, _>("state"),
             "delivery_unknown" | "acknowledged" | "rejected"
@@ -166,18 +158,8 @@ impl Store {
         }
         let result = {
             let operation = async {
-                #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                let workspace = self
-                    .check_binding_before_writer(&delivery.reservation.authority.provider.binding)
-                    .await?;
-                #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                let store = &*workspace;
-                #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-                let store = self;
-                let mut tx = store.begin_writer().await?;
-                delivery_current(store, &mut tx, delivery).await?;
-                #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                store.workspace_effect_once()?;
+                let mut tx = self.begin_writer().await?;
+                delivery_current(self, &mut tx, delivery).await?;
                 let effect = action();
                 if let Ok(written) = &effect {
                     if *written > offered {
@@ -226,16 +208,8 @@ impl Store {
         {
             return Err(RuntimeStoreError::Fenced);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_binding_before_writer(&delivery.reservation.authority.provider.binding)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        answered(store, &mut tx, &delivery).await?;
+        let mut tx = self.begin_writer().await?;
+        answered(self, &mut tx, &delivery).await?;
         sqlx::query(
             "UPDATE production_steering SET state=? WHERE id=? AND state='delivery_unknown'",
         )

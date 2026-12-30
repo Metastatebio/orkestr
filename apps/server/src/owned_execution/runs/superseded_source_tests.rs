@@ -44,7 +44,6 @@ async fn execution() -> (ConfiguredExecution, Store, PathBuf) {
         launcher: PathBuf::from("/usr/bin/true"),
         launcher_sha256: "0".repeat(64),
         workspace: root.clone(),
-        workspace_authority: None,
         namespace: "synthetic-deep".into(),
         supervisor_key: "synthetic-deep".into(),
         provider: config::Provider::Codex,

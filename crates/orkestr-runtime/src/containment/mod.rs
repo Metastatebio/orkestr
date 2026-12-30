@@ -24,7 +24,6 @@ pub use retirement::{ReapedBroker, RetiringBroker, NATIVE_ENDED_REAPED};
 mod reuse;
 mod scope;
 mod sys;
-mod workspace_launch;
 
 pub use environment::ChildDirectories;
 pub use framing::{Flush, Output, TransportBounds};
@@ -81,4 +80,3 @@ mod tests;
 mod retained_tests;
 
 mod steering;
-mod workspace_result;

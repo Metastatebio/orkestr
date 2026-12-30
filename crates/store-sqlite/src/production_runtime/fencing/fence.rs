@@ -36,72 +36,24 @@ impl Store {
         action: impl FnOnce() -> std::result::Result<T, E>,
     ) -> Result<std::result::Result<T, E>> {
         let operation = async {
-            let mut action = Some(action);
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            let mut workspace = if purpose == AdmissionPurpose::Execution {
-                Some(self.check_binding_before_writer(&admission.binding).await?)
-            } else {
-                None
-            };
-            for _attempt in 0..2 {
-                #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                let store = workspace.as_deref().unwrap_or(self);
-                #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-                let store = self;
-                let result = async {
-                    let mut tx = store.begin_writer().await?;
-                    let validation = async {
-                        let row = store.production_authorized_run(&mut tx, admission).await?;
-                        if admission.run.purpose != purpose
-                            || match purpose {
-                                AdmissionPurpose::Execution => {
-                                    !matches!(row.get::<&str, _>("state"), "starting" | "running")
-                                }
-                                AdmissionPurpose::CancellationAcknowledgement => {
-                                    row.get::<&str, _>("state") != "cancel_requested"
-                                }
-                            }
-                            || row.get::<&str, _>("dispatch_state") != "delivery_unknown"
-                        {
-                            return Err(RuntimeStoreError::Fenced);
-                        }
-                        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                        if purpose == AdmissionPurpose::Execution {
-                            store.workspace_effect_once()?;
-                        }
-                        Ok(())
+            let mut tx = self.begin_writer().await?;
+            let row = self.production_authorized_run(&mut tx, admission).await?;
+            if admission.run.purpose != purpose
+                || match purpose {
+                    AdmissionPurpose::Execution => {
+                        !matches!(row.get::<&str, _>("state"), "starting" | "running")
                     }
-                    .await;
-                    if let Err(error) = validation {
-                        // Do not enter a fresh Root read until SQLite has
-                        // actually released the original writer.
-                        tx.rollback().await.map_err(db)?;
-                        return Err(error);
-                    }
-                    let result = action.take().ok_or(RuntimeStoreError::Fenced)?();
-                    // Once action ran, COMMIT uncertainty cannot retry it.
-                    tx.commit().await.map_err(db)?;
-                    Ok(result)
-                }
-                .await;
-                #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                if _attempt == 0
-                    && action.is_some()
-                    && matches!(&result, Err(RuntimeStoreError::Fenced))
-                {
-                    if let Some(guard) = workspace.take() {
-                        if let Some(fresh) = guard
-                            .refresh_before_effect(self, &admission.binding)
-                            .await?
-                        {
-                            workspace = Some(fresh);
-                            continue;
-                        }
+                    AdmissionPurpose::CancellationAcknowledgement => {
+                        row.get::<&str, _>("state") != "cancel_requested"
                     }
                 }
-                return result;
+                || row.get::<&str, _>("dispatch_state") != "delivery_unknown"
+            {
+                return Err(RuntimeStoreError::Fenced);
             }
-            Err(RuntimeStoreError::Fenced)
+            let result = action();
+            tx.commit().await.map_err(db)?;
+            Ok(result)
         };
         match tokio::runtime::Handle::try_current() {
             Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {

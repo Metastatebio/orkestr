@@ -9,69 +9,26 @@ impl Store {
         credential: &str,
         binding: &Binding,
     ) -> Result<BoundSessionMetadata> {
-        self.window_fast_metadata(
-            credential,
-            binding,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            None,
-        )
-        .await
-    }
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    pub async fn authorize_window_fast_metadata_with_workspace(
-        &self,
-        credential: &str,
-        binding: &Binding,
-        workspace: &WorkspaceGrant,
-    ) -> Result<BoundSessionMetadata> {
-        self.window_fast_metadata(credential, binding, Some(workspace))
-            .await
-    }
-    async fn window_fast_metadata(
-        &self,
-        credential: &str,
-        binding: &Binding,
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))] workspace: Option<
-            &WorkspaceGrant,
-        >,
-    ) -> Result<BoundSessionMetadata> {
         self.supervisor_credential(credential)?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let checked_workspace = match workspace {
-            Some(workspace) => workspace.check_before_writer(self).await?,
-            None => self.check_binding_before_writer(binding).await?,
-        };
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*checked_workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let c = store.context()?;
+        let c = self.context()?;
         if binding.role != Role::Fast || binding.parent_session_id.is_some() {
             return Err(RuntimeStoreError::Fenced);
         }
-        let mut tx = store.begin_writer().await?;
+        let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if let Some(workspace) = workspace {
-            store.workspace_grant_in(&mut tx, workspace).await?;
-            if *workspace.exec_identity().2 != binding.conversation_id {
-                return Err(RuntimeStoreError::Fenced);
-            }
-        }
         let window = c
             .window_scope(&mut tx)
             .await?
             .ok_or(RuntimeStoreError::Fenced)?;
-        store.window_metadata_in(&mut tx, binding).await?;
+        self.window_metadata_in(&mut tx, binding).await?;
         if binding.state == SessionState::Starting {
             let grant = BoundSessionMetadata {
                 context: c.clone(),
                 binding: binding.clone(),
                 resume: None,
-                #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                setup_workspace: Default::default(),
             };
-            store.validate_metadata(&mut tx, &grant).await?;
+            self.validate_metadata(&mut tx, &grant).await?;
+            self.keep_project_row(&mut tx, binding).await?;
             tx.commit().await.map_err(db)?;
             return Ok(grant);
         }
@@ -96,17 +53,6 @@ impl Store {
         if crate::runtime::binding(&row)? != *binding {
             return Err(RuntimeStoreError::Fenced);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if let Some(workspace) = workspace {
-            store
-                .rebind_window_fast_workspace_in(
-                    &mut tx,
-                    workspace,
-                    binding,
-                    prior.get("incarnation_id"),
-                )
-                .await?;
-        }
         let changed = sqlx::query("UPDATE production_readiness SET incarnation_id=? WHERE session_id=? AND context_id=? AND incarnation_id=?")
             .bind(&c.incarnation).bind(binding.session_id.to_string()).bind(&c.id)
             .bind(prior.get::<String,_>("incarnation_id")).execute(&mut *tx).await.map_err(db)?.rows_affected();
@@ -121,8 +67,7 @@ impl Store {
         let mut ready = binding.clone();
         ready.state = SessionState::Ready;
         let run = RunId(prior.get::<String, _>("id").parse().map_err(db)?);
-        store
-            .reserve_terminal_metadata(tx, &run, &ready, prior.get("event_id"))
+        self.reserve_terminal_metadata(tx, &run, &ready, prior.get("event_id"))
             .await
     }
 }

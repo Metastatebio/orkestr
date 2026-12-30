@@ -9,27 +9,10 @@ impl MetadataChild {
             || state.broker_open_attempted
             || !self.broker_launcher
             || !self.process.managed_required
-            || self.process.workspace_exec.load(Ordering::Acquire)
         {
             return Err(Error::WrongScope);
         }
         self.process.desk_login.store(true, Ordering::Release);
-        Ok(())
-    }
-    pub(crate) fn enable_workspace_exec(&self, trusted: bool) -> Result<(), Error> {
-        let state = self.shared.state.lock().map_err(|_| Error::Revoked)?;
-        if self.shared.scope.binding.role != orkestr_v2_application::runtime::Role::Worker
-            || self.shared.scope.provider != ProviderKind::Codex
-            || state.phase != Phase::Setup
-            || state.broker_open_attempted
-            || !self.broker_launcher
-        {
-            return Err(Error::WrongScope);
-        }
-        self.process
-            .workspace_exec_trusted
-            .store(trusted, Ordering::Release);
-        self.process.workspace_exec.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -55,12 +38,6 @@ impl MetadataChild {
                 }
                 let canonical = if self.process.desk_login.load(Ordering::Acquire) {
                     super::super::broker_frames::desk::metadata(&frame, &self.process.workspace)?
-                } else if self.process.workspace_exec.load(Ordering::Acquire) {
-                    super::super::broker_frames::workspace::metadata(
-                        &frame,
-                        &self.process.workspace,
-                        self.process.workspace_exec_trusted.load(Ordering::Acquire),
-                    )?
                 } else {
                     super::super::broker_frames::metadata(&frame, &self.process.workspace)?
                 };

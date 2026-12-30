@@ -16,7 +16,6 @@ pub enum Operation {
     ManagedRunOpen,
     ManagedRenewal,
     ManagedLaunch,
-    WorkspaceReattach,
     #[cfg(test)]
     PreflightCurrentOpen,
 }
@@ -28,7 +27,6 @@ impl Operation {
             Self::ManagedRunOpen => "managed_run_open",
             Self::ManagedRenewal => "managed_renewal",
             Self::ManagedLaunch => "managed_launch",
-            Self::WorkspaceReattach => "workspace_reattach",
             #[cfg(test)]
             Self::PreflightCurrentOpen => "preflight_current_open",
         }

@@ -1,7 +1,6 @@
 //! Existing child lineage after an ordinary parent proposal. This never issues
 //! parent execution or another delegation; the child's own bounds still apply.
 use super::*;
-use crate::production_runtime::dispatch_authority::RunAuthorityCheck;
 use sqlx::sqlite::SqliteRow;
 
 impl Store {
@@ -9,7 +8,6 @@ impl Store {
         &self,
         conn: &mut SqliteConnection,
         parent: &SqliteRow,
-        check: RunAuthorityCheck,
     ) -> Result<()> {
         let c = self.context()?;
         c.validate(conn).await?;
@@ -35,11 +33,6 @@ impl Store {
         if ready != 1 || completed != 1 || held {
             return Err(RuntimeStoreError::Fenced);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        self.validate_workspace_binding_for_run(conn, &p.binding, check)
-            .await?;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let _ = check;
         Ok(())
     }
 }

@@ -39,26 +39,11 @@ impl ConfiguredExecution {
                 .await
                 .map_err(|_| "Fast bindings unavailable")?
                 .fast;
-            if binding.state != SessionState::Lost {
-                self.bind_workspace(&binding).await?;
-            }
             if self.window.is_some() {
-                match &self.workspace_grant {
-                    Some(workspace) => self
-                        .store
-                        .authorize_bounded_fast_metadata_with_workspace(
-                            &self.token,
-                            &binding,
-                            workspace,
-                        )
-                        .await
-                        .map_err(|_| "Fast window workspace setup authority refused")?,
-                    None => self
-                        .store
-                        .authorize_bounded_fast_metadata(&self.token, &binding)
-                        .await
-                        .map_err(|_| "Fast window setup authority refused")?,
-                }
+                self.store
+                    .authorize_bounded_fast_metadata(&self.token, &binding)
+                    .await
+                    .map_err(|_| "Fast window setup authority refused")?
             } else {
                 self.store
                     .authorize_session_metadata(&binding)
@@ -174,23 +159,10 @@ impl ConfiguredExecution {
                     // alive through Core's fresh-binding transaction. A window
                     // Fast never resumes accumulated native history here.
                     grant = if self.window.is_some() {
-                        match &self.workspace_grant {
-                            Some(workspace) => {
-                                self.store
-                                    .authorize_bounded_fast_metadata_with_workspace(
-                                        &self.token,
-                                        &binding,
-                                        workspace,
-                                    )
-                                    .await
-                            }
-                            None => {
-                                self.store
-                                    .authorize_bounded_fast_metadata(&self.token, &binding)
-                                    .await
-                            }
-                        }
-                        .map_err(|_| "Fresh Fast continuity refused; reconciliation required")?
+                        self.store
+                            .authorize_bounded_fast_metadata(&self.token, &binding)
+                            .await
+                            .map_err(|_| "Fresh Fast continuity refused; reconciliation required")?
                     } else {
                         self.store
                             .authorize_stopped_session_metadata(&self.token, &run, &binding)

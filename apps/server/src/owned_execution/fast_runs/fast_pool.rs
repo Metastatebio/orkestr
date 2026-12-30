@@ -415,24 +415,11 @@ impl ConfiguredExecution {
             Err(_) => return Err("Fast slot allocation refused"),
         };
         let directory = directory::window_fast_slot(&self.directory, slot)?;
-        self.bind_workspace(&binding).await?;
-        let grant = match &self.workspace_grant {
-            Some(workspace) => {
-                self.store
-                    .authorize_bounded_fast_metadata_with_workspace(
-                        &self.token,
-                        &binding,
-                        workspace,
-                    )
-                    .await
-            }
-            None => {
-                self.store
-                    .authorize_bounded_fast_metadata(&self.token, &binding)
-                    .await
-            }
-        }
-        .map_err(|_| "Fast slot setup authority refused")?;
+        let grant = self
+            .store
+            .authorize_bounded_fast_metadata(&self.token, &binding)
+            .await
+            .map_err(|_| "Fast slot setup authority refused")?;
         let Some(ready) = self
             .prepare_fast_in(grant, &directory, shutdown, heartbeat)
             .await?

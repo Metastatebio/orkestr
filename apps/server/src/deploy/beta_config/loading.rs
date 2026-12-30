@@ -82,53 +82,6 @@ pub(crate) fn load(path: &Path, home: &Path) -> Result<BetaConfig, &'static str>
             return Err(REFUSED);
         }
     }
-    for profile in config.workspace_profiles() {
-        if config.identity_split.is_some() {
-            profile
-                .trusted
-                .as_ref()
-                .ok_or(REFUSED)?
-                .validate_managed_runtime()?;
-            // Core receives the exact Root-retained project descriptors later,
-            // before registration. Loading never widens private traversal.
-            continue;
-        }
-        // Readiness only: no Core project registration, command, or cgroup is
-        // created by loading the trusted operator profile.
-        profile.installation(
-            home,
-            std::iter::once(config.workspace.clone()).chain(
-                config
-                    .roles
-                    .iter()
-                    .flat_map(|roles| roles.launches().map(|r| r.workspace.clone())),
-            ),
-        )?;
-        let trusted = profile.trusted_profile(
-            home,
-            std::iter::once(config.workspace.clone()).chain(
-                config
-                    .roles
-                    .iter()
-                    .flat_map(|roles| roles.launches().map(|r| r.workspace.clone())),
-            ),
-            config.host_full_access.as_ref(),
-        )?;
-        match trusted {
-            Some(trusted) => {
-                orkestr_runtime::workspace_exec::WorkspaceExecSandbox::configured_trusted(
-                    &profile.cgroup_root,
-                    &profile.toolchain_root,
-                    trusted,
-                )
-            }
-            None => orkestr_runtime::workspace_exec::WorkspaceExecSandbox::configured(
-                &profile.cgroup_root,
-                &profile.toolchain_root,
-            ),
-        }
-        .map_err(|_| "workspace command sandbox unavailable")?;
-    }
     control_socket(&config.manager_socket, gid)?;
     // Recheck custody after the bounded reads; no stale pre-read path approval.
     private_directory(home, uid, gid)?;

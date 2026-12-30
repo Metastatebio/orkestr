@@ -15,8 +15,6 @@ pub struct RunRenewalAuthority {
 pub enum RenewalStage {
     /// Authority, namespace and input checks.
     Scope,
-    /// The Root workspace custody check that precedes the writer.
-    Workspace,
     /// Acquiring the SQLite writer (`BEGIN IMMEDIATE`).
     Writer,
     /// Authentication, lease, fence and extension checks inside the writer.
@@ -29,7 +27,6 @@ impl RenewalStage {
     pub fn name(self) -> &'static str {
         match self {
             Self::Scope => "scope",
-            Self::Workspace => "workspace",
             Self::Writer => "writer",
             Self::Checks => "checks",
             Self::Commit => "commit",
@@ -100,16 +97,8 @@ impl Store {
         {
             return Err(RuntimeStoreError::Fenced);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_binding_before_writer(&dispatch.provider().binding)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        let row = store
+        let mut tx = self.begin_writer().await?;
+        let row = self
             .production_authorized_run(&mut tx, dispatch.provider())
             .await?;
         if dispatch.provider().run.purpose != AdmissionPurpose::Execution
@@ -132,8 +121,7 @@ impl Store {
     /// Caller serializes this with its same owned process's writes/events/Stop.
     ///
     /// `Busy` means Core wrote nothing and the authority is unchanged: the
-    /// Root workspace check did not answer in time, the writer was not
-    /// acquired, the supervisor deadline did not yet allow an extension, or any
+    /// writer was not acquired, the supervisor deadline did not yet allow an extension, or any
     /// other transient failure before the commit. The same authority may retry
     /// while the run's current lease lasts. `Unavailable` is returned only for
     /// a failed commit, whose outcome is uncertain. Every other refusal is
@@ -156,10 +144,7 @@ impl Store {
                     .then(super::fence_reason::take)
                     .flatten();
                 authority.refusal = Some(RenewalRefusalInfo { stage, fence });
-                let before_write = matches!(
-                    stage,
-                    RenewalStage::Workspace | RenewalStage::Writer | RenewalStage::Checks
-                );
+                let before_write = matches!(stage, RenewalStage::Writer | RenewalStage::Checks);
                 Err(match error {
                     RuntimeStoreError::Busy | RuntimeStoreError::Unavailable if before_write => {
                         RuntimeStoreError::Busy

@@ -559,8 +559,6 @@ mod tests;
 #[path = "metadata/claude.rs"]
 mod claude;
 
-mod workspace;
-
 mod broker_locator;
 pub use broker_locator::BrokerChildLocator;
 

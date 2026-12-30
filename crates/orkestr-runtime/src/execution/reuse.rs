@@ -66,8 +66,6 @@ impl CodexPump {
             || self.source.eof
             || self.source.writing.is_some()
             || self.source.steering_unwritten()
-            || self.source.workspace_write.is_some()
-            || self.pending_workspace_exec().is_some()
             || self.cursor.pending().is_some()
             || self.cursor.rejected().is_some()
             || !matches!(

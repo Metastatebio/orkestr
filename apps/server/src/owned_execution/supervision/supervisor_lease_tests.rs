@@ -34,7 +34,6 @@ async fn execution() -> (ConfiguredExecution, PathBuf) {
         launcher: PathBuf::from("/usr/bin/true"),
         launcher_sha256: "0".repeat(64),
         workspace: root.clone(),
-        workspace_authority: None,
         namespace: "synthetic-lease".into(),
         supervisor_key: "synthetic-lease".into(),
         provider: config::Provider::Codex,

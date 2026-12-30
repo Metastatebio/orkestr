@@ -372,16 +372,8 @@ impl Store {
             return Ok(None);
         }
         drop(read);
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_binding_before_writer(&authority.provider.binding)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        current(store, &mut tx, authority).await?;
+        let mut tx = self.begin_writer().await?;
+        current(self, &mut tx, authority).await?;
         let turn: Option<String> = sqlx::query_scalar(
             "SELECT native_turn_id FROM production_steering_turns WHERE run_id=?",
         )

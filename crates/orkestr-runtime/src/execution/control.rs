@@ -84,7 +84,6 @@ impl CodexPump {
                 self.source.forget_steering();
                 self.source.capacity.abandon();
                 self.source.stream.adopt_stop()?;
-                self.source.workspace_write = None;
                 // The stall interrupt's own unfinished write, if any.
                 let writing = self.source.writing.take();
                 let (request, acknowledged) = stall.unwrap_or(((1_u64 << 53) - 2, true));
@@ -109,7 +108,6 @@ impl CodexPump {
                 return Err(Blocker::Protocol);
             }
             self.source.forget_steering();
-            self.source.workspace_write = None;
             let (lineage, bytes) = self
                 .source
                 .broker

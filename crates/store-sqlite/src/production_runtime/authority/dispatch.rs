@@ -19,16 +19,8 @@ impl Store {
     /// Trusted runtime/Executor bridge. Caller text cannot replace durable message
     /// input. Lost reply leaves DeliveryUnknown and no replacement capability.
     pub async fn consume_execution(&self, claim: &DispatchClaim) -> Result<ExecutionConsumption> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_binding_before_writer(&claim.provider.binding)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        let row = store
+        let mut tx = self.begin_writer().await?;
+        let row = self
             .production_authorized_run(&mut tx, &claim.provider)
             .await?;
         if claim.provider.run.purpose != AdmissionPurpose::Execution {
@@ -48,7 +40,7 @@ impl Store {
         {
             return Err(RuntimeStoreError::Conflict);
         }
-        let context = store.context()?;
+        let context = self.context()?;
         let message_id: String = row.get("message_id");
         let text = sqlx::query_scalar(
             "SELECT text FROM messages WHERE id=? AND owner_id=? AND conversation_id=?",
@@ -90,8 +82,7 @@ impl Store {
         };
         // ORK-902: input this process released from a release cut's hold,
         // answered after a newer message, is read as such.
-        let text = match super::cut_release_note::update_note(&mut tx, &row, &store.changes).await?
-        {
+        let text = match super::cut_release_note::update_note(&mut tx, &row, &self.changes).await? {
             Some(note) => super::cut_release_note::with_update_note(&text, note),
             None => text,
         };
@@ -99,7 +90,7 @@ impl Store {
         // app, a timer, accepted results) reads the chat's rules like a
         // WhatsApp-typed one: the line of the latest earlier adapter intake
         // (ORK-804). Placed where the adapter's own line sits.
-        let (core_routed, rules) = store
+        let (core_routed, rules) = self
             .whatsapp_chat_rules
             .for_dispatch(
                 &mut tx,
@@ -176,7 +167,7 @@ impl Store {
             ),
         };
         let launch = super::parallel_deep_turns::slot_launch(&mut tx, &row, launch).await?;
-        let text = store
+        let text = self
             .dispatch_text(&mut tx, &claim.provider, &row, text)
             .await?;
         // The window's work deadline for a Deep turn (ORK-860): context for the

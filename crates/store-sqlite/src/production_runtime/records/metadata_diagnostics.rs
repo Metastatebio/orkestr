@@ -7,8 +7,6 @@ pub(super) enum Stage {
     RuntimeMultiThread,
     RuntimeCurrentThread,
     RuntimeBuild,
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    WorkspacePreflight,
     Begin,
     ValidateFreshGrant,
     ValidateResumeGrant,
@@ -60,8 +58,6 @@ impl MetadataFenceDiagnostics {
             .filter(|_| matches!(result, Err(RuntimeStoreError::Fenced)));
         self.events[match stage {
             Stage::RuntimeMultiThread | Stage::RuntimeCurrentThread | Stage::RuntimeBuild => 0,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            Stage::WorkspacePreflight => 1,
             Stage::Begin => 2,
             Stage::ValidateFreshGrant | Stage::ValidateResumeGrant => 3,
             Stage::Commit => 4,
@@ -130,8 +126,6 @@ mod tests {
         diagnostics.emit_to(&mut Vec::new());
         let events = EVENTS.with(|events| events.borrow().clone());
         let mut expected = vec![(Stage::RuntimeMultiThread, "ok")];
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        expected.push((Stage::WorkspacePreflight, "ok"));
         expected.push((Stage::Begin, "unavailable"));
         assert_eq!(events, expected);
         drop(blocker);
@@ -160,32 +154,6 @@ mod tests {
         assert!(!output.contains("stage=Begin"));
     }
 
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn missing_retained_workspace_reports_preflight_without_writer_or_action() {
-        let f = super::super::tests::setup().await;
-        let binding = f
-            .handle
-            .ensure_role_bindings(&f.owner, &f.conversation)
-            .await
-            .unwrap()
-            .deep;
-        let grant = f.handle.authorize_session_metadata(&binding).await.unwrap();
-        sqlx::query("INSERT INTO workspace_projects(id,owner_id,conversation_id,generation,active,identity_json) VALUES (?,?,?,1,1,'{}')")
-            .bind("synthetic-unretained-project").bind(f.owner.to_string()).bind(f.conversation.to_string())
-            .execute(&f.store.pool).await.unwrap();
-        let (result, diagnostics) = f
-            .handle
-            .with_metadata_fence_diagnostics(&grant, || -> std::result::Result<(), ()> {
-                panic!("missing custody invoked metadata action")
-            });
-        assert!(matches!(result, Err(RuntimeStoreError::Fenced)));
-        let mut output = Vec::new();
-        diagnostics.emit_to(&mut output);
-        let output = String::from_utf8(output).unwrap();
-        assert!(output.contains("stage=WorkspacePreflight role=Deep outcome=fenced"));
-        assert!(!output.contains("stage=Begin"));
-    }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn blocked_failing_sink_cannot_hold_database_writer_or_change_result() {
         use std::sync::mpsc::{sync_channel, Receiver, SyncSender};

@@ -194,18 +194,11 @@ impl Store {
             context: c.clone(),
             binding: binding.clone(),
             resume: None,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            setup_workspace: Default::default(),
         };
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self.check_binding_before_writer(binding).await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
+        let mut tx = self.begin_writer().await?;
         own_slot(&mut tx, &c.id, &c.incarnation, &binding.session_id).await?;
-        store.validate_metadata(&mut tx, &grant).await?;
+        self.validate_metadata(&mut tx, &grant).await?;
+        self.keep_project_row(&mut tx, binding).await?;
         tx.commit().await.map_err(db)?;
         Ok(grant)
     }
