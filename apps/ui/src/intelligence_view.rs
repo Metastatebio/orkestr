@@ -1,8 +1,5 @@
 use dioxus::prelude::*;
-use orkestr_v2_contracts::ExecutionPhase;
-use orkestr_v2_ui::{
-    execution::Execution, intelligence::IntelligenceCapabilities, session_scope::SessionScope,
-};
+use orkestr_v2_ui::{intelligence::IntelligenceCapabilities, session_scope::SessionScope};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -15,9 +12,7 @@ struct Reply {
 #[component]
 pub fn IntelligencePanel(
     id: String,
-    csrf: String,
     session_scope: Signal<SessionScope>,
-    execution: Signal<Execution>,
     onexpired: EventHandler<()>,
 ) -> Element {
     let owner = session_scope.read().generation();
@@ -86,32 +81,10 @@ pub fn IntelligencePanel(
             }
         }
     });
-    let parent = execution
-        .read()
-        .control_status()
-        .filter(|s| s.conversation_id.to_string() == id);
-    rsx! { section { class:"intelligence-layers", "aria-label":"Agent and workers",
+    rsx! { section { class:"intelligence-layers", "aria-label":"Agent",
         if let Some(caps)=capabilities() {
             div { class:"intelligence-summary",
                 span { class:"deep-label", strong {"Agent"} " · {caps.deep.label()}" }
-                span { "Workers · {caps.worker.label()}" }
-            }
-            div { class:"intelligence-tools",
-                details { class:"intelligence-layer",
-                    summary { "Worker tasks" }
-                    p { "Delegate an independent task while the agent is running. Workers share the remaining work limits." }
-                    if caps.worker.configured {
-                        if let Some(parent)=parent.as_ref() {
-                            if let Some(run)=parent.run_id.as_ref() {
-                                crate::worker_tasks_panel::WorkerTasksPanel {
-                                    key:"workers-{id}-{run}-{owner}", conversation:parent.conversation_id.clone(), parent:run.clone(),
-                                    csrf:csrf.clone(), session_scope, onexpired,
-                                    allow_create:caps.worker.available && parent.phase==ExecutionPhase::Running,
-                                }
-                            } else { p {"Start work before creating a worker task."} }
-                        } else { p { "Start work before creating a worker task. Reading this panel does not start work." } }
-                    } else { p { "Workers are not configured on this server." } }
-                }
             }
         } else { p {role:"status","{notice}"} }
     }}

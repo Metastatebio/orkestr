@@ -81,23 +81,6 @@ test('exact-run status permits only the registered single UUID query and owner c
     }
 });
 
-test('Worker discovery uses bounded canonical keyset read without authority headers',async()=>{
-    const base=path.replace('/execution','/workers');
-    for(const query of ['?limit=25','?after=00000000-0000-4000-8000-000000000010&limit=25']) {
-        const target=base+query;let first=true,cancel;const messages=[];
-        const run=execute({recv:()=>first?(first=false,Promise.resolve({path:target})):new Promise(resolve=>{cancel=resolve;}),send:m=>messages.push(m)},async(url,options)=>{
-            assert.equal(url,target);assert.equal(options.credentials,'same-origin');
-            assert.equal(options.headers,undefined);assert.equal(options.method,'GET');
-            return new Response('{"workers":[],"next_after":null}');
-        });
-        while(!messages.length) await new Promise(resolve=>setImmediate(resolve));
-        cancel();await run;assert.deepEqual(messages[0].body.workers,[]);
-    }
-    for(const query of ['', '?limit=101','?after=invalid&limit=25','?limit=25&owner=other','?after=00000000-0000-4000-8000-000000000010&limit=25&limit=25']) {
-        await assert.rejects(execute({recv:async()=>({path:base+query})},()=>assert.fail('no fetch')),/Invalid status path/);
-    }
-});
-
 test('held input uses canonical exclusive inbox cursor and never sends mutation authority',async()=>{
     const base=path.replace('/execution','/held-inputs');
     for(const cursor of ['0','8','9223372036854775807']) {
@@ -111,22 +94,6 @@ test('held input uses canonical exclusive inbox cursor and never sends mutation 
     for(const query of ['?after_sequence=-1&limit=50','?after_sequence=0&limit=101','?after_sequence=0&limit=50&resume=true','?after_sequence=0&after_sequence=1&limit=50']) {
         await assert.rejects(execute({recv:async()=>({path:base+query})},()=>assert.fail('no fetch')),/Invalid status path/);
     }
-});
-
-test('worker task history accepts only canonical exact-parent query and cookie read', async()=>{
-    const base='/api/v2/conversations/00000000-0000-4000-8000-000000000001/worker-tasks';
-    const parent='00000000-0000-4000-8000-000000000002';
-    for (const path of [base,`${base}?parent_run_id=${parent}&limit=32`,`${base}?parent_run_id=${parent}&parent_run_id=${parent}`]) {
-        await assert.rejects(execute({recv:async()=>({path})},()=>assert.fail('no fetch')),/Invalid status path/);
-    }
-    let first=true,stop; const messages=[]; let signal;
-    const path=`${base}?parent_run_id=${parent}`;
-    const run=execute({recv:()=>first?(first=false,Promise.resolve({path})):new Promise(resolve=>{stop=resolve;}),send:m=>messages.push(m)},async(url,options)=>{
-        assert.equal(url,path);assert.equal(options.credentials,'same-origin');assert.equal(options.headers,undefined);
-        signal=options.signal;return new Response(JSON.stringify({schema_version:1,can_create:false,tasks:[]}));
-    });
-    while(!messages.length)await new Promise(resolve=>setImmediate(resolve));
-    stop();await run;assert.equal(messages[0].body.can_create,false);assert.ok(signal.aborted);
 });
 
 test('timer GET is exact and refuses query or guessed discovery',async()=>{const timer='/api/v2/timers/00000000-0000-4000-8000-000000000001';for(const path of [timer+'?now=1','/api/v2/timers',timer+'/tick'])await assert.rejects(execute({recv:async()=>({path})},()=>assert.fail('no fetch')));let first=true,stop;const messages=[];const ch={recv:()=>first?(first=false,Promise.resolve({path:timer})):new Promise(r=>stop=r),send:m=>messages.push(m)};const run=execute(ch,async(url,o)=>{assert.equal(url,timer);assert.equal(o.credentials,'same-origin');return new Response('{"state":"paused"}');});while(!messages.length)await new Promise(r=>setImmediate(r));stop();await run;assert.equal(messages[0].body.state,'paused');});

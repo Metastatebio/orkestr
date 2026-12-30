@@ -99,9 +99,6 @@ mod upload_progress_view;
 mod views;
 mod virtual_desks_view;
 mod work_view;
-mod worker_tasks_panel;
-mod worker_tasks_view;
-mod workers_view;
 mod workspace;
 mod workspace_files_view;
 mod workspace_navigation;
@@ -161,10 +158,6 @@ fn App() -> Element {
     // Unsent messages of this owner; sent in the background by `OutboxDriver`.
     let mut outbox = use_signal(orkestr_v2_ui::outbox::Outbox::default);
     use_context_provider(move || outbox);
-    let mut task_drafts = use_signal(|| {
-        orkestr_v2_ui::task_draft_lifetime::TaskDrafts::new(dioxus::dioxus_core::current_scope_id())
-    });
-    use_context_provider(move || task_drafts);
     // Owner-scoped high-water marks outlive keyed conversation and tab remounts.
     let mut execution = use_signal(orkestr_v2_ui::execution::Execution::default);
     let mut host_resources = use_signal(orkestr_v2_ui::host_resources::HostResources::default);
@@ -250,14 +243,10 @@ fn App() -> Element {
                 outbox.write().clear_owner();
                 host_resources.write().clear_owner();
                 held_inputs.write().clear_owner();
-                task_drafts.write().clear_owner();
                 let namespace = session.global_conversation_id.unwrap_or_default();
                 session_scope
                     .write()
                     .activate(&namespace, &mut drafts.write());
-                task_drafts
-                    .write()
-                    .activate(session_scope.read().generation());
                 recover(namespace);
                 global.set(String::new());
                 current.set(String::new());
@@ -279,7 +268,6 @@ fn App() -> Element {
         outbox.write().clear_owner();
         host_resources.write().clear_owner();
         held_inputs.write().clear_owner();
-        task_drafts.write().clear_owner();
         session_scope.write().invalidate();
         memory_key.set(None);
         global.set(String::new());
@@ -376,7 +364,6 @@ fn App() -> Element {
         outbox.write().clear_owner();
                                     host_resources.write().clear_owner();
                                     held_inputs.write().clear_owner();
-                                    task_drafts.write().clear_owner();
                                     session_scope.write().invalidate();
                                     if let Some(key) = memory_key.take() { page_memory_bridge::store(&key, None); }
                                     global.set(String::new()); current.set(String::new()); refresh += 1;
@@ -409,10 +396,8 @@ fn App() -> Element {
         outbox.write().clear_owner();
                     host_resources.write().clear_owner();
                     held_inputs.write().clear_owner();
-                    task_drafts.write().clear_owner();
                     let namespace = session.global_conversation_id.unwrap_or_default();
                     session_scope.write().activate(&namespace, &mut drafts.write());
-                    task_drafts.write().activate(session_scope.read().generation());
                     recover(namespace);
                     refresh += 1;
                     global.set(String::new());

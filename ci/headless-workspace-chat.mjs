@@ -5,14 +5,11 @@ import { webQuote } from './headless-web-quote.mjs';
 export function chatScenarios({ page, state, text, waitText, clickText, openDrawer, screenshot, clickWithin, until, composerValue, noHorizontalScroll, transcript }) {
   return [
     ['single-agent', async () => {
-      await page.waitForSelector('[aria-label="Agent and workers"] .intelligence-summary');
+      await page.waitForSelector('[aria-label="Agent"] .intelligence-summary');
       const summary = await text('.intelligence-summary');
       assert.match(summary, /Agent/);
-      assert.match(summary, /Workers/);
-      assert.doesNotMatch(summary, /Fast|Deep/);
+      assert.doesNotMatch(summary, /Fast|Deep|Worker/);
       assert.equal(await page.$('[aria-label="Fast reply"]'), null);
-      assert.equal(await page.$eval('.intelligence-tools', el => [...el.querySelectorAll('summary')]
-        .some(s => s.textContent.includes('Fast'))), false);
     }],
     ['composer-tools', async label => {
       await page.waitForSelector('#composer');
@@ -288,7 +285,7 @@ export function chatScenarios({ page, state, text, waitText, clickText, openDraw
         r.querySelector('.conversation-name')?.textContent === 'Queued errands' && r.querySelector('.work-state')?.textContent === 'Queued #2'), { timeout: 20000 });
       const badges = await page.$$eval('.conversation-choice', rows => Object.fromEntries(rows.map(r =>
         [r.querySelector('.conversation-name')?.textContent, [...r.querySelectorAll('.work-state')].map(n => n.textContent)])));
-      assert.deepEqual(badges['Research notes'], ['thinking… · 1 worker']);
+      assert.deepEqual(badges['Research notes'], ['thinking…']);
       assert.deepEqual(badges['Queued errands'], ['Queued #2']);
       for (const [name, states] of Object.entries(badges)) assert.ok(states.length <= 1, `${name}: at most one work state`);
       assert.equal(await page.$('.slot-summary'), null, 'Work slot usage is not part of the chat UI');

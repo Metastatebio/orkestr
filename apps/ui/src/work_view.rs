@@ -1,10 +1,9 @@
 use dioxus::prelude::*;
 use orkestr_v2_contracts::BetaDiscovery;
-use orkestr_v2_ui::{execution::Execution, session_scope::SessionScope, workers::Workers};
+use orkestr_v2_ui::{execution::Execution, session_scope::SessionScope};
 
-/// Per-conversation work: configured controls, the agent run with Stop/Steer and
-/// worker tasks, window/queue state, messages Stop held (only when there are
-/// any, ORK-809) and independent workers.
+/// Per-conversation work: configured controls, the agent run with Stop/Steer,
+/// window/queue state and messages Stop held (only when there are any).
 /// Reading never starts work.
 #[component]
 pub fn WorkView(
@@ -20,8 +19,6 @@ pub fn WorkView(
     // Work page does not load the chat, so each held message is named only.
     let projection = use_signal(orkestr_v2_ui::Projection::default);
     let mut discovery = use_signal(|| None::<BetaDiscovery>);
-    let workers = use_signal(Workers::default);
-    let worker_execution = use_signal(Execution::default);
     rsx! {
         section { class: "work-view", "aria-label": "Execution details",
             h2 { "Execution details" }
@@ -30,7 +27,7 @@ pub fn WorkView(
                 if let Some(value) = discovery() {
                     dl {
                         dt { "Provider" } dd { "{provider(&value)}" }
-                        dt { "Role" } dd { "Agent (delegated workers when configured)" }
+                        dt { "Role" } dd { "Agent" }
                         dt { "Model and reasoning effort" } dd { "Set by the server configuration for this provider" }
                         dt { "Stop" } dd { if value.controls.stop { "Available for the current run" } else { "Not available right now" } }
                         dt { "Steer" } dd { if value.controls.steer { "Available for the current run" } else { "Not available right now" } }
@@ -40,10 +37,9 @@ pub fn WorkView(
                         onready: move |value: BetaDiscovery| discovery.set(Some(value)) }
                 }
             }
-            crate::execution_poll::ExecutionPoll { key: "work-{id}-{owner}", id: id.clone(), csrf: csrf.clone(), session_scope, execution, onexpired }
+            crate::execution_poll::ExecutionPoll { key: "work-{id}-{owner}", id: id.clone(), csrf, session_scope, execution, onexpired }
             crate::beta_window_view::WindowView { key: "work-window-{id}-{owner}", id: id.clone(), session_scope, onexpired }
-            crate::held_inputs_poll::HeldInputsPanel { key: "held-{id}-{owner}", id: id.clone(), session_scope, model: held_inputs, projection, onexpired }
-            crate::workers_view::WorkersView { key: "workers-{id}-{owner}", id, csrf, session_scope, workers, execution: worker_execution, onexpired }
+            crate::held_inputs_poll::HeldInputsPanel { key: "held-{id}-{owner}", id, session_scope, model: held_inputs, projection, onexpired }
         }
     }
 }

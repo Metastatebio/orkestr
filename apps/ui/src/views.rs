@@ -335,7 +335,7 @@ pub fn Conversation(
     rsx! {
         section { class: "conversation-pane native-conversation", "aria-label": "Conversation", "data-files-open": "{files_open}", "data-stream-status": "{status}",
             style { "{include_str!(\"conversation_layout.css\")}" }
-            crate::execution_poll::ExecutionPoll { key: "{id}-{generation}", id: id.clone(), csrf: csrf.clone(), session_scope, execution, worker_tasks: false, headless: true, clock: Some(now), onexpired }
+            crate::execution_poll::ExecutionPoll { key: "{id}-{generation}", id: id.clone(), csrf: csrf.clone(), session_scope, execution, headless: true, clock: Some(now), onexpired }
             if !files_open {
                 crate::ledger_strip::NeedsYouStrip { thread: id.clone(), viewer, source_focused: question_anchor.is_some() }
             }
@@ -345,7 +345,7 @@ pub fn Conversation(
                     p { class: "empty-conversation", role: "alert", "Conversation history is unavailable." }
                 }
                 crate::archived_history_view::ArchivedHistory { key: "archived-{id}-{generation}", id: id.clone(), session_scope, onexpired }
-                crate::intelligence_view::IntelligencePanel { key:"intelligence-{id}-{generation}", id:id.clone(), csrf:csrf.clone(), session_scope, execution, onexpired }
+                crate::intelligence_view::IntelligencePanel { key:"intelligence-{id}-{generation}", id:id.clone(), session_scope, onexpired }
                 crate::accepted_results_view::AcceptedReplies { key: "accepted-{id}-{generation}", id: id.clone(), session_scope, messages: messages(), posts: posts(), updates: updates.read().values().cloned().collect::<Vec<_>>(), update: Some(accepted_revision), inline: true, opening: !opened(), files: files_open.then_some(chat_files), question_anchor, onexpired,
                     live: Some(crate::accepted_results_view::LiveContext { status: live_status.clone(), execution }) }
                 if let Some(notice) = failure {
@@ -408,7 +408,7 @@ pub fn Conversation(
             }
             div { class: "composer-dock",
                 div { class: "composer-toolbar",
-                    crate::execution_panel::ExecutionPanel { execution, now_ms: now(), parent_tasks: false, csrf: csrf.clone(), session_scope, onexpired, compact: true, auto_accept: auto_accept(), onaccepted: Some(EventHandler::new(move |_revision| { let next = *accepted_revision.peek() + 1; accepted_revision.set(next); })) }
+                    crate::execution_panel::ExecutionPanel { execution, now_ms: now(), csrf: csrf.clone(), session_scope, onexpired, compact: true, auto_accept: auto_accept(), onaccepted: Some(EventHandler::new(move |_revision| { let next = *accepted_revision.peek() + 1; accepted_revision.set(next); })) }
                     crate::scroll_pin::ScrollPin {}
                 }
                 if archived() {

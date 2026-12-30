@@ -2,7 +2,7 @@
 //! observation only; nothing here starts, stops or routes work.
 use orkestr_v2_contracts::{
     runtime::RunState, ExecutionPhase, ExecutionWindowState, HostLiveMapStatus, LiveAgent,
-    LiveConversation, LiveMap, LiveRole, LiveSession, LiveView, LiveWorker,
+    LiveConversation, LiveMap, LiveRole, LiveSession, LiveView,
 };
 
 /// Poll cadence for the Live map page.
@@ -25,12 +25,6 @@ pub fn role_active(role: &LiveRole) -> bool {
             | ExecutionPhase::CancelRequested
     )
 }
-pub fn worker_running(worker: &LiveWorker) -> bool {
-    matches!(
-        worker.state,
-        RunState::Starting | RunState::Running | RunState::CancelRequested
-    )
-}
 pub fn conversation_active(conversation: &LiveConversation) -> bool {
     conversation.window.as_ref().is_some_and(|w| {
         matches!(
@@ -41,7 +35,6 @@ pub fn conversation_active(conversation: &LiveConversation) -> bool {
         )
     }) || conversation.fast.as_ref().is_some_and(role_active)
         || conversation.deep.as_ref().is_some_and(role_active)
-        || conversation.workers.iter().any(worker_running)
 }
 
 /// The native conversation a view is delegated to, when the server linked one.

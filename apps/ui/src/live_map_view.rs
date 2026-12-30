@@ -3,8 +3,7 @@ use orkestr_v2_contracts::{LiveConversation, LiveMap, LiveRole};
 use orkestr_v2_ui::{
     live_map::{
         ago, conversation_active, host_status, kind_label, phase_label, run_label, short_id,
-        unlinked_conversations, views, window_label, worker_running, SessionRow, ViewRow,
-        REFRESH_MS,
+        unlinked_conversations, views, window_label, SessionRow, ViewRow, REFRESH_MS,
     },
     session_scope::SessionScope,
 };
@@ -34,7 +33,7 @@ fn start() -> document::Eval {
     eval
 }
 
-/// Owner-wide map of views, attached sessions, agents and native Workers.
+/// Owner-wide map of views, attached sessions, agents.
 /// Reading only; refreshes every ten seconds while mounted.
 #[component]
 pub fn LiveMapView(session_scope: Signal<SessionScope>, onexpired: EventHandler<()>) -> Element {
@@ -102,7 +101,7 @@ pub fn LiveMapView(session_scope: Signal<SessionScope>, onexpired: EventHandler<
                     button { r#type: "button", "aria-pressed": "{!active_only()}", onclick: move |_| active_only.set(false), "All" }
                 }
             }
-            p { class: "live-map-note", "Which views map to which threads and conversations, the sessions attached to them, and the agents and Workers they run. Refreshes every 10 seconds; reading never starts or stops work." }
+            p { class: "live-map-note", "Which views map to which threads and conversations, the sessions attached to them, and the agents they run. Refreshes every 10 seconds; reading never starts or stops work." }
             if let Some(value) = current.as_ref() {
                 p { role: "status", class: "live-map-status",
                     "{host_status(value)} · updated {ago(value.observed_at_ms, Some(value.observed_at_ms))}"
@@ -279,19 +278,6 @@ fn conversation_node(conversation: &LiveConversation, now: i64) -> Element {
                 }
             }
             {role("Agent", conversation.deep.as_ref())}
-        }
-        if !conversation.workers.is_empty() {
-            ul { class: "live-tree",
-                for worker in conversation.workers.iter() {
-                    li { class: "live-node live-agent", key: "{worker.run_id}",
-                        div { class: "live-line",
-                            span { class: "live-label", "Worker" }
-                            span { class: "live-id", title: "{worker.run_id}", "{short_id(&worker.run_id.to_string())}" }
-                            if worker_running(worker) { {badge("live-on", run_label(worker.state))} } else { {badge("live-off", run_label(worker.state))} }
-                        }
-                    }
-                }
-            }
         }
     }
 }
