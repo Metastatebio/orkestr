@@ -527,7 +527,6 @@ class ManagerHookTests(Fixture):
         manager.windows = {}
         manager.launcher = None
         manager.desk = None
-        manager.workspace_commands = None
         handle = login.Handle('codex', 'login', None, dict(pid=7, start=9), None, 0)
         manager.provider_login = type('Operations', (), dict(children=lambda _self: {(7, 9)}))()
         self.assertIn((7, 9), manager._known_children())

@@ -1,6 +1,6 @@
 """Deep-only fixed operation correlation. This module grants no Root authority."""
-from protocol import exact,exact_tool_call_params,identifier,require
-from workspace_tool import request_id,validate_submission
+from protocol import (exact,exact_tool_call_params,identifier,require,tool_request_id as request_id,
+    validate_tool_submission as validate_submission)
 
 NAME='orkestr_desk_login'
 DESCRIPTION='Request one operator-approved desk login by operation ID. No command, credential, path, conversation or environment is accepted.'

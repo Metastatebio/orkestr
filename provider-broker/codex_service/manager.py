@@ -64,8 +64,6 @@ class Manager:
         self.desk = None
         self.provider_login = None
         self.voice_ask = None
-        self.workspace_projects = None
-        self.workspace_commands = None
         self.managed = None
         self.service_peer = None
         self.adopted = None
@@ -147,7 +145,6 @@ class Manager:
     def _terminate(self, window, wait=2):
         """Emergency cleanup of one window; others keep their custody."""
         errors = []
-        if getattr(self,'workspace_commands',None):self.workspace_commands.cancel_window(window.window)
         if getattr(self,'desk',None):
             for operation,handle in self.desk.active.items():
                 if handle['window']==window.window:self.desk.cancel(operation)
@@ -226,13 +223,10 @@ class Manager:
         guard(self, operation)
         self._capture_orphans()
         require(not getattr(self,'custody_fault',False) or operation in ('status','drain','uncertain','desk_login_poll','desk_login_cancel','managed_poll','managed_cancel','managed_run_close',
-                    'workspace_command_receipt','workspace_command_cancel','provider_login_status','provider_login_cancel'),
+                    'provider_login_status','provider_login_cancel'),
                 'manager_custody_fault')
         if operation == "status":
             return {"ok": True, "receipt": self.ledger.status(request["conversation_id"])}
-        if operation == 'workspace_attest':
-            from .workspace_setup import dispatch
-            return dispatch(self,request,descriptors)
         if operation == 'provider_model_catalog':
             from .model_catalog import models
             return {"ok": True, "receipt": self.ledger.status(request["conversation_id"]),
@@ -253,9 +247,6 @@ class Manager:
         row = self.ledger.details(request["window_id"], request["generation"])
         require(row["conversation"] == request["conversation_id"], "scope")
         window = self.windows.get(request["window_id"])
-        if operation in ('workspace_command','workspace_command_receipt','workspace_command_cancel'):
-            from .workspace_ops import dispatch
-            return dispatch(self,request,window,descriptors)
         if operation in ('managed_pending','managed_consume','managed_poll','managed_cancel','managed_run_open','managed_run_close','managed_renew','managed_result','managed_worker_reply','managed_worker_bind'):
             from .managed_control import dispatch
             return dispatch(self,request,window)
@@ -313,7 +304,6 @@ class Manager:
                 self._terminate(window, wait=0.25)
             return {"ok": True, "receipt": self.ledger.status(request["conversation_id"])}
         if operation == "reconcile":
-            require(not getattr(self,'workspace_commands',None) or self.workspace_commands.window_clean(request['window_id']),'workspace_cleanup_unknown')
             require(not getattr(self,'desk',None) or self.desk.window_clean(request['window_id']),'desk_cleanup_unknown')
             if row["state"] != "retired" and window is not None:
                 # This window still has custody in this manager (same manager
@@ -350,7 +340,6 @@ class Manager:
                 forget_window(self, window)
             return {"ok": True, "receipt": receipt}
         require(operation == "retire", "operation")
-        require(not getattr(self,'workspace_commands',None) or self.workspace_commands.window_clean(request['window_id']),'workspace_cleanup_unknown')
         require(not getattr(self,'desk',None) or self.desk.window_clean(request['window_id']),'desk_cleanup_unknown')
         if row["state"] != "retired":
             require(window is not None, "original_cleanup_proof_missing")
@@ -385,7 +374,6 @@ class Manager:
             known.update(self.launcher.proxies)
             known.update((h.broker['pid'],h.broker['start']) for h in self.launcher.children.values())
         if getattr(self,'desk',None):known.update((h['identity']['pid'],h['identity']['start']) for h in self.desk.active.values() if h['identity'])
-        if getattr(self,'workspace_commands',None):known.update((h['identity']['pid'],h['identity']['start']) for h in self.workspace_commands.active.values() if h['identity'])
         if getattr(self,'provider_login',None):known.update(self.provider_login.children())
         if getattr(self,'voice_ask',None):known.update(self.voice_ask.children())
         return known
@@ -405,7 +393,6 @@ class Manager:
             self.failed=self.custody_fault=True
             if self.launcher:self.launcher.fault()
             if getattr(self,'desk',None):self.desk.fault()
-            if getattr(self,'workspace_commands',None):self.workspace_commands.fault()
             self._uncertain_all('cleanup_unknown')
             for window in self.windows.values():
                 window.children._observation_failed(Refused('owned_child_association_unknown'))
@@ -437,7 +424,6 @@ class Manager:
                     else:
                         self._server_lost()
                     raise
-        if getattr(self,'workspace_commands',None):self.workspace_commands.tick(self._desk_window_active)
         if getattr(self,'desk',None):self.desk.tick(self._desk_window_active)
         if getattr(self,'provider_login',None):self.provider_login.tick()
         if getattr(self,'voice_ask',None):self.voice_ask.tick()
@@ -548,10 +534,6 @@ class Manager:
                 request, descriptors = receive_control(connection, deadline)
                 if request["operation"] in ("bind_child", "launch_child"):
                     deadline = self._bind_deadline(request, accepted)
-                elif request["operation"] == "workspace_attest":
-                    # Read-only proof completes before Core opens a dependent
-                    # control request or acquires its durable writer fence.
-                    deadline = accepted + MANAGED_REPLY_SECONDS
                 elif request["operation"] in ("managed_pending", "managed_run_open", "managed_consume",
                                                "managed_poll", "managed_renew", "managed_result"):
                     # A consumed capability can commit before a delayed ACK.

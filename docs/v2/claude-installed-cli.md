@@ -75,8 +75,7 @@ refused or uncertain transfer quarantines the child (no retry, no new turn).
 The 45 s Claude budget cap is gone; `execution_budget.max_run_ms` has the
 ordinary bound. Long tools emit `tool_progress` and `keep_alive` frames; both
 are bounded discards. Claude background tasks stay disabled: each accepted turn
-is a new native process, so a detached job would die with it (Worker detached
-jobs belong to the workspace-exec profile, not to the Claude native).
+is a new native process, so a detached job would die with it.
 
 ## Qualification matrix (Deep role, real CLI, isolated candidate)
 

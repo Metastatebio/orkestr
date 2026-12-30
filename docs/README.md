@@ -34,7 +34,7 @@ What is planned: [task list, goals, automation](roadmap.md).
 - [Claude in a chat](v2/claude-windows.md), [installed Claude CLI](v2/claude-installed-cli.md), [start a fresh Claude session](v2/claude-native-reset.md), [Codex Fast settings](v2/fast-role-settings.md)
 - [Change the provider](v2/provider-handoff.md), [provider routing](v2/provider-routing.md), [refusals](v2/provider-model-evidence.md)
 - Limits: [time limits](v2/execution-budgets.md), [quota in the top bar](v2/top-resource-provider-quotas.md), [quota from Claude sessions](v2/passive-provider-quota.md), [host load](v2/resource-health.md)
-- Workspace commands (no agent can start them now): [commands in a workspace](v2/workspace-exec.md), [trusted commands](v2/workspace-exec-trusted.md)
+- [Host full access and project folders](v2/host-full-access.md)
 - Tools: [managed tools](v2/managed-capability-ingress.md), [desktop tools](v2/managed-desk-capability.md), [control a desktop](v2/native-desktop-control.md)
 
 ## How Core behaves

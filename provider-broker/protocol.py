@@ -488,8 +488,7 @@ FAST_SANDBOX = ("read-only", "readOnly")
 
 
 class Channel:
-    def __init__(self, workspace, *, expected_native=None, offline_python=False, workspace_exec=False,
-                 workspace_trusted=False, host_full_access=False, conversation_workspaces=(),
+    def __init__(self, workspace, *, expected_native=None, offline_python=False, host_full_access=False, conversation_workspaces=(),
                  fast_only=False, quota_observer=None,desk_login=False, rollout_sessions=None):
         # Operator instance opt-in only: Codex danger-full-access on the host.
         require(type(host_full_access) is bool)
@@ -510,22 +509,15 @@ class Channel:
         self.conversation_workspaces = frozenset(conversation_workspaces)
         self.sandbox = ("danger-full-access", "dangerFullAccess") if host_full_access else (
             "read-only", "readOnly")
-        require(type(offline_python) is bool and type(workspace_exec) is bool
-                and type(workspace_trusted) is bool and not (offline_python and workspace_exec)
-                and (workspace_exec or not workspace_trusted))
-        self.workspace_trusted = workspace_trusted
+        require(type(offline_python) is bool)
         self.offline_python = offline_python
-        self.workspace_exec = workspace_exec
-        require(type(desk_login) is bool and not (desk_login and (offline_python or workspace_exec or fast_only)))
+        require(type(desk_login) is bool and not (desk_login and (offline_python or fast_only)))
         self.desk_login=desk_login
-        self.tool_enabled = offline_python or workspace_exec or desk_login
+        self.tool_enabled = offline_python or desk_login
         self.offline_route = None
         if offline_python:
             from offline_route import OfflineRoute
             self.offline_route = OfflineRoute()
-        if workspace_exec:
-            from workspace_route import WorkspaceRoute
-            self.offline_route = WorkspaceRoute(workspace_trusted)
         if desk_login:
             from desk_tool import DeskRoute
             self.offline_route=DeskRoute()
@@ -737,11 +729,9 @@ class Channel:
             if self.tool_enabled:
                 if self.desk_login:
                     from desk_tool import advertisement
-                elif self.workspace_exec:
-                    from workspace_tool import advertisement
                 else:
                     from offline_tool import advertisement
-                tool = advertisement(self.workspace_trusted) if self.workspace_exec else advertisement()
+                tool = advertisement()
                 require(isinstance(params, dict) and params.get("dynamicTools") == [tool])
                 params = dict(params)
                 del params["dynamicTools"]

@@ -18,7 +18,7 @@ MODULES_SERVICE = ("__init__.py", "contract.py", "ledger.py", "budget.py", "cust
                    "server_child.py", "manager_service_peer.py", "broker.py", "profile.py", "entry.py", "role_profiles.py", "model_catalog.py",
                    "claude_broker.py", "identity.py", "launch.py", "launch_child.py", "proxy.py", "attachment_exports.py",
                    "password_recovery.py", "managed_resume.py", "managed_host.py", "native_io.py", "desk_operations.py", "desk_anchor.py", "provider_login.py", "provider_login_files.py", "provider_login_anchor.py", "voice_ask.py",
-    "workspace_custody.py", "workspace_setup.py", "workspace_environment.py", "workspace_cgroup.py", "workspace_anchor.py", "workspace_command.py", "workspace_ops.py", "workspace_acl.py",
+    "workspace_custody.py", "workspace_environment.py", "workspace_acl.py",
                    "managed_ingress.py", "managed_journal.py", "managed_budget.py", "managed_control.py", "managed_client.py", "managed_native.py", "managed_runs.py",
                    "managed_socket_owner.py", "managed_http.py", "managed_advertisement.py", "managed_capabilities.py", "managed_context.py",
                    "qualification.py", "qualification_publish.py", "fast_sampler.py", "fast_sample_kernel.py", "fast_sample_evidence.py")
@@ -60,7 +60,7 @@ FILES |= {"codex_service/" + name for name in MODULES_SERVICE}
 SERVICE_BROKER = ("codex_quota.py",)
 FILES |= {"broker/" + name for name in SERVICE_BROKER}
 # Host full access only: Codex starts its code-mode host (every dynamic tool
-# call, for example orkestr_workspace_exec) from the native's own directory.
+# call) from the native's own directory.
 # Pinned beside the native; the sandboxed provider forbids subprocesses.
 CODE_MODE_HOST = "codex-code-mode-host"
 HOST_FILES = {CODE_MODE_HOST}
@@ -393,8 +393,8 @@ class Package:
                         for k in table), "conversation_workspaces")
             conversation_workspace_paths(beta)
         additional = beta.get("additional_workspace_exec", [])
-        # Further conversations' projects: same closed shape and the same
-        # command profile kind (one tool schema for every Worker broker).
+        # Project folders of some conversations. No command starts from these
+        # settings; the folders are bound and trusted for git.
         require(type(additional) is list and len(additional) <= MAX_ADDITIONAL_WORKSPACE_EXEC
                 and (not additional or "workspace_exec" in beta), "workspace_exec_config")
         for command in ([beta["workspace_exec"]] if "workspace_exec" in beta else []) + additional:
@@ -417,9 +417,6 @@ class Package:
         scopes = [(c["conversation_id"], c["project_id"]) for c in
                   ([beta["workspace_exec"]] if "workspace_exec" in beta else []) + additional]
         require(len({c for c, _ in scopes}) == len({p for _, p in scopes}) == len(scopes), "workspace_exec_scope")
-        if self.identity_split and scopes:
-            from .workspace_setup import Projects
-            Projects(self) if os.geteuid()==0 else None
         profile = self.profile
         require(set(profile) == {"format", "native", "auth_file", "state_root", "workspace",
                 "egress_socket", "supervisor", "hosts"}
