@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from identity_split_host_fast_http import FastHostRehearsal
 from identity_split_service_http import GID, Rehearsal, wait
 from codex_bounded.trust import exists, process
+from codex_service.ownership import Adopted
 
 LATE = 'synthetic late text'
 DESCENDANT = '''
@@ -168,6 +169,21 @@ class StopRehearsal(FastHostRehearsal):
                     descendant_ticks=settled['ticks'] // 5, server_sha256=self.server_sha256)
 
 
+def remaining_children():
+    """Children of this test process: Root adopts every orphan of the package."""
+    found = []
+    for pid in Adopted.children(process(os.getpid())):
+        try:
+            text = Path('/proc', str(pid), 'status').read_text()
+            command = Path('/proc', str(pid), 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        fields = dict(line.split(':', 1) for line in text.splitlines() if ':' in line)
+        found.append({'pid': pid, 'command': command[:300],
+                      **{name: fields[name].strip() for name in ('Name', 'State', 'Uid')}})
+    return found
+
+
 def rehearse(binary, companion):
     case = StopRehearsal(binary, companion)
     result = dict(companion=companion, passed=False)
@@ -187,25 +203,29 @@ def rehearse(binary, companion):
         try:
             case.close()
         except BaseException as error:
-            result.update(passed=False, cleanup_error=type(error).__name__ + ': ' + str(error))
+            result.update(passed=False, cleanup_error=type(error).__name__ + ': ' + str(error),
+                          unknown_child=getattr(case, 'unknown_adopted', None))
+        left = remaining_children()
+        if left:
+            result.update(passed=False, remaining_children=left)
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
+    parser.add_argument('--companion', action='store_true', help='beside a warm Fast companion')
     parser.add_argument('--report', required=True)
     args = parser.parse_args()
     assert os.geteuid() == 0, 'explicit disposable Root fixture only'
     os.umask(0o077)
-    results = [rehearse(args.binary, companion) for companion in (False, True)]
-    report = dict(passed=all(row['passed'] for row in results), actual_provider=False, live_activation=False,
-                  fixture_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), cases=results)
+    report = dict(rehearse(args.binary, args.companion), actual_provider=False, live_activation=False,
+                  fixture_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     output = Path(args.report)
     output.write_text(json.dumps(report, indent=2) + '\n')
     output.chmod(0o600)
     print(json.dumps(report, indent=2))
-    assert report['passed'], 'see the cases above'
+    assert report['passed'], 'see the report above'
 
 
 if __name__ == '__main__':
