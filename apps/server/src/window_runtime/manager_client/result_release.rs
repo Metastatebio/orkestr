@@ -26,9 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Who definitely refused a result release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ResultRefused {
-    /// Core refused before the frame was written: the workspace preflight or
-    /// the result fence (for example a workspace handoff that expired while
-    /// the release waited for Core's writer). The manager never saw it.
+    /// Core refused before the frame was written: the result fence. The manager
+    /// never saw it.
     Core,
     /// The manager answered `control_refused`, with its static refusal code
     /// (for example `managed_result_run_closed`) when it sends one.
