@@ -1,4 +1,4 @@
-//! One actions menu per message (ORK-786): Reply and Copy text. The "⋯" button
+//! One actions menu per message: Reply and Copy text. The "⋯" button
 //! is always shown (never hover-only), states whether the menu is open, and the
 //! menu closes on Escape (focus returns to the button) or on a click elsewhere.
 //! The direct Reply button also handles the touch gesture.
