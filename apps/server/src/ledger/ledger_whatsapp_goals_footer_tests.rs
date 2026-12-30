@@ -15,7 +15,7 @@ async fn agent(case: &Case, grant: &str, body: Value) -> Value {
 
 #[tokio::test]
 async fn whatsapp_goals_footer_counts_open_local_requests_and_goal_directions_once() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let (_, _, session) = adapter(&case, &case.cookie).await;
     let blank = read(&case, &session).await;
@@ -168,7 +168,7 @@ async fn whatsapp_goals_footer_counts_open_local_requests_and_goal_directions_on
 
 #[tokio::test]
 async fn whatsapp_goals_concurrent_delivery_applies_one_command_for_the_source() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let (_, _, session) = adapter(&case, &case.cookie).await;
     let source = input(
@@ -203,7 +203,7 @@ async fn whatsapp_goals_concurrent_delivery_applies_one_command_for_the_source()
 
 #[tokio::test]
 async fn whatsapp_goals_footer_matches_open_tasks_and_their_reordered_goal_numbers() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let other = another_conversation(&case).await;
     let (_, _, session) = adapter(&case, &case.cookie).await;

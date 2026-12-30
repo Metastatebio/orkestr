@@ -212,7 +212,7 @@ async fn authority_changes_hide_fresh_receiver_state_but_keep_acceptance_and_own
         assert_eq!(
             f.dependencies().await.rows[0].state,
             "fulfilled",
-            "owner-authenticated source work detail retains owner access: {cut}"
+            "the owner's view of the source thread retains owner access: {cut}"
         );
         if cut == "generation" {
             let retry = f

@@ -85,19 +85,3 @@ impl SignalPreview {
         self.rows.is_empty()
     }
 }
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SignalListQuery {
-    pub conversation: Option<ConversationId>,
-    pub limit: Option<u32>,
-    pub cursor: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SignalListPage {
-    pub rows: Vec<NeglectSignal>,
-    pub total: u64,
-    pub next_cursor: Option<String>,
-    pub truncated: bool,
-}

@@ -4,7 +4,7 @@ use crate::{
 };
 
 #[tokio::test]
-async fn signal_pages_count_past_preview_caps_using_task_and_dependency_indexes() {
+async fn signals_count_past_preview_caps_using_task_and_dependency_indexes() {
     let case = LedgerCase::new().await;
     let conversation = case.conversation("Synthetic-neglect-planning").await;
     let owner = case.owner().to_string();
@@ -66,33 +66,12 @@ async fn signal_pages_count_past_preview_caps_using_task_and_dependency_indexes(
             "missing {index}: {plan:?}"
         );
     }
-    let query = SignalListQuery {
-        limit: Some(2),
-        ..Default::default()
-    };
     let start = std::time::Instant::now();
-    let first = list(&mut tx, &owner, now, &query, "[]").await.unwrap();
+    let signals = read(&mut tx, &owner, now, None, "[]").await;
     let elapsed = start.elapsed();
     eprintln!("5,017 tasks with 5,016 signals: {elapsed:?}");
     assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
-    assert_eq!((first.total, first.rows.len()), (5_016, 2));
-    let next = SignalListQuery {
-        cursor: first.next_cursor.clone(),
-        ..query
-    };
-    let second = list(&mut tx, &owner, now, &next, "[]").await.unwrap();
-    assert_ne!(first.rows[1].key, second.rows[0].key);
-    assert_eq!(first.total, second.total);
-    tx.commit().await.unwrap();
-    sqlx::query("UPDATE ledger_tasks SET control='paused',paused_by='owner' WHERE number=2")
-        .execute(&case.store().pool)
-        .await
-        .unwrap();
-    let mut tx = case.store().pool.begin().await.unwrap();
-    assert_eq!(
-        list(&mut tx, &owner, now, &next, "[]").await,
-        Err(crate::ledger::task_center::page::STALE)
-    );
+    assert_eq!(signals.len(), 5_016);
     tx.commit().await.unwrap();
     case.finish().await;
 }

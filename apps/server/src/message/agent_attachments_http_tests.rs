@@ -1,7 +1,7 @@
 use super::*;
 use crate::conversation_resources_http::tests::{case, send};
 use crate::message_attachments::ExportDir;
-use crate::timer_capabilities_http::tests::fixture;
+use crate::timer::running_turn_fixture as fixture;
 use serde_json::json;
 
 const ZIP: &[u8] = b"PK\x03\x04synthetic package\0\x01\x02";
@@ -32,7 +32,7 @@ fn upload(key: &str, files: &[(&str, &str, &[u8])]) -> String {
 
 #[tokio::test]
 async fn a_running_deep_turn_attaches_a_workspace_file_to_its_reply() {
-    let mut case = fixture::running(false).await;
+    let mut case = fixture::running().await;
     let dir = case.root.join("exports");
     case.state = case.state.clone().with_attachment_export(ExportDir {
         dir: dir.clone(),

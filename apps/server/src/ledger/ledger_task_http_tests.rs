@@ -5,7 +5,7 @@ const COMMANDS: &str = "/api/v2/ledger/commands";
 
 #[tokio::test]
 async fn task_registration_routes_require_owner_csrf_and_return_linked_rows() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let input = owner_post(
         &case,
@@ -121,7 +121,7 @@ async fn task_registration_routes_require_owner_csrf_and_return_linked_rows() {
 
 #[tokio::test]
 async fn whatsapp_task_registration_routes_require_service_browser_and_bound_owner_message() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let create = json!({"command_id": "new", "command": {
         "kind": "task.owner_create", "conversation_id": case.conversation,
         "title": "Review the sample", "done_when": "Pass or fail recorded", "due_ms": 1,

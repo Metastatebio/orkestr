@@ -1,8 +1,8 @@
 use super::*;
 use crate::production_runtime::ledger_fixture::LedgerCase;
 use orkestr_v2_contracts::{
-    ledger::*, ThreadHandoffDecision, ThreadHandoffRequest, ThreadHandoffRespond,
-    ThreadHandoffState,
+    ledger::*, task_center::ThreadListQuery, ThreadHandoffDecision, ThreadHandoffRequest,
+    ThreadHandoffRespond, ThreadHandoffState,
 };
 
 mod directory;
@@ -159,15 +159,17 @@ impl Fixture {
             .fetch_one(&self.case.store().pool).await.unwrap()
     }
 
+    /// What the owner sees on the source thread.
     async fn dependencies(&self) -> WorkDependencies {
+        let query = ThreadListQuery::default();
         self.case
             .store()
-            .task_center_work(
-                self.case.browser(),
-                self.case.owner(),
-                WorkSubject::Task { id: self.task.id },
-            )
+            .task_center_threads(self.case.browser(), self.case.owner(), &query)
             .await
+            .unwrap()
+            .rows
+            .into_iter()
+            .find(|row| row.conversation.id == self.source)
             .unwrap()
             .dependencies
     }

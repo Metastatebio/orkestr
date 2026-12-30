@@ -227,7 +227,7 @@ async fn goal_notice_is_delivered_once_by_the_next_existing_deep_turn() {
 }
 
 #[tokio::test]
-async fn owner_goal_limit_and_legacy_priorities_match_both_reads() {
+async fn owner_goal_limit_and_legacy_priorities_are_read_in_order() {
     let lab = Lab::new().await;
     let add = GoalSetTarget::Create {
         conversation_id: lab.c.clone(),
@@ -255,19 +255,8 @@ async fn owner_goal_limit_and_legacy_priorities_match_both_reads() {
         .goals
         .windows(2)
         .all(|pair| pair[0].id.0 < pair[1].id.0));
-    let global = lab
-        .store()
-        .task_center_goals_all(
-            lab.case.browser(),
-            lab.case.owner(),
-            &orkestr_v2_contracts::task_center::GoalListQuery::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(global.total, GOALS_PER_CONVERSATION as u64);
-    for (index, row) in global.rows.iter().enumerate() {
-        assert_eq!(row.goal, thread.goals[index]);
-        assert_eq!(row.goal.state.priority, Some(index as u32 + 1));
+    for (index, goal) in thread.goals.iter().enumerate() {
+        assert_eq!(goal.state.priority, Some(index as u32 + 1));
     }
     lab.finish().await;
 }

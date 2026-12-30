@@ -1,4 +1,5 @@
 use super::*;
+use crate::ledger::ResourceError;
 use orkestr_v2_contracts::InputAuthor;
 use sqlx::Connection;
 
@@ -164,7 +165,7 @@ async fn malformed_work_fields_leave_task_thread_and_counter_reads_available() {
 }
 
 #[tokio::test]
-async fn filtered_signals_return_not_found_for_ineligible_conversations() {
+async fn ineligible_conversations_have_no_signals() {
     let lab = Lab::new().await;
     let store = lab.store();
     let owner = lab.case.owner();
@@ -196,21 +197,18 @@ async fn filtered_signals_return_not_found_for_ineligible_conversations() {
         restricted,
         orkestr_v2_contracts::ConversationId(Uuid::new_v4()),
     ] {
-        let query = SignalListQuery {
-            conversation: Some(conversation),
-            ..Default::default()
-        };
-        assert_eq!(
-            store.task_center_signals(browser, owner, &query, &[]).await,
-            Err(ResourceError::NotFound)
-        );
+        let mut tx = store.pool.begin().await.unwrap();
+        let id = conversation.to_string();
+        let only = BTreeSet::from([id.as_str()]);
+        let scope = conversation_scope(&mut tx, &owner.to_string(), Some(&only)).await;
+        assert!(scope.unwrap().eligible.is_empty());
     }
     assert!(at(&lab, lab_now(), &[]).await.is_empty());
     lab.finish().await;
 }
 
 #[tokio::test]
-async fn time_only_suppression_changes_stale_cursors_and_refresh_the_watch_digest() {
+async fn time_only_suppression_changes_refresh_the_watch_digest() {
     let lab = Lab::new().await;
     let until = lab_now() + HOUR;
     for key in ["one", "two"] {
@@ -229,21 +227,9 @@ async fn time_only_suppression_changes_stale_cursors_and_refresh_the_watch_diges
     let revision = changes.revision();
     let cache = changes.raised_signals();
     let mut tx = store.pool.begin().await.unwrap();
-    let query = SignalListQuery {
-        limit: Some(1),
-        ..Default::default()
-    };
-    let first = list(&mut tx, &owner, early, &query, "[]").await.unwrap();
-    assert_eq!(first.total, 2);
-    assert_eq!(first.rows[0].state, Suppressed);
-    let next = SignalListQuery {
-        cursor: first.next_cursor,
-        ..query
-    };
-    assert_eq!(
-        list(&mut tx, &owner, early + 1, &next, "[]").await,
-        Err(crate::ledger::task_center::page::STALE)
-    );
+    let first = read(&mut tx, &owner, early, None, "[]").await;
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].state, Suppressed);
     let suppressed = cache
         .digest(&mut tx, changes, revision, &owner, early, "[]")
         .await

@@ -144,7 +144,7 @@ fn assert_error(result: (u16, Value), status: u16, code: &str) {
 
 #[tokio::test]
 async fn whatsapp_goals_routes_require_adapter_and_same_conversation_owner_intake() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let (adapter_id, raw_adapter, session) = adapter(&case, &case.cookie).await;
     let human = browser(&case);
     let grant = grant_header(&case).await;

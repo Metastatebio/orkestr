@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn ledger_binding_uses_the_adapter_service_session_and_ignores_browser_hints() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let grant = grant_header(&case).await;
     let agent = case.path("/ledger/commands");

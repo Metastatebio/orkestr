@@ -317,12 +317,12 @@ async fn task_center_fields_inverse_preserves_legacy_rows_and_refuses_used_state
 
     let migrated = Store::open(&lab.case.database()).await.unwrap();
     let subject = WorkSubject::Task { id };
-    let detail = migrated
-        .task_center_work(lab.case.browser(), lab.case.owner(), subject)
-        .await
-        .unwrap();
-    assert_eq!(detail.fields, WorkFields::default());
-    assert_eq!(detail.dependencies.blockers, BlockerKnowledge::Unknown);
+    let owner = lab.case.owner().to_string();
+    let stored = {
+        let mut c = migrated.pool.acquire().await.unwrap();
+        work::load_fields(&mut c, &owner, subject).await
+    };
+    assert_eq!(stored.unwrap(), WorkFields::default());
     assert_eq!(
         migrated
             .ledger_task_detail(lab.case.browser(), lab.case.owner(), &id)

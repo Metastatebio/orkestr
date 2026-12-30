@@ -1,8 +1,6 @@
 use super::{command::Ctx, *};
 use sqlx::FromRow;
 
-#[path = "goals/all.rs"]
-mod all;
 #[path = "goals/decisions.rs"]
 mod decisions;
 #[path = "goals/history.rs"]

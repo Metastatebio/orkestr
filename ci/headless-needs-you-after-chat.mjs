@@ -36,6 +36,18 @@ function seedQuestion(home, thread, number, question, { blocking = true, quotabl
   }
 }
 
+// Core takes a chat into the list by itself, but only at its next pass.
+function takePart(home, thread) {
+  const db = new DatabaseSync(join(home, 'core.sqlite3'));
+  try {
+    db.exec('PRAGMA busy_timeout=5000');
+    db.prepare(`INSERT OR IGNORE INTO ledger_enrollments(owner_id, conversation_id, enrolled_ms)
+      SELECT owner_id, id, ? FROM conversations WHERE id=?`).run(Date.now(), thread);
+  } finally {
+    db.close();
+  }
+}
+
 export async function needsYouAfterChat(browser, origin, home) {
   const page = await browser.newPage();
   try {
@@ -56,7 +68,7 @@ export async function needsYouAfterChat(browser, origin, home) {
     };
     const { global_conversation_id: thread } = await api('/api/v2/browser/session');
     const base = `/api/v2/conversations/${thread}`;
-    await api(`${base}/ledger/enrollment`, 'PUT', { enrolled: true });
+    takePart(home, thread);
     const { conversation_id: otherThread } = await api('/api/v2/projects', 'POST', {
       client_request_id: 'sample-unanswered', name: 'Another sample thread',
     }, 201);
@@ -104,9 +116,9 @@ export async function needsYouAfterChat(browser, origin, home) {
     assert.deepEqual(afterDiscussion.items.map(({ request }) => request.id),
       [blocking.id, elsewhere.id, answered.id, unrelated.id]);
 
-    // Quoting the source scopes the reply. Unenroll to test visibility without
+    // Quoting the source scopes the reply. Opt out to test visibility without
     // the binder recording a response.
-    await api(`${base}/ledger/enrollment`, 'PUT', { enrolled: false });
+    await api('/api/v2/task-center/enrollment-policy', 'PUT', { conversation: thread, enrolled: false });
     const post = `[data-post-id="${answered.source}"]`;
     await page.waitForSelector(`${post} .message-menu-toggle`, { visible: true });
     await page.$eval(`${post} .message-menu-toggle`, button => button.click());

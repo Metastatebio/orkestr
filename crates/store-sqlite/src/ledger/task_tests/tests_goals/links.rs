@@ -1,5 +1,5 @@
 use super::*;
-use orkestr_v2_contracts::task_center::{GoalListQuery, GoalThreadFilter, TaskListQuery};
+use orkestr_v2_contracts::task_center::{GoalThreadFilter, TaskListQuery};
 use std::collections::BTreeSet;
 
 #[path = "links/backfill.rs"]
@@ -124,26 +124,6 @@ async fn assert_views(lab: &Lab, goal: LedgerGoalId, expected: &[LedgerTaskId]) 
         .find(|row| row.conversation.id == lab.c)
         .unwrap();
     assert_eq!(thread.goals, local.goals);
-    let global = lab
-        .store()
-        .task_center_goals_all(
-            lab.case.browser(),
-            lab.case.owner(),
-            &GoalListQuery::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        global
-            .rows
-            .iter()
-            .find(|row| row.goal.id == goal)
-            .unwrap()
-            .goal
-            .state
-            .linked_task_ids,
-        expected,
-    );
 }
 
 #[tokio::test]
@@ -578,42 +558,23 @@ async fn startup_backfill_preserves_existing_rows_and_does_not_repeat() {
 }
 
 #[tokio::test]
-async fn linked_task_pause_ranks_goal_after_active_goals_across_pages() {
+async fn a_paused_linked_task_pauses_the_goal_without_changing_its_record() {
     let lab = Lab::new().await;
     enabled(&lab, true).await.unwrap();
     let paused_goal = LedgerGoalId(Uuid::from_u128(1));
-    let active_goal = LedgerGoalId(Uuid::from_u128(2));
-    for (key, id) in [("paused", paused_goal), ("active", active_goal)] {
-        lab.agent(key, update(id, json!({"title": key, "status": "active"})))
-            .await
-            .unwrap();
-    }
+    lab.agent(
+        "paused",
+        update(paused_goal, json!({"title": "paused", "status": "active"})),
+    )
+    .await
+    .unwrap();
     let task = lab.task("paused-task").await;
     assign(&lab, "link", task, Some(paused_goal)).await;
     lab.owner("pause", control(task, TaskControlOp::Pause, None))
         .await
         .unwrap();
-    let (store, browser, owner) = (lab.store(), lab.case.browser(), lab.case.owner());
-    let list = |query| async move {
-        store
-            .task_center_goals_all(browser, owner, &query)
-            .await
-            .unwrap()
-    };
-    let query = GoalListQuery {
-        limit: Some(1),
-        ..Default::default()
-    };
-    let first = list(query.clone()).await;
-    assert_eq!(first.rows[0].goal.id, active_goal);
-    assert!(first.next_cursor.is_some());
-    let second = list(GoalListQuery {
-        cursor: first.next_cursor,
-        ..query
-    })
-    .await;
-    assert!(second.next_cursor.is_none());
-    let goal = &second.rows[0].goal;
+    let page = page(&lab).await;
+    let goal = &page.goals[0];
     assert_eq!(goal.id, paused_goal);
     assert_eq!(goal.state.linked_task_ids, [task]);
     assert_eq!(goal.state.status, GoalStatus::Paused);

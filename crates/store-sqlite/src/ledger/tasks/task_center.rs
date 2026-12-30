@@ -2,8 +2,7 @@
 use super::{now_ms, unavailable, Conn, ResourceError, Result, Store};
 use orkestr_v2_contracts::ledger::{LedgerTaskId, OwnerTaskStatus};
 use orkestr_v2_contracts::task_center::{
-    SignalListPage, SignalListQuery, TaskCenterSnapshot, TaskListPage, TaskListQuery,
-    ThreadListPage, ThreadListQuery,
+    TaskCenterSnapshot, TaskListPage, TaskListQuery, ThreadListPage, ThreadListQuery,
 };
 use orkestr_v2_contracts::{ConversationId, OwnerId};
 use sha2::Digest;
@@ -28,35 +27,12 @@ mod threads;
 #[path = "task_center/today.rs"]
 mod today;
 
-pub(super) use page::{Page, STALE};
 pub(super) use snapshot::open_questions;
 pub(super) use sql::{goal_enrollment, visible};
 pub(super) use tasks::open_task_statuses;
 pub(crate) use today::waiting;
 
 impl Store {
-    pub async fn task_center_signals(
-        &self,
-        credential: &str,
-        owner: &OwnerId,
-        query: &SignalListQuery,
-        cuts: &[String],
-    ) -> Result<SignalListPage> {
-        let mut tx = self
-            .ledger_session_scope(credential, owner, false, true)
-            .await?;
-        let value = signals::list(
-            &mut tx,
-            &owner.to_string(),
-            now_ms(),
-            query,
-            &signals::cut_json(cuts)?,
-        )
-        .await?;
-        tx.commit().await.map_err(unavailable)?;
-        Ok(value)
-    }
-
     pub async fn task_center_counters(
         &self,
         credential: &str,

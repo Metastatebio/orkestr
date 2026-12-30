@@ -14,7 +14,6 @@
 // - `POST .../ledger/commands`: `request.respond`, `request.cancel`, `request.link_task`,
 //   `task.control`, `task.complete`, and `goal.set` (browser session only).
 //   201 with the receipt, 200 for a replay.
-// - `GET|PUT .../conversations/{id}/ledger/enrollment`: pilot enrollment.
 // - `GET|PUT .../conversations/{id}/ledger/system-limits`: the system continuation limits
 //   (defaults or the owner's override; `PUT` only with the owner's browser session).
 //
@@ -64,10 +63,6 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/v2/ledger/tasks/{task}", get(task_detail))
         .route("/api/v2/ledger/events", get(events))
         .route("/api/v2/ledger/commands", post(owner_command))
-        .route(
-            "/api/v2/conversations/{id}/ledger/enrollment",
-            get(enrollment).put(enroll),
-        )
         .route(
             "/api/v2/conversations/{id}/ledger/system-limits",
             get(system_limits).put(set_system_limits),
@@ -284,53 +279,6 @@ async fn owner_command(
         }
     }
     Ok(receipt_response(receipt))
-}
-
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Enrollment {
-    enrolled: bool,
-}
-
-/// `PUT` answer: the resulting state and whether this call changed it.
-#[derive(serde::Serialize)]
-struct EnrollmentChange {
-    enrolled: bool,
-    changed: bool,
-}
-
-async fn enrollment(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Response, Error> {
-    let (owner, credential) = owner_credential(&state, &headers).await?;
-    let enrolled = state
-        .store
-        .ledger_enrollment(&credential, &owner, &conversation(&id)?)
-        .await
-        .map_err(failure)?;
-    Ok(Json(Enrollment { enrolled }).into_response())
-}
-
-async fn enroll(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    request: Result<Json<Enrollment>, JsonRejection>,
-) -> Result<Response, Error> {
-    let (owner, credential) = owner_credential(&state, &headers).await?;
-    let request = body(request)?;
-    let changed = state
-        .store
-        .ledger_enroll(&credential, &owner, &conversation(&id)?, request.enrolled)
-        .await
-        .map_err(failure)?;
-    Ok(Json(EnrollmentChange {
-        enrolled: request.enrolled,
-        changed,
-    })
-    .into_response())
 }
 
 /// `PUT …/ledger/system-limits` body: the owner's override, or `null` to

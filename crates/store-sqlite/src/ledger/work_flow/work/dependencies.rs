@@ -3,35 +3,13 @@ use crate::ledger::task_wait_label::current_wait;
 use sqlx::Row;
 
 mod handoff_hash;
-mod scope;
 
-const DETAIL_LIMIT: i64 = 50;
 const THREAD_LIMIT: i64 = 4;
 
 #[derive(Clone, Copy)]
 pub(in crate::ledger) enum ReadScope {
     Owner,
     Agent,
-}
-
-pub(super) async fn detail(
-    c: &mut Conn,
-    owner: &str,
-    subject: WorkSubject,
-    now: i64,
-) -> Result<WorkDependencies> {
-    let scope = scope::for_subject(c, owner, subject).await?;
-    let fields = load_fields(c, owner, subject).await?;
-    let mut result = project(c, owner, now, &scope, DETAIL_LIMIT, ReadScope::Owner).await?;
-    result.traversal_truncated = scope.truncated;
-    result.cycle_detected = scope.cycle;
-    if result.blockers == BlockerKnowledge::Unknown
-        && !scope.truncated
-        && matches!(fields.wait, RecordedWait::NoBlocker)
-    {
-        result.blockers = BlockerKnowledge::NoBlocker;
-    }
-    Ok(result)
 }
 
 pub(in crate::ledger) async fn thread(
@@ -41,31 +19,12 @@ pub(in crate::ledger) async fn thread(
     now: i64,
     read_scope: ReadScope,
 ) -> Result<WorkDependencies> {
-    project(
-        c,
-        owner,
-        now,
-        &scope::for_thread(conversation),
-        THREAD_LIMIT,
-        read_scope,
-    )
-    .await
-}
-
-async fn project(
-    c: &mut Conn,
-    owner: &str,
-    now: i64,
-    scope: &scope::Scope,
-    limit: i64,
-    read_scope: ReadScope,
-) -> Result<WorkDependencies> {
     let sources = SOURCES.replace("/* CURRENT_WAIT */", current_wait!());
-    let with = format!("WITH {} {sources}", scope.ctes);
+    let with = format!("WITH {sources}");
     let counts = format!("{with} SELECT count(*), coalesce(max(blocking),0) FROM candidates");
     let (total, blocking): (i64, bool) = sqlx::query_as(&counts)
         .bind(owner)
-        .bind(&scope.key)
+        .bind(conversation)
         .bind(now)
         .fetch_one(&mut *c)
         .await
@@ -76,9 +35,9 @@ async fn project(
     );
     let rows = sqlx::query(&selection)
         .bind(owner)
-        .bind(&scope.key)
+        .bind(conversation)
         .bind(now)
-        .bind(limit)
+        .bind(THREAD_LIMIT)
         .fetch_all(&mut *c)
         .await
         .map_err(unavailable)?;
@@ -96,14 +55,20 @@ async fn project(
         },
         rows: projected,
         total: total as u64,
-        rows_truncated: total > limit,
+        rows_truncated: total > THREAD_LIMIT,
         ..WorkDependencies::default()
     })
 }
 
-// Common owner-scoped sources. Thread summaries display live edges and
-// inferred edges for review. Detail also includes historical dispositions.
-const SOURCES: &str = r#",
+// Owner-scoped sources of one thread: live edges, and inferred edges for
+// review.
+const SOURCES: &str = r#"subjects(kind,id) AS (
+ SELECT 'task',id FROM ledger_tasks WHERE owner_id=?1 AND conversation_id=?2
+   AND lifecycle IN ('active','planned')
+ UNION ALL
+ SELECT 'goal',id FROM ledger_goals WHERE owner_id=?1 AND conversation_id=?2
+   AND json_extract(state,'$.status') NOT IN ('done','failed')
+),
 m2_edges AS (
  SELECT w.*, (/* CURRENT_WAIT */) AS current
  FROM ledger_dependencies w JOIN subjects s ON s.kind='task' AND s.id=w.task_id
@@ -111,43 +76,36 @@ m2_edges AS (
 ),
 m2 AS (
  SELECT 'task' AS subject_kind,d.task_id AS subject_id,d.id,d.description AS condition,
-   CASE WHEN d.state='waiting' AND NOT d.current THEN 'superseded' ELSE d.state END AS state,
-   d.satisfied_reason AS reason, (d.state='waiting' AND d.current) AS blocking,
+   d.state AS state,d.satisfied_reason AS reason,1 AS blocking,
    'm2' AS source,0 AS rank,0 AS sort_key,up.conversation_id AS actor_id,
    NULL AS aux,NULL AS marker,NULL AS other
  FROM m2_edges d
  LEFT JOIN ledger_tasks up ON up.owner_id=d.owner_id AND up.id=d.upstream_task_id
  WHERE d.owner_id=?1 AND (d.upstream_task_id IS NULL OR up.id IS NOT NULL)
-   AND ((SELECT detail FROM mode) OR (d.state='waiting' AND d.current))
+   AND d.state='waiting' AND d.current
 ),
 requests AS (
  SELECT s.kind,s.id,r.id,r.question,
-   CASE WHEN r.state IN ('open','response_received') AND r.expires_ms<=?3 THEN 'expired' ELSE r.state END,
-   r.after_answer,
-   (r.blocking=1 AND r.state IN ('open','response_received')
-      AND (r.expires_ms IS NULL OR r.expires_ms>?3)),
+   r.state,r.after_answer,
+   r.blocking=1,
    'request',1,0,NULL,r.answer_response_id,r.blocking,NULL
  FROM subjects s JOIN ledger_requests r ON s.kind='task' AND r.task_id=s.id AND r.owner_id=?1
- WHERE (SELECT detail FROM mode)
-    OR (r.state IN ('open','response_received')
-       AND (r.expires_ms IS NULL OR r.expires_ms>?3))
+ WHERE r.state IN ('open','response_received')
+   AND (r.expires_ms IS NULL OR r.expires_ms>?3)
  UNION ALL
  SELECT 'goal',p.goal_id,r.id,r.question,
-   CASE WHEN r.state IN ('open','response_received') AND r.expires_ms<=?3 THEN 'expired' ELSE r.state END,
-   r.after_answer,
-   r.state IN ('open','response_received')
-      AND (r.expires_ms IS NULL OR r.expires_ms>?3),
+   r.state,r.after_answer,
+   1,
    'request',1,0,NULL,r.answer_response_id,r.blocking,NULL
  FROM subjects s JOIN ledger_goal_proposals p ON s.kind='goal' AND p.goal_id=s.id
  JOIN ledger_requests r ON r.owner_id=?1 AND r.id=p.request_id
- WHERE (SELECT detail FROM mode)
-    OR (r.state IN ('open','response_received')
-       AND (r.expires_ms IS NULL OR r.expires_ms>?3))
+ WHERE r.state IN ('open','response_received')
+   AND (r.expires_ms IS NULL OR r.expires_ms>?3)
  UNION ALL
  SELECT 'thread',r.conversation_id,r.id,r.question,r.state,r.after_answer,r.blocking,
     'request',1,0,NULL,r.answer_response_id,r.blocking,NULL
  FROM ledger_requests r
- WHERE NOT (SELECT detail FROM mode) AND r.owner_id=?1 AND r.conversation_id=?2
+ WHERE r.owner_id=?1 AND r.conversation_id=?2
    AND r.task_id IS NULL AND r.state IN ('open','response_received')
    AND (r.expires_ms IS NULL OR r.expires_ms>?3)
    AND NOT EXISTS(SELECT 1 FROM ledger_goal_proposals p WHERE p.request_id=r.id)
@@ -272,12 +230,8 @@ async fn decode(
                     .fetch_one(&mut *c)
                     .await
                     .map_err(unavailable)?;
-            let mut dependency = rows::dependency(&dependency)?;
-            if get("state")? == "superseded" {
-                dependency.state = DependencyState::Superseded;
-            }
             WorkDependencySource::M2 {
-                dependency: Box::new(dependency),
+                dependency: Box::new(rows::dependency(&dependency)?),
             }
         }
         "request" => {

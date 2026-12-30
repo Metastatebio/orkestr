@@ -8,6 +8,8 @@ mod take_in;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(super) use policy::enrollment_time;
 pub(crate) use policy::PARTICIPATING;
-pub(super) use policy::{change, enrollment_time, footer_enabled};
+pub(super) use policy::{change, footer_enabled};
 pub(super) use take_in::outside;

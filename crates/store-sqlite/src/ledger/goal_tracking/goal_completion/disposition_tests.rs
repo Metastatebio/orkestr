@@ -77,16 +77,6 @@ async fn completion_check_records_no_matching_successor_and_reuses_the_original_
     assert_eq!(check.task_id, source);
     assert_eq!(check.task_revision, completion.task.unwrap().revision);
     assert_eq!(check.completion_event_sequence, completion.event_sequence);
-    let rows = pilot
-        .task_center_goals_all(
-            lab.case.browser(),
-            lab.case.owner(),
-            &orkestr_v2_contracts::task_center::GoalListQuery::default(),
-        )
-        .await
-        .unwrap()
-        .rows;
-    assert_eq!(rows[0].goal.completion_check.as_ref(), Some(&check));
     assert_eq!(
         visible_by_thread(&lab, &pilot, goal.id)
             .await

@@ -5,11 +5,8 @@ use axum::extract::{
     Path, Query,
 };
 use orkestr_v2_contracts::{
-    ledger::{GoalSetTarget, LedgerCommandEnvelope, LedgerGoalId, LedgerTaskId, WorkSubject},
-    task_center::{
-        GoalListQuery, GoalWrite, SignalListQuery, TaskListQuery, ThreadListQuery,
-        SERVICE_LEVELS_PATH, TODAY_PATH,
-    },
+    ledger::{GoalSetTarget, LedgerCommandEnvelope, LedgerGoalId},
+    task_center::{GoalWrite, TaskListQuery, ThreadListQuery, SERVICE_LEVELS_PATH, TODAY_PATH},
 };
 use orkestr_v2_store_sqlite::ResourceError;
 
@@ -17,7 +14,6 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v2/task-center/counters", get(counters))
         .route("/api/v2/task-center/tasks", get(tasks))
-        .route("/api/v2/task-center/signals", get(signals))
         .route("/api/v2/task-center/threads", get(threads))
         .route(SERVICE_LEVELS_PATH, get(service_levels))
         .route(TODAY_PATH, get(today))
@@ -33,8 +29,6 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/v2/task-center/goals/{goal}",
             axum::routing::put(edit_goal),
         )
-        .route("/api/v2/task-center/goals/all", get(all_goals))
-        .route("/api/v2/task-center/work", get(work))
 }
 
 pub(crate) async fn session(
@@ -128,26 +122,6 @@ async fn tasks(
         .map_err(failure)
 }
 
-async fn signals(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    query: Result<Query<SignalListQuery>, QueryRejection>,
-) -> Result<Response, Error> {
-    let (owner, credential) = session(&state, &headers).await?;
-    let Query(query) = query.map_err(|_| failure(ResourceError::Invalid))?;
-    state
-        .store
-        .task_center_signals(
-            &credential,
-            &owner,
-            &query,
-            &state.cut_releases.accepted_cuts(),
-        )
-        .await
-        .map(output)
-        .map_err(failure)
-}
-
 /// The last reading, taken once a minute; `null` while it is unknown.
 async fn service_levels(
     State(state): State<AppState>,
@@ -182,21 +156,6 @@ async fn threads(
             &query,
             &state.cut_releases.accepted_cuts(),
         )
-        .await
-        .map(output)
-        .map_err(failure)
-}
-
-async fn all_goals(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    query: Result<Query<GoalListQuery>, QueryRejection>,
-) -> Result<Response, Error> {
-    let (owner, credential) = session(&state, &headers).await?;
-    let Query(query) = query.map_err(|_| failure(ResourceError::Invalid))?;
-    state
-        .store
-        .task_center_goals_all(&credential, &owner, &query)
         .await
         .map(output)
         .map_err(failure)
@@ -328,33 +287,6 @@ async fn goal_history(
     state
         .store
         .task_center_goal_history(&credential, &owner, goal, query.before)
-        .await
-        .map(output)
-        .map_err(failure)
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WorkQuery {
-    task: Option<LedgerTaskId>,
-    goal: Option<LedgerGoalId>,
-}
-
-async fn work(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    query: Result<Query<WorkQuery>, QueryRejection>,
-) -> Result<Response, Error> {
-    let (owner, credential) = session(&state, &headers).await?;
-    let Query(query) = query.map_err(|_| failure(ResourceError::Invalid))?;
-    let subject = match (query.task, query.goal) {
-        (Some(id), None) => WorkSubject::Task { id },
-        (None, Some(id)) => WorkSubject::Goal { id },
-        _ => return Err(failure(ResourceError::Invalid)),
-    };
-    state
-        .store
-        .task_center_work(&credential, &owner, subject)
         .await
         .map(output)
         .map_err(failure)

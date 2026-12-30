@@ -4,10 +4,9 @@ use std::str::FromStr;
 
 const DEFAULT_LIMIT: u32 = 50;
 const PAGE_BYTES: usize = 3 * 1024 * 1024;
-pub(in crate::ledger) const STALE: ResourceError =
-    ResourceError::Conflict("task_center_cursor_stale");
+pub(super) const STALE: ResourceError = ResourceError::Conflict("task_center_cursor_stale");
 
-pub(in crate::ledger) struct Page<K> {
+pub(super) struct Page<K> {
     pub after: Option<K>,
     limit: usize,
     bytes: usize,

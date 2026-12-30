@@ -31,7 +31,7 @@ fn with_source(registration: &Value, source: &Value) -> String {
 
 #[tokio::test]
 async fn whatsapp_goal_sources_apply_the_adapter_goal_sequence() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let (_, _, session) = adapter(&case, &case.cookie).await;
     let contract: Value = serde_json::from_str(CONTRACT).unwrap();
@@ -76,7 +76,7 @@ async fn whatsapp_goal_sources_apply_the_adapter_goal_sequence() {
 
 #[tokio::test]
 async fn whatsapp_goal_sources_require_the_adapter_and_refuse_changed_or_foreign_proofs() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let (_, _, session) = adapter(&case, &case.cookie).await;
     let human = browser(&case);
     let (key, done) = registration(json!({"kind": "done", "goal_n": 1, "fields": {}}));

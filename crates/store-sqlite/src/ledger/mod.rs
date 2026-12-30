@@ -514,11 +514,11 @@ impl Store {
         ))
     }
 
-    /// Enroll (or unenroll) a conversation in the ledger pilot (owner
-    /// browser session). Returns whether this call changed the enrollment.
-    /// Leaving is the same opt-out as in the settings, so Core does not take
-    /// the chat in again. Existing ledger rows stay; only agent commands need
-    /// the enrollment.
+    /// For tests, also those of other crates: put a conversation into the
+    /// list (or out of it) at once, with the owner's browser session. Core
+    /// itself takes chats in (`ledger_take_in_chats`) and the owner opts out
+    /// in the settings. Returns whether this call changed the enrollment.
+    #[doc(hidden)]
     pub async fn ledger_enroll(
         &self,
         credential: &str,
@@ -551,6 +551,7 @@ impl Store {
     }
 
     /// Whether the conversation is enrolled (owner session, read-only).
+    #[cfg(test)]
     pub async fn ledger_enrollment(
         &self,
         credential: &str,

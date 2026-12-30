@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn work_contract_http_reads_and_commits_through_the_agent_grant() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let read = case.path("/ledger/work");
     let write = case.path("/ledger/commands");
     let grant = grant_header(&case).await;
