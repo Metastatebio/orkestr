@@ -87,9 +87,16 @@ requires the original provider event.
   intake advance and releases any staged attachment bytes. Completed or
   refused source rows clear their staged body.
 - The first recorded quote is retained. Core resolves it only against a
-  previously admitted message in the same binding and preserves unavailable
-  quotes. The original source row retains its participant even if the display
+  previously admitted message in the same binding or one Core sent there, and
+  preserves unavailable quotes. The original source row retains its participant even if the display
   label or alias grant later changes.
+  When Core has neither, for example for a message from before it sent to the
+  chat itself, it shows the text the reply carries, as "an earlier message, as
+  WhatsApp quotes it". Nothing vouches for that text, so the stored quote stays
+  unavailable and no "yes", "stop" or undo can refer to it. A message that has
+  to wait is stored without the text, so an older Core can read the row; the
+  chat then sees an unavailable message. The leaf sends it only when the route
+  says `quote_text: true`, so Core and leaf can be changed in either order.
 - Ingress emits no mark-read command. The leaf asks for `chat_signals` and
   marks exactly the messages Core has admitted; see
   [WhatsApp read receipts](../whatsapp-read-receipts.md).

@@ -429,6 +429,7 @@ impl Peer {
             sequence: decimal(reserved.sequence)?,
             receipt,
             media_limits: media.map(|_| intake::media_limits()),
+            quote_text: true,
         })
     }
 

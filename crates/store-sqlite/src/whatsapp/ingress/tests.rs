@@ -350,6 +350,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
     }
     let quote = Some(Quote::Resolved {
         provider_message_id: wire("provider-first"),
+        text: String::new(),
     });
     let second_payload = InboundChange::Message {
         skipped: vec![],
@@ -721,6 +722,10 @@ mod review_regressions {
             ("elsewhere", "[Replying to an unavailable message]"),
             ("before", "[Replying to an unavailable message]"),
             ("never-sent", "[Replying to an unavailable message]"),
+            (
+                "old",
+                "[Replying to an earlier message, as WhatsApp quotes it: \"Old (text) 'x' done\"]",
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -732,6 +737,13 @@ mod review_regressions {
             if let InboundChange::Message { quote, .. } = &mut yes {
                 *quote = Some(Quote::Resolved {
                     provider_message_id: wire(&format!("provider-{quoted}")),
+                    text: match quoted {
+                        // Core's own record wins over what the reply shows.
+                        "answer" => "Another text.".into(),
+                        "old" => "Old [text]\n\"x\"\0done".into(),
+                        "never-sent" => " \n".into(),
+                        _ => String::new(),
+                    },
                 });
             }
             let receipt = complete(&store, &session, &completion(&source, sequence, yes))
@@ -752,8 +764,15 @@ mod review_regressions {
                     .await
                     .unwrap();
             let reply: orkestr_v2_contracts::ReplyTo = serde_json::from_str(&reply).unwrap();
-            assert_eq!(reply.unavailable, line.contains("unavailable"), "{quoted}");
+            // The shown text of an unknown message is not stored: every reader finds the same as before.
+            assert_eq!(
+                reply.unavailable,
+                !line.contains("Orkestr message"),
+                "{quoted}"
+            );
             assert_eq!(reply.is_own_reply, !reply.unavailable, "{quoted}");
+            assert_eq!(reply.unavailable, reply.text.is_empty(), "{quoted}");
+            assert_eq!(reply.author.is_some(), reply.is_own_reply, "{quoted}");
             assert_eq!(
                 reply.message_id, None,
                 "a quote of an own message names no request"
@@ -767,6 +786,69 @@ mod review_regressions {
                 .drain_whatsapp_ingress(&owner, group().binding_id)
                 .await
                 .unwrap();
+        }
+    }
+
+    /// The quote as Core of release 13 reads it.
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+    enum QuoteBefore {
+        Resolved { provider_message_id: String },
+        Unavailable {},
+    }
+
+    #[tokio::test]
+    async fn an_older_core_can_read_a_held_reply_to_an_unknown_message() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let (store, owner, _, session) = setup(&dir.db()).await;
+        let hold = |held: bool| {
+            store.set_whatsapp_intake(&owner, group().binding_id, BindingState::Enabled, held)
+        };
+        for (n, line) in [
+            "[Replying to an unavailable message]",
+            "[Replying to an earlier message, as WhatsApp quotes it: \"Shown\"]",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            hold(true).await.unwrap();
+            let (event, id) = (format!("event-{n}"), format!("reply-{n}"));
+            let source = fixture_input(&event, &id, "owner", EventKind::Message);
+            let sequence = reserve(&store, &session, &source).await.sequence;
+            let mut yes = message("Yes");
+            if let InboundChange::Message { quote, .. } = &mut yes {
+                *quote = Some(Quote::Resolved {
+                    provider_message_id: wire("provider-old"),
+                    text: "Shown".into(),
+                });
+            }
+            let report = completion(&source, sequence, yes);
+            complete(&store, &session, &report).await.unwrap();
+            let held: String = sqlx::query_scalar(
+                "SELECT json_extract(payload_json,'$.quote') FROM whatsapp_ingress_events
+                 WHERE event_id=? AND state='held'",
+            )
+            .bind(&event)
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+            assert!(matches!(
+                serde_json::from_str::<QuoteBefore>(&held).unwrap(),
+                QuoteBefore::Resolved { provider_message_id } if provider_message_id == "provider-old"
+            ));
+            hold(false).await.unwrap();
+            // Core goes on without the text. The leaf's repeated report brings it again.
+            let receipt = if n == 0 {
+                let mut drained = store
+                    .drain_whatsapp_ingress(&owner, group().binding_id)
+                    .await
+                    .unwrap();
+                drained.pop().unwrap()
+            } else {
+                complete(&store, &session, &report).await.unwrap()
+            };
+            let stored = input(&store, &receipt).await;
+            assert!(stored.ends_with(&format!("{line}\n\nYes")), "{stored}");
         }
     }
 
@@ -883,6 +965,7 @@ mod review_regressions {
             if let (InboundChange::Message { quote, .. }, Some(provider)) = (&mut sent, &quoted) {
                 *quote = Some(orkestr_v2_contracts::whatsapp_transport::Quote::Resolved {
                     provider_message_id: wire(provider),
+                    text: String::new(),
                 });
             }
             let request = completion(&source, sequence, sent);

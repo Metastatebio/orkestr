@@ -21,6 +21,7 @@ class Attachment(TypedDict):
 class QuoteResolved(TypedDict):
     provider_message_id: WireId
     state: Literal["resolved"]
+    text: NotRequired[str]
 
 class QuoteUnavailable(TypedDict):
     state: Literal["unavailable"]

@@ -82,6 +82,7 @@ export interface Scope {
 
 export interface InboundRoute {
   media_limits?: MediaLimits | null;
+  quote_text?: boolean;
   receipt?: IngressReceipt | null;
   scope: Scope;
   sequence: Decimal;
