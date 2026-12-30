@@ -29,7 +29,7 @@ fn policy(prefix: &str) -> ManifestEgressPolicy {
 }
 
 struct Fixture {
-    _scratch: crate::capability_registry::tests::Scratch,
+    _scratch: crate::test_template::Scratch,
     store: Store,
     owner: OwnerId,
     conversations: Vec<ConversationId>,
@@ -38,7 +38,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let scratch = crate::capability_registry::tests::Scratch::new();
+        let scratch = crate::test_template::Scratch::new();
         let store = Store::open(&scratch.db()).await.unwrap();
         let home = store
             .setup("synthetic-owner", "synthetic-hash")

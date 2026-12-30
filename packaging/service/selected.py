@@ -88,9 +88,9 @@ def pair_bytes(plan):
     return pair
 
 
-OPTIONAL = {'resource_namespace', 'agent_timer_grants', 'qualification_record', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'managed_host', 'operator_recovery', 'desk_login', 'managed_operations', 'managed_limits', 'managed_workers', 'managed_worker_execution_budget_ms', 'capability_gateway', 'attachment_export_dir', 'password_rotation_ready', 'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home', 'roles', 'preserve_state', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access',
+OPTIONAL = {'resource_namespace', 'agent_timer_grants', 'qualification_record', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'managed_host', 'operator_recovery', 'desk_login', 'managed_operations', 'managed_limits', 'managed_workers', 'managed_worker_execution_budget_ms', 'attachment_export_dir', 'password_rotation_ready', 'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home', 'roles', 'preserve_state', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access',
             'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing',
-            'codex_default_model', 'code_mode_host', 'code_mode_host_sha256', 'claude', 'claude_quota_projection', 'codex_quota_projection', 'live_map', 'desktop_broker', 'provider_quota', 'timer_config', 'whatsapp_chats', 'v1_chat_icons_dir', 'metrics_port', 'trusted_loopback_proxy', 'capability_registry'}
+            'codex_default_model', 'code_mode_host', 'code_mode_host_sha256', 'claude', 'claude_quota_projection', 'codex_quota_projection', 'live_map', 'desktop_broker', 'provider_quota', 'timer_config', 'whatsapp_chats', 'v1_chat_icons_dir', 'metrics_port', 'trusted_loopback_proxy'}
 CLAUDE_PATHS = ('executable', 'account', 'workspace', 'home', 'temporary')
 # Account selection stays with the Claude account reference, never the env.
 CLAUDE_FORBIDDEN_ENV = {'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
@@ -253,9 +253,6 @@ def prepare(plan):
         require('authority_uid' in plan and plan['managed_operations'] is True,'closed split managed operations required')
     require('managed_limits' not in plan or plan.get('managed_operations') is True,
             'managed limits require managed operations')
-    require('capability_gateway' not in plan or plan.get('managed_operations') is True
-            and 'agent_timer_grants' in plan and 'managed_host' in plan,
-            'capability gateway requires managed operations, managed host and timer grants')
     if 'desk_login' in plan:
         desk=plan['desk_login']
         require('authority_uid' in plan and type(desk) is dict and set(desk)=={'path','sha256'} and
@@ -321,13 +318,6 @@ def prepare(plan):
                     'selected source does not support managed limits')
             from codex_service.managed_budget import limits as managed_limits
             managed_limits(plan['managed_limits'])
-        if 'capability_gateway' in plan:
-            # Paths and closed fields only; the packager opens no inventory or socket.
-            require('codex_service/capability_gateway.py' in manager.FILES,
-                    'selected source does not support the capability gateway')
-            from codex_service.capability_gateway import validate_configuration
-            validate_configuration(plan['capability_gateway'],
-                                   {'managed_operations':True,'agent_timer_grants':plan['agent_timer_grants']})
         # Stat canonical credentials only. Never open, copy or hash these files.
         IDENTITY_FIELDS = {'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home'}
         if IDENTITY_FIELDS.intersection(plan):
@@ -465,8 +455,6 @@ def prepare(plan):
             for key in ('deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing', 'codex_default_model'):
                 if key in plan:
                     beta[key]=plan[key]
-            if 'capability_registry' in plan:
-                beta['capability_registry']=plan['capability_registry']
             for access_key in ('host_full_access', 'managed_host'):
                 if access_key in plan: beta[access_key]=plan[access_key]
             if 'live_map' in plan:
@@ -481,8 +469,6 @@ def prepare(plan):
                 runtime['managed_operations']=True
             if 'managed_limits' in plan:
                 runtime['managed_limits']=plan['managed_limits']
-            if 'capability_gateway' in plan:
-                runtime['capability_gateway']=plan['capability_gateway']
             runtime.update(worker_runtime)
             if 'timer_config' in plan:
                 runtime['timer_config']=plan['timer_config']

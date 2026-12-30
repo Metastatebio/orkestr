@@ -67,7 +67,6 @@ pub use beta::*;
 mod intelligence;
 pub use intelligence::*;
 mod cancellation;
-pub mod capability;
 mod held_inputs;
 pub use held_inputs::*;
 mod retired_inputs;

@@ -13,7 +13,6 @@ pub mod commands;
 pub mod documents;
 pub mod fence_alerts;
 pub mod goals_footer;
-pub mod host_tools;
 pub mod identity;
 pub mod inrun;
 pub mod kinds;

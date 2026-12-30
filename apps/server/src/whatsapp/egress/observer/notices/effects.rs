@@ -4,13 +4,12 @@
 //! [`StoreEffects`] reads with the owner credential of the binding and
 //! retires an input only after the binding's Core ownership check
 //! (`Store::whatsapp_core_route`), so a binding the adapter still serves is
-//! never touched. Model recovery uses the same durable Root call as chat commands.
+//! never touched.
 
 use super::super::{apply_core, Binding};
-use crate::whatsapp::egress::{host_tools, recovery::CoreError};
+use crate::whatsapp::egress::recovery::CoreError;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::{ConversationProvider, MessageId, OwnerInputRetirementRequest, RunId};
-use orkestr_v2_store_sqlite::capability_registry::core_calls::CallSource;
 use orkestr_v2_store_sqlite::ResourceError;
 use serde_json::Value;
 use uuid::Uuid;
@@ -32,70 +31,17 @@ pub trait Effects {
     async fn retire(&mut self, message: &str, body: &Value) -> Result<Value, CoreError>;
     /// Whether the held input can be closed with a notice (nothing is written).
     async fn closable(&mut self, message: &str) -> Result<bool, CoreError>;
-    fn recovery_source(&mut self, _message: &str) {}
-    fn switch_pending(&self) -> bool {
-        false
-    }
-    fn save_switch_plan(&mut self, _plan: &Value) {}
-    async fn stored_switch_plan(&self) -> Option<Value> {
-        None
-    }
-    /// The model switch tool's settings history.
-    async fn switch_history(&mut self) -> Vec<Value>;
-    /// Run the model switch tool.
-    async fn switch_model(&mut self, args: &[String]);
 }
 
 /// The production effects of one Core-owned binding.
 pub struct StoreEffects<'a> {
     binding: &'a Binding<'a>,
     core: &'a apply_core::CoreEffects<'a>,
-    source: Option<MessageId>,
-    plan: Option<Value>,
-    pending: bool,
 }
 
 impl<'a> StoreEffects<'a> {
     pub fn new(binding: &'a Binding<'a>, core: &'a apply_core::CoreEffects<'a>) -> Self {
-        Self {
-            binding,
-            core,
-            source: None,
-            plan: None,
-            pending: false,
-        }
-    }
-
-    async fn switch_call(
-        &mut self,
-        name: &'static str,
-        arguments: Value,
-        timeout_seconds: u64,
-    ) -> Option<Value> {
-        let binding = self.binding;
-        let source = self.source.as_ref()?;
-        let result = host_tools::request(
-            binding.store,
-            &binding.owner,
-            &binding.conversation,
-            &binding.scope.binding_id,
-            source,
-            CallSource::ModelRecovery,
-            &host_tools::Operation {
-                capability: host_tools::MODEL_SWITCH,
-                name,
-                arguments,
-                timeout_seconds,
-            },
-        )
-        .await;
-        match result {
-            Ok(Some(value)) => value.ok(),
-            Ok(None) | Err(_) => {
-                self.pending = true;
-                None
-            }
-        }
+        Self { binding, core }
     }
 }
 
@@ -203,48 +149,5 @@ impl Effects for StoreEffects<'_> {
             .cut_input_closable(self.binding.credential, &self.binding.conversation, &id)
             .await
             .map_err(store_error)
-    }
-
-    fn recovery_source(&mut self, message: &str) {
-        self.source = message_id(message).ok();
-    }
-
-    fn switch_pending(&self) -> bool {
-        self.pending
-    }
-
-    fn save_switch_plan(&mut self, plan: &Value) {
-        self.plan = Some(plan.clone());
-    }
-
-    async fn stored_switch_plan(&self) -> Option<Value> {
-        let binding = self.binding;
-        binding
-            .store
-            .model_recovery_plan(&binding.owner, &binding.conversation, self.source.as_ref()?)
-            .await
-            .ok()
-            .flatten()
-    }
-
-    async fn switch_history(&mut self) -> Vec<Value> {
-        self.switch_call("history", serde_json::json!({}), 45)
-            .await
-            .and_then(|mut value| {
-                value
-                    .get_mut("records")
-                    .and_then(|items| items.as_array_mut())
-                    .map(std::mem::take)
-            })
-            .unwrap_or_default()
-    }
-
-    async fn switch_model(&mut self, args: &[String]) {
-        self.switch_call(
-            "run",
-            serde_json::json!({"args":args,"recovery_plan": self.plan}),
-            45,
-        )
-        .await;
     }
 }

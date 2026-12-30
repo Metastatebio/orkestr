@@ -372,20 +372,6 @@ class Selected(unittest.TestCase):
             self.plan['desktop_broker']=bad
             with self.assertRaisesRegex(RuntimeError,'desktop broker path'):selected.prepare(self.plan)
         self.assertFalse((self.root/'release').exists())
-    def test_capability_gateway_requires_managed_operations_and_timer_grants_before_any_read(self):
-        gateway={'installed':'/var/lib/orkestr/capabilities/installed.json',
-                 'runner':{'systemd_run':'/usr/bin/systemd-run','systemctl':'/usr/bin/systemctl'}}
-        self.root.chmod(0o755)
-        provider=self.root/'provider';provider.mkdir(mode=0o700);os.chown(provider,995,986)
-        split=dict(authority_uid=994,authority_gid=986,executor_uid=995,executor_gid=986,provider_home=str(provider))
-        for name in ('home','home/data','bootstrap'):os.chown(self.root/name,994,986)
-        grants={'source':str(self.root/'grants'),'target':str(provider/'grants')}
-        for extra in ({}, dict(split,managed_operations=True),
-                      dict(split,managed_operations=True,resource_namespace={},agent_timer_grants=grants)):
-            plan=dict(self.plan,capability_gateway=gateway,**extra)
-            with self.subTest(extra=sorted(extra)),self.assertRaisesRegex(RuntimeError,'capability gateway requires'):
-                selected.prepare(plan)
-        self.assertFalse((self.root/'release').exists())
     def test_provider_quota_path_refused_before_any_artifact_read(self):
         for bad in ('relative/quota.json','/var/../quota.json',7,'/', '/x\0y','/x\ny','/'+4096*'a'):
             self.plan['provider_quota']=bad
@@ -587,7 +573,7 @@ class Selected(unittest.TestCase):
         with self.assertRaises(Exception):self.validate()
 
 @unittest.skipUnless(os.geteuid() == 0, 'Root selected plan and resource namespace fixture')
-class CapabilityPlan(unittest.TestCase):
+class SplitPlan(unittest.TestCase):
     def setUp(self):
         Selected.setUp(self, parent='/')
         self.source = Selected.current_source(self)
@@ -620,7 +606,7 @@ class CapabilityPlan(unittest.TestCase):
                     managed_host={'providers': True, 'environment': {'HOME': str(provider), 'PATH': '/usr/bin:/bin'}},
                     agent_timer_grants={'source': str(grants), 'target': str(provider / 'grants')})
 
-        # Match the staged plan's split resource view and versioned watcher pin.
+        # Match the staged plan's split resource view.
         resources = []
         for kind, source, target in (
                 ('codex_auth', auth, plan['auth_file']),
@@ -639,14 +625,6 @@ class CapabilityPlan(unittest.TestCase):
         contract_path.chmod(0o400)
         plan['resource_namespace'] = dict(path=str(contract_path), sha256=sha(contract_path), receipt_directory=receipts)
 
-        watcher = dict(owner=plan['owner_id'], conversation=plan['conversation_id'], id='fixture.watcher',
-                       version='1.0.0', target='33333333-3333-4333-8333-333333333333', operation='watch')
-        plan['capability_gateway'] = dict(installed=str(root / 'installed.json'), dispatch_version=1,
-                                          watchers=[watcher], runner={'systemd_run': '/usr/bin/systemd-run',
-                                                                      'systemctl': '/usr/bin/systemctl'})
-        plan['capability_registry'] = dict(
-            lock_operations=True, live_runners={watcher['id']: dict(target=watcher['target'], package_sha256='a' * 64)})
-
     def run_plan(self):
         plan_path = self.root / 'plan.json'
         plan_path.write_bytes(selected.encoded(self.plan))
@@ -656,7 +634,7 @@ class CapabilityPlan(unittest.TestCase):
             capture_output=True, text=True, timeout=60,
             env={'PATH': '/usr/bin:/bin', 'HOME': str(self.root), 'PYTHONDONTWRITEBYTECODE': '1'})
 
-    def test_selected_cli_seals_registry_and_gateway(self):
+    def test_selected_cli_packages_a_split_plan(self):
         result = self.run_plan()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
@@ -670,17 +648,17 @@ class CapabilityPlan(unittest.TestCase):
         self.assertFalse(receipt['credential_contents_read'])
         self.assertEqual(response['manifest_sha256'], sha(output / 'package/manifest.json'))
         self.assertEqual(response['receipt_sha256'], sha(output / 'release.json'))
-        for name, key in (('beta.json', 'capability_registry'), ('service.json', 'capability_gateway')):
+        for name, key in (('beta.json', 'managed_host'), ('service.json', 'agent_timer_grants')):
             packaged = json.loads((output / 'package' / name).read_bytes())
             self.assertEqual(packaged[key], self.plan[key])
 
-    def test_selected_cli_reports_dispatch_refusal_and_removes_unpublished_package(self):
-        self.plan['capability_registry']['live_runners']['fixture.watcher']['target'] = 'synthetic-private-value'
+    def test_selected_cli_reports_a_fixed_refusal_code_and_leaves_no_package(self):
+        self.plan['managed_limits'] = {'synthetic-private-value': 1}
         result = self.run_plan()
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, '')
         self.assertEqual(result.stderr, 'persistent selected service preparation refused; no activation\n'
-                                        'reason=capability_dispatch_registry_mismatch\n')
+                                        'reason=managed_limits_configuration\n')
         self.assertFalse(Path(self.plan['output']).exists())
 
 

@@ -4,8 +4,7 @@ import tomllib
 
 root = Path(__file__).resolve().parents[1]
 allowed = {
-    # The capability manifest parser uses JSON values to reject duplicate keys at every depth.
-    "contracts": {"serde", "serde_json", "uuid"},
+    "contracts": {"serde", "uuid"},
     "application": {"orkestr-v2-contracts", "async-trait"},
 }
 for crate, dependencies in allowed.items():

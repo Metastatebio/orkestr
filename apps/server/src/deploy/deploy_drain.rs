@@ -150,18 +150,6 @@ impl DeployDrain {
                 || now_ms() - self.since_ms.load(Ordering::Acquire) >= ADMISSION_WAIT_MS)
     }
 
-    pub(crate) fn registry_writes_held(&self) -> bool {
-        self.is_draining()
-            || self.files.lock().map_or(true, |files| {
-                files.as_ref().is_some_and(|(request, _)| {
-                    match std::fs::symlink_metadata(request) {
-                        Ok(_) => true,
-                        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
-                    }
-                })
-            })
-    }
-
     /// Run `hook` for each drain that ends while this process lives, before
     /// admission resumes (ORK-902).
     pub fn set_settle_hook(&self, hook: SettleHook) {

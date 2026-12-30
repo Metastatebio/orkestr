@@ -829,34 +829,22 @@ pub fn refusal_text(input: &Refusal<'_>, lang: Lang) -> String {
 
 /// A continuation notice exported by `Ledger.continue_notice`.
 #[derive(Clone, Copy, Debug)]
-pub enum Continuation<'a> {
+pub enum Continuation {
     /// The previous turn reached its time limit.
     Deadline,
     /// A Root-recorded Orkestr release stopped the run.
     Release,
     /// The server interrupted the run's window.
     ServerError,
-    /// `model_recovery.retry` switched the chat's model (English only).
-    ModelRecovery { rejected: &'a str, target: &'a str },
 }
 
 /// The exported `text` of `Ledger.continue_notice` in `lang` (`language_for`
 /// of the input).
-pub fn continuation_text(kind: Continuation<'_>, lang: Lang) -> String {
+pub fn continuation_text(kind: Continuation, lang: Lang) -> String {
     let english = match kind {
         Continuation::Deadline => Template::Continue.text(Lang::En),
         Continuation::Release => Template::ReleaseContinue.text(Lang::En),
         Continuation::ServerError => Template::ServerContinue.text(Lang::En),
-        Continuation::ModelRecovery { rejected, target } => {
-            return localize(
-                lang,
-                &format!(
-                    "Model {rejected} is unavailable. I switched this whole chat to {target} \
-                     and retried your message. The chat will keep this model setting until \
-                     you change it."
-                ),
-            );
-        }
     };
     localize(lang, english)
 }
@@ -1123,10 +1111,6 @@ mod tests {
                 "continue" => Continuation::Deadline,
                 "release_continue" => Continuation::Release,
                 "server_continue" => Continuation::ServerError,
-                "model_recovery" => Continuation::ModelRecovery {
-                    rejected: case["rejected"].as_str().unwrap(),
-                    target: case["target"].as_str().unwrap(),
-                },
                 other => panic!("unknown continuation {other}"),
             };
             assert_eq!(

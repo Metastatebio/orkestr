@@ -42,8 +42,7 @@ goes to the front desk once. A request that needs a decision stays visible.
   and required checks, where repo policy permits merge and standing authority
   or a recorded approval covers the change. A new head invalidates the
   review. Product PRs use the merge queue. A merge still delegates deployment
-  to the release train. Higher-risk changes go to the coordinator and follow
-  [the capability review tiers](0003-capability-model.md) where applicable.
+  to the release train. Higher-risk changes go to the coordinator.
 - Threads can request their own repo grants within an explicit allowlist of
   repositories, paths and operations. Core audits the bounded grant. Workspace
   file access defaults to the thread's own workspace. Wider access follows

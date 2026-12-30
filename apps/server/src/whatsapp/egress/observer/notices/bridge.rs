@@ -141,26 +141,6 @@ impl<V: View, E: Effects> CoreView for Bridge<'_, '_, V, E> {
         self.effects.closable(message_id).await
     }
 
-    async fn switch_history(&mut self) -> Vec<Value> {
-        self.effects.switch_history().await
-    }
-
-    async fn switch_model(&mut self, args: &[String]) {
-        self.effects.switch_model(args).await;
-    }
-
-    fn switch_pending(&self) -> bool {
-        self.effects.switch_pending()
-    }
-
-    fn save_switch_plan(&mut self, plan: &Value) {
-        self.effects.save_switch_plan(plan);
-    }
-
-    async fn stored_switch_plan(&mut self) -> Option<Value> {
-        self.effects.stored_switch_plan().await
-    }
-
     async fn deep_status(&mut self, run_id: &str) -> Result<Option<Value>, CoreError> {
         self.pass
             .view
@@ -182,10 +162,6 @@ impl<V: View, E: Effects> CoreView for Bridge<'_, '_, V, E> {
         }
         alerts.insert(model.to_owned(), now);
         true
-    }
-
-    async fn reserve_model_recovery(&mut self, window_id: &str) -> bool {
-        self.state.reserved.insert(window_id.to_owned())
     }
 
     async fn row(&mut self, remote_id: &str) -> Option<InputState> {

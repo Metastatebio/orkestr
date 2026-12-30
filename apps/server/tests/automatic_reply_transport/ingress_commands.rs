@@ -211,14 +211,12 @@ pub(super) fn answers<'a>(c: &'a Case, ingress: &Ingress) -> CommandAnswers<'a> 
 }
 
 fn effect(kind: &str, command: &str, message: &MessageId) -> String {
-    let command = capture(command, false, true).unwrap();
+    let command = capture(command, false).unwrap();
     format!(
         "whatsapp-egress:{kind}:{}",
         commands::reply_export_id(command.kind, &message.to_string())
     )
 }
-
-const UTC: fn(i64) -> i64 = |_| 0;
 
 #[tokio::test]
 async fn captured_commands_get_one_reply_and_no_queue_intent() {
@@ -239,7 +237,7 @@ async fn captured_commands_get_one_reply_and_no_queue_intent() {
 
     let driver = answers(&c, &ingress);
     let mut state = AnswerState::default();
-    assert_eq!(driver.drive(&mut state, None, 0.0, &UTC).await.unwrap(), 7);
+    assert_eq!(driver.drive(&mut state).await.unwrap(), 7);
     let footer = |verb: &str| {
         format!("\n\n\u{2699}\u{fe0f} {verb} \u{b7} handled by the adapter, no model turn")
     };
@@ -248,15 +246,19 @@ async fn captured_commands_get_one_reply_and_no_queue_intent() {
         vec![
             (
                 effect("cmd_help", "/help", &help),
-                format!("fixture: {}{}", commands::whatsapp_help(), commands::SWITCH_FOOTER)
+                format!(
+                    "fixture: {}{}",
+                    commands::WHATSAPP_HELP,
+                    commands::SWITCH_FOOTER
+                )
             ),
             (
                 effect("cmd_caps", "/caps", &caps),
-                "fixture: Only the verified WhatsApp owner of this chat can use /caps.".into()
+                format!("fixture: {}", commands::CAPS_REPLY)
             ),
             (
                 effect("cmd_caps", "/caps", &owner_caps),
-                "fixture: No capabilities are granted to this chat.".into()
+                format!("fixture: {}", commands::CAPS_REPLY)
             ),
             (
                 effect("cmd_tasks", "/tasks", &tasks),
@@ -273,16 +275,17 @@ async fn captured_commands_get_one_reply_and_no_queue_intent() {
             (
                 effect("cmd_model", "/model", &model),
                 format!(
-                    "fixture: \u{274c} Could not read the model settings: model switching is not configured on this host (ORKESTR_V2_ADAPTER_MODEL_SWITCH){}",
+                    "fixture: {}{}",
+                    commands::MODEL_REPLY,
                     commands::SWITCH_FOOTER
                 )
             ),
         ]
     );
     // A later pass, or one after a restart, queues nothing twice.
-    assert_eq!(driver.drive(&mut state, None, 0.0, &UTC).await.unwrap(), 0);
+    assert_eq!(driver.drive(&mut state).await.unwrap(), 0);
     let mut fresh = AnswerState::default();
-    assert_eq!(driver.drive(&mut fresh, None, 0.0, &UTC).await.unwrap(), 0);
+    assert_eq!(driver.drive(&mut fresh).await.unwrap(), 0);
     assert_eq!(sends(&c).await.len(), 7);
     c.cleanup().await;
 }
@@ -306,13 +309,7 @@ async fn captured_goal_change_replays_its_receipt() {
     let message = admitted(&ingress.send(&c, OWNER, text).await.unwrap());
     assert!(!has_queue_intent(&c, &message).await);
     let driver = answers(&c, &ingress);
-    assert_eq!(
-        driver
-            .drive(&mut AnswerState::default(), None, 0.0, &UTC)
-            .await
-            .unwrap(),
-        1
-    );
+    assert_eq!(driver.drive(&mut AnswerState::default()).await.unwrap(), 1);
     let queued = sends(&c).await;
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].0, effect("cmd_goal", text, &message));
@@ -346,14 +343,14 @@ async fn captured_goal_change_replays_its_receipt() {
 }
 
 #[tokio::test]
-async fn a_started_switch_answers_that_it_may_have_applied() {
+async fn a_command_started_before_a_restart_is_still_answered() {
     let c = Case::new(true).await;
     let mut ingress = Ingress::new(&c).await;
-    let switch = admitted(&ingress.send(&c, OWNER, "/switch back").await.unwrap());
+    let switch = admitted(&ingress.send(&c, OWNER, "/switch yes").await.unwrap());
     let status = admitted(&ingress.send(&c, OWNER, "/status").await.unwrap());
     // The answerer stopped after it marked both started.
-    for (message, text) in [(&switch, "/switch back"), (&status, "/status")] {
-        let command = capture(text, false, false).unwrap();
+    for (message, text) in [(&switch, "/switch yes"), (&status, "/status")] {
+        let command = capture(text, false).unwrap();
         c.bound
             .register_automatic_reply_input(
                 &c.token,
@@ -365,20 +362,14 @@ async fn a_started_switch_answers_that_it_may_have_applied() {
             .unwrap();
     }
     let driver = answers(&c, &ingress);
-    assert_eq!(
-        driver
-            .drive(&mut AnswerState::default(), None, 0.0, &UTC)
-            .await
-            .unwrap(),
-        2
-    );
+    assert_eq!(driver.drive(&mut AnswerState::default()).await.unwrap(), 2);
     let texts: Vec<String> = sends(&c).await.into_iter().map(|(_, text)| text).collect();
     assert_eq!(
         texts,
         vec![
             format!(
                 "fixture: {}{}",
-                commands::SWITCH_RECOVERY,
+                commands::MODEL_REPLY,
                 commands::SWITCH_FOOTER
             ),
             format!(
@@ -413,7 +404,7 @@ async fn legacy_owned_binding_neither_answers_nor_mutates_the_goal_ledger() {
         .unwrap();
     let driver = answers(&c, &ingress);
     let mut state = AnswerState::default();
-    assert_eq!(driver.drive(&mut state, None, 0.0, &UTC).await.unwrap(), 0);
+    assert_eq!(driver.drive(&mut state).await.unwrap(), 0);
     assert_eq!(state.answered_through, 0);
 
     let commands::GoalsPlan::Change { mut body, .. } = commands::goals_tasks_plan(
@@ -574,7 +565,7 @@ async fn core_ingress_decides_like_the_adapter_intake() {
                 None
             };
             if got.as_deref() != want_error
-                || commands::capture(&format!("x{body}"), true, true).is_some()
+                || commands::capture(&format!("x{body}"), true).is_some()
                 || !want_command.is_null()
             {
                 failures.push(format!("{name}: attachments"));
@@ -582,8 +573,8 @@ async fn core_ingress_decides_like_the_adapter_intake() {
             compared += 1;
             continue;
         }
-        // Core has no excluded-input list, needs the lane grant for
-        // `/lanes`, and the relay never forwards an empty body.
+        // Core has no excluded-input list and no `/lanes`, and the relay
+        // never forwards an empty body.
         if case["excluded"].as_bool().unwrap()
             || case["lanes"].as_bool().unwrap()
             || body.trim().is_empty()

@@ -128,7 +128,7 @@ impl<C: CoreView> Pass<'_, C> {
             return Ok(true);
         }
         if self
-            .model_recovery(data, deep, &seen.ids, seen.caught_up)
+            .model_unavailable(data, deep, &seen.ids, seen.caught_up)
             .await?
         {
             return Ok(true);

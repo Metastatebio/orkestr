@@ -421,7 +421,7 @@ mod reply_to_tests;
 /// admissions use fixed prefixes; the web composer sends a bare UUID; anything
 /// else came through the owner messages API (helpers, relays, scripts).
 pub(crate) fn message_origin(request_key: &str) -> &'static str {
-    const SYSTEM: [(&str, &str); 9] = [
+    const SYSTEM: [(&str, &str); 8] = [
         // Core's continuation of a turn a release cut: before the timers.
         (
             crate::production_runtime::cut_turn::CONTINUATION_PREFIX,
@@ -435,10 +435,6 @@ pub(crate) fn message_origin(request_key: &str) -> &'static str {
         ("thread-ask-reply:", "thread_ask"),
         // A task ledger system continuation (ORK-896): never the owner's.
         (crate::ledger::system_admit::SYSTEM_INPUT_KEY, "ledger"),
-        (
-            crate::capability_registry::ALERT_INPUT_PREFIX,
-            "capability_alert",
-        ),
     ];
     if let Some((_, origin)) = SYSTEM
         .iter()

@@ -140,25 +140,3 @@ impl Drop for TimerTask {
         self.task.abort();
     }
 }
-
-pub(crate) async fn advance_capabilities(supervisor: &Store) -> Result<(), HistoryError> {
-    use orkestr_v2_application::runtime::RuntimeStoreError;
-    let result = if crate::capability_registry_http::selected_dispatch_version().is_some() {
-        supervisor.advance_capability_live_maintenance().await
-    } else {
-        supervisor.advance_capability_shadow().await
-    };
-    match result {
-        Ok(()) => Ok(()),
-        Err(
-            RuntimeStoreError::Unauthorized
-            | RuntimeStoreError::Fenced
-            | RuntimeStoreError::Expired,
-        ) => Err(HistoryError::Unauthorized),
-        Err(_) => Err(HistoryError::Unavailable),
-    }
-}
-
-#[cfg(all(test, unix))]
-#[path = "timer_lifecycle/capability_tests.rs"]
-mod capability_tests;

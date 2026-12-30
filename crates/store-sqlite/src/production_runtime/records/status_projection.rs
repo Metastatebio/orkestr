@@ -7,7 +7,7 @@ use orkestr_v2_contracts::{
 // Released inputs stay in the inbox for exact-source recovery. Only a
 // current queue intent or a new live opening can make one runnable again.
 // In-flight steering keeps its existing conservative pending-input fence.
-pub(crate) const QUEUE_INTENT: &str = "NOT EXISTS(SELECT 1 FROM execution_window_queue q
+const QUEUE_INTENT: &str = "NOT EXISTS(SELECT 1 FROM execution_window_queue q
           WHERE q.event_id=i.event_id AND q.state='withdrawn')
         AND (
           (NOT EXISTS(SELECT 1 FROM execution_window_open_failure_inputs f WHERE f.event_id=i.event_id)
@@ -32,7 +32,7 @@ fn queued_input() -> String {
 
 /// The last canonical Deep run of the current session. Inputs need not run in
 /// arrival order; every turn advances the binding generation.
-pub(crate) const LAST_RUN: &str = "SELECT r.id,r.state FROM session_bindings b CROSS JOIN production_runs r
+const LAST_RUN: &str = "SELECT r.id,r.state FROM session_bindings b CROSS JOIN production_runs r
     ON r.rowid=(SELECT n.rowid FROM production_runs n WHERE n.session_id=b.id ORDER BY n.binding_generation DESC,n.rowid DESC LIMIT 1)
     WHERE b.owner_id=? AND b.conversation_id=? AND b.role='deep' AND b.deep_slot=0 AND b.state!='retired' LIMIT 1";
 

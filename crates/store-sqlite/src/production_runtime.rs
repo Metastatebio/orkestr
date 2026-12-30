@@ -5,29 +5,8 @@ use orkestr_v2_contracts::OwnerId;
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 mod execution_window;
-pub(crate) use execution_window::provider_handoff_status::provider_handoff_status;
 pub(crate) use execution_window::{enqueue_trusted_intent, ensure_queue_capacity};
 
-// Stopped is the final observation: the writer moves the run from
-// cancel_requested to cancelled and refuses any further observations.
-// Seek it by run sequence before applying the canonical view's proof.
-pub(crate) fn stopped_terminal(run: &str) -> String {
-    format!(
-        "SELECT terminal_kind FROM production_terminal_evidence
-         WHERE run_id={run} AND terminal_kind='stopped' AND event_id=(
-             SELECT event_id FROM production_observations WHERE run_id={run}
-             ORDER BY run_sequence DESC LIMIT 1)"
-    )
-}
-
-pub(crate) fn scoped_terminal(run: &str) -> String {
-    let stopped = stopped_terminal(run);
-    format!(
-        "SELECT terminal_kind FROM production_terminal_evidence
-         WHERE run_id={run} AND terminal_kind<>'stopped'
-         UNION ALL {stopped} LIMIT 1"
-    )
-}
 pub(crate) use execution_window::{
     restorable_key, restore_withdrawn_continuation, restore_withdrawn_intent, Restore,
 };
@@ -245,8 +224,6 @@ mod status_projection;
 pub use execution_window::{
     ConversationStatusSnapshot, LiveMapConversationSnapshot, WindowQueueSnapshot,
 };
-pub(crate) use status_projection::LAST_RUN;
-pub(crate) use status_projection::QUEUE_INTENT;
 #[path = "production_runtime/stopping/stop.rs"]
 mod stop;
 #[path = "production_runtime/stopping/stopped_metadata.rs"]
@@ -290,12 +267,6 @@ pub use whatsapp_egress::{
 mod workspace_exec;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use workspace_exec::*;
-#[cfg(test)]
-#[path = "capability/capability_registry/invocation_tests.rs"]
-mod capability_registry_invocation_tests;
-#[cfg(test)]
-#[path = "capability/capability_registry/view_tests.rs"]
-mod capability_registry_view_tests;
 #[cfg(test)]
 #[path = "production_runtime/stopping/native_attach_stop_tests.rs"]
 mod native_attach_stop_tests;
@@ -416,7 +387,6 @@ impl Store {
             goal_completion_pilot: self.goal_completion_pilot.clone(),
             coordinator_config: None,
             changes: self.changes.clone(),
-            capability_registry: self.capability_registry.clone(),
             whatsapp_chat_rules: self.whatsapp_chat_rules.clone(),
             pool: self.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
@@ -447,7 +417,6 @@ impl Store {
             goal_completion_pilot: store.goal_completion_pilot.clone(),
             coordinator_config: None,
             changes: store.changes.clone(),
-            capability_registry: store.capability_registry.clone(),
             whatsapp_chat_rules: store.whatsapp_chat_rules.clone(),
             pool: store.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]

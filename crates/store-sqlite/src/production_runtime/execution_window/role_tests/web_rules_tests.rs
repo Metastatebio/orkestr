@@ -85,7 +85,7 @@ async fn only_an_adapter_line_counts_and_a_turn_with_its_own_line_is_unchanged()
 async fn core_route_uses_its_rules_at_launch_without_any_earlier_whatsapp_turn() {
     use crate::whatsapp_switch::RouteManifest;
     let w = Window::open().await;
-    let rules_dir = crate::capability_registry::tests::Scratch::new();
+    let rules_dir = crate::test_template::Scratch::new();
     let path = rules_dir.db().with_file_name("rules.md");
     std::fs::write(&path, "abc").unwrap();
     let manifest: RouteManifest = serde_json::from_value(serde_json::json!({

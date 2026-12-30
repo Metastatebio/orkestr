@@ -3,14 +3,13 @@
 //! [`capture`] is the WhatsApp adapter's intake rule byte for byte: a message
 //! with attachments is never a command; the relay's `[WhatsApp: <group>]`
 //! header is removed and the body stripped; then the switch family (`/help`,
-//! `/status`, `/model`, `/switch`), `/lanes` (only where enabled), `/caps` and
+//! `/status`, `/model`, `/switch`), `/caps` and
 //! `/goal`, `/task`, `/tasks` are tried in that order. Every verified author
 //! is captured; the answer gates the role.
 //!
 //! Core ingress receives the body without the relay header and decides with
 //! [`capture_body`]. A quoted message is never a command because the relay
-//! puts the quote line between header and body. `/lanes` is captured only in
-//! a conversation with an enabled grant of [`LANES_CAPABILITY`]. Ingress
+//! puts the quote line between header and body. Ingress
 //! commits a captured command as an admitted message whose inbox row is
 //! retired with [`WHATSAPP_COMMAND`] in the same transaction, so no queue
 //! intent or run exists. [`Store::whatsapp_ingress_commands`] lists the
@@ -24,8 +23,6 @@ use uuid::Uuid;
 
 /// Retirement reason of a captured command's inbox row: no agent receives it.
 pub(crate) const WHATSAPP_COMMAND: &str = "whatsapp_command";
-/// The host-tool capability whose chat grant enables `/lanes` capture.
-pub const LANES_CAPABILITY: &str = "orkestr.coordinator-lanes";
 /// Stored text limit of a switch-family command.
 const MAX_SWITCH_TEXT: usize = 1000;
 /// Stored text limit of a goals or tasks command (one over its own limit).
@@ -36,8 +33,6 @@ const MAX_GOALS_TEXT: usize = 1001;
 pub enum CommandKind {
     /// `/help`, `/status`, `/model` and `/switch`.
     Switch,
-    /// `/lanes` in a conversation granted [`LANES_CAPABILITY`].
-    Lanes,
     /// `/caps`.
     Caps,
     /// `/goal`, `/task` and `/tasks`.
@@ -52,24 +47,18 @@ pub struct CapturedCommand {
 }
 
 /// The command in one adapter intake text (relay header included).
-pub fn capture(text: &str, has_attachments: bool, lanes_enabled: bool) -> Option<CapturedCommand> {
-    capture_body(split_header(text), has_attachments, lanes_enabled)
+pub fn capture(text: &str, has_attachments: bool) -> Option<CapturedCommand> {
+    capture_body(split_header(text), has_attachments)
 }
 
 /// The command in one message body as the relay forwards it after its header.
-pub fn capture_body(
-    body: &str,
-    has_attachments: bool,
-    lanes_enabled: bool,
-) -> Option<CapturedCommand> {
+pub fn capture_body(body: &str, has_attachments: bool) -> Option<CapturedCommand> {
     if has_attachments {
         return None;
     }
     let body = py_strip(body);
     let (kind, stored) = if switch_matches(body) {
         (CommandKind::Switch, chars_prefix(body, MAX_SWITCH_TEXT))
-    } else if lanes_enabled && body.eq_ignore_ascii_case("/lanes") {
-        (CommandKind::Lanes, "/lanes")
     } else if body.eq_ignore_ascii_case("/caps") {
         (CommandKind::Caps, "/caps")
     } else if goals_matches(body) {
@@ -149,31 +138,7 @@ pub(crate) fn capture_rendered(
         .find(|body| {
             completion::content_digest_for(body, &[]).is_ok_and(|digest| digest == ingress_digest)
         })?;
-    // `/lanes` was captured only where its grant enabled it.
-    capture_body(body, false, true)
-}
-
-/// The host-tool authority carried by the exact retired owner command.
-pub(crate) fn host_call_kind(
-    text: &str,
-    author_label: &str,
-    ingress_digest: &str,
-) -> Option<&'static str> {
-    let capture = capture_rendered(text, author_label, AuthorRole::Owner, ingress_digest)?;
-    match capture.kind {
-        CommandKind::Lanes => Some(LANES_CAPABILITY),
-        CommandKind::Switch => {
-            let body = capture.text.strip_prefix('/')?;
-            ["switch", "model"]
-                .iter()
-                .any(|name| {
-                    py_ci_prefix(body, name)
-                        .is_some_and(|tail| tail.chars().next().is_none_or(py_space))
-                })
-                .then_some("orkestr.whatsapp-model-switch")
-        }
-        _ => None,
-    }
+    capture_body(body, false)
 }
 
 /// The rest of `text` after `word` (lowercase ASCII letters), matched like
@@ -226,25 +191,6 @@ fn chars_prefix(text: &str, n: usize) -> &str {
     text.char_indices().nth(n).map_or(text, |(i, _)| &text[..i])
 }
 
-/// The command a message body carries at ingress, or `None` for ordinary
-/// input. `quoted` and `has_attachments` disable capture.
-pub(super) async fn at_ingress(
-    tx: &mut SqliteConnection,
-    conversation: &ConversationId,
-    body: &str,
-    quoted: bool,
-    has_attachments: bool,
-) -> Result<Option<CapturedCommand>> {
-    let blocked = quoted || has_attachments;
-    if let Some(command) = capture_body(body, blocked, false) {
-        return Ok(Some(command));
-    }
-    match capture_body(body, blocked, true) {
-        Some(command) if lanes_granted(tx, conversation).await? => Ok(Some(command)),
-        _ => Ok(None),
-    }
-}
-
 pub(super) async fn core_owned(tx: &mut SqliteConnection, binding_id: &str) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings b
@@ -256,20 +202,6 @@ pub(super) async fn core_owned(tx: &mut SqliteConnection, binding_id: &str) -> R
                   =(x.owner_id,x.conversation_id,x.account_id,x.chat_id,x.chat_kind))",
     )
     .bind(binding_id)
-    .fetch_one(tx)
-    .await
-    .map_err(db)
-}
-
-async fn lanes_granted(tx: &mut SqliteConnection, conversation: &ConversationId) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM capability_chat_grants g
-         JOIN capability_versions v ON v.seq=g.capability_seq
-         WHERE g.conversation_id=? AND g.enabled=1 AND v.capability_id=?
-           AND v.current_install=1 AND v.lifecycle='active')",
-    )
-    .bind(conversation.to_string())
-    .bind(LANES_CAPABILITY)
     .fetch_one(tx)
     .await
     .map_err(db)

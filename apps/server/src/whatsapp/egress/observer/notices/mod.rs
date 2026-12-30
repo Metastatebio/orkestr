@@ -72,8 +72,6 @@ pub struct State {
     pub recent: Vec<Lang>,
     /// Model alert cooldowns by model.
     pub alerts: BTreeMap<String, f64>,
-    /// Windows whose one model recovery is reserved.
-    pub reserved: BTreeSet<String>,
     /// Admissions waiting for the caller.
     pub admissions: Vec<Admission>,
 }
@@ -317,7 +315,6 @@ pub async fn step_with<V: CoreView, E: Effects>(
         recent: state.recent.clone(),
     };
     let now = pass.now_ms as f64 / 1000.0;
-    effects.recovery_source(&head.remote_id);
     let (outcome, exports) = {
         let mut core = bridge::Bridge::new(pass, state, effects);
         let mut recovery_pass = recovery::Pass::new(&mut core, &binding, now);

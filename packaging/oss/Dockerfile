@@ -89,19 +89,7 @@ COPY --from=build /artifacts/distribution/ /
 
 FROM build AS runtime-source
 ARG SOURCE_COMMIT
-ARG SOURCE_REPOSITORY=Metastatebio/orkestr
-ARG GITHUB_EVENT_NAME
-ARG ORKESTR_CAPABILITY_COORDINATOR_IDS
-ARG ORKESTR_CAPABILITY_REVIEWER_IDS
-ARG ORKESTR_CAPABILITY_PROPOSAL_SHA256S
-RUN cd /src \
-    && case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 2 ;; esac \
-    && work=$(mktemp -d) \
-    && bash packaging/oss/debian_inputs.sh "$arch" "$work" --offline \
-    && GITHUB_REPOSITORY="$SOURCE_REPOSITORY" GITHUB_SHA="$SOURCE_COMMIT" \
-       python3 -I -S -B packaging/oss/runtime_source.py /src "$SOURCE_COMMIT" \
-         "$work/capability-target/debug/examples/capability_contract" "$work/gitleaks" \
-    && rm -rf "$work"
+RUN python3 -I -S -B /src/packaging/oss/runtime_source.py /src "$SOURCE_COMMIT"
 
 FROM python:3.12-slim@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2 AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1
