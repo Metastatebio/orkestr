@@ -350,6 +350,7 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
     }
     let quote = Some(Quote::Resolved {
         provider_message_id: wire("provider-first"),
+        text: String::new(),
     });
     let second_payload = InboundChange::Message {
         skipped: vec![],
@@ -721,6 +722,10 @@ mod review_regressions {
             ("elsewhere", "[Replying to an unavailable message]"),
             ("before", "[Replying to an unavailable message]"),
             ("never-sent", "[Replying to an unavailable message]"),
+            (
+                "old",
+                "[Replying to an earlier message, as WhatsApp quotes it: \"Old (text) 'x' done\"]",
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -732,6 +737,13 @@ mod review_regressions {
             if let InboundChange::Message { quote, .. } = &mut yes {
                 *quote = Some(Quote::Resolved {
                     provider_message_id: wire(&format!("provider-{quoted}")),
+                    text: match quoted {
+                        // Core's own record wins over what the reply shows.
+                        "answer" => "Another text.".into(),
+                        "old" => "Old [text]\n\"x\"\0done".into(),
+                        "never-sent" => " \n".into(),
+                        _ => String::new(),
+                    },
                 });
             }
             let receipt = complete(&store, &session, &completion(&source, sequence, yes))
@@ -753,7 +765,8 @@ mod review_regressions {
                     .unwrap();
             let reply: orkestr_v2_contracts::ReplyTo = serde_json::from_str(&reply).unwrap();
             assert_eq!(reply.unavailable, line.contains("unavailable"), "{quoted}");
-            assert_eq!(reply.is_own_reply, !reply.unavailable, "{quoted}");
+            let own = line.contains("Orkestr message");
+            assert_eq!(reply.is_own_reply, own, "{quoted}");
             assert_eq!(
                 reply.message_id, None,
                 "a quote of an own message names no request"
@@ -767,6 +780,41 @@ mod review_regressions {
                 .drain_whatsapp_ingress(&owner, group().binding_id)
                 .await
                 .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_held_reply_keeps_the_text_of_its_quote_only_when_core_needs_it() {
+        let dir = crate::capability_registry::tests::Scratch::new();
+        let (store, owner, _, session) = setup(&dir.db()).await;
+        sent(&store, "answer", "1000@g.us", "", "The site is up.", None).await;
+        store
+            .set_whatsapp_intake(&owner, group().binding_id, BindingState::Enabled, true)
+            .await
+            .unwrap();
+        for (quoted, kept) in [("answer", false), ("old", true)] {
+            let (event, id) = (format!("event-{quoted}"), format!("reply-{quoted}"));
+            let source = fixture_input(&event, &id, "owner", EventKind::Message);
+            let sequence = reserve(&store, &session, &source).await.sequence;
+            let mut yes = message("Yes");
+            if let InboundChange::Message { quote, .. } = &mut yes {
+                *quote = Some(Quote::Resolved {
+                    provider_message_id: wire(&format!("provider-{quoted}")),
+                    text: "Shown".into(),
+                });
+            }
+            complete(&store, &session, &completion(&source, sequence, yes))
+                .await
+                .unwrap();
+            let held: Option<String> = sqlx::query_scalar(
+                "SELECT json_extract(payload_json,'$.quote.text') FROM whatsapp_ingress_events
+                 WHERE event_id=? AND state='held'",
+            )
+            .bind(&event)
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+            assert_eq!(held.as_deref(), kept.then_some("Shown"), "{quoted}");
         }
     }
 
@@ -883,6 +931,7 @@ mod review_regressions {
             if let (InboundChange::Message { quote, .. }, Some(provider)) = (&mut sent, &quoted) {
                 *quote = Some(orkestr_v2_contracts::whatsapp_transport::Quote::Resolved {
                     provider_message_id: wire(provider),
+                    text: String::new(),
                 });
             }
             let request = completion(&source, sequence, sent);

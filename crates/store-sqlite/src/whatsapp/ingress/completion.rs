@@ -170,6 +170,9 @@ impl Store {
         {
             quote.clone_from(saved);
         }
+        if let InboundChange::Message { quote, .. } = &mut input.change {
+            super::apply::drop_known_text(&mut tx, scope.binding_id, quote).await?;
+        }
         let caption = words(&input.change).to_owned();
         let lost = media::take_skipped(&mut input.change);
         if has_media {

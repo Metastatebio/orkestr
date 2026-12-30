@@ -90,6 +90,11 @@ requires the original provider event.
   previously admitted message in the same binding and preserves unavailable
   quotes. The original source row retains its participant even if the display
   label or alias grant later changes.
+  When Core has neither, for example for a message from before it sent to the
+  chat itself, it shows the text the reply carries, as "an earlier message, as
+  WhatsApp quotes it". Nothing vouches for that text, so it never counts as
+  Orkestr's own message or as a request. The leaf sends it only when the route
+  says `quote_text: true`, so Core and leaf can be changed in either order.
 - Ingress emits no mark-read command. The leaf asks for `chat_signals` and
   marks exactly the messages Core has admitted; see
   [WhatsApp read receipts](../whatsapp-read-receipts.md).
