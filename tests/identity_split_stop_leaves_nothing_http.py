@@ -19,6 +19,7 @@ from identity_split_host_fast_http import FastHostRehearsal
 from identity_split_service_http import GID, Rehearsal, wait
 from codex_bounded.trust import exists, process
 from codex_service.ownership import Adopted
+from reaping import REAPED_EXIT
 
 LATE = 'synthetic late text'
 DESCENDANT = '''
@@ -163,7 +164,10 @@ class StopRehearsal(FastHostRehearsal):
         settled = self.recorded()
         time.sleep(3)
         assert self.recorded() == settled, (settled, self.recorded())
-        assert all(row['state'] == 'exited' for row in self.claims()), self.claims()
+        # The closing window cancels the idle Fast; its broker then proves that it reaped everything.
+        ends = {row['role']: (row['state'], row['exit_code']) for row in self.claims()}
+        assert ends.pop('deep')[0] == 'exited', self.claims()
+        assert ends == ({'fast': ('quarantined', REAPED_EXIT)} if self.companion else {}), self.claims()
         return dict(companion=self.companion, seconds_after_stop=dict(cancelled=cancelled, processes_gone=gone,
                                                                       window_closed=closed),
                     descendant_ticks=settled['ticks'] // 5, server_sha256=self.server_sha256)
