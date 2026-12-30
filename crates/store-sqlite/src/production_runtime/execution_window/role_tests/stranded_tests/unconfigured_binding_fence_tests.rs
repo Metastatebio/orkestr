@@ -91,21 +91,6 @@ async fn a_never_configured_fast_binding_does_not_fence_a_claude_native_reset() 
     );
 }
 
-async fn retire_old(store: &Store, w: &Window) {
-    store
-        .retire_owner_input_for_browser(
-            &w.browser_credential,
-            &w.f.conversation,
-            &w.old.input_message_id,
-            &orkestr_v2_contracts::OwnerInputRetirementRequest {
-                request_key: "synthetic:retire-old-input".into(),
-                reason: "Synthetic old input must never replay".into(),
-            },
-        )
-        .await
-        .unwrap();
-}
-
 #[tokio::test]
 async fn a_lost_binding_without_a_native_session_does_not_fence_a_provider_handoff() {
     let p = pending().await;

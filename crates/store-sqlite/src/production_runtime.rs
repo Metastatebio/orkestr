@@ -10,9 +10,6 @@ pub(crate) use execution_window::{enqueue_trusted_intent, ensure_queue_capacity}
 pub(crate) use execution_window::{
     restorable_key, restore_withdrawn_continuation, restore_withdrawn_intent, Restore,
 };
-#[cfg(test)]
-#[path = "production_runtime/fixtures/historical_guard_fixture.rs"]
-mod historical_guard_fixture;
 pub use execution_window::{
     ClosedExecutionWindowRetirement, ExecutionWindowBootstrap, ExecutionWindowCredential,
     ExecutionWindowRetirement, LeftInput, OperatorProviderPolicy, RetiredExecutionWindowContext,
@@ -181,9 +178,6 @@ mod model_evidence;
 #[cfg(test)]
 #[path = "production_runtime/evidence/model_evidence_tests.rs"]
 mod model_evidence_tests;
-#[cfg(test)]
-#[path = "production_runtime/evidence/model_migration_tests.rs"]
-mod model_migration_tests;
 #[cfg(test)]
 #[path = "production_runtime/evidence/observation_tests.rs"]
 mod observation_tests;

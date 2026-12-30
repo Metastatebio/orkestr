@@ -82,6 +82,9 @@ mod supervisor_lease;
 #[cfg(all(test, unix))]
 #[path = "owned_execution/supervision/supervisor_lease_tests.rs"]
 mod supervisor_lease_tests;
+#[cfg(all(test, unix))]
+#[path = "owned_execution/runs/turn_fixture.rs"]
+mod turn_fixture;
 #[path = "owned_execution/windows/window_roles.rs"]
 mod window_roles;
 #[path = "owned_execution/windows/window_task.rs"]

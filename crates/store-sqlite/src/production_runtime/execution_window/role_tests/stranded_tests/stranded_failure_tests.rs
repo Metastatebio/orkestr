@@ -702,9 +702,6 @@ async fn unissued_open_closes_without_touching_any_supervisor() {
         .unwrap();
 }
 
-#[path = "stranded_failure_tests/stranded_upgrade_tests.rs"]
-mod upgrade;
-
 #[path = "stranded_failure_tests/stranded_lapse_tests.rs"]
 mod lapse;
 

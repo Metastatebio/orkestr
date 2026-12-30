@@ -436,6 +436,30 @@ async fn manual_edit_merge_grant_and_validation() {
         .is_err());
 }
 
+fn reply() -> TrackerEventInput {
+    let mut value = event(
+        TrackerEventKind::InterviewInvite,
+        "Unknown company",
+        None,
+        2000,
+    );
+    value.message_ref = Some("222222222222222222222222".into());
+    value.requires_thread = true;
+    value.thread_refs = vec!["111111111111111111111111".into()];
+    value
+}
+
+fn sent() -> TrackerEventInput {
+    let mut value = event(
+        TrackerEventKind::Applied,
+        "Fabrikam",
+        Some("Engineer"),
+        1000,
+    );
+    value.message_ref = Some("111111111111111111111111".into());
+    value
+}
+
 #[path = "integrity_tests.rs"]
 mod integrity;
 #[path = "reconsider_tests.rs"]

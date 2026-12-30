@@ -51,27 +51,6 @@ async fn present(
     w.consume(&admission).await
 }
 
-async fn propose(w: &Window, p: &ProviderAdmission, text: &str) -> EventId {
-    for (n, event) in [
-        (1, ProviderEvent::Started),
-        (2, ProviderEvent::Progress(text.into())),
-    ] {
-        w.bound
-            .append_provider_event(&w.f.owner, p, &observation(p, n, event))
-            .await
-            .unwrap();
-    }
-    w.bound
-        .append_provider_event(
-            &w.f.owner,
-            p,
-            &observation(p, 3, ProviderEvent::CompletedProposal { synthetic: false }),
-        )
-        .await
-        .unwrap()
-        .event_id
-}
-
 async fn accept(w: &Window, p: &ProviderAdmission, completion: EventId) {
     let revision: i64 =
         sqlx::query_scalar("SELECT revision FROM execution_revisions WHERE conversation_id=?")

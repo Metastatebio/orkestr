@@ -8,8 +8,6 @@ mod authority;
 mod edit;
 mod lookup;
 mod merge;
-#[cfg(test)]
-pub(crate) mod migration_fixture;
 mod retention;
 pub(crate) mod scan;
 mod unresolved;

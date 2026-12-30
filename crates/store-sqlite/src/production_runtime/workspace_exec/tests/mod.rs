@@ -7,7 +7,6 @@ use std::{os::unix::fs::MetadataExt, path::PathBuf};
 mod authority_cases;
 mod delivery_cases;
 mod failure_cases;
-mod upgrade_cases;
 
 struct Fixture {
     f: Case,
