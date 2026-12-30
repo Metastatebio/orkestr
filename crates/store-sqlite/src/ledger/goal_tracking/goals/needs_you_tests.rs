@@ -188,15 +188,28 @@ async fn a_chat_stopped_by_its_limit_is_listed_until_the_owner_writes() {
         items.into_iter().map(|(_, text)| text).collect()
     };
     let (sup, tasks, _) = at_the_limit(&mut lab).await;
+    let last = lab.count("SELECT max(admitted_ms) FROM ledger_system_continuations");
+    let line = stopped_line(last.await);
     // Two checks were stopped and Core asked its question: one line, not the question.
-    assert_eq!(texts(&lab).await, [STOPPED]);
+    assert_eq!(texts(&lab).await, [line.as_str()]);
+
+    // Limits of 0 that nobody chose still start a few tasks and stop. Those of the owner are off.
+    for (chosen, listed) in [(0, 1), (now_ms() * 2, 0)] {
+        let sql = "INSERT OR REPLACE INTO ledger_system_limits
+            SELECT owner_id,conversation_id,0,0,0,? FROM ledger_enrollments";
+        let zeros = sqlx::query(sql).bind(chosen);
+        zeros.execute(&lab.store().pool).await.unwrap();
+        assert_eq!(texts(&lab).await.len(), listed);
+    }
+    let default = sqlx::query("DELETE FROM ledger_system_limits");
+    default.execute(&lab.store().pool).await.unwrap();
 
     // The chat withdraws the question: still stopped, still listed.
     let cancel = json!({"kind": "request.cancel", "request_id": direction(&lab).await.id});
     lab.agent("withdraw", serde_json::from_value(cancel).unwrap())
         .await
         .unwrap();
-    assert_eq!(texts(&lab).await, [STOPPED]);
+    assert_eq!(texts(&lab).await, [line.as_str()]);
 
     lab.message("go", "continue", Some(InputAuthor::Owner))
         .await;

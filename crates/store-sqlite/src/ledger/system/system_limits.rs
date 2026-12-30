@@ -108,19 +108,22 @@ pub(crate) async fn chain(c: &mut Conn, owner: &str, conversation: &str) -> Resu
     i64::try_from(count).map_err(unavailable)
 }
 
-/// Chats whose automatic work is stopped by the chain limit now: Core dropped or holds back the
-/// continuation of an open task since the last one that ran, and the owner wrote nothing since.
-pub(crate) async fn stopped(c: &mut Conn, owner: &str) -> Result<Vec<String>> {
-    let chats: Vec<(String, String)> = sqlx::query_as(&super::task_center::visible(
-        "SELECT DISTINCT s.conversation_id,v.name FROM ledger_system_continuations s
-         JOIN visible v ON v.conversation_id=s.conversation_id
-         JOIN ledger_tasks t ON t.id=s.task_id AND t.owner_id=s.owner_id
-         WHERE s.owner_id=?1 AND t.lifecycle IN ('planned','active')
-           AND (s.deferral='needs_direction' OR EXISTS(SELECT 1 FROM ledger_events e
-             WHERE e.owner_id=s.owner_id AND e.entity='continuation' AND e.entity_id=s.id
-               AND e.event='continuation.system_replaced_by_direction'
-               AND e.occurred_ms>=(SELECT max(x.admitted_ms) FROM ledger_system_continuations x
-                 WHERE x.owner_id=s.owner_id AND x.conversation_id=s.conversation_id)))
+/// Chats whose automatic work is stopped by the chain limit now, with the time of the last run:
+/// since then Core asked for a direction for an open task, or dropped or holds back its
+/// continuation, and the owner wrote nothing.
+pub(crate) async fn stopped(c: &mut Conn, owner: &str) -> Result<Vec<(String, i64)>> {
+    let chats: Vec<(String, String, i64)> = sqlx::query_as(&super::task_center::visible(
+        "SELECT v.conversation_id,v.name,x.at FROM visible v JOIN (
+           SELECT conversation_id AS id,max(admitted_ms) AS at FROM ledger_system_continuations
+           WHERE owner_id=?1 AND admitted_ms IS NOT NULL GROUP BY 1) x ON x.id=v.conversation_id
+         WHERE EXISTS(SELECT 1 FROM ledger_tasks t WHERE t.owner_id=?1 AND t.conversation_id=x.id
+           AND t.lifecycle IN ('planned','active') AND (
+             EXISTS(SELECT 1 FROM ledger_requests r WHERE r.owner_id=?1 AND r.task_id=t.id
+               AND substr(r.request_key,1,11)='system-hop:' AND (r.state='open' OR r.created_ms>=x.at))
+             OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.owner_id=?1 AND s.task_id=t.id
+               AND (s.deferral='needs_direction' OR EXISTS(SELECT 1 FROM ledger_events e
+                 WHERE e.owner_id=?1 AND e.entity='continuation' AND e.entity_id=s.id
+                   AND e.event='continuation.system_replaced_by_direction' AND e.occurred_ms>=x.at)))))
          ORDER BY v.name",
     ))
     .bind(owner)
@@ -128,10 +131,10 @@ pub(crate) async fn stopped(c: &mut Conn, owner: &str) -> Result<Vec<String>> {
     .await
     .map_err(unavailable)?;
     let mut stopped = Vec::new();
-    for (id, name) in chats {
-        let (limits, _) = limits_in(c, owner, &id).await?;
+    for (id, name, last) in chats {
+        let limits = limits_for_deadline(c, owner, &id).await?;
         if !limits.disabled() && chain(c, owner, &id).await? >= i64::from(limits.max_hops) {
-            stopped.push(name);
+            stopped.push((name, last));
         }
     }
     Ok(stopped)
