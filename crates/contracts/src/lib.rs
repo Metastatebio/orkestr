@@ -51,8 +51,6 @@ mod message_times;
 pub use message_times::*;
 mod conversation_posts;
 pub use conversation_posts::*;
-mod restricted;
-pub use restricted::*;
 mod tracker;
 pub use tracker::*;
 pub mod tracker_actions;

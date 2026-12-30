@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Shared Rust libraries of the workspace: contracts, application ports, SQLite storage, runtime transport, restricted threads and mail reading.
+Shared Rust libraries of the workspace: contracts, application ports, SQLite storage, runtime transport and mail reading.
 
 ## Entry points
 
@@ -12,7 +12,7 @@ Shared Rust libraries of the workspace: contracts, application ports, SQLite sto
 
 ## Depends on / used by
 
-Dependency direction: `contracts` at the bottom, then `application`, then `store-sqlite`, then `orkestr-runtime` and `restricted`. Used by: `apps/`.
+Dependency direction: `contracts` at the bottom, then `application`, then `store-sqlite`, then `orkestr-runtime`. Used by: `apps/`.
 
 ## Invariants
 

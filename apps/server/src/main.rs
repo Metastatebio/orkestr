@@ -318,9 +318,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         rules.file_index = index.and_then(|path| path.to_str().map(str::to_owned));
         orkestr_runtime::execution::house_rules::set(rules);
     }
-    if let Some(path) = std::env::var_os(orkestr_v2_server::restricted_http::CONFIG_ENV) {
-        state = state.with_restricted_config_file(&PathBuf::from(path))?;
-    }
     // Optional: a missing or refused file only turns stored-login reads off.
     state = state.with_vault_stored_login(&home);
     if let Some(reason) = state.vault_stored_login_rejection() {
@@ -407,7 +404,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     );
     let beta_state = state.clone();
     let timer_state = state.clone();
-    let restricted_state = state.clone();
     // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
     #[cfg(unix)]
     let whatsapp_route = orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env_with(
@@ -447,7 +443,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let execution = execution.map(ConfiguredExecutions::start);
-    let restricted = restricted_state.start_restricted();
     // Task Ledger (ORK-888): binds the owner's own replies to ledger requests.
     let ledger_binding = orkestr_v2_server::ledger_binding_task::start(store.clone());
     let file_index = tokio::spawn(store.clone().keep_file_index());
@@ -505,9 +500,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // Kills a running `du` so the stop never waits for a disk scan.
     host_metrics.shutdown().await;
     ledger_binding.shutdown().await;
-    if let Some(restricted) = restricted {
-        restricted.shutdown().await;
-    }
     ledger_observer.shutdown().await;
     let beta_cleanup = beta_state.shutdown_beta_window().await;
     let timer_cleanup = match timers {

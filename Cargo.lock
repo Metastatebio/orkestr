@@ -2669,20 +2669,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "orkestr-v2-restricted"
-version = "2.0.0-beta.6"
-dependencies = [
- "async-trait",
- "orkestr-v2-application",
- "orkestr-v2-contracts",
- "orkestr-v2-store-sqlite",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "orkestr-v2-server"
 version = "2.0.0-beta.6"
 dependencies = [
@@ -2701,7 +2687,6 @@ dependencies = [
  "orkestr-v2-application",
  "orkestr-v2-contracts",
  "orkestr-v2-mail-reader",
- "orkestr-v2-restricted",
  "orkestr-v2-store-sqlite",
  "percent-encoding",
  "reqwest",

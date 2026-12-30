@@ -75,7 +75,6 @@ mod provider_sign_in_view;
 mod push_optin_view;
 mod reply_quote_view;
 mod request_thread_view;
-mod restricted_view;
 mod rich_text_view;
 mod run_updates_view;
 mod scoped_request_links;

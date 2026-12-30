@@ -27,7 +27,7 @@ fn removed(path: &str) -> bool {
             | [
                 "conversations",
                 _,
-                "thread-ask-grant" | "thread-asks" | "thread-ask-inputs",
+                "thread-ask-grant" | "thread-asks" | "thread-ask-inputs" | "restricted",
                 ..
             ]
     )

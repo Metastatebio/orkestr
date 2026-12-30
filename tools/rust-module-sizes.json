@@ -1,8 +1,8 @@
 {
   "apps/server/tests": 37,
-  "apps/ui/src": 179,
+  "apps/ui/src": 178,
   "apps/ui/tests": 59,
-  "crates/contracts/src": 71,
+  "crates/contracts/src": 70,
   "crates/orkestr-runtime/src/containment": 26,
   "crates/orkestr-runtime/src/execution": 31
 }

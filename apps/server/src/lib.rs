@@ -44,7 +44,6 @@ use desktop::{
     desktop_open_http, desktop_owner_actions_http, desktop_page, desktop_proxy_http,
     desktop_reservation_http, desktop_sharing_http,
 };
-pub use http::restricted_http;
 use http::{
     auth, auth_limits, credentials_http, owner_password, response_shaping, routes,
     service_credentials, static_ui, vault_http,
@@ -145,8 +144,6 @@ pub struct AppState {
     whatsapp_leaf: Option<whatsapp::leaf_link::LeafHandle>,
     /// Whether this installation can run a conversation's turns on Claude.
     claude_turns: bool,
-    /// Restricted-thread broker task and its endpoints (private configuration).
-    restricted: Option<Arc<restricted_http::RestrictedRuntime>>,
     /// Operator deploy drain shared by window admission and timer fires.
     deploy_drain: Arc<deploy_drain::DeployDrain>,
     /// Root-recorded release interruptions (ORK-792); unconfigured by default.
@@ -514,7 +511,6 @@ impl AppState {
             weekly_overview_home: None,
             workspace_reader: None,
             claude_turns: false,
-            restricted: None,
             deploy_drain,
             release_interruptions: None,
             cut_releases: Arc::default(),
@@ -914,7 +910,6 @@ pub fn router(state: AppState) -> Router {
         .merge(whatsapp_chats_http::router())
         .merge(whatsapp::device_link::router())
         .merge(whatsapp::presentation_http::router())
-        .merge(restricted_http::router())
         .merge(vault_http::router())
         .merge(credentials_http::router())
         .merge(google_connect::router())

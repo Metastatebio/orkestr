@@ -63,10 +63,7 @@ pub use conversation_resources::{
 pub use runtime::InboxPoll;
 #[path = "conversation/conversations.rs"]
 mod conversations;
-pub use restricted::{
-    PendingApproval, RestrictedApprovalStatus, RestrictedContextRow, RestrictedRunnerThread,
-    SESSION_GRANT_TTL_MS,
-};
+pub use restricted::PendingApproval;
 pub use sidebar::{EventTime, SidebarConversation, SidebarConversations};
 pub use whatsapp::egress as whatsapp_egress;
 pub use whatsapp::switch as whatsapp_switch;

@@ -26,7 +26,7 @@ The folders group files only: each module keeps its path, set with `#[path]` in
 
 ## Depends on / used by
 
-Depends on: `orkestr-v2-contracts`, `orkestr-v2-application`, `sqlx` (patched copy in `vendor/`). Used by: `crates/orkestr-runtime`, `crates/restricted`, `apps/server`.
+Depends on: `orkestr-v2-contracts`, `orkestr-v2-application`, `sqlx` (patched copy in `vendor/`). Used by: `crates/orkestr-runtime`, `apps/server`.
 
 ## Invariants
 
