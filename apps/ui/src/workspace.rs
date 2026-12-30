@@ -365,8 +365,6 @@ pub fn Workspace(
                             crate::timer_screen::Timers { key: "{current()}-{session_scope.read().generation()}", conversation: current(), csrf, session_scope, onexpired }
                         } else if tab() == Tab::Tracker {
                             crate::tracker_view::Tracker { key:"{current()}-{session_scope.read().generation()}",conversation:current(),csrf,session_scope,onexpired }
-                        } else if tab() == Tab::Memory {
-                            crate::memory_view::MemoryView { key: "{session_scope.read().generation()}", csrf, project: None, session_scope, onexpired }
                         } else if tab() == Tab::LiveMap {
                             crate::live_map_view::LiveMapView { key: "{session_scope.read().generation()}", session_scope, onexpired }
                         } else if tab() == Tab::VirtualDesks {

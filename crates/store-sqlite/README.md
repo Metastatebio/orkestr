@@ -16,7 +16,6 @@ The authoritative SQLite adapter for Core state: conversations, posts, attachmen
 | `src/ledger/`, `src/tracker/` | Work ledger and tracker persistence |
 | `src/runtime/`, `src/production_runtime/`, `src/runtime_support/` | Execution state, production authority and rollback |
 | `src/access/` | Owner and service credentials, restricted approvals and vault |
-| `src/capability/` | Memory |
 | `src/notification/`, `src/whatsapp/` | Alerts, push subscriptions and WhatsApp conversation identity |
 | `src/sqlite/`, `src/timers/` | Database opening and diagnostics, change feeds and the timer store |
 

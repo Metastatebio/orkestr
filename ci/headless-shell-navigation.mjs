@@ -23,9 +23,9 @@ let browser, page, stage = 'startup';
 const failing = new Set();
 let historyUnavailable = false;
 
-const MORE = ['Current work', 'Schedules', 'Execution details', 'History', 'Projects', 'Job tracker', 'Memory', 'Live map', 'Chat settings'];
+const MORE = ['Current work', 'Schedules', 'Execution details', 'History', 'Projects', 'Job tracker', 'Live map', 'Chat settings'];
 const SLUGS = { Chat: '', 'Current work': '/current-work', 'Execution details': '/work', Files: '/files', History: '/history', Projects: '/projects', Schedules: '/timers',
-  'Job tracker': '/tracker', Memory: '/memory', 'Live map': '/live-map', 'Chat settings': '/settings' };
+  'Job tracker': '/tracker', 'Live map': '/live-map', 'Chat settings': '/settings' };
 // Account and server-wide panels: only in Orkestr settings, never under a chat (ORK-789).
 const OWNER_PANELS = '.owner-password, .credentials-entry, .provider-sign-in, [aria-label="Account settings"], [aria-label="About Orkestr"]';
 const VIEWPORTS = [
@@ -386,7 +386,7 @@ async function noNewPolling() {
   const started = Date.now(), before = reads();
   await pickMore('Execution details');
   for (const name of ['Files', 'Chat']) { await clickVisible(name); await page.waitForFunction(n => [...document.querySelectorAll('nav[aria-label="Conversation"] button[aria-current=page]')].some(b => b.textContent.trim() === n), {}, name); }
-  await pickMore('Memory');
+  await pickMore('History');
   await clickVisible('Chat');
   await page.waitForSelector('#composer');
   const seconds = (Date.now() - started) / 1000, after = reads();

@@ -301,7 +301,7 @@ export function chatScenarios({ page, state, text, waitText, clickText, openDraw
       await page.waitForSelector('#composer');
     }],
     ['tabs', async () => {
-      for (const [tab, expected] of [['Execution details', 'Provider'], ['Projects', 'Create project'], ['Schedules', 'New timer'], ['Memory', 'Optional saved facts'], ['Chat', 'Message']]) {
+      for (const [tab, expected] of [['Execution details', 'Provider'], ['Projects', 'Create project'], ['Schedules', 'New timer'], ['Chat', 'Message']]) {
         await clickText(tab);
         await waitText(expected);
       }

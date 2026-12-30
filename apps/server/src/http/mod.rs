@@ -4,6 +4,7 @@ pub(crate) mod auth;
 pub(crate) mod auth_limits;
 pub(crate) mod credentials_http;
 pub(crate) mod owner_password;
+pub(crate) mod removed;
 pub(crate) mod response_shaping;
 pub mod restricted_http;
 pub(crate) mod routes;

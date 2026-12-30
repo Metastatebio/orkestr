@@ -476,9 +476,6 @@ mod capability_tables_rollback;
 #[path = "message/attachment_store/mod.rs"]
 pub mod attachment_store;
 
-#[path = "capability/memory/mod.rs"]
-pub mod memory;
-
 /// Owner credential vault (ORK-784).
 #[path = "access/vault/mod.rs"]
 pub mod vault;

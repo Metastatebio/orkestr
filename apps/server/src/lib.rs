@@ -25,8 +25,8 @@ pub use whatsapp::automatic_reply_transport;
 pub use whatsapp::route as whatsapp_route;
 
 use capability::{
-    app_links_http, google_connect, intelligence_http, local_files_http, mcp_oauth, memory_service,
-    sites_http, workspace_files_http,
+    app_links_http, google_connect, intelligence_http, local_files_http, mcp_oauth, sites_http,
+    workspace_files_http,
 };
 pub use conversation::thread_icons;
 use conversation::{
@@ -875,7 +875,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v2/conversations/{id}/events",get(routes::events))
         .merge(timer_http::routes(state.timers.clone()))
         .nest("/api/v2",attachment_transfer::router())
-        .merge(memory_service::router(state.clone()))
         .merge(archived_history_http::router())
         .merge(source_receipts_http::router())
         .merge(source_intake_http::router())
@@ -928,7 +927,7 @@ pub fn router(state: AppState) -> Router {
         .merge(live::router())
         // Labels each matched request with its route template for logs and metrics.
         .route_layer(middleware::from_fn(observability::record_route))
-        .fallback(|| async { Error(StatusCode::NOT_FOUND,"not_found","Endpoint not found") })
+        .fallback(|uri: axum::http::Uri| async move { http::removed::unknown_endpoint(uri.path()) })
         .layer(DefaultBodyLimit::max(40 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(),guard))
         .layer(middleware::from_fn(response_shaping::shape))
