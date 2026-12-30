@@ -107,7 +107,7 @@ impl Store {
     /// Read by the window scheduler (cached briefly); Core rechecks it inside
     /// every allocation and claim, so a stale read never starts a slot.
     pub async fn parallel_deep_enabled(&self, credential: &str) -> Result<bool> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.pool.begin().await.map_err(db)?;
         c.validate(&mut tx).await?;
@@ -127,7 +127,7 @@ impl Store {
     /// `Busy` when every slot is live; `Fenced` when the window is not
     /// active, the switch is off or the provider is not Codex.
     pub async fn allocate_parallel_deep_slot(&self, credential: &str) -> Result<(Binding, u8)> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         if c.provider != ProviderKind::Codex {
             return Err(RuntimeStoreError::Fenced);
@@ -181,7 +181,7 @@ impl Store {
         credential: &str,
         binding: &Binding,
     ) -> Result<BoundSessionMetadata> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         if c.provider != ProviderKind::Codex
             || binding.owner_id != c.owner
@@ -193,7 +193,6 @@ impl Store {
         let grant = BoundSessionMetadata {
             context: c.clone(),
             binding: binding.clone(),
-            parent_run: None,
             resume: None,
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             setup_workspace: Default::default(),
@@ -227,7 +226,7 @@ impl Store {
         credential: &str,
         session: &SessionId,
     ) -> Result<Option<InboxClaim>> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         if c.provider != ProviderKind::Codex {
             return Err(RuntimeStoreError::Fenced);
@@ -316,7 +315,7 @@ impl Store {
         credential: &str,
         session: &SessionId,
     ) -> Result<Binding> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.pool.begin().await.map_err(db)?;
         c.validate(&mut tx).await?;
@@ -340,7 +339,7 @@ impl Store {
         credential: &str,
         session: &SessionId,
     ) -> Result<()> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
@@ -359,7 +358,7 @@ impl Store {
     /// its original child reaped (the caller still holds the witness).
     /// Retires only that used session; it never creates a replacement.
     pub async fn retire_parallel_deep_slot(&self, credential: &str, run: &RunId) -> Result<()> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;

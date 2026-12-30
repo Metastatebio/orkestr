@@ -87,56 +87,20 @@ async fn fixture() -> Fixture {
         .await
         .unwrap();
     drop(capability);
-    let worker = f
-        .handle
-        .create_worker_binding(&f.owner, &f.conversation, Some(&deep.session_id), "worker")
+    let worker = stored_workers::starting(&f.handle, &deep_run.run.run_id, "worker")
         .await
         .unwrap();
     f.handle
         .bind_workspace_session(&f.token, &workspace, &worker)
         .await
         .unwrap();
-    let metadata = f
-        .handle
-        .authorize_worker_metadata(&f.token, &deep_run.run.run_id, &worker)
+    let worker = stored_workers::ready(&f.handle, &worker, "synthetic-worker")
         .await
         .unwrap();
-    let worker = f
-        .handle
-        .confirm_metadata_session(
-            metadata,
-            NativeSessionConfirmation {
-                session_id: worker.session_id,
-                expected_generation: worker.generation,
-                native_session_id: "synthetic-worker".into(),
-                protocol_version: "codex-rpc-1".into(),
-                source_event_key: "worker-ready".into(),
-            },
-        )
-        .await
-        .unwrap()
-        .binding()
-        .clone();
-    let WorkerDelegationResult::Fresh(delegated) = f
-        .handle
-        .delegate_worker(
-            &f.token,
-            &deep_run.run.run_id,
-            &WorkerAdmissionInput {
-                worker_binding_id: worker.session_id,
-                expected_binding_generation: worker.generation,
-                source_message_id: source.message_id,
-                source_event_id: source.event_id,
-                request_key: "worker-task".into(),
-                lifetime_ms: 30000,
-            },
-        )
-        .await
-        .unwrap()
-    else {
-        panic!("delegate")
-    };
-    let admitted = f.handle.admit_worker(&f.token, delegated).await.unwrap();
+    let admitted =
+        stored_workers::admitted(&f.handle, &deep_run.run.run_id, &worker, "worker-task")
+            .await
+            .unwrap();
     let DispatchClaimResult::Reserved(reservation) = f
         .handle
         .claim_provider_dispatch(&admitted, "worker-dispatch")

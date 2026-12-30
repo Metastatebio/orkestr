@@ -235,7 +235,7 @@ async fn fast_metadata_rejects_wrong_binding_and_does_not_outlive_window() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn worker_metadata_requires_exact_live_consumed_deep_parent() {
+async fn a_stored_worker_session_gets_no_setup_authority() {
     let w = Window::open().await;
     w.activate().await;
     let claim = w
@@ -269,51 +269,14 @@ async fn worker_metadata_requires_exact_live_consumed_deep_parent() {
         )
         .await
         .unwrap();
-    let binding = w
-        .bound
-        .create_worker_binding(
-            &w.f.owner,
-            &w.f.conversation,
-            Some(&parent.binding.session_id),
-            "window-worker",
-        )
-        .await
-        .unwrap();
-    assert!(w.bound.authorize_session_metadata(&binding).await.is_err());
-    assert!(w
-        .bound
-        .authorize_worker_metadata(w.credential.credential(), &RunId(Uuid::new_v4()), &binding)
-        .await
-        .is_err());
-    let grant = w
-        .bound
-        .authorize_worker_metadata(w.credential.credential(), &parent.run.run_id, &binding)
-        .await
-        .unwrap();
-    assert_eq!(
-        w.bound
-            .with_metadata_fence(&grant, || Ok::<_, ()>(1))
-            .unwrap(),
-        Ok(1)
-    );
-    w.bound
-        .append_provider_event(
-            &w.f.owner,
-            parent,
-            &observation(parent, 2, ProviderEvent::Failed),
-        )
+    let binding = stored_workers::starting(&w.bound, &parent.run.run_id, "window-worker")
         .await
         .unwrap();
     let before = fixtures::snapshot(&w.f.store).await;
-    let mut called = false;
-    assert!(w
-        .bound
-        .with_metadata_fence(&grant, || {
-            called = true;
-            Ok::<_, ()>(())
-        })
-        .is_err());
-    assert!(!called);
+    assert!(matches!(
+        w.bound.authorize_session_metadata(&binding).await,
+        Err(RuntimeStoreError::Fenced)
+    ));
     assert_eq!(before, fixtures::snapshot(&w.f.store).await);
 }
 

@@ -8,7 +8,7 @@ impl Store {
         metadata: &BoundSessionMetadata,
         key: &str,
     ) -> Result<WorkspaceLaunchReservationResult> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         if !valid(key) {
             return Err(RuntimeStoreError::InvalidInput);
         }
@@ -69,7 +69,7 @@ impl Store {
         credential: &str,
         reservation: WorkspaceLaunchReservation,
     ) -> Result<WorkspaceLaunchConsumption> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let checked = reservation.grant.check_before_writer(self).await?;
         let store = &*checked;
         let mut tx = store.begin_writer().await?;
@@ -115,7 +115,7 @@ impl Store {
         // Poison on every attempt, including uncertain transaction acquisition.
         launch.attempted = true;
         let operation = async {
-            self.worker_credential(credential)?;
+            self.supervisor_credential(credential)?;
             let r = &launch.reservation;
             let checked = r.grant.check_before_writer(self).await?;
             let store = &*checked;

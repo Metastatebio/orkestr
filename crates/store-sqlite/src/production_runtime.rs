@@ -55,6 +55,8 @@ pub use claude_identity::ClaudeProcessInitialization;
 #[path = "production_runtime/authority/capability.rs"]
 mod capability;
 pub use capability::{ConsumedProviderDispatch, ExecutionConsumption};
+#[path = "production_runtime/authority/credential.rs"]
+mod credential;
 #[path = "production_runtime/authority/desk_login.rs"]
 mod desk_login;
 #[path = "production_runtime/authority/managed_operation.rs"]
@@ -68,7 +70,6 @@ pub use managed_operation::{
     CompletedManagedOperation, ConsumedManagedOperation, ManagedCallerEvidence,
     ManagedOperationConsumption, ManagedOperationOutcome, ManagedOperationParent,
     ManagedOperationRenewal, ManagedOperationRequest, ManagedOperationSetup,
-    NativeWorkerAvailability, NativeWorkerCall, NativeWorkerObservation,
 };
 #[path = "production_runtime/deep_lane/deep_groups.rs"]
 pub(crate) mod deep_groups;
@@ -218,21 +219,18 @@ mod status_projection;
 pub use execution_window::{
     ConversationStatusSnapshot, LiveMapConversationSnapshot, WindowQueueSnapshot,
 };
+mod agent_timers;
 #[path = "production_runtime/stopping/stop.rs"]
 mod stop;
 #[path = "production_runtime/stopping/stopped_metadata.rs"]
 mod stopped_metadata;
+#[cfg(any(test, feature = "coordinator-test-fixtures"))]
+pub mod stored_workers;
 #[path = "production_runtime/retirement_flow/terminal_restart.rs"]
 mod terminal_restart;
 #[path = "production_runtime/retirement_flow/terminal_retirement.rs"]
 mod terminal_retirement;
 mod worker;
-#[path = "production_runtime/authority/worker_discovery.rs"]
-mod worker_discovery;
-mod worker_tasks;
-pub use worker::*;
-pub use worker_tasks::WorkerTaskClaim;
-mod agent_timers;
 pub(crate) use agent_timers::{agent_grant_turn, agent_has_ledger_read, member_turn};
 #[cfg(test)]
 #[path = "production_runtime/fixtures/ledger_fixture.rs"]

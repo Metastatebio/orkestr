@@ -7,7 +7,7 @@ impl Store {
     /// launched, or retained the original metadata-child EOF/wait witness.
     /// Never settles a run, creates a replacement, or releases an input.
     pub async fn retire_bounded_fast_setup(&self, credential: &str, setup: &Binding) -> Result<()> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
@@ -77,7 +77,7 @@ impl Store {
             &WorkspaceGrant,
         >,
     ) -> Result<BoundSessionMetadata> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         let checked_workspace = match workspace {
             Some(workspace) => workspace.check_before_writer(self).await?,
@@ -231,7 +231,6 @@ impl Store {
         let grant = BoundSessionMetadata {
             context: c.clone(),
             binding: fresh,
-            parent_run: None,
             resume: None,
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             setup_workspace: Default::default(),
@@ -329,7 +328,7 @@ impl Store {
         binding: &Binding,
         source_event: &orkestr_v2_contracts::EventId,
     ) -> Result<bool> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         if c.provider != ProviderKind::Codex
             || binding.owner_id != c.owner

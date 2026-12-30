@@ -59,15 +59,6 @@ pub trait RuntimeStore: Send + Sync {
         conversation: &ConversationId,
     ) -> Result<RoleBindings>;
 
-    /// Independent worker identity, optional same-owner/scope parent, idempotent key.
-    async fn create_worker_binding(
-        &self,
-        owner: &OwnerId,
-        conversation: &ConversationId,
-        parent: Option<&SessionId>,
-        request_key: &str,
-    ) -> Result<Binding>;
-
     /// Validate ownership/claim/generation/fence, persist Starting and acknowledge claim
     /// in the SAME transaction, closing the admit/ack crash gap. RunId is store assigned.
     /// Return authoritative provider binding and run state. FreshCandidate is only
@@ -76,8 +67,8 @@ pub trait RuntimeStore: Send + Sync {
     /// Store validates bound owner/provider namespace/supervisor incarnation,
     /// confirmed native/protocol readiness, role, current lease/fence and single turn.
     /// If those checks are unavailable, return Unavailable, never a fresh candidate.
-    /// Deep only: binding_id must equal claim.consumer_session_id. Fast and workers
-    /// cannot consume this claim. Independent worker admission is not yet exposed.
+    /// Deep only: binding_id must equal claim.consumer_session_id. Fast cannot
+    /// consume this claim.
     async fn admit_run(
         &self,
         claim: &InboxClaim,

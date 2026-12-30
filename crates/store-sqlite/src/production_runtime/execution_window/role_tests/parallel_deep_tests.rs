@@ -447,7 +447,6 @@ async fn a_slot_run_cannot_steer_delegate_or_anchor_the_lineage() {
         w.bound.authorize_codex_steering(&cap).await,
         Err(RuntimeStoreError::Fenced)
     ));
-    // Worker delegation: a parallel run is never a Worker parent.
     w.bound
         .append_provider_event(
             &w.f.owner,
@@ -464,19 +463,6 @@ async fn a_slot_run_cannot_steer_delegate_or_anchor_the_lineage() {
         )
         .await
         .unwrap();
-    let mut conn = w.bound.pool.acquire().await.unwrap();
-    assert!(w
-        .bound
-        .worker_parent_current_in(&mut conn, &writing.provider().run.run_id)
-        .await
-        .is_ok());
-    assert!(matches!(
-        w.bound
-            .worker_parent_current_in(&mut conn, &cap.provider().run.run_id)
-            .await,
-        Err(RuntimeStoreError::Fenced)
-    ));
-    drop(conn);
     // Window close: a slot run is never the successor's prior run.
     for (n, p) in [(2, cap.provider()), (2, writing.provider())] {
         let done = w

@@ -25,7 +25,7 @@ impl Store {
         conversation: &ConversationId,
         run: &RunId,
     ) -> Result<Option<ExecutionStatus>> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         if self.context()?.owner != *owner {
             return Err(RuntimeStoreError::Unauthorized);
         }
@@ -109,7 +109,7 @@ impl Store {
         credential: &str,
         conversation: &ConversationId,
     ) -> Result<Option<ExecutionStatus>> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let owner = &self.context()?.owner;
         self.execution_status_in_scope(owner, conversation, None, None, true)
             .await

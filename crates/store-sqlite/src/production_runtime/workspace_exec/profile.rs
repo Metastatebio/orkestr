@@ -26,7 +26,7 @@ impl Store {
         credential: &str,
         workspace: &Arc<WorkspaceGrant>,
     ) -> Result<WorkspaceExecProfile> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let checked_workspace = workspace.check_before_writer(self).await?;
         let store = &*checked_workspace;
         let mut tx = store.begin_writer().await?;
@@ -86,7 +86,7 @@ impl Store {
         credential: &str,
         profile: &WorkspaceExecProfile,
     ) -> Result<()> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let checked_workspace = profile.workspace.check_before_writer(self).await?;
         let store = &*checked_workspace;
         let mut tx = store.begin_writer().await?;

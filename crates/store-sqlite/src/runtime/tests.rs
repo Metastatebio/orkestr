@@ -51,35 +51,6 @@ async fn bindings_are_distinct_idempotent_and_durable() {
     assert_ne!(roles.fast.session_id, roles.deep.session_id);
     assert!(roles.fast.native_session_id.is_none());
     assert_eq!(roles.deep.state, SessionState::Starting);
-    let worker = store
-        .create_worker_binding(
-            &owner,
-            &conversation,
-            Some(&roles.deep.session_id),
-            "worker:1",
-        )
-        .await
-        .unwrap();
-    assert_ne!(worker.session_id, roles.deep.session_id);
-    assert_eq!(
-        worker,
-        store
-            .create_worker_binding(
-                &owner,
-                &conversation,
-                Some(&roles.deep.session_id),
-                "worker:1"
-            )
-            .await
-            .unwrap()
-    );
-    assert_eq!(
-        store
-            .create_worker_binding(&owner, &conversation, None, "worker:1")
-            .await
-            .unwrap_err(),
-        RuntimeStoreError::Conflict
-    );
     store.close().await;
     let reopened = Store::open(&root.join("test.sqlite3")).await.unwrap();
     assert_eq!(
@@ -271,28 +242,6 @@ async fn scope_and_role_checks_precede_claim_mutation() {
             .await
             .unwrap_err(),
         RuntimeStoreError::InvalidInput
-    );
-    let other = store
-        .create_project(
-            &owner,
-            &orkestr_v2_contracts::ProjectInput {
-                client_request_id: "other:1".into(),
-                name: "Synthetic project".into(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        store
-            .create_worker_binding(
-                &owner,
-                &other.project.conversation_id,
-                Some(&roles.deep.session_id),
-                "worker:cross"
-            )
-            .await
-            .unwrap_err(),
-        RuntimeStoreError::NotFound
     );
     store.close().await;
     std::fs::remove_dir_all(root).unwrap();

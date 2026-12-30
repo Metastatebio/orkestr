@@ -250,6 +250,12 @@ impl Store {
         let receipt = receipt_in(&mut tx, &p.window_id.to_string(), false).await?;
         self.commit_inbox(tx, conversation).await.map_err(db)?;
         self.changes.wake_acceptance();
+        if let Kind::Turns(turns) = &plan.kind {
+            let abandoned = turns.abandon.iter().filter(|a| a.worker).map(|a| &a.run);
+            for run in turns.fail.iter().map(|f| &f.run).chain(abandoned) {
+                worker::report_closed(conversation, run);
+            }
+        }
         released_resume::report(&released, p.window_id, id);
         Ok(receipt)
     }

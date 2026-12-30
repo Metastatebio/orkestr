@@ -60,7 +60,7 @@ pub(in crate::production_runtime) async fn producer_in(
     credential: &str,
     p: &AutomaticReplyProducer,
 ) -> Result<()> {
-    store.worker_credential(credential)?;
+    store.supervisor_credential(credential)?;
     let c = store.context()?;
     if c.id != p.context.id
         || c.incarnation != p.context.incarnation
@@ -163,7 +163,7 @@ impl Store {
         credential: &str,
         producer: &AutomaticReplyProducer,
     ) -> Result<Option<&'static str>> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let p = &producer.context;
         if c.id != p.id

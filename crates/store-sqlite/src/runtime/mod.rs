@@ -124,15 +124,6 @@ impl RuntimeStore for Store {
     ) -> Result<RoleBindings> {
         bindings::ensure(self, owner, conversation).await
     }
-    async fn create_worker_binding(
-        &self,
-        owner: &OwnerId,
-        conversation: &ConversationId,
-        parent: Option<&SessionId>,
-        request_key: &str,
-    ) -> Result<Binding> {
-        bindings::worker(self, owner, conversation, parent, request_key).await
-    }
     async fn claim_next(
         &self,
         owner: &OwnerId,

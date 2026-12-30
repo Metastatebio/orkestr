@@ -12,7 +12,7 @@ impl Store {
         prior_run: &RunId,
         binding: &Binding,
     ) -> Result<BoundSessionMetadata> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;

@@ -27,9 +27,7 @@ impl Store {
         input: NativeSessionConfirmation,
     ) -> Result<Binding> {
         let mut tx = self.begin_writer().await?;
-        let binding = self
-            .confirm_native_session_in(&mut tx, input, false)
-            .await?;
+        let binding = self.confirm_native_session_in(&mut tx, input).await?;
         tx.commit().await.map_err(db)?;
         Ok(binding)
     }
@@ -37,7 +35,6 @@ impl Store {
         &self,
         tx: &mut SqliteConnection,
         input: NativeSessionConfirmation,
-        worker_authorized: bool,
     ) -> Result<Binding> {
         self.context()?.validate(tx).await?;
         let pending: i64 = sqlx::query_scalar(
@@ -50,8 +47,7 @@ impl Store {
         if pending != 0 {
             return Err(RuntimeStoreError::Fenced);
         }
-        self.register_native_reservation_in(tx, input.into(), worker_authorized)
-            .await
+        self.register_native_reservation_in(tx, input.into()).await
     }
     // Shared reservation writer. Calling this does not establish observed identity;
     // the requested-Claude path records that distinction in the same transaction.
@@ -59,7 +55,6 @@ impl Store {
         &self,
         tx: &mut SqliteConnection,
         input: NativeReservation,
-        worker_authorized: bool,
     ) -> Result<Binding> {
         let c = self.context()?;
         c.require_provider_context()?;
@@ -90,7 +85,7 @@ impl Store {
             .map_err(db)?
             .ok_or(RuntimeStoreError::NotFound)?;
         let binding = crate::runtime::binding(&row)?;
-        if binding.role == Role::Worker && !worker_authorized {
+        if binding.role == Role::Worker {
             return Err(RuntimeStoreError::Fenced);
         }
         if let Some(ready) = sqlx::query("SELECT * FROM production_readiness WHERE session_id=?")

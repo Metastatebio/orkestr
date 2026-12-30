@@ -1,13 +1,11 @@
 //! Pre-run setup authority is distinct from a consumed inference grant.
 use super::*;
-use orkestr_v2_contracts::RunId;
 
 /// Issued only for a current, owner-scoped Starting binding. No run identity,
 /// cloning, serialization or public constructor. Setup commands never grant inference.
 pub struct BoundSessionMetadata {
     pub(super) context: Context,
     pub(super) binding: Binding,
-    pub(super) parent_run: Option<RunId>,
     pub(super) resume: Option<super::resume_metadata::ResumeLink>,
     /// This setup's one fresh Root project check, reused by its later fences
     /// (workspace/setup_attestation.rs). Readiness confirmation checks afresh.
@@ -18,11 +16,7 @@ impl BoundSessionMetadata {
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     pub(super) fn workspace_identity(&self) -> String {
         format!(
-            "{}:{}",
-            self.parent_run
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
+            ":{}",
             self.resume
                 .as_ref()
                 .map(|r| r.workspace_identity())
@@ -69,8 +63,7 @@ impl ReadySessionTransition {
     ) -> Result<ConsumedProviderDispatch> {
         // Admission retains the immutable Ready snapshot; the live row is Busy.
         let expected = self.ready;
-        if dispatch.parent_run != self.metadata.parent_run
-            || dispatch.provider().binding != expected
+        if dispatch.provider().binding != expected
             || dispatch.namespace() != self.metadata.namespace()
             || dispatch.incarnation_id() != self.metadata.incarnation_id()
         {
@@ -124,22 +117,7 @@ impl Store {
             return Err(fenced("binding_state"));
         }
         if current.role == Role::Worker {
-            let parent = grant
-                .parent_run
-                .as_ref()
-                .ok_or_else(|| fenced("worker_parent"))?;
-            let row = because(
-                self.worker_parent_current_in(tx, parent).await,
-                "worker_parent",
-            )?;
-            let parent_session: String = row.get("session_id");
-            if current.parent_session_id.as_ref().map(ToString::to_string) != Some(parent_session)
-                || current.conversation_id.to_string() != row.get::<String, _>("conversation_id")
-            {
-                return Err(RuntimeStoreError::Fenced);
-            }
-        } else if grant.parent_run.is_some() {
-            return Err(RuntimeStoreError::Fenced);
+            return Err(fenced("worker"));
         }
         Ok(())
     }
@@ -156,38 +134,6 @@ impl Store {
         let grant = BoundSessionMetadata {
             context: self.context()?.clone(),
             binding: binding.clone(),
-            parent_run: None,
-            resume: None,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            setup_workspace: Default::default(),
-        };
-        let mut tx = store.begin_writer().await?;
-        store.validate_metadata(&mut tx, &grant).await?;
-        tx.commit().await.map_err(db)?;
-        Ok(grant)
-    }
-    /// Trusted scheduler only: setup authority remains bound to a live consumed
-    /// Deep parent at every setup action and readiness commit.
-    pub async fn authorize_worker_metadata(
-        &self,
-        credential: &str,
-        parent: &RunId,
-        binding: &Binding,
-    ) -> Result<BoundSessionMetadata> {
-        self.worker_credential(credential)?;
-        if binding.role != Role::Worker {
-            return Err(RuntimeStoreError::Fenced);
-        }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let checked = self.check_binding_before_writer(binding).await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*checked;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let grant = BoundSessionMetadata {
-            context: self.context()?.clone(),
-            binding: binding.clone(),
-            parent_run: Some(parent.clone()),
             resume: None,
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
             setup_workspace: Default::default(),
@@ -362,9 +308,7 @@ impl Store {
         }
         let mut tx = store.begin_writer().await?;
         store.validate_metadata(&mut tx, &grant).await?;
-        let ready = store
-            .confirm_native_session_in(&mut tx, evidence, grant.parent_run.is_some())
-            .await?;
+        let ready = store.confirm_native_session_in(&mut tx, evidence).await?;
         tx.commit().await.map_err(db)?;
         Ok(ReadySessionTransition {
             metadata: grant,

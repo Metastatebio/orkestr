@@ -156,7 +156,7 @@ impl Store {
     /// input right now. Read-only; the claim decides again atomically. Lets
     /// the scheduler set up a native only when there is work for it.
     pub async fn parallel_deep_candidate(&self, credential: &str) -> Result<bool> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         if c.provider != ProviderKind::Codex {
             return Ok(false);
@@ -199,7 +199,7 @@ impl Store {
         credential: &str,
         run: &RunId,
     ) -> Result<()> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
@@ -271,7 +271,7 @@ impl Store {
     /// queue (recorded once; a slot never takes it again) and report `true`.
     /// Any other answer, or a Stop, changes nothing (`false`).
     pub async fn defer_parallel_deep_input(&self, credential: &str, run: &RunId) -> Result<bool> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;

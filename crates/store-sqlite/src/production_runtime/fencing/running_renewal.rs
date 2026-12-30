@@ -7,8 +7,6 @@ pub struct RunRenewalAuthority {
     provider: ProviderAdmission,
     namespace: String,
     incarnation: String,
-    worker_budget: Option<i64>,
-    renewed: bool,
     refusal: Option<RenewalRefusalInfo>,
 }
 
@@ -50,12 +48,6 @@ pub struct RenewalRefusalInfo {
 impl RunRenewalAuthority {
     pub(super) fn current_provider(&self) -> &ProviderAdmission {
         &self.provider
-    }
-    /// Immutable owner/host budget deadline, for trusted scheduling only.
-    /// None means no extended Worker budget was issued; ordinary lease and
-    /// current authority checks still apply on every operation.
-    pub fn hard_deadline_ms(&self) -> Option<i64> {
-        self.worker_budget
     }
     /// The run's current lease deadline (Core clock, ms), for trusted
     /// scheduling only: it decides when to renew, never whether an effect is
@@ -131,8 +123,6 @@ impl Store {
             provider: dispatch.provider().clone(),
             namespace: context.namespace.clone(),
             incarnation: context.incarnation.clone(),
-            worker_budget: None,
-            renewed: false,
             refusal: None,
         })
     }
@@ -193,16 +183,9 @@ impl Store {
         let previous = authority.provider.clone();
         let mut current = previous.clone();
         current.run = self
-            .renew_exact_tracked(
-                &previous.run,
-                previous.run.lease_generation,
-                true,
-                authority.worker_budget,
-                stage,
-            )
+            .renew_exact_tracked(&previous.run, previous.run.lease_generation, true, stage)
             .await?;
         authority.provider = current.clone();
-        authority.renewed = true;
         Ok(RunLeaseTransition { previous, current })
     }
 }
@@ -210,6 +193,3 @@ impl Store {
 #[cfg(test)]
 #[path = "running_renewal/tests.rs"]
 mod tests;
-
-#[path = "running_renewal/worker_budget.rs"]
-mod worker_budget;

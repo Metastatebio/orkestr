@@ -1,4 +1,4 @@
-use super::tests::{claim, ready, setup};
+use super::tests::{claim, ready, running, setup};
 use super::*;
 use orkestr_v2_contracts::ExecutionControlRequest;
 
@@ -145,16 +145,13 @@ async fn streaming_progress_preserves_exact_run_control_cas_and_original_replay(
 #[tokio::test]
 async fn sibling_progress_never_invalidates_worker_control_or_authorizes_another_run() {
     let f = setup().await;
-    let (parent, input) = super::worker::tests::running(&f).await;
-    let super::worker::WorkerDelegationResult::Fresh(grant) = f
-        .handle
-        .delegate_worker(&f.token, &parent.run.run_id, &input)
+    let parent = running(&f).await;
+    let worker = stored_workers::confirmed(&f.handle, &parent.run.run_id, "child")
         .await
-        .unwrap()
-    else {
-        panic!()
-    };
-    let child = f.handle.admit_worker(&f.token, grant).await.unwrap();
+        .unwrap();
+    let child = stored_workers::admitted(&f.handle, &parent.run.run_id, &worker, "child")
+        .await
+        .unwrap();
     let DispatchClaimResult::Reserved(reservation) = f
         .handle
         .claim_provider_dispatch(&child, "child-reserve")
@@ -241,7 +238,7 @@ async fn sibling_progress_never_invalidates_worker_control_or_authorizes_another
 #[tokio::test]
 async fn committed_completion_conflicts_with_sampled_running_control_without_writes() {
     let f = setup().await;
-    let (parent, _) = super::worker::tests::running(&f).await;
+    let parent = running(&f).await;
     let status = f
         .handle
         .execution_run_status(&f.token, &f.owner, &f.conversation, &parent.run.run_id)

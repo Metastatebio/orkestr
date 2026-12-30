@@ -28,8 +28,7 @@ pub(crate) async fn capture(
         dependencies: None,
         task_work_truncated: false,
     };
-    // A Worker gets its verified assignment in worker_task_input_in. Its
-    // parent's entire task list is not part of that delegation's authority.
+    // A stored Worker run never had its parent's task list.
     if role == Role::Worker {
         context.state = WorkContextState::DelegatedScope;
         return context;

@@ -57,7 +57,6 @@ impl Store {
                         protocol_version: input.protocol_version,
                         source_event_key: input.source_event_key.clone(),
                     },
-                    grant.parent_run.is_some(),
                 )
                 .await?
         };

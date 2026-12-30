@@ -65,61 +65,13 @@ async fn leave(w: &Window, run: &ProviderAdmission, left: Left, started: bool) {
 }
 
 async fn worker_under(w: &Window, deep: &ProviderAdmission) -> ProviderAdmission {
-    let binding = w
-        .bound
-        .create_worker_binding(
-            &w.f.owner,
-            &w.f.conversation,
-            Some(&deep.binding.session_id),
-            "property-worker",
-        )
+    let binding = stored_workers::confirmed(&w.bound, &deep.run.run_id, "property-worker")
         .await
         .unwrap();
-    let metadata = w
-        .bound
-        .authorize_worker_metadata(w.credential.credential(), &deep.run.run_id, &binding)
-        .await
-        .unwrap();
-    let binding = w
-        .bound
-        .confirm_metadata_session(
-            metadata,
-            NativeSessionConfirmation {
-                session_id: binding.session_id.clone(),
-                expected_generation: binding.generation,
-                native_session_id: "synthetic-property-worker".into(),
-                protocol_version: "codex-rpc-1".into(),
-                source_event_key: "property-worker-ready".into(),
-            },
-        )
-        .await
-        .unwrap()
-        .binding()
-        .clone();
-    let WorkerDelegationResult::Fresh(delegation) = w
-        .bound
-        .delegate_worker(
-            w.credential.credential(),
-            &deep.run.run_id,
-            &WorkerAdmissionInput {
-                worker_binding_id: binding.session_id.clone(),
-                expected_binding_generation: binding.generation,
-                source_message_id: w.source.input_message_id.clone(),
-                source_event_id: w.source.input_event_id.clone(),
-                request_key: "property-worker".into(),
-                lifetime_ms: 30_000,
-            },
-        )
-        .await
-        .unwrap()
-    else {
-        panic!("fresh delegation")
-    };
-    let admission = w
-        .bound
-        .admit_worker(w.credential.credential(), delegation)
-        .await
-        .unwrap();
+    let admission =
+        stored_workers::admitted(&w.bound, &deep.run.run_id, &binding, "property-worker")
+            .await
+            .unwrap();
     w.consume(&admission).await.provider().clone()
 }
 

@@ -72,6 +72,7 @@ impl Store {
         // every proposal without exactly one readable completion. Children
         // first: a parent's terminal update fences live descendants.
         let mut failed = Vec::new();
+        let mut workers = Vec::new();
         // A parent's terminal update can fence a child it held (for example a
         // Worker proposal under a lapsed Deep becomes `blocked`): settle again
         // until nothing nonterminal and lapsed is left. Each round makes at
@@ -130,6 +131,9 @@ impl Store {
                 crate::ledger::work_turn::record(&mut tx, &run, true)
                     .await
                     .map_err(db)?;
+                if role == "worker" {
+                    workers.push(run.clone());
+                }
                 failed.push(RunId(run.parse().map_err(db)?));
             }
         }
@@ -150,6 +154,9 @@ impl Store {
         )
         .await?;
         self.commit_inbox(tx, conversation).await.map_err(db)?;
+        for run in &workers {
+            worker::report_closed(conversation, run);
+        }
         if !failed.is_empty() {
             self.changes.wake_acceptance();
         }

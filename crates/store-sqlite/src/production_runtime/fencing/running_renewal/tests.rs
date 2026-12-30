@@ -1,6 +1,6 @@
 use super::*;
 use crate::production_runtime::observation_tests::input;
-use crate::production_runtime::tests::{claim, ready, setup, snapshot, Case};
+use crate::production_runtime::tests::{claim, ready, running, setup, snapshot, Case};
 async fn consumed(f: &Case) -> Box<ConsumedProviderDispatch> {
     let b = ready(f).await;
     let c = claim(f, &b).await;
@@ -123,16 +123,13 @@ async fn revoked_and_stale_renewal_refuse_without_mutating_authority_or_ledger()
 #[tokio::test]
 async fn parent_renewal_preserves_exact_delegation_lineage_without_extending_child() {
     let f = setup().await;
-    let (p, i) = crate::production_runtime::worker::tests::running(&f).await;
-    let WorkerDelegationResult::Fresh(d) = f
-        .handle
-        .delegate_worker(&f.token, &p.run.run_id, &i)
+    let p = running(&f).await;
+    let worker = stored_workers::confirmed(&f.handle, &p.run.run_id, "child")
         .await
-        .unwrap()
-    else {
-        panic!()
-    };
-    let child = f.handle.admit_worker(&f.token, d).await.unwrap();
+        .unwrap();
+    let child = stored_workers::admitted(&f.handle, &p.run.run_id, &worker, "child")
+        .await
+        .unwrap();
     let DispatchClaimResult::Reserved(r) = f
         .handle
         .claim_provider_dispatch(&child, "child")
@@ -151,8 +148,6 @@ async fn parent_renewal_preserves_exact_delegation_lineage_without_extending_chi
         provider: p,
         namespace: c.namespace.clone(),
         incarnation: c.incarnation.clone(),
-        worker_budget: None,
-        renewed: false,
         refusal: None,
     };
     extend(&f).await;

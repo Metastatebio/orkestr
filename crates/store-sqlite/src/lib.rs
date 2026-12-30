@@ -78,6 +78,9 @@ mod pool;
 #[path = "sqlite/preflight/mod.rs"]
 mod preflight;
 mod production_runtime;
+#[cfg(any(test, feature = "coordinator-test-fixtures"))]
+#[doc(hidden)]
+pub use production_runtime::stored_workers;
 pub use production_runtime::MetadataFenceDiagnostics;
 pub use production_runtime::{
     continues_a_turn, CutCandidate, CutPassRule, CutReleasePass, CutTurn, ReleasedHold,
@@ -93,9 +96,8 @@ pub use production_runtime::{
     LeftInput, OperatorProviderPolicy, ProductionSupervisorStore, ReadySessionTransition,
     RenewalRefusalInfo, RenewalStage, RetiredExecutionWindowContext, RunLeaseTransition,
     RunRenewalAuthority, StrandedExecutionWindow, StrandedExecutionWindowPlan,
-    TimerSchedulerIssuer, WaitingInputs, WorkerAdmissionInput, WorkerDelegation,
-    WorkerDelegationReceipt, WorkerDelegationResult, WorkerDelegationState, WorkerTaskClaim,
-    DEFAULT_DEEP_BURST_QUIET_MS, EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
+    TimerSchedulerIssuer, WaitingInputs, DEFAULT_DEEP_BURST_QUIET_MS,
+    EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
     EXECUTION_WINDOW_MAX_LIFETIME_MS, FAST_INPUT_BUDGET, FAST_NOTE_RESERVE,
     MAX_AUXILIARY_FAST_SLOTS, MAX_DEEP_BURST_QUIET_MS, MAX_PARALLEL_DEEP_SLOTS,
     PARALLEL_DEEP_DEFAULT_EFFORT, PARALLEL_DEFER,
@@ -108,7 +110,6 @@ pub use production_runtime::{
     CompletedManagedOperation, ConsumedManagedOperation, ManagedCallerEvidence,
     ManagedOperationConsumption, ManagedOperationOutcome, ManagedOperationParent,
     ManagedOperationRenewal, ManagedOperationRequest, ManagedOperationSetup,
-    NativeWorkerAvailability, NativeWorkerCall, NativeWorkerObservation,
 };
 pub use production_runtime::{
     ConsumedDeskLogin, DeskLoginConsumption, DeskLoginNativeCall, DeskLoginParent,

@@ -96,6 +96,14 @@ pub(super) async fn failed_worker(
     })
 }
 
+/// One line for an open Worker run of an earlier release that this clean-up
+/// closed as interrupted. Called after the commit, so it names only facts.
+pub(super) fn report_closed(conversation: &ConversationId, run: &str) {
+    eprintln!(
+        "WARN orkestr-v2-server stored_worker_run_closed conversation={conversation} run={run} cause=interrupted"
+    );
+}
+
 /// `descendants_clear`, except for the Workers this plan will fail: their
 /// unacknowledged control and their own pending tool effects (none allowed)
 /// are rechecked by the commit's post-condition.

@@ -9,7 +9,7 @@ impl Store {
         project: Uuid,
         installation: WorkspaceInstallation,
     ) -> Result<WorkspaceGrant> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         if project.is_nil() {
             return Err(RuntimeStoreError::InvalidInput);
         }
@@ -101,7 +101,7 @@ impl Store {
         grant: &WorkspaceGrant,
         installation: WorkspaceInstallation,
     ) -> Result<WorkspaceGrant> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         installation.inner.check()?;
         let checked = grant.check_before_writer(self).await?;
         let store = &*checked;
@@ -147,7 +147,7 @@ impl Store {
         })
     }
     pub async fn revoke_workspace(&self, credential: &str, grant: &WorkspaceGrant) -> Result<()> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let mut tx = self.begin_writer().await?;
         // Revocation remains possible after a filesystem replacement.
         let c = self.context()?;
@@ -170,7 +170,7 @@ impl Store {
         grant: &WorkspaceGrant,
         binding: &Binding,
     ) -> Result<()> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let checked = grant.check_before_writer(self).await?;
         let store = &*checked;
         let mut tx = store.begin_writer().await?;

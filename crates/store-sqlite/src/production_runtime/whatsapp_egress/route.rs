@@ -202,7 +202,7 @@ impl Store {
     ) -> Result<EgressRoute> {
         let c = self.context()?;
         c.require_whatsapp_egress()?;
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         if !valid_fence(fence)
             || account.is_empty()
             || account.len() > 512
