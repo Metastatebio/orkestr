@@ -437,23 +437,28 @@ mod plan_tests {
     use super::*;
     use crate::query_plan_tests::assert_indexed;
 
-    /// Read once per old message at every start of Core: one of them that
-    /// walks every run kept all chats closed for four minutes.
+    // Read once per old message at every start of Core: one of them that
+    // walked every run kept all chats closed for four minutes.
+
     #[tokio::test]
-    async fn the_evidence_of_one_message_never_walks_every_run() {
+    async fn an_attempt_is_read_without_walking_every_retirement() {
         assert_indexed(ATTEMPT, 3, &[]).await;
-        assert_indexed(
-            SUCCESSORS,
-            4,
-            &["SEARCH r USING INDEX capability_read_runs_message (message_id=?)"],
-        )
-        .await;
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_run_is_read_without_walking_every_run() {
         assert_indexed(&own_runs(), 4, &[]).await;
-        assert_indexed(
-            JOINING,
-            4,
-            &["SEARCH r USING INDEX capability_read_runs_event (event_id=?)"],
-        )
-        .await;
+    }
+
+    #[tokio::test]
+    async fn successors_start_from_the_runs_of_the_message() {
+        let own = "SEARCH r USING INDEX capability_read_runs_message (message_id=?)";
+        assert_indexed(SUCCESSORS, 4, &[own]).await;
+    }
+
+    #[tokio::test]
+    async fn joining_inputs_start_from_the_runs_of_the_event() {
+        let own = "SEARCH r USING INDEX capability_read_runs_event (event_id=?)";
+        assert_indexed(JOINING, 4, &[own]).await;
     }
 }

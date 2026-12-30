@@ -373,18 +373,17 @@ impl Producer {
             if !drive {
                 continue;
             }
-            if !self.tracked.contains_key(binding_id) {
-                // The first pass over every chat reads each one's history. News
-                // since the work read (an answer got ready) goes ahead of the
-                // rest: the next tick reads the work again and goes on here.
-                if opened
-                    && now.elapsed() >= LIVE_PASS
-                    && self.store.changes().revision() != revision
-                {
-                    complete = false;
-                    break;
-                }
-                opened = true;
+            // The first pass over every chat reads each one's history. News since
+            // the work read (an answer got ready) goes ahead of the rest: the
+            // next tick reads the work again and goes on here.
+            let unread = !self.tracked.contains_key(binding_id);
+            if unread
+                && opened
+                && now.elapsed() >= LIVE_PASS
+                && self.store.changes().revision() != revision
+            {
+                complete = false;
+                break;
             }
             if pass_footer.is_none() {
                 pass_footer = Some(PassFooter {
@@ -409,6 +408,9 @@ impl Producer {
             ))
             .catch_unwind()
             .await;
+            // A chat that cannot be read stays unread: it must not be the one
+            // that every pass gets to.
+            opened |= unread && self.tracked.contains_key(binding_id);
             let Ok(driven) = driven else {
                 self.panicked(binding_id, now);
                 continue;

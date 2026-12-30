@@ -130,6 +130,57 @@ pub enum Progress {
     Done(Vec<Emit>),
 }
 
+/// The Deep run that answers `watch`, as Core reports it now.
+///
+/// Core knows the runs of an answer it accepted. A restarted observer meets
+/// every old input here: without this it read the chat's journal for each.
+async fn own_run<V: CoreView>(
+    view: &V,
+    watch: &mut InputWatch,
+) -> Result<Option<Value>, ObserverError> {
+    let answered = if watch.cursor < watch.sequence {
+        let state = view.answer_state(&watch.message_id).await?;
+        state.filter(|state| state.accepted)
+    } else {
+        None
+    };
+    let accepted = answered.is_some();
+    if let Some(state) = answered {
+        watch.runs = state.runs;
+        watch.cursor = watch.sequence;
+    } else {
+        let (events, _caught_up) = accepted::page(view, watch.cursor).await?;
+        accepted::note_runs(
+            &events,
+            (&watch.message_id, &watch.event_id),
+            &mut watch.runs,
+            &mut watch.cursor,
+        )?;
+    }
+    // `own_statuses`: the first run in ID order Core reports as Deep, a
+    // cancelled one only when there is no other. Of an accepted input it is
+    // the run that was accepted: another one may have failed before it.
+    let mut deep = None;
+    for run in &watch.runs {
+        if let Some(status) = view.execution(run, false).await? {
+            if run_id(&status) == run {
+                let other = match phase(&status) {
+                    Some("cancelled") => true,
+                    Some("completed") => false,
+                    _ => accepted,
+                };
+                if !other || deep.is_none() {
+                    deep = Some(status);
+                }
+                if !other {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(deep)
+}
+
 /// Drive one awaited input once.
 pub async fn drive_one<V: CoreView>(
     pass: &Pass<'_, V>,
@@ -149,42 +200,7 @@ pub async fn drive_one<V: CoreView>(
             }
         }
     }
-    // Core knows the runs of an answer it accepted. A restarted observer meets
-    // every old input here: without this it read the chat's journal for each.
-    let answered = if watch.cursor < watch.sequence {
-        let state = view.answer_state(&watch.message_id).await?;
-        state.filter(|state| state.accepted)
-    } else {
-        None
-    };
-    if let Some(state) = answered {
-        watch.runs = state.runs;
-        watch.cursor = watch.sequence;
-    } else {
-        let (events, _caught_up) = accepted::page(view, watch.cursor).await?;
-        accepted::note_runs(
-            &events,
-            (&watch.message_id, &watch.event_id),
-            &mut watch.runs,
-            &mut watch.cursor,
-        )?;
-    }
-    // `own_statuses`: the first run in ID order Core reports as Deep, a
-    // cancelled one only when there is no other.
-    let mut deep = None;
-    for run in &watch.runs {
-        if let Some(status) = view.execution(run, false).await? {
-            if run_id(&status) == run {
-                let cancelled = phase(&status) == Some("cancelled");
-                if !cancelled || deep.is_none() {
-                    deep = Some(status);
-                }
-                if !cancelled {
-                    break;
-                }
-            }
-        }
-    }
+    let deep = own_run(view, watch).await?;
     let Some(deep) = deep else {
         return Ok(Progress::Wait);
     };
@@ -569,3 +585,7 @@ pub async fn drive_all<V: CoreView>(
     *watches = keep;
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "inputs_tests.rs"]
+mod tests;
