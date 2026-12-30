@@ -51,6 +51,10 @@ disable credential persistence; workflow permissions are read-only.
   no wildcards, indefinite grants or automatic extension. Expired/invalid
   entries fail the entire gate. Critical exceptions should be limited to
   24 hours and require explicit risk acceptance. Initial exception set is empty.
+- Exceptions for Rust crates (`scripts/security/cargo-policy.json`) follow the
+  same rules with a maximum of 30 days. They wait for an upstream release or a
+  port, and a weekly date only renewed the same decision. A new advisory has no
+  entry and still blocks at once.
 - Scan on every PR, merge group, main push, manual run and daily at 05:17 UTC.
   Maintainers monitor failed scheduled runs and GitHub security notifications;
   a missed daily run or unavailable analysis for 24 hours requires investigation.
