@@ -99,7 +99,7 @@ class ProjectRehearsal(host.HostRehearsal):
         beta['managed_host']['environment'].update(GIT_CONFIG_COUNT='1',
             GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0=folder)
         roots = [self.fixture.root / ('project-' + name) for name in ('protected', 'cgroups', 'image')]
-        for root in roots: root.mkdir(mode=0o755, exist_ok=True)
+        for root in roots: root.mkdir(exist_ok=True); root.chmod(0o755)
         if 'roles' in beta:
             beta['workspace_exec'] = {'conversation_id': conversation, 'project_id': PROJECT,
                 'project_owner_uid': PROJECT_UID, 'workspace': folder, 'allowed_roots': [folder],
@@ -153,7 +153,8 @@ class ProjectRehearsal(host.HostRehearsal):
         root = self.fixture.package; listed = {name for name in packaged.FILES if '/' in name}
         names = listed | {'broker/' + name for name in packaged.SERVICE_BROKER}
         for folder in CODE:
-            shutil.rmtree(root / folder); (root / folder).mkdir(mode=0o750); os.chown(root / folder, 0, GID)
+            shutil.rmtree(root / folder); (root / folder).mkdir(); (root / folder).chmod(0o750)
+            os.chown(root / folder, 0, GID)
         for name in names:
             folder, file = name.split('/')
             source = TREE / 'provider-broker' / ('' if folder == 'broker' else folder) / file
