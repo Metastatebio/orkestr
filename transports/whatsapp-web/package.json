@@ -21,6 +21,6 @@
     "typescript": "5.9.3"
   },
   "overrides": {
-    "whatsapp-web.js": { "puppeteer": "25.13.0" }
+    "whatsapp-web.js": { "puppeteer": "25.13.0", "unzipper": "0.12.5" }
   }
 }
