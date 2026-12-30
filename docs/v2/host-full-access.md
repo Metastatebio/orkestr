@@ -45,7 +45,8 @@ Instance level, every conversation served by the instance:
 
 `workspace_exec` and `additional_workspace_exec` in the beta config name the
 project folder of a conversation. The folder can belong to another user; the
-executor then needs its own ACL entry on it. Orkestr checks the folder and its
-Git directory, makes them visible to the executor and names them as safe for
-Git. Agents work there with their ordinary tools. There is no separate command
+executor then needs its own ACL entry on it. The folder and its Git directory
+are checked when the package is prepared. At run time the root manager checks
+folders inside a declared private home and makes them visible to the executor.
+Every listed folder is named as safe for Git. Agents work there with their ordinary tools. There is no separate command
 tool, and Core ignores both settings.

@@ -111,7 +111,8 @@ class ProjectRehearsal(host.HostRehearsal):
     def initialize_core(self):
         Rehearsal.initialize_core(self)
         self.name_folder(self.conversation); self.refresh_manifest()
-        # What the four live chats already have: the active row of their project.
+        # What a chat with a project already has: its project and the opt-in to the
+        # command, which the release before checks at every start.
         identity = [[str(path), path.stat().st_dev, path.stat().st_ino, path.stat().st_uid]
                     for path in (self.mapped, self.mapped / '.git', self.mapped / '.git')]
         core = self.package.data / 'core.sqlite3'
@@ -119,6 +120,7 @@ class ProjectRehearsal(host.HostRehearsal):
             db.execute('INSERT INTO workspace_projects(id,owner_id,conversation_id,generation,active,identity_json) '
                        'VALUES(?,?,?,1,1,?)', (PROJECT, self.owner, self.conversation,
                                                json.dumps(identity, separators=(',', ':'))))
+            db.execute('INSERT INTO workspace_exec_profiles VALUES(?,?,?,1,1)', (PROJECT, self.owner, self.conversation))
         db.close()
         for path in self.package.data.glob('core.sqlite3*'):
             os.chown(path, self.package.authority_uid, GID)
