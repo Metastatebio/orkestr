@@ -302,8 +302,7 @@ The train publishes the root-owned `orkestr-installed-capabilities-v2`
 inventory and records the payload digest alongside the artifact digest in
 the current accepted release. Each installed entry binds the package root
 to its reviewed manifest, permission policy and complete file inventory.
-See the [runtime ADR](../docs/architecture/0004-capability-runtime.md#mcp-gateway-discovery-and-runner-custody)
-and the [runner ABI](../capabilities/README.md#host-tool-runner-abi).
+See the [runner ABI](../capabilities/README.md#host-tool-runner-abi).
 
 ## Diagnostics on an installed service
 

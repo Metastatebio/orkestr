@@ -15,10 +15,9 @@ the exact candidate has been tested and approved.
 |---|---|
 | [0001](0001-repositories-and-boundaries.md) | Repositories and boundaries |
 | [0002](0002-language-policy.md) | Language policy |
-| [0003](0003-capability-model.md) | Capability model |
-| [0004](0004-capability-runtime.md) | Capability runtime |
 | [0005](0005-release-lock-and-deploys.md) | Release lock and deploys |
 | [0006](0006-autonomy-and-escalation.md) | Autonomy and escalation |
 | [0007](0007-hygiene-and-ci-guardrails.md) | Hygiene and CI guardrails |
 
-These decisions describe the target.
+These decisions describe the target. ADR 0003 and 0004 described a capability runtime
+that was never switched on. They are gone with it; their numbers stay unused.

@@ -25,9 +25,8 @@ Depends on: `crates/contracts` (manifest validator). Used by: Core's capability 
 
 ## Details
 
-The [v1 manifest contract](../crates/contracts/src/capability/) implements
-[ADR 0003](../docs/architecture/0003-capability-model.md). Put `orkestr.yaml`
-in the capability directory. The [four synthetic fixtures](../tests/contracts/capability/v1/)
+This is the [v1 manifest contract](../crates/contracts/src/capability/).
+Put `orkestr.yaml` in the capability directory. The [four synthetic fixtures](../tests/contracts/capability/v1/)
 show the manifest for each kind and the corresponding Codex and Claude metadata.
 The samples describe a simulated granted session. Core owns effective grants.
 
@@ -109,7 +108,7 @@ v1 sets these rules for each operation:
   `core:deliver:operator-alert` permits a successful runner to return an
   `operator_alerts` array alongside its result. An entry can carry the exact
   text of one prerendered batch. The broker passes this array
-  to Core only in settlement. See [private dispatch](../docs/v2/capability-dispatch.md#operator-post-effect).
+  to Core only in settlement.
 
 ## Desk and attachment capabilities (ORK-921 W1-07)
 
