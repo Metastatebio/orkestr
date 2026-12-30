@@ -1200,6 +1200,39 @@ test('a missing number is not asked for with every message, and a group notice a
   await fixture.transport.close();
 });
 
+test('a reply brings the text of its quoted message to a Core that takes it, and to no other', async () => {
+  const picture = '/9j/4AAQSkZJRgABAQAAAQABAAD';
+  const quotes: [Partial<ProviderMessage>, string | undefined][] = [
+    [{ body: 'All chats use the new model.' }, 'All chats use the new model.'],
+    [{ body: '👍'.repeat(600) }, '👍'.repeat(500)],
+    [{ body: '' }, undefined],
+    [{ type: whatsapp.MessageTypes.IMAGE, body: picture, rawData: { body: picture, caption: 'The plan' } }, 'The plan'],
+    [{ type: whatsapp.MessageTypes.DOCUMENT, body: picture, rawData: { body: picture, filename: 'plan.pdf' } }, 'plan.pdf'],
+    [{ type: whatsapp.MessageTypes.VOICE, rawData: {} }, 'voice note'],
+    [{ type: whatsapp.MessageTypes.LOCATION, body: picture, rawData: { body: picture, lat: 1, lng: 2 } }, '[Location] 1/2'],
+    [{ type: whatsapp.MessageTypes.ORDER, body: 'order' }, undefined],
+  ];
+  for (const takes of [true, false]) {
+    const core = new MockCore();
+    const answer = core.request.bind(core);
+    core.request = async (...call) => {
+      const result = await answer(...call);
+      return takes && record(result.value) ? { ...result, value: { ...result.value, quote_text: true } } : result;
+    };
+    const fixture = await setup(core);
+    await ready(fixture);
+    for (const [quoted, wanted] of quotes) {
+      core.reports = [];
+      await fixture.transport.replay(message({ hasQuotedMsg: true, getQuotedMessage: async () => message(quoted) }));
+      const [report] = core.reports;
+      assert(report?.kind === 'inbound_event' && report.change.type === 'message');
+      assert.deepEqual(report.change.quote, { state: 'resolved', provider_message_id: 'original-message',
+        ...(takes && wanted && { text: wanted }) });
+    }
+    await fixture.transport.close();
+  }
+});
+
 const POLL = { type: whatsapp.MessageTypes.POLL_CREATION, body: 'Which day?',
   rawData: { pollName: 'Which day?', pollOptions: [{ name: 'Monday', localId: 0 }] } };
 
