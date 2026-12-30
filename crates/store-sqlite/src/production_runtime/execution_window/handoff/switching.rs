@@ -2,6 +2,10 @@
 //! This is never a retirement witness: Runtime must still reap every original.
 use super::*;
 
+/// The ended Deep runs of one window's context. A join with the view would
+/// build it over every run first.
+const TERMINAL_DEEP: &str = "SELECT count(*) FROM production_runs r WHERE r.context_id=? AND r.incarnation_id=? AND r.role='deep' AND EXISTS(SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=r.id)";
+
 impl Store {
     /// Validate the current caller and intent before closing another thread.
     /// A historical identical receipt is read evidence, never launch authority.
@@ -79,7 +83,7 @@ impl Store {
         ) else {
             return Ok(false);
         };
-        let terminal_deep: i64 = sqlx::query_scalar("SELECT count(*) FROM production_runs r JOIN production_terminal_evidence t ON t.run_id=r.id WHERE r.context_id=? AND r.incarnation_id=? AND r.role='deep'")
+        let terminal_deep: i64 = sqlx::query_scalar(TERMINAL_DEEP)
             .bind(&context).bind(&incarnation).fetch_one(&mut *tx).await.map_err(db)?;
         let unresolved: i64 = sqlx::query_scalar("SELECT count(*) FROM production_runs r WHERE r.context_id=? AND r.incarnation_id=? AND NOT EXISTS(SELECT 1 FROM production_terminal_evidence t WHERE t.run_id=r.id)")
             .bind(&context).bind(&incarnation).fetch_one(&mut *tx).await.map_err(db)?;
@@ -92,4 +96,15 @@ impl Store {
         tx.commit().await.map_err(db)?;
         Ok(ready)
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn the_ended_runs_of_one_window_are_found_by_its_context() {
+    crate::query_plan_tests::assert_indexed(
+        TERMINAL_DEEP,
+        2,
+        &["SEARCH r USING INDEX production_runs_context_lookup (context_id=?)"],
+    )
+    .await;
 }
