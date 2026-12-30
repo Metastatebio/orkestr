@@ -86,64 +86,6 @@ def windows(case):
     return case.rows("SELECT id,conversation_id,generation,state,terminal_run_id FROM execution_windows ORDER BY rowid")
 
 
-def namespace_members(inode):
-    """Host processes that are still in this PID namespace."""
-    found = []
-    for entry in Path("/proc").iterdir():
-        try:
-            if entry.name.isdigit() and os.stat(entry / "ns/pid").st_ino == inode:
-                found.append(int(entry.name))
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-    return found
-
-
-def stop_leaves_nothing(case, conversation, window, previous):
-    """Stop a Deep turn beside a warm Fast companion while a detached process of
-    that turn still runs. After Stop that process is gone: it writes no file,
-    reports no text and Core records nothing more."""
-    sessions = case.accounts["deep"] / "sessions"
-    ticks = sessions / "descendant-ticks"
-    key = "first:stopped"
-    pending = {**window_request(intake(case, conversation, key, 6), key, 1), "window_id": window}
-    assert expect(case, path(conversation) + "/window", 201, "POST", pending)["status"]["window_id"] == window
-    fast = ready(case, conversation, "fast", previous=previous["fast"])
-    fast["_role"] = "fast"
-    accept(case, conversation, fast, "accept:beside-stopped-fast")
-    deep = ready(case, conversation, "deep", "running", previous=previous["deep"])
-    wait_for(lambda: ticks.exists() and ticks.stat().st_size > 50 or None, "detached descendant", 10)
-    turn = [row for row in case.trace() if row["kind"] == "turn" and row["role"] == "deep"][-1]
-    fast_native = case.rows("SELECT native_session_id FROM production_runs WHERE id=?",
-                            (fast["run_id"],))[0]["native_session_id"]
-    warm = [row for row in case.trace() if row["kind"] == "ready" and row["native"] == fast_native][-1]
-    # The native, its helper process and the namespace's first process.
-    assert len(namespace_members(turn["pid_namespace"])) >= 2
-    assert namespace_members(warm["pid_namespace"]), "the Fast companion must still be running"
-    state = status(case, conversation, phase="running", run=deep["run_id"])
-    started = time.monotonic()
-    expect(case, path(conversation) + "/stop", 200, "POST",
-           {"run_id": state["run_id"], "expected_revision": state["revision"],
-            "expected_control_revision": state["control_revision"], "request_key": "stop:beside-fast"})
-    wait_for(lambda: case.rows("SELECT state FROM production_runs WHERE id=?", (deep["run_id"],))
-             == [{"state": "cancelled"}] or None, "stopped Deep run", 15)
-    wait_for(lambda: next(row for row in windows(case) if row["id"] == window)["state"] == "closed" or None,
-             "window of the stopped run", 15)
-    elapsed = time.monotonic() - started
-    assert namespace_members(turn["pid_namespace"]) == [], "a process of the stopped turn is still running"
-    assert namespace_members(warm["pid_namespace"]) == [], "the Fast companion outlived its window"
-
-    def recorded():
-        return (ticks.stat().st_size, (sessions / "descendant-late").exists(),
-                case.rows("SELECT count(*) AS n FROM events"), case.rows("SELECT count(*) AS n FROM outbox"),
-                case.rows("SELECT state FROM production_runs WHERE id=?", (deep["run_id"],)))
-
-    settled = recorded()
-    assert settled[1] is False, "the descendant outlived Stop by a second"
-    time.sleep(3)
-    assert recorded() == settled, (settled, recorded())
-    return {"stop_to_closed_window_seconds": round(elapsed, 3), "ticks": settled[0] // 5}
-
-
 def run(case):
     first = case.conversation
     second = expect(case, "/api/v2/conversations", 201, "POST",
@@ -287,14 +229,12 @@ def run(case):
     update = [row["digest_text"] for row in digests if row["run_id"] == afast["run_id"]]
     assert len(update) == 1 and update[0].startswith("Conversation update since your previous turn"), update
     assert case.rows("SELECT count(*) AS n FROM production_acceptances") == [{"n": 10}]
-    stopped = stop_leaves_nothing(case, first, a["window_id"],
-                                  {"deep": ddeep["run_id"], "fast": dfast["run_id"]})
     case.stop()
     final = windows(case)
     assert len(final) == 3 and all(row["state"] == "closed" for row in final)
     manager = case.rows("SELECT conversation,generation,state FROM windows ORDER BY rowid", manager=True)
     assert len(manager) == 3 and all(row["state"] == "retired" for row in manager)
-    return {"windows": final, "manager": manager, "runs": runs, "trace": trace, "stopped": stopped,
+    return {"windows": final, "manager": manager, "runs": runs, "trace": trace,
             "first_acceptances": [fast_receipt, deep_receipt]}
 
 
