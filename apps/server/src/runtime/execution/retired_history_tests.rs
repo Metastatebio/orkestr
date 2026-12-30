@@ -45,12 +45,12 @@ async fn mounted_route_reads_the_original_retired_run() {
     let id = f.conversation.to_string();
     let selected = run.to_string();
     let response = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
-            let mut stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-            write!(stream, "GET /api/v2/conversations/{id}/execution?run_id={selected} HTTP/1.1\r\nHost: {AUTHORITY}\r\nCookie: orkestr_v2_session={COOKIE}\r\nConnection: close\r\n\r\n")?;
-            let mut response = String::new();
-            stream.read_to_string(&mut response)?;
+        let mut stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        write!(stream, "GET /api/v2/conversations/{id}/execution?run_id={selected} HTTP/1.1\r\nHost: {AUTHORITY}\r\nCookie: orkestr_v2_session={COOKIE}\r\nConnection: close\r\n\r\n")?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response)?;
         Ok(response)
     }).await;
     server.abort();
