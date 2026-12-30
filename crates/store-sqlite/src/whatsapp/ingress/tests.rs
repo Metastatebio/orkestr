@@ -799,7 +799,7 @@ mod review_regressions {
 
     #[tokio::test]
     async fn an_older_core_can_read_a_held_reply_to_an_unknown_message() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let (store, owner, _, session) = setup(&dir.db()).await;
         let hold = |held: bool| {
             store.set_whatsapp_intake(&owner, group().binding_id, BindingState::Enabled, held)
