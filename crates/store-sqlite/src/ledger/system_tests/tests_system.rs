@@ -480,6 +480,22 @@ async fn continuations_that_unblock_each_other_stop_at_the_hop_limit() {
     let dependency = &detail.dependencies[0];
     assert_eq!(dependency.state, DependencyState::Satisfied);
     assert!(dependency.satisfied_system_id.is_some());
+
+    // The chat counts as stopped, also after it withdrew the question.
+    let owner = lab.case.owner().to_string();
+    let stopped = async || {
+        let mut c = lab.store().pool.acquire().await.unwrap();
+        let chats = super::system_limits::stopped(&mut c, &owner).await;
+        chats.unwrap().len()
+    };
+    assert_eq!(stopped().await, 1);
+    let withdraw = LedgerCommand::RequestCancel(RequestCancel {
+        request_id: request.id,
+        reason: None,
+        expected_request_revision: None,
+    });
+    lab.agent("withdraw", withdraw).await.unwrap();
+    assert_eq!(stopped().await, 1);
     lab.finish().await;
 }
 

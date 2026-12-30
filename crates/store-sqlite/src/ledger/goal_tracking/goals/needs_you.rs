@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::{
-    ledger::{needs_you_chat, query, task_center::visible},
+    ledger::{needs_you_chat, query, system_limits, task_center::visible},
     timers::zoned,
 };
 use orkestr_v2_contracts::ledger::RequestState;
@@ -60,20 +60,37 @@ pub(crate) async fn draft_needs_you(
     Ok(news.then_some((key, text)))
 }
 
-/// Chat and text of every open question, the oldest first. Then what blocks an active goal on
-/// the owner in a chat that has no question. A goal that waits for a later date is left out.
+/// The day makes a later stop a new line.
+fn stopped_line(last: i64) -> String {
+    let day = read::owner_date(last);
+    format!("automatic work has stopped after too many tries, the last on {day}. Write \"continue\" in that chat if it should go on.")
+}
+
+/// Chat and text of every open question, the earliest deadline first. Then the chats whose
+/// automatic work is stopped by its limit. Then what blocks an active goal on the owner, unless
+/// the blocker names an open question of its chat (R-12). A goal that waits for a later date is
+/// left out.
 async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String)>> {
     let answered = needs_you_chat::answered(c, owner, None).await?;
-    let cards = query::needs_you(c, owner, query::OLDEST_FIRST, &answered, None).await?;
+    let cards = query::needs_you(c, owner, query::DEADLINE_FIRST, &answered, None).await?;
     let (mut items, mut asked) = (Vec::new(), HashSet::new());
     for card in cards {
         let request = card.request;
-        if request.state == RequestState::Open && request.expires_ms.is_none_or(|end| end > now) {
-            asked.insert(request.conversation_id.to_string());
+        if request.state == RequestState::Open
+            && request.expires_ms.is_none_or(|end| end > now)
+            && !system_limits::chat_decides(&request.request_key)
+        {
+            asked.insert((request.conversation_id.to_string(), request.short_ref));
             let chat = card.conversation_title.unwrap_or_default();
             items.push((chat, request.question));
         }
     }
+    let stopped = system_limits::stopped(c, owner).await?;
+    items.extend(
+        stopped
+            .into_iter()
+            .map(|(chat, last)| (chat, stopped_line(last))),
+    );
     let goals: Vec<(String, String, String)> = sqlx::query_as(&visible(&format!(
         "SELECT g.conversation_id,v.name,g.state
          FROM ledger_goals g JOIN visible v ON v.conversation_id=g.conversation_id
@@ -89,12 +106,14 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String
     .await
     .map_err(unavailable)?;
     for (id, chat, state) in goals {
-        if asked.contains(&id) {
-            continue;
-        }
         let state: GoalState = serde_json::from_str(&state).map_err(unavailable)?;
         for blocker in &state.blockers {
-            if matches!(blocker, GoalBlocker::Named(b) if b.on() == Some(BlockedOn::Owner)) {
+            let mut words = blocker
+                .text()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+            if matches!(blocker, GoalBlocker::Named(b) if b.on() == Some(BlockedOn::Owner))
+                && !words.any(|word| asked.contains(&(id.clone(), word.to_owned())))
+            {
                 items.push((chat.clone(), blocker.text().to_owned()));
             }
         }

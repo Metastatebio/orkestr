@@ -108,6 +108,38 @@ pub(crate) async fn chain(c: &mut Conn, owner: &str, conversation: &str) -> Resu
     i64::try_from(count).map_err(unavailable)
 }
 
+/// Chats whose automatic work is stopped by the chain limit now, with the time of the last run:
+/// since then Core asked for a direction for an open task, or dropped or holds back its
+/// continuation, and the owner wrote nothing.
+pub(crate) async fn stopped(c: &mut Conn, owner: &str) -> Result<Vec<(String, i64)>> {
+    let chats: Vec<(String, String, i64)> = sqlx::query_as(&super::task_center::visible(
+        "SELECT v.conversation_id,v.name,x.at FROM visible v JOIN (
+           SELECT conversation_id AS id,max(admitted_ms) AS at FROM ledger_system_continuations
+           WHERE owner_id=?1 AND admitted_ms IS NOT NULL GROUP BY 1) x ON x.id=v.conversation_id
+         WHERE EXISTS(SELECT 1 FROM ledger_tasks t WHERE t.owner_id=?1 AND t.conversation_id=x.id
+           AND t.lifecycle IN ('planned','active') AND (
+             EXISTS(SELECT 1 FROM ledger_requests r WHERE r.owner_id=?1 AND r.task_id=t.id
+               AND substr(r.request_key,1,11)='system-hop:' AND (r.state='open' OR r.created_ms>=x.at))
+             OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.owner_id=?1 AND s.task_id=t.id
+               AND (s.deferral='needs_direction' OR EXISTS(SELECT 1 FROM ledger_events e
+                 WHERE e.owner_id=?1 AND e.entity='continuation' AND e.entity_id=s.id
+                   AND e.event='continuation.system_replaced_by_direction' AND e.occurred_ms>=x.at)))))
+         ORDER BY v.name",
+    ))
+    .bind(owner)
+    .fetch_all(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let mut stopped = Vec::new();
+    for (id, name, last) in chats {
+        let limits = limits_for_deadline(c, owner, &id).await?;
+        if !limits.disabled() && chain(c, owner, &id).await? >= i64::from(limits.max_hops) {
+            stopped.push((name, last));
+        }
+    }
+    Ok(stopped)
+}
+
 /// Whether the task waits for the owner's direction (an open blocking
 /// `direction` request).
 pub(crate) async fn needs_direction(c: &mut Conn, owner: &str, task: LedgerTaskId) -> Result<bool> {
@@ -166,7 +198,7 @@ pub(crate) async fn open_direction(
         "{} was continued automatically {max_hops} times in a row without you; the next step was {step}. Should it continue, and how?",
         task.short_ref
     );
-    let context = "Automatic continuations stop at this limit so they cannot loop. Nothing reserved to you was approved by them.";
+    let context = "Automatic continuations stop at this limit so they cannot loop. Nothing reserved to you was approved by them. Any message of the owner in this chat lifts the limit; what was stopped does not come back by itself: then plan the checks that are still needed again and withdraw this question.";
     let asked = SystemRequest {
         action: None,
         request_key: &request_key,
@@ -186,6 +218,11 @@ pub(crate) async fn open_direction(
         now,
     )
     .await
+}
+
+/// Core asked this because an automatic continuation stopped. The chat decides it, not the owner.
+pub(crate) fn chat_decides(request_key: &str) -> bool {
+    request_key.starts_with("system-hop:") || request_key.starts_with("system-cut:")
 }
 
 /// The next step a system continuation of `cause` was for, in a question.

@@ -8,14 +8,14 @@ use orkestr_v2_contracts::{AgentTimerCreate, AgentTimerSchedule, InputAuthor};
 
 const HOUR: i64 = 3_600_000;
 
-async fn supervisor(lab: &Lab) -> Store {
+pub(super) async fn supervisor(lab: &Lab) -> Store {
     lab.store()
         .authorize_timer_supervisor(lab.case.token())
         .await
         .unwrap()
 }
 
-async fn due_now(store: &Store) {
+pub(super) async fn due_now(store: &Store) {
     sqlx::query(
         "UPDATE ledger_system_continuations SET due_ms=1,retry_ms=NULL WHERE state='scheduled'",
     )
@@ -33,7 +33,11 @@ async fn row(store: &Store, id: LedgerContinuationId) -> LedgerSystemContinuatio
     super::rows::system_continuation(&row).unwrap()
 }
 
-async fn scheduled_wait(lab: &Lab, key: &str, task: LedgerTaskId) -> LedgerContinuationId {
+pub(super) async fn scheduled_wait(
+    lab: &Lab,
+    key: &str,
+    task: LedgerTaskId,
+) -> LedgerContinuationId {
     let receipt = lab.agent(key, wait(task, lab_now() + HOUR)).await.unwrap();
     receipt.system_continuation.unwrap().id
 }
@@ -101,7 +105,9 @@ async fn a_revoked_agent_grant_holds_admission() {
 
 /// Three automatic continuations admitted (and run, with a member's
 /// follow-up between them), then two more waits come due at the limit.
-async fn at_the_limit(lab: &mut Lab) -> (Store, Vec<LedgerTaskId>, [LedgerContinuationId; 2]) {
+pub(super) async fn at_the_limit(
+    lab: &mut Lab,
+) -> (Store, Vec<LedgerTaskId>, [LedgerContinuationId; 2]) {
     let mut tasks = Vec::new();
     for name in ["a", "b", "c", "d", "e"] {
         tasks.push(lab.task(name).await);
@@ -156,7 +162,7 @@ async fn system_inputs(lab: &Lab) -> i64 {
         .await
 }
 
-async fn direction(lab: &Lab) -> LedgerRequest {
+pub(super) async fn direction(lab: &Lab) -> LedgerRequest {
     let id: String = sqlx::query_scalar("SELECT id FROM ledger_requests WHERE kind='direction'")
         .fetch_one(&lab.store().pool)
         .await

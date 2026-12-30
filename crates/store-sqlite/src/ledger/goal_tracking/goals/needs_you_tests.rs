@@ -1,5 +1,6 @@
 use super::*;
 use crate::ledger::tests_fixture::*;
+use orkestr_v2_contracts::InputAuthor;
 use serde_json::json;
 
 const LINK: &str = "https://core.example.test/#ledger";
@@ -112,10 +113,41 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
     assert_eq!(draft(evening(0) + 60_000).await, None, "once a day");
     assert_eq!(draft(evening(1)).await, None, "nothing new");
 
-    // The question takes the place of the blocker, and leaves with its answer.
+    // A question does not hide the other waits of its chat. A blocker that names it is said once.
     let open = lab.open("ask", ask("form", None)).await;
+    let text = draft(evening(1)).await.unwrap().1;
+    assert!(text.contains(": Which value for form?\n") && text.contains(": Sign the form\n"));
+    let named = |n: &str| {
+        let blockers = json!([{"text": format!("Sign the form ({n})"), "owner": "owner"}]);
+        goal(json!({"blockers": blockers}))
+    };
+    lab.agent("other", named(&format!("{}0", open.short_ref)))
+        .await
+        .unwrap();
+    assert!(draft(evening(1)).await.unwrap().1.contains("Sign the form"));
+    lab.agent("named", named(&open.short_ref)).await.unwrap();
+
+    // The earliest deadline is first. What Core asked about a stopped continuation is not listed.
+    let end = evening(3) + 24 * 60 * 60 * 1000;
+    for (key, expires_ms) in [
+        ("late", Some(end)),
+        ("soon", Some(end - 1)),
+        ("system-hop:x", None),
+    ] {
+        let ask = RequestOpen {
+            expires_ms,
+            ..ask(key, None)
+        };
+        lab.open(key, ask).await;
+    }
     let text = write(evening(1)).await;
-    assert!(text.contains(": Which value for form?\n") && !text.contains("Sign the form"));
+    let line = |key: &str| text.find(&format!(": Which value for {key}?\n"));
+    assert!(line("soon").unwrap() < line("late").unwrap());
+    assert!(line("late").unwrap() < line("form").unwrap());
+    assert_eq!(line("system-hop:x"), None);
+    assert!(!text.contains("Sign the form"));
+
+    // The blocker is back when its question is answered.
     lab.owner(
         "answer",
         respond(
@@ -138,9 +170,55 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
         .unwrap();
     let mut c = lab.store().pool.acquire().await.unwrap();
     let owner = lab.case.owner().to_string();
-    assert_eq!(open_items(&mut c, &owner, 0).await, 0);
-    assert_eq!(open_items(&mut c, &owner, 1).await, 1);
+    assert_eq!(open_items(&mut c, &owner, 0).await, 2);
+    assert_eq!(open_items(&mut c, &owner, 1).await, 3);
     drop(c);
+    lab.finish().await;
+}
+
+/// At its limit a chat has one plain line, until the owner writes there. Then its checks run again.
+#[tokio::test]
+async fn a_chat_stopped_by_its_limit_is_listed_until_the_owner_writes() {
+    use crate::ledger::tests_system_rules::*;
+    let mut lab = Lab::new().await;
+    let owner = lab.case.owner().to_string();
+    let texts = async |lab: &Lab| -> Vec<String> {
+        let mut c = lab.store().pool.acquire().await.unwrap();
+        let items = open(&mut c, &owner, now_ms()).await.unwrap();
+        items.into_iter().map(|(_, text)| text).collect()
+    };
+    let (sup, tasks, _) = at_the_limit(&mut lab).await;
+    let last = lab.count("SELECT max(admitted_ms) FROM ledger_system_continuations");
+    let line = stopped_line(last.await);
+    // Two checks were stopped and Core asked its question: one line, not the question.
+    assert_eq!(texts(&lab).await, [line.as_str()]);
+
+    // Limits of 0 that nobody chose still start a few tasks and stop. Those of the owner are off.
+    for (chosen, listed) in [(0, 1), (now_ms() * 2, 0)] {
+        let sql = "INSERT OR REPLACE INTO ledger_system_limits
+            SELECT owner_id,conversation_id,0,0,0,? FROM ledger_enrollments";
+        let zeros = sqlx::query(sql).bind(chosen);
+        zeros.execute(&lab.store().pool).await.unwrap();
+        assert_eq!(texts(&lab).await.len(), listed);
+    }
+    let default = sqlx::query("DELETE FROM ledger_system_limits");
+    default.execute(&lab.store().pool).await.unwrap();
+
+    // The chat withdraws the question: still stopped, still listed.
+    let cancel = json!({"kind": "request.cancel", "request_id": direction(&lab).await.id});
+    lab.agent("withdraw", serde_json::from_value(cancel).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(texts(&lab).await, [line.as_str()]);
+
+    lab.message("go", "continue", Some(InputAuthor::Owner))
+        .await;
+    assert_eq!(texts(&lab).await, [""; 0]);
+    scheduled_wait(&lab, "again", tasks[3]).await;
+    due_now(lab.store()).await;
+    let tick = sup.advance_ledger_system(false, &[]).await.unwrap();
+    assert_eq!((tick.admitted, tick.closed), (1, 0));
+    assert_eq!(texts(&lab).await, [""; 0]);
     lab.finish().await;
 }
 
