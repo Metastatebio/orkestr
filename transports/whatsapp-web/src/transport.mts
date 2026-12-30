@@ -12,6 +12,7 @@ import type { CorePort } from './core-peer.mjs';
 import type { GroupJournal } from './group-journal.mjs';
 import { GroupCommands } from './groups.mjs';
 import { editTime } from './gap-changes.mjs';
+import { droppedType, readableText } from './message-text.mjs';
 import { ACK_PLAYED, ACK_SERVER, createMessageMedia, type Provider, type ProviderMessage } from './provider.mjs';
 import { MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, sameChat, sequence, sha256, stableId, timed, wireId } from './wire.mjs';
 
@@ -68,6 +69,8 @@ export interface SessionObserver {
    * the lookup of the sender kept failing (`lookup_failed`, the message stays unconfirmed).
    */
   senderUnmatched?(problem: 'unknown' | 'lookup_failed', bindingId: string, senderId: string): void;
+  /** A message somebody sent is of a type that nobody passes on. `type` carries no message content. */
+  messageDropped?(type: string, chatId: string): void;
   /** A provider send call ended without a usable message. `reason` carries no message content. */
   sendUnclear?(reason: string, epoch: string): void;
   /** Read receipts, "typing…" or Core's list for them started to fail. */
@@ -149,6 +152,7 @@ export class WhatsAppTransport implements ReplaySession {
   readonly #unclearSends = new Map<string, UnclearSend[]>();
   readonly #observations = new Map<string, ChatObservations>();
   readonly #held = new Map<string, (() => void)[]>();
+  readonly #votedChats = new Set<string>();
   readonly #groups: GroupCommands;
   readonly #mediaQueue: (() => void)[] = [];
   #mediaActive = 0;
@@ -197,6 +201,19 @@ export class WhatsAppTransport implements ReplaySession {
     provider.on('message_edit', (message, text) => this.#observe(() => this.#gated(chatOf(message), () => this.#inbound(message, 'edit', text))));
     provider.on('message_revoke_everyone', (message, previous) => this.#observe(() => this.#gated(chatOf(previous ?? message),
       () => this.#inbound(previous ?? message, 'delete', undefined, message))));
+    // The library reports what this device cannot read here, such as a view-once photo, and not as a message.
+    provider.on('message_ciphertext', message => {
+      const { subtype } = record(message.rawData) ? message.rawData : {};
+      if (typeof subtype === 'string' && subtype.endsWith('_unavailable_fanout')) this.#dropped(message, subtype);
+    });
+    provider.on('message_ciphertext_failed', message => this.#dropped(message, message.type));
+    provider.on('vote_update', ({ parentMessage }) => {
+      // A poll can bring many votes, and every change of mind is one more.
+      const chat = chatOf(parentMessage);
+      if (this.#votedChats.has(chat)) return;
+      this.#votedChats.add(chat);
+      this.observer.messageDropped?.('poll_vote', chat);
+    });
     provider.on('message_ack', (message, ack) => this.#observe(() => this.#ack(message, ack)));
   }
 
@@ -214,6 +231,11 @@ export class WhatsAppTransport implements ReplaySession {
     }).catch(() => {
       if (!this.signal.aborted) this.core.close();
     });
+  }
+
+  #dropped(message: ProviderMessage, type: unknown) {
+    const dropped = message.fromMe ? undefined : droppedType(type);
+    if (dropped) this.observer.messageDropped?.(dropped, chatOf(message));
   }
 
   #status(state: SessionState) {
@@ -598,22 +620,28 @@ export class WhatsAppTransport implements ReplaySession {
     const raw = record(message.rawData) ? message.rawData : {};
     // The library shows no caption for a file it cannot download.
     const caption = mediaKind && !message.hasMedia ? (typeof raw.caption === 'string' ? raw.caption : '') : message.body;
-    const text = editText ?? caption;
+    // Core takes contact cards, locations and polls as the text they are turned into.
+    const readable = type === 'message' ? readableText(message) : undefined;
+    const providerClass = readable === undefined ? message.type : 'chat';
+    const text = editText ?? readable ?? caption;
     const observation: InboundObservation = {
       ...chat, session_epoch: this.physical.epoch, event_id: eventId, provider_message_id: providerId,
       sender_id: wireId(senderId) ? senderId : null, from_me: message.fromMe, observed_at_ms: observed, change: type,
-      provider_class: message.type, media_kind: mediaKind ?? null,
+      provider_class: providerClass, media_kind: mediaKind ?? null,
     };
     const route = await this.#routeInbound(observation, () => { if (type === 'message') this.observer.bound?.(chatId, message); });
     // An aborted session yields null without asking Core, so check it first.
     if (this.signal.aborted) return false;
-    if (!route) return true;
+    if (!route) {
+      if (type === 'message' && providerClass !== 'chat' && !mediaKind) this.#dropped(message, message.type);
+      return true;
+    }
     if ('unresolved' in route) return this.core.signal.aborted ? false : 'held';
     // Core already holds this event's outcome. A held event can still need its media.
     if (route.settled) return true;
     const { scope } = route;
     const fail = (code: FailureCode) => { this.#failure({ operation: 'inbound', scope, event_id: eventId }, code); };
-    if (!wireId(senderId) || missingMutationKey || (type !== 'delete' && message.type !== 'chat' && !mediaKind)) {
+    if (!wireId(senderId) || missingMutationKey || (type !== 'delete' && providerClass !== 'chat' && !mediaKind)) {
       fail('unsupported_message_class');
       return this.#confirmed(observation);
     }

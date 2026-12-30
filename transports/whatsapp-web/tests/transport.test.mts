@@ -1016,11 +1016,13 @@ function listedByPhone(phone: string) {
 function watched() {
   const finals: Promise<Final>[] = [];
   const problems: string[][] = [];
+  const dropped: string[][] = [];
   const observer: SessionObserver = {
     inbound: (_chat, _message, final) => { finals.push(final); },
     senderUnmatched: (...problem) => { problems.push(problem); },
+    messageDropped: (...message) => { dropped.push(message); },
   };
-  return { finals, problems, observer };
+  return { finals, problems, dropped, observer };
 }
 
 const named = (id: string) => message({ id: { ...message().id, _serialized: id } });
@@ -1195,5 +1197,64 @@ test('a missing number is not asked for with every message, and a group notice a
   await Promise.all(seen.finals);
   assert.deepEqual(listed.matches, [null, null]);
   assert.deepEqual(fixture.provider.phoneCalls, ['456@lid']);
+  await fixture.transport.close();
+});
+
+const POLL = { type: whatsapp.MessageTypes.POLL_CREATION, body: 'Which day?',
+  rawData: { pollName: 'Which day?', pollOptions: [{ name: 'Monday', localId: 0 }] } };
+
+test('contact cards, locations and polls follow the path of a typed message, in order', async () => {
+  const listed = listedByPhone('10000000001@c.us');
+  const seen = watched();
+  const fixture = await setup(listed.attach(new MockCore()), epoch, undefined, 1000, seen.observer);
+  fixture.provider.phones.set('456@lid', '10000000001@c.us');
+  await ready(fixture);
+  const kinds: Partial<ProviderMessage>[] = [
+    { type: whatsapp.MessageTypes.CONTACT_CARD, body: 'BEGIN:VCARD',
+      rawData: { body: 'BEGIN:VCARD\nTEL:+1 000 000 0002\nEND:VCARD', vcardFormattedName: 'Ada' } },
+    { type: whatsapp.MessageTypes.LOCATION, body: 'cGljdHVyZQ==', rawData: { lat: 1.5, lng: 2.5, body: 'cGljdHVyZQ==' } },
+    POLL,
+    {},
+  ];
+  kinds.forEach((kind, index) => fixture.provider.emit('message_create', { ...named(`kind-${index}`), ...kind }));
+  // The same poll of somebody who is not listed.
+  fixture.provider.emit('message_create', { ...named('stranger'), ...POLL, author: '789@lid' });
+  await setImmediate();
+  await Promise.all(seen.finals);
+  assert.deepEqual(fixture.core.reports.flatMap(r => r.kind === 'inbound_event' && r.change.type === 'message' ? [r.change.text] : []), [
+    '[Contact card] "Ada", +1 000 000 0002', '[Location] 1.5/2.5', '[Poll] "Which day?", options: "Monday"', text,
+  ]);
+  assert.deepEqual([...listed.taken.values()], ['1', '2', '3', '4']);
+  assert.deepEqual(seen.problems, [['unknown', scope.binding_id, '789@lid']]);
+  assert.deepEqual(seen.dropped, []);
+  // WhatsApp changes the picture of a location later. That is no new message.
+  const before = reported(fixture.core).length;
+  fixture.provider.emit('message_edit', { ...named('kind-1'), ...kinds[1] }, 'bmV3');
+  await setImmediate();
+  assert.equal(reported(fixture.core).length, before);
+  await fixture.transport.close();
+});
+
+test('a message of a type nobody passes on names its type once and nothing else', async () => {
+  const core = new MockCore();
+  core.request = async () => ({ value: null, bytes: Buffer.alloc(0) });
+  const seen = watched();
+  const fixture = await setup(core, epoch, undefined, 1000, seen.observer);
+  await ready(fixture);
+  const { provider } = fixture;
+  provider.emit('message_create', { ...named('order'), type: whatsapp.MessageTypes.ORDER });
+  provider.emit('message_create', { ...named('own'), type: whatsapp.MessageTypes.ORDER, fromMe: true, to: scope.chat_id });
+  for (const type of [whatsapp.MessageTypes.GROUP_NOTIFICATION, whatsapp.MessageTypes.ALBUM]) {
+    provider.emit('message_create', { ...named(type), type });
+  }
+  const unread = { ...named('unread'), type: whatsapp.MessageTypes.CIPHERTEXT };
+  provider.emit('message_ciphertext', unread);
+  provider.emit('message_ciphertext', { ...unread, rawData: { subtype: 'view_once_unavailable_fanout' } });
+  provider.emit('message_ciphertext_failed', unread);
+  for (let vote = 0; vote < 3; vote += 1) provider.emit('vote_update', { parentMessage: { ...named('poll'), ...POLL } });
+  await setImmediate();
+  await Promise.all(seen.finals);
+  assert.deepEqual(seen.dropped.sort(), [['ciphertext', scope.chat_id], ['order', scope.chat_id], ['poll_vote', scope.chat_id],
+    ['view_once_unavailable_fanout', scope.chat_id]]);
   await fixture.transport.close();
 });
