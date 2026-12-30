@@ -285,3 +285,14 @@ fn a_choice_needs_one_exact_option() {
     assert_eq!(chosen("b", &tricky), None);
     assert_eq!(chosen("other", &tricky).as_deref(), Some("b"));
 }
+
+#[test]
+fn a_quote_of_a_message_core_does_not_know_names_no_request() {
+    use super::agent_snapshot::named_numbers;
+    let reply = |quote: &str| format!("[WhatsApp: Sample]\n\nSample: {quote}\n\nYes");
+    let unknown = r#"[Replying to an earlier message, as WhatsApp quotes it: "R-79: may I?"]"#;
+    assert_eq!(named_numbers(&reply(unknown)), Vec::<i64>::new());
+    let own = r#"[Replying to Orkestr message: "R-79: may I?"]"#;
+    assert_eq!(named_numbers(&reply(own)), [79]);
+    assert_eq!(named_numbers(&format!("{} to R-80", reply(unknown))), [80]);
+}
