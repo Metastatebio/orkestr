@@ -503,11 +503,13 @@ async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_re
             "{receipt:?}"
         );
     }
-    let history = store
-        .message_revision_history(&owner, &conversation, message_id)
-        .await
-        .unwrap();
-    assert_eq!(history.revisions.len(), 2);
+    let revisions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM message_revisions WHERE target_message_id=?")
+            .bind(message_id.to_string())
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+    assert_eq!(revisions, 2);
     store.close().await;
     other.close().await;
 }

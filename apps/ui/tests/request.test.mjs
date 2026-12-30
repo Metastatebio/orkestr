@@ -222,14 +222,10 @@ test('sidebar, read marks and old V1 links are the only sidebar paths',async()=>
     }
 });
 
-test('a message revision is an exact allowed path',async()=>{
-    const conversation='/api/v2/conversations/00000000-0000-4000-8000-00000000000a';
-    const path=`${conversation}/messages/00000000-0000-4000-8000-000000000101/revisions`;
+test('the removed message revision path is refused',async()=>{
+    const path='/api/v2/conversations/00000000-0000-4000-8000-00000000000a/messages/00000000-0000-4000-8000-000000000101/revisions';
     for(const method of ['POST','GET']) {
-        await execute({recv:async()=>({...base,method,path,body:method==='POST'?{}:null,csrf:'synthetic-csrf'})},async(seen)=>{assert.equal(seen,path);return new Response('{}');});
-    }
-    for(const bad of [`${conversation}/messages/not-a-uuid/revisions`,`${path}/extra`,`${path}?limit=1`,`${conversation}/messages/../revisions`]) {
-        await assert.rejects(execute({recv:async()=>({...base,path:bad})},()=>assert.fail('fetch must not run')),/Invalid API path/);
+        await assert.rejects(execute({recv:async()=>({...base,method,path})},()=>assert.fail('fetch must not run')),/Invalid API path/);
     }
 });
 

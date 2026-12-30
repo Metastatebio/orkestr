@@ -9,9 +9,9 @@
 //!   text, and a removal costs no turn.
 //! - The agent has or may have read it: it receives a notice after whatever is
 //!   running now, and decides what the correction means for work already done.
+use crate::digest;
 use crate::intake::{admit_in_transaction, message_origin};
 use crate::production_runtime::retired_inputs::{retire_if_unstarted, InputRetirement};
-use crate::{digest, Store};
 use orkestr_v2_contracts::*;
 use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
 use uuid::Uuid;
@@ -19,7 +19,6 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageRevisionError {
     Invalid,
-    Unauthorized,
     NotFound,
     /// Not the owner's own message: a member's, the assistant's or the system's.
     NotOwnMessage,
@@ -56,7 +55,7 @@ fn runtime(error: orkestr_v2_application::runtime::RuntimeStoreError) -> Message
     }
 }
 
-/// A notice row's request key, which also marks it as not editable.
+/// A notice row's request key, which also marks it as not revisable.
 pub(crate) const NOTICE_KEY_PREFIX: &str = "message-revision:";
 
 /// Who wrote a message decides whether its owner may revise it.
@@ -65,7 +64,7 @@ pub(crate) const NOTICE_KEY_PREFIX: &str = "message-revision:";
 /// sent through the owner's session and timer or relay input, so it proves
 /// nothing here. Only a stated owner author counts, or, for a message without
 /// one, that it was typed in the owner's own browser session.
-pub(crate) fn revisable(request_key: &str, author: Option<&str>, session: Option<&str>) -> bool {
+fn revisable(request_key: &str, author: Option<&str>, session: Option<&str>) -> bool {
     let system = !matches!(message_origin(request_key), "web" | "api");
     !system
         && match author {
@@ -193,7 +192,6 @@ pub(crate) async fn revise_in(
     conversation: &ConversationId,
     message: &MessageId,
     request: &MessageRevisionRequest,
-    authority: Option<(String, String, Option<String>)>,
 ) -> Result<MessageRevisionReceipt> {
     if !request.is_valid() {
         return Err(E::Invalid);
@@ -320,12 +318,6 @@ pub(crate) async fn revise_in(
         .await
         .map_err(store)?;
     let notice_id = admission.receipt.message_id.clone();
-    if let Some((hash, session_kind, service)) = &authority {
-        sqlx::query("INSERT INTO message_request_sources(message_id,owner_id,session_kind,credential_hash,service_credential_id) VALUES(?,?,?,?,?)")
-                .bind(notice_id.to_string()).bind(owner.to_string())
-                .bind(session_kind).bind(hash).bind(service)
-                .execute(&mut *tx).await.map_err(db)?;
-    }
     if let Some(author) = &author {
         sqlx::query("INSERT INTO message_authors(message_id,author) VALUES (?,?)")
             .bind(notice_id.to_string())
@@ -385,17 +377,12 @@ pub(crate) async fn revise_in(
         created_at_ms: clock,
         duplicate: false,
     };
-    let (hash, session_kind) = authority
-        .as_ref()
-        .map_or(("", "whatsapp_peer"), |(hash, kind, _)| {
-            (hash.as_str(), kind.as_str())
-        });
     sqlx::query("INSERT INTO message_revisions(id,owner_id,conversation_id,target_message_id,revision,kind,text,source,request_key,payload_digest,notice_message_id,part,agent_notified,agent_saw_earlier_text,credential_hash,session_kind,created_at_ms,receipt_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
             .bind(revision_id.to_string()).bind(owner.to_string()).bind(conversation.to_string())
             .bind(message.to_string()).bind(receipt.revision).bind(request.kind.as_str())
             .bind(&request.text).bind(request.source.as_str()).bind(&request.request_key).bind(&payload)
             .bind(notice_id.to_string()).bind(i64::from(request.part)).bind(i64::from(agent_notified)).bind(i64::from(agent_saw_earlier_text))
-            .bind(hash).bind(session_kind).bind(clock)
+            .bind("").bind("whatsapp_peer").bind(clock)
             .bind(serde_json::to_string(&receipt).map_err(db)?)
             .execute(&mut *tx).await.map_err(db)?;
     if !request.part {
@@ -417,105 +404,15 @@ pub(crate) async fn revise_in(
     Ok(receipt)
 }
 
-impl Store {
-    /// Record an edit or removal of the owner's own message, atomically with
-    /// the notice the agent receives and the retirement of any unstarted input.
-    pub async fn revise_owner_message(
-        &self,
-        credential: &str,
-        owner: &OwnerId,
-        conversation: &ConversationId,
-        message: &MessageId,
-        request: &MessageRevisionRequest,
-    ) -> Result<MessageRevisionReceipt> {
-        if self.authority.is_some() || credential.is_empty() || credential.len() > 1024 {
-            return Err(E::Unauthorized);
-        }
-        if conversation.0.is_nil() || message.0.is_nil() || !request.is_valid() {
-            return Err(E::Invalid);
-        }
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let hash = digest(credential);
-        let session = sqlx::query("SELECT kind,service_credential_id FROM auth_sessions WHERE token_hash=? AND owner_id=? AND expires_at>unixepoch()")
-            .bind(&hash).bind(owner.to_string()).fetch_optional(&mut *tx).await.map_err(db)?
-            .ok_or(E::Unauthorized)?;
-        let session_kind: String = session.get("kind");
-        let service: Option<String> = session.get("service_credential_id");
-        let receipt = revise_in(
-            &mut tx,
-            owner,
-            conversation,
-            message,
-            request,
-            Some((hash, session_kind, service)),
-        )
-        .await?;
-        if !receipt.duplicate {
-            self.commit_inbox(tx, conversation).await.map_err(db)?;
-        }
-        Ok(receipt)
-    }
-
-    /// The audit record of one message, oldest change first.
-    pub async fn message_revision_history(
-        &self,
-        owner: &OwnerId,
-        conversation: &ConversationId,
-        message: &MessageId,
-    ) -> Result<MessageRevisionHistory> {
-        let original: String = sqlx::query_scalar(
-            "SELECT text FROM messages WHERE id=? AND conversation_id=? AND owner_id=?",
-        )
-        .bind(message.to_string())
-        .bind(conversation.to_string())
-        .bind(owner.to_string())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db)?
-        .ok_or(E::NotFound)?;
-        let rows = sqlx::query("SELECT id,revision,kind,text,source,notice_message_id,part,agent_notified,agent_saw_earlier_text,created_at_ms FROM message_revisions WHERE target_message_id=? AND conversation_id=? AND owner_id=? ORDER BY revision")
-            .bind(message.to_string()).bind(conversation.to_string()).bind(owner.to_string())
-            .fetch_all(&self.pool).await.map_err(db)?;
-        let revisions = rows
-            .iter()
-            .map(|row| {
-                Ok(MessageRevisionEntry {
-                    revision_id: row.get::<String, _>("id").parse().map_err(db)?,
-                    revision: row.get("revision"),
-                    kind: MessageRevisionKind::parse(row.get("kind")).ok_or(E::Unavailable)?,
-                    text: row.get("text"),
-                    source: MessageRevisionSource::parse(row.get("source"))
-                        .ok_or(E::Unavailable)?,
-                    notice_message_id: MessageId(
-                        row.get::<String, _>("notice_message_id")
-                            .parse()
-                            .map_err(db)?,
-                    ),
-                    agent_notified: row.get::<i64, _>("agent_notified") == 1,
-                    agent_saw_earlier_text: row.get::<i64, _>("agent_saw_earlier_text") == 1,
-                    created_at_ms: row.get("created_at_ms"),
-                    part: row.get::<i64, _>("part") == 1,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(MessageRevisionHistory {
-            conversation_id: conversation.clone(),
-            message_id: message.clone(),
-            original_text: original,
-            revisions,
-        })
-    }
-}
-
-/// Snapshot columns for one `messages m` row. `a` and `s` are its author and
-/// request source; revision lookups use the target or notice indexes.
-pub(crate) const SNAPSHOT_COLUMNS: &str = "a.author AS revision_author,s.session_kind AS revision_session,
+/// Snapshot columns for one `messages m` row. `a` is its author; revision
+/// lookups use the target or notice indexes.
+pub(crate) const SNAPSHOT_COLUMNS: &str = "a.author AS revision_author,
  (SELECT json_object('revision',v.revision,'kind',v.kind,'text',v.text,'source',v.source,'revised_at_ms',v.created_at_ms)
   FROM message_revisions v WHERE v.target_message_id=m.id AND v.part=0 ORDER BY v.revision DESC LIMIT 1) AS revision_latest,
  (SELECT json_object('target_message_id',n.target_message_id,'change',json_object('revision',n.revision,'kind',n.kind,'text',n.text,'source',n.source,'revised_at_ms',n.created_at_ms),'agent_notified',json(iif(n.agent_notified=1,'true','false')),'agent_saw_earlier_text',json(iif(n.agent_saw_earlier_text=1,'true','false')),'part',json(iif(n.part=1,'true','false')))
   FROM message_revisions n WHERE n.notice_message_id=m.id) AS revision_notice,
  EXISTS(SELECT 1 FROM message_revisions p WHERE p.target_message_id=m.id AND p.part=1) AS revision_part";
-pub(crate) const SNAPSHOT_JOINS: &str = "LEFT JOIN message_authors a ON a.message_id=m.id LEFT JOIN message_request_sources s ON s.message_id=m.id AND s.owner_id=m.owner_id";
+pub(crate) const SNAPSHOT_JOINS: &str = "LEFT JOIN message_authors a ON a.message_id=m.id";
 
 /// The revision facts of one snapshot row; `None` for a row with none to show.
 pub(crate) fn snapshot_state(row: &SqliteRow) -> Option<MessageRevisionState> {
@@ -526,28 +423,16 @@ pub(crate) fn snapshot_state(row: &SqliteRow) -> Option<MessageRevisionState> {
         .get::<Option<String>, _>("revision_notice")
         .and_then(|json| serde_json::from_str(&json).ok());
     let part_revised: bool = row.get("revision_part");
-    let deleted = latest
-        .as_ref()
-        .is_some_and(|summary| summary.kind == MessageRevisionKind::Delete);
-    let author: Option<String> = row.get("revision_author");
-    let session: Option<String> = row.get("revision_session");
-    let can_revise = !deleted
-        && notice_for.is_none()
-        && revisable(
-            row.get("request_key"),
-            author.as_deref(),
-            session.as_deref(),
-        );
-    (can_revise || part_revised || latest.is_some() || notice_for.is_some()).then_some(
-        MessageRevisionState {
-            can_revise,
-            part_revised,
-            latest,
-            notice_for,
-        },
-    )
+    (part_revised || latest.is_some() || notice_for.is_some()).then_some(MessageRevisionState {
+        part_revised,
+        latest,
+        notice_for,
+    })
 }
 
+#[cfg(test)]
+#[path = "message_revisions_seed.rs"]
+mod seed;
 #[cfg(test)]
 #[path = "message_revisions_tests.rs"]
 mod tests;

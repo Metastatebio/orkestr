@@ -30,7 +30,6 @@ mod tests {
         }))
         .unwrap();
         message.revisions = Some(MessageRevisionState {
-            can_revise: true,
             part_revised: false,
             latest: None,
             notice_for: None,
