@@ -19,6 +19,9 @@ use sqlx::SqliteConnection;
 const MESSAGE_BYTES: usize = 32 * 1024;
 /// Characters of the quoted message shown to the agent: enough to recognise a request.
 const QUOTE_CHARS: usize = 300;
+/// Starts the line for a quoted message Core does not know.
+pub(crate) const QUOTED_BY_WHATSAPP: &str =
+    "[Replying to an earlier message, as WhatsApp quotes it: ";
 
 mod membership;
 mod python_word;
@@ -342,27 +345,6 @@ pub(super) fn says(stored: &str, label: &str, text: &str) -> bool {
     })
 }
 
-/// Drops the text of a quote whose message Core has itself. An older Core cannot read a held
-/// message with such a text, so only the few that need it are stored with it.
-pub(super) async fn drop_known_text(
-    tx: &mut SqliteConnection,
-    binding_id: &str,
-    quote: &mut Option<Quote>,
-) -> Result<()> {
-    let Some(Quote::Resolved { text, .. }) = quote else {
-        return Ok(());
-    };
-    let shown = std::mem::take(text);
-    let unknown = !shown.is_empty()
-        && resolve_quote(tx, binding_id, quote.as_ref())
-            .await?
-            .is_some_and(|reply| reply.unavailable);
-    if let Some(Quote::Resolved { text, .. }) = quote.as_mut().filter(|_| unknown) {
-        *text = shown;
-    }
-    Ok(())
-}
-
 /// What the reply itself shows of a message Core does not know, such as one from before Core sent
 /// to this chat. Nothing vouches for this text. It is only written into the line the chat reads:
 /// the stored quote stays `unavailable`, so no "yes", "stop" or undo can refer to it.
@@ -468,9 +450,7 @@ fn render(
     }
     if let Some(reply) = reply {
         if let Some(shown) = shown.filter(|_| reply.unavailable) {
-            rendered.push_str(&format!(
-                "[Replying to an earlier message, as WhatsApp quotes it: \"{shown}\"]"
-            ));
+            rendered.push_str(&format!("{QUOTED_BY_WHATSAPP}\"{shown}\"]"));
         } else if reply.unavailable {
             rendered.push_str("[Replying to an unavailable message]");
         } else {

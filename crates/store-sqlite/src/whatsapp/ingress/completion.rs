@@ -3,7 +3,9 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use orkestr_v2_contracts::whatsapp_transport::ingress::{
     HoldReason, IngressDisposition, IngressReceipt, RefusalReason, MAX_INGRESS_PAYLOAD_BYTES,
 };
-use orkestr_v2_contracts::whatsapp_transport::{Decimal, FailureCode, InboundChange, WireId};
+use orkestr_v2_contracts::whatsapp_transport::{
+    Decimal, FailureCode, InboundChange, Quote, WireId,
+};
 use sqlx::{Acquire, Sqlite, SqliteConnection, Transaction};
 
 const MAX_MEDIA_FAILURES: usize = 5;
@@ -168,10 +170,24 @@ impl Store {
             Some(InboundChange::Message { quote: saved, .. }),
         ) = (&mut input.change, &previous)
         {
-            quote.clone_from(saved);
-        }
-        if let InboundChange::Message { quote, .. } = &mut input.change {
-            super::apply::drop_known_text(&mut tx, scope.binding_id, quote).await?;
+            let mut first = saved.clone();
+            // The recorded quote has no text (`forget_quote_text`); a repeated report brings it again.
+            if let (
+                Some(Quote::Resolved {
+                    provider_message_id: again,
+                    text,
+                }),
+                Some(Quote::Resolved {
+                    provider_message_id,
+                    text: shown,
+                }),
+            ) = (&*quote, &mut first)
+            {
+                if again == provider_message_id {
+                    shown.clone_from(text);
+                }
+            }
+            *quote = first;
         }
         let caption = words(&input.change).to_owned();
         let lost = media::take_skipped(&mut input.change);
@@ -396,6 +412,7 @@ impl Store {
     ) -> Result<IngressReceipt> {
         let conversation = binding.destination()?.1;
         drain(&mut tx, binding_id, &mut binding, &self.whatsapp_chat_rules).await?;
+        forget_quote_text(&mut tx, binding_id, &item.event_id).await?;
         let result = event_by_id(&mut tx, binding_id, &item.event_id)
             .await?
             .receipt()?
@@ -610,6 +627,26 @@ async fn write_hold(
     .bind(item.expects_media)
     .bind(binding_id)
     .bind(&item.event_id)
+    .execute(tx)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
+/// A message that stays held is stored without the text of its quote. An older Core cannot read a
+/// row with this field, and the way back to it must need no change to the rows.
+async fn forget_quote_text(
+    tx: &mut SqliteConnection,
+    binding_id: &str,
+    event_id: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE whatsapp_ingress_events SET payload_json=json_remove(payload_json,'$.quote.text')
+         WHERE binding_id=? AND event_id=? AND state='held'
+           AND json_type(payload_json,'$.quote.text') IS NOT NULL",
+    )
+    .bind(binding_id)
+    .bind(event_id)
     .execute(tx)
     .await
     .map_err(db)?;

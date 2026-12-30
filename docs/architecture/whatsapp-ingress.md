@@ -93,7 +93,9 @@ requires the original provider event.
   When Core has neither, for example for a message from before it sent to the
   chat itself, it shows the text the reply carries, as "an earlier message, as
   WhatsApp quotes it". Nothing vouches for that text, so the stored quote stays
-  unavailable and no "yes", "stop" or undo can refer to it. The leaf sends it only when the route
+  unavailable and no "yes", "stop" or undo can refer to it. A message that has
+  to wait is stored without the text, so an older Core can read the row; the
+  chat then sees an unavailable message. The leaf sends it only when the route
   says `quote_text: true`, so Core and leaf can be changed in either order.
 - Ingress emits no mark-read command. The leaf asks for `chat_signals` and
   marks exactly the messages Core has admitted; see
