@@ -2,9 +2,8 @@
 use super::*;
 use orkestr_v2_contracts::ExecutionAcceptanceRequest;
 
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-#[path = "role_resume_tests/terminal_handoff_tests.rs"]
-mod terminal_handoff;
+#[path = "role_resume_tests/restart_work_tests.rs"]
+mod restart_work;
 
 async fn accept(w: &Window, provider: &ProviderAdmission, key: &str) {
     w.bound
