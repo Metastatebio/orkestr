@@ -100,8 +100,6 @@ writer per conversation. That is why parallel turns are read-only.
    outside the sandbox, so a read-only thread that still had an MCP server
    could send a message.
 3. Core refuses every authority a parallel run could use to act:
-   - no Worker delegation (a Worker admission whose parent is a parallel
-     run is refused);
    - no steering;
    - no timer inputs (`dormant_timer_inputs` are never parallel;
      timers are typically outreach);
@@ -254,7 +252,6 @@ exists, which is always the case with the switch off.
 | `runtime/ledger.rs` order check | claim is the earliest pending, or passed only automatic inputs | ignores rows claimed by another parallel slot |
 | `production_runtime/records/status.rs` latest Deep | single latest Deep run | canonical runs only (else `drive_session` would see "scope changed") |
 | `authority/turn_scope.rs` running Deep | "the" running Deep run | canonical runs only |
-| `worker/admission.rs` parent | Deep parent | parallel parent refused |
 | `cancellation.rs` Stop boundary | Deep Stop holds the queue | parallel Stop holds nothing else |
 | `execution_window/credential.rs` readiness | exactly one Deep readiness per context | canonical readiness only |
 | `execution_window/provider_choice.rs` | one Deep binding sets the provider | canonical only |
@@ -332,7 +329,7 @@ Existing rows become slot 0. No binding, run, input or native ID changes.
      claim (`claim_parallel_deep_input`, then the ordinary
      `admit_run`/dispatch path) and slot retirement;
    - canonical isolation of every site in the table above;
-   - Stop scoping, crash and stranded handling, and the Worker refusal;
+   - Stop scoping, crash and stranded handling;
    - tests for both switch states.
 
    Runtime behaviour is unchanged whether the switch is on or off.
@@ -378,7 +375,7 @@ Phase 1 (#376, migration 0082) and phases 2 and 3 (the runtime PR, migration
   - Broker: the Fast service broker accepts a Deep identity only as a
     parallel slot, keeps it at `FAST_SANDBOX` and refuses to steer it. The
     native launches with the Fast home, so no MCP servers, apps or hooks.
-  - Core: refuses steering and Worker delegation for a slot run, and never
+  - Core: refuses steering for a slot run, and never
     gives a slot a timer, steer or agent-relayed input. A slot
     native's own agent timers (conversation-scoped HTTP
     grants) are stopped only by the network-off sandbox, as for Fast.

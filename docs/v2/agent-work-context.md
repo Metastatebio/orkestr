@@ -79,8 +79,8 @@ list is promoted or backfilled into a grant or an assignment. A request opened
 directly for a goal proposal retains its explicit goal relationship.
 
 Only a primary Deep turn with an active scoped ledger grant receives recorded
-ledger facts. Fast, Worker and read-only parallel Deep turns keep their prepared
-input byte-for-byte. The leading Fast role note, verified Worker assignment and
+ledger facts. Fast and read-only parallel Deep turns keep their prepared
+input byte-for-byte. The leading Fast role note and
 parallel Deep role context stay in their existing positions and native message
 shapes. These roles receive no added orientation marker, ledger facts, mutation
 or refresh command. Unenrolled conversations also remain unchanged. A failed

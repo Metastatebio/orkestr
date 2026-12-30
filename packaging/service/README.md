@@ -261,17 +261,17 @@ symlinks. Credentials inside the UI tree are refused. This requires the same
 stable trusted namespace as preparation; subsequent hostile path replacement is
 not prevented by this preflight.
 
-### Beta.2 companion and Worker profiles
+### Companion and worker places
 
-An optional `roles` plan field enables the existing Fast companion and exactly
-four bounded Worker slots. Its shape is `{"fast":{"workspace":"/private/fast",
+An optional `roles` plan field enables the existing Fast companion and names
+exactly four worker places. Core no longer starts anything in those places; the
+plan still lists them. Its shape is `{"fast":{"workspace":"/private/fast",
 "state_root":"/private/fast-state"},"workers":[...]}`, with four analogous
 Worker entries. Every path is operator supplied. Each generated launcher pins
 one literal role; HTTP inputs cannot select its executable, profile or account.
 All six native homes are disjoint; read-only workspaces may be shared. A native
 home can contain separately bound sessions from different conversations; this
-is role/slot separation, not per-conversation filesystem isolation. Worker
-launchers accept fresh sessions only, and slot reuse requires original cleanup.
+is role separation, not per-conversation filesystem isolation.
 The one outer manager/window retains aggregate limits across these roles.
 
 An explicit `preserve_state: true` plan permits preparing a new immutable package
@@ -299,7 +299,9 @@ scratch roots. Include all private credential/account locations in
 an empty delegated cgroup2 subtree with memory, pids and cpu controllers. Startup
 performs read-only readiness checks; packaging does not create those resources.
 
-Only Workers for the exact conversation expose `orkestr_workspace_exec`, whose
+No agent can start these commands now: only workers for the exact conversation
+could, and Core no longer starts workers. The setting is still read and checked.
+Those workers exposed `orkestr_workspace_exec`, whose
 only argument is a bounded `command` string. The provider retains its read-only
 mounts and subprocess prohibition. The separate command sandbox receives only
 the retained project descriptor as writable `/workspace`, the immutable image,
@@ -307,8 +309,6 @@ private temporary storage, and no network or provider credentials. Core checks
 the current project, Worker, parent, lease and control revision at delegation,
 single consumption, actual spawn and result delivery.
 
-This opt-in uses the existing renewable Worker budget with a five-minute host
-ceiling, further narrowed by the owner's task budget and the shared window.
 Each command is at most 30 seconds and is clipped to its original consumed lease;
 output is at most 128 KiB. Pending commands are never renewed or retried. Stop
 waits for the retained original command cleanup before confirming native Stopped.
@@ -384,7 +384,7 @@ completion accepted into Core and successful manager shutdown. All accounts,
 credentials and native executables are fixed disposable fixtures. The harness
 explicitly reproduces the proposed root startup path; production startup stays
 gated. This proves fresh base Deep flow only. Fast has transport role support
-but lacks end-to-end qualification. Multi-role plans, resume, workspace, Worker,
+but lacks end-to-end qualification. Multi-role plans, resume, workspace,
 Claude and host-full-access split plans fail closed. Privileged approved helper
 mediation and attachment-group integration still need qualification before used
 workflow parity can be claimed.
@@ -424,7 +424,7 @@ native resume stays refused. Existing provider
 policy refusal handling is preserved. Privileged helpers and full workflow parity
 remain outstanding, so production split startup remains gated.
 
-### Staged Core setup fence and Worker slots
+### Staged Core setup fence
 
 Managed descriptor locators privately attest the Core-issued Starting binding's
 owner, conversation, session, generation and issuer incarnation/provider/role.
@@ -432,14 +432,13 @@ Pre-native bindings remain `unconfigured`; provider selection comes from their
 protected issuer context. No public JSON constructor can mint this attestation.
 The root manager claims each exact setup once and also consumes the original
 proxy incarnation once. Inventing a request ID or reusing a proxy with another
-claimed setup never replays an unknown launch. A new Core-issued setup may reuse
-a sealed Worker slot, within the existing 32-launch window bound. This is metadata
+claimed setup never replays an unknown launch. A window has at most 32
+launches. This is metadata
 launch only; existing parent grants, native readiness and consumed business
 execution fences still authorize every actual inference.
 
-`--provider workers` exercises two fresh Worker tasks under a held Deep parent
-in one disposable window, then completes Deep and reaps the actual owned tree.
-It uses fixed read-only Codex fixture natives. Workspace, privileged host and
+`--provider roles` runs Deep and Fast from a launch file that also names the four
+worker places. It uses fixed read-only Codex fixture natives. Workspace, privileged host and
 resume paths remain refused, and production split startup remains disabled.
 
 The root launch path initializes the exact attested conversation export directory

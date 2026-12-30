@@ -24,8 +24,7 @@ fresh conversation records a revision-checked provider setting, clears the old
 provider's model/effort and preserves reply/review/grouping controls. Deep and
 Fast also check canonical input before native setup and before the next claim;
 the prospective read uses the bound window’s eligible inputs; the actual Deep lease is checked again before admission and can be returned
-without creating a run or consuming a dispatch. Worker setup inherits the same
-conversation policy. Managed Workers currently launch Codex only. Steering
+without creating a run or consuming a dispatch. Steering
 which would use an excluded provider remains ordered ordinary queued input,
 without a native transport reservation. Its actual steering receipt can create
 a durable successor-window intent; restart recovery considers only never
