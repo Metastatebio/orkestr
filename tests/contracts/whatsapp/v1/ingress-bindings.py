@@ -73,6 +73,7 @@ class Scope(TypedDict):
 
 class InboundRoute(TypedDict):
     media_limits: NotRequired[MediaLimits | None]
+    quote_text: NotRequired[bool]
     receipt: NotRequired[IngressReceipt | None]
     scope: Scope
     sequence: Decimal
