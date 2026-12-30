@@ -87,8 +87,8 @@ requires the original provider event.
   intake advance and releases any staged attachment bytes. Completed or
   refused source rows clear their staged body.
 - The first recorded quote is retained. Core resolves it only against a
-  previously admitted message in the same binding and preserves unavailable
-  quotes. The original source row retains its participant even if the display
+  previously admitted message in the same binding or one Core sent there, and
+  preserves unavailable quotes. The original source row retains its participant even if the display
   label or alias grant later changes.
   When Core has neither, for example for a message from before it sent to the
   chat itself, it shows the text the reply carries, as "an earlier message, as
