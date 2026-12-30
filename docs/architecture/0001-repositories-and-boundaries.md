@@ -38,7 +38,6 @@ layout below one area per PR after that mechanical move. Keep each PR buildable.
 | `ui/` | Rust web app compiled to WebAssembly |
 | `broker/` | Provider processes, isolation and MCP gateway |
 | `transports/` | Transport adapters, including WhatsApp Web |
-| `capabilities/` | Generic first-party capabilities and their tests |
 | `cli/` | Thin command-line clients |
 | `release/` | Release packaging and train tooling |
 | `distribution/` | Public images, Docker and local installation |
