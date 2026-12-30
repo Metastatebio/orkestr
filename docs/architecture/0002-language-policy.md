@@ -22,25 +22,25 @@ and WebAssembly as its single UI stack. Rust composes app labels, alerts, chat
 status text and CLI messages. Other components forward provider output,
 telemetry and diagnostic codes, and display product text supplied by Rust.
 
-Python drives provider processes, capabilities, packaging and release steps,
-and thin command-line clients. Use Python 3.12 and prefer the standard library.
-Clients and capabilities use the versioned Core API. They may keep their own
-declared working data and emit raw results. Authority over product records
-and user-facing behavior stays in Core.
+Python drives provider processes, packaging and release steps, and thin
+command-line clients. Use Python 3.12 and prefer the standard library. Clients
+use the versioned Core API. They may keep their own declared working data and
+emit raw results. Authority over product records and user-facing behavior stays
+in Core.
 
-TypeScript is restricted to the WhatsApp Web connection and browser-desk
-engine, where it drives the browser libraries. These leaves manage library
-sessions, send and receive data and report structured outcomes. Core decides
-who can act, what to send, when to retry and how to record the result. WhatsApp
-delivery moves to the Core API and the Python compatibility adapter retires.
+TypeScript is restricted to the WhatsApp Web connection, where it drives the
+browser library. This leaf manages library sessions, sends and receives data
+and reports structured outcomes. Core decides who can act, what to send, when
+to retry and how to record the result. WhatsApp delivery moves to the Core API
+and the Python compatibility adapter retires.
 
 ### Placement
 
 | Files | Target directories |
 |---|---|
 | Rust | `core/`, `ui/`, including their Rust tests |
-| Python | `broker/`, `capabilities/`, `cli/`, `release/`. In `distribution/` and `tests/`, Python supports release, CLI or cross-component test work |
-| TypeScript | `transports/whatsapp-web/` and the browser-desk engine under `capabilities/desk/`, including their tests |
+| Python | `broker/`, `cli/`, `release/`. In `distribution/` and `tests/`, Python supports release, CLI or cross-component test work |
+| TypeScript | `transports/whatsapp-web/`, including its tests |
 | JavaScript modules | Cross-component test harnesses for new files. Existing browser and build glue stays limited to interop during migration |
 | Shell | Glue of at most 50 lines for new scripts. Substantial tooling belongs in the relevant Python or Rust area |
 
