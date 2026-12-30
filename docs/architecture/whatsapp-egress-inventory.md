@@ -172,7 +172,7 @@ command.
 | --- | --- | --- | --- | --- | --- |
 | `cmd_help` | Owner and members | Constant | Help text | `⚙️ WhatsApp command · no model turn` | `uuid5(SWITCH_COMMAND, <input>)`, `command: switch` |
 | `cmd_status` | Owner | Core `/ledger/whatsapp-status` text | Passthrough | Same | Same |
-| `cmd_model`, `cmd_switch` | Owner | Constant | Help, a usage error, or that switching is not configured | Same | Same |
+| `cmd_model`, `cmd_switch` | Owner | Constant | That the model cannot be changed from WhatsApp | Same | Same |
 | `cmd_goal` | Owner | Core `/ledger/whatsapp/goals` and `goals/commands` | Numbered list, markup neutralised, 4,300 characters | `⚙️ /goal · handled by the adapter, no model turn` | `uuid5(GOALS_COMMAND, <input>)` |
 | `cmd_tasks` | Owner | Core `/ledger/whatsapp/tasks` and `tasks/commands` | `Open tasks (N)` list | Same with `/task` or `/tasks` | Same |
 | `cmd_caps` | Everyone | Constant | Says that the list no longer exists | None | `uuid5(CAPS_COMMAND, <input>)` |
@@ -370,9 +370,6 @@ keeps this table equal to the registry.
 carries each reason and plan. A binding switches only when it is empty and
 the 0145 policy table exists.
 
-- `cmd_model`, `cmd_switch`, `continuation_notice` and `refusal_notice`
-  depend on the qualified Root model-switch runner. The durable call API
-  and model-recovery plan are in Core.
 - Policy-enrolled sends also require export plans under the frozen cut.
   Core's observer must use the cut's producer mapping before the sender
   can dispatch those outputs.
