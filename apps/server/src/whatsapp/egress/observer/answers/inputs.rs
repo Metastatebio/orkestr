@@ -147,7 +147,6 @@ async fn own_run<V: CoreView>(
     let accepted = answered.is_some();
     if let Some(state) = answered {
         watch.runs = state.runs;
-        watch.cursor = watch.sequence;
     } else {
         let (events, _caught_up) = accepted::page(view, watch.cursor).await?;
         accepted::note_runs(
@@ -177,6 +176,10 @@ async fn own_run<V: CoreView>(
                 }
             }
         }
+    }
+    if accepted {
+        // Only now: after a failed read the next pass asks Core again.
+        watch.cursor = watch.sequence;
     }
     Ok(deep)
 }

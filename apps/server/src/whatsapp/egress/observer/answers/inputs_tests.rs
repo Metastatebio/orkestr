@@ -2,7 +2,7 @@ use super::super::super::view::{GoalFooter, ViewError, ViewResult};
 use super::*;
 use orkestr_v2_store_sqlite::whatsapp_egress::AnswerState;
 use serde_json::json;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const MESSAGE: &str = "10000000-0000-4000-8000-000000000001";
 const EVENT: &str = "20000000-0000-4000-8000-000000000001";
@@ -13,6 +13,8 @@ const ACCEPTED: &str = "30000000-0000-4000-8000-000000000002";
 struct View {
     accepted: bool,
     journal_reads: AtomicUsize,
+    /// The next status read fails.
+    unreadable: AtomicBool,
 }
 
 impl View {
@@ -20,6 +22,7 @@ impl View {
         Self {
             accepted,
             journal_reads: AtomicUsize::new(0),
+            unreadable: AtomicBool::new(false),
         }
     }
 }
@@ -30,6 +33,9 @@ fn unused<T>() -> ViewResult<T> {
 
 impl CoreView for View {
     async fn execution(&self, run_id: &str, _fast: bool) -> ViewResult<Option<Value>> {
+        if self.unreadable.swap(false, Ordering::Relaxed) {
+            return unused();
+        }
         let phase = if run_id == FAILED {
             "failed"
         } else {
@@ -115,4 +121,16 @@ async fn an_input_without_an_accepted_answer_reads_the_journal() {
     assert_eq!(run_id(&deep), FAILED);
     assert!(view.journal_reads.load(Ordering::Relaxed) > 0);
     assert_eq!(watch.cursor, 8);
+}
+
+/// A read that fails for a moment does not lose the accepted run.
+#[tokio::test]
+async fn an_accepted_input_is_asked_for_again_after_a_failed_read() {
+    let view = View::new(true);
+    view.unreadable.store(true, Ordering::Relaxed);
+    let mut watch = watch();
+    assert!(own_run(&view, &mut watch).await.is_err());
+    let deep = own_run(&view, &mut watch).await.unwrap().unwrap();
+    assert_eq!(run_id(&deep), ACCEPTED);
+    assert_eq!(view.journal_reads.load(Ordering::Relaxed), 0);
 }
