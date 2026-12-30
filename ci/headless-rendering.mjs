@@ -14,16 +14,20 @@ import { needsYouAfterChat } from './headless-needs-you-after-chat.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only in isolated CI');
 const home = await mkdtemp(join(tmpdir(), 'orkestr-v2-browser-'));
-const origin = 'http://127.0.0.1:47100';
+// Below 32768: Linux gives higher ports to outgoing connections, which can then block the start.
+const port = 17100;
+const origin = `http://127.0.0.1:${port}`;
 const bootstrap = 'synthetic-ci-bootstrap-token-000000000000';
 const server = spawn(process.env.V2_SERVER, [], { env: {
   PATH: process.env.PATH, LANG: 'C.UTF-8', ORKESTR_V2_HOME: home,
-  ORKESTR_V2_BIND: '127.0.0.1:47100', ORKESTR_V2_BOOTSTRAP_TOKEN: bootstrap,
+  ORKESTR_V2_BIND: `127.0.0.1:${port}`, ORKESTR_V2_BOOTSTRAP_TOKEN: bootstrap,
   ORKESTR_V2_UI_DIST: process.env.UI_BUNDLE_DIR,
   ORKESTR_V2_WA_RELINK_SOCKET: join(home, "fixture-absent-wa-relink.sock"),
 }, stdio: ['ignore', 'ignore', 'pipe'] });
-// Do not print server output, cookies, credentials or request headers.
-server.stderr.resume();
+// Do not print server output, cookies, credentials or request headers. Only a
+// server that never became ready shows its last words: it has had no login yet.
+let startup = '';
+server.stderr.on('data', chunk => { if (startup !== null) startup = (startup + chunk).slice(-2000); });
 let browser;
 let page;
 let stage = 'startup';
@@ -31,11 +35,12 @@ const network = [];
 const errors = [];
 try {
   for (let attempt = 0; ; attempt++) {
-    if (server.exitCode !== null) throw new Error('Synthetic server exited');
+    if (server.exitCode !== null) throw new Error(`Synthetic server exited: ${startup.replaceAll(bootstrap, '[token]')}`);
     try { if ((await fetch(`${origin}/api/v2/health`)).ok) break; } catch {}
     assert.ok(attempt < 100, 'Server readiness timeout');
     await new Promise(resolve => setTimeout(resolve, 100));
   }
+  startup = null;
   browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
   page = await browser.newPage();
   page.on('response', response => {
