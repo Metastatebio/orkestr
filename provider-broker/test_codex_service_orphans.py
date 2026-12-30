@@ -145,7 +145,7 @@ os.waitpid(child,0);time.sleep(60)
   assert set(children.unrecorded)=={(stray['pid'],stray['start'])}
   manager=Manager.__new__(Manager)
   manager.package,manager.identity,manager.custody_fault,manager.failed=package,process(os.getpid()),False,False
-  manager.launcher=manager.desk=manager.workspace_commands=manager.provider_login=manager.adopted=None
+  manager.launcher=manager.desk=manager.provider_login=manager.adopted=None
   manager.windows={'synthetic-window':SimpleNamespace(window='synthetic-window',generation=1,egress_closed=True,children=children)}
   def attempt():
    try:prove(manager,'synthetic-window',1);return 'released'

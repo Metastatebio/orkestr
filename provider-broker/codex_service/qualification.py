@@ -27,8 +27,8 @@ CONSUMERS = frozenset(('root-posts', 'v2-canary', 'claude-canary', 'timer-handof
 SWITCHED_CONSUMERS = CONSUMERS - {'wa-adapter'}
 WHATSAPP_LAYOUTS = ('legacy', 'switched')
 NEGATIVE = frozenset(('status', 'drain', 'uncertain', 'retire', 'reconcile', 'desk_login_poll', 'desk_login_cancel',
-    'managed_poll', 'managed_cancel', 'managed_run_close', 'workspace_command_receipt',
-    'workspace_command_cancel', 'workspace_attest', 'provider_login_status', 'provider_login_cancel'))
+    'managed_poll', 'managed_cancel', 'managed_run_close',
+    'provider_login_status', 'provider_login_cancel'))
 
 
 class CoreUnavailable(Refused):

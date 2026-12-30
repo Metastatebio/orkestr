@@ -7,22 +7,8 @@ pub struct BoundSessionMetadata {
     pub(super) context: Context,
     pub(super) binding: Binding,
     pub(super) resume: Option<super::resume_metadata::ResumeLink>,
-    /// This setup's one fresh Root project check, reused by its later fences
-    /// (workspace/setup_attestation.rs). Readiness confirmation checks afresh.
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    pub(super) setup_workspace: super::workspace::SetupAttestation,
 }
 impl BoundSessionMetadata {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    pub(super) fn workspace_identity(&self) -> String {
-        format!(
-            ":{}",
-            self.resume
-                .as_ref()
-                .map(|r| r.workspace_identity())
-                .unwrap_or_default()
-        )
-    }
     pub fn binding(&self) -> &Binding {
         &self.binding
     }
@@ -80,11 +66,6 @@ impl Store {
     ) -> Result<()> {
         use super::fence_reason::{because, fenced};
         because(self.window_metadata_in(tx, &grant.binding).await, "window")?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        because(
-            self.validate_workspace_binding(tx, &grant.binding).await,
-            "workspace_binding",
-        )?;
         if grant.resume.is_some() {
             return because(self.validate_resume_metadata(tx, grant).await, "resume");
         }
@@ -125,21 +106,14 @@ impl Store {
         &self,
         binding: &Binding,
     ) -> Result<BoundSessionMetadata> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let checked = self.check_binding_before_writer(binding).await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*checked;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
         let grant = BoundSessionMetadata {
             context: self.context()?.clone(),
             binding: binding.clone(),
             resume: None,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            setup_workspace: Default::default(),
         };
-        let mut tx = store.begin_writer().await?;
-        store.validate_metadata(&mut tx, &grant).await?;
+        let mut tx = self.begin_writer().await?;
+        self.validate_metadata(&mut tx, &grant).await?;
+        self.keep_project_row(&mut tx, binding).await?;
         tx.commit().await.map_err(db)?;
         Ok(grant)
     }
@@ -195,61 +169,23 @@ impl Store {
         };
         let result = {
             let operation = async {
-                let mut action = Some(action);
-                // At most one repeat, only for an attestation that lapsed while
-                // this fence queued for the writer (setup_attestation.rs).
-                for _attempt in 0..2 {
-                    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                    let workspace = {
-                        let started = Instant::now();
-                        events.capture(
-                            Stage::WorkspacePreflight,
-                            started,
-                            self.check_binding_for_setup(&grant.binding, &grant.setup_workspace)
-                                .await,
-                        )?
-                    };
-                    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                    let store = &*workspace;
-                    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-                    let store = self;
-                    let started = Instant::now();
-                    let mut tx =
-                        events.capture(Stage::Begin, started, store.begin_writer().await)?;
-                    // The handoff starts here, not before the fence queued for
-                    // Core's single writer (ORK-770, setup_attestation.rs).
-                    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                    let workspace =
-                        self.under_writer(workspace, &grant.binding, &grant.setup_workspace);
-                    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                    let store = &*workspace;
-                    let started = Instant::now();
-                    let validated = store.validate_metadata(&mut tx, grant).await;
-                    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                    if _attempt == 0
-                        && workspace.lapsed_while_queueing(&validated, &grant.setup_workspace)
-                    {
-                        // Nothing ran. Release the writer before the fresh Root check.
-                        tx.rollback().await.map_err(db)?;
-                        continue;
-                    }
-                    events.capture(
-                        if grant.resume.is_some() {
-                            Stage::ValidateResumeGrant
-                        } else {
-                            Stage::ValidateFreshGrant
-                        },
-                        started,
-                        validated,
-                    )?;
-                    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-                    store.workspace_effect_once()?;
-                    let result = action.take().ok_or(RuntimeStoreError::Fenced)?();
-                    let started = Instant::now();
-                    events.capture(Stage::Commit, started, tx.commit().await.map_err(db))?;
-                    return Ok(result);
-                }
-                Err(RuntimeStoreError::Fenced)
+                let started = Instant::now();
+                let mut tx = events.capture(Stage::Begin, started, self.begin_writer().await)?;
+                let started = Instant::now();
+                let validated = self.validate_metadata(&mut tx, grant).await;
+                events.capture(
+                    if grant.resume.is_some() {
+                        Stage::ValidateResumeGrant
+                    } else {
+                        Stage::ValidateFreshGrant
+                    },
+                    started,
+                    validated,
+                )?;
+                let result = action();
+                let started = Instant::now();
+                events.capture(Stage::Commit, started, tx.commit().await.map_err(db))?;
+                Ok(result)
             };
             match handle {
                 Ok(h) => tokio::task::block_in_place(|| h.block_on(operation)),
@@ -263,7 +199,7 @@ impl Store {
         (result, events)
     }
     /// The trusted protocol adapter must first validate persistent native session
-    /// identity, canonical workspace and correlated readiness response. Consumes
+    /// identity and correlated readiness response. Consumes
     /// setup authority; a Ready transition is never inferred from arithmetic.
     pub async fn confirm_metadata_session(
         &self,
@@ -289,26 +225,17 @@ impl Store {
         grant: BoundSessionMetadata,
         evidence: NativeSessionConfirmation,
     ) -> Result<ReadySessionTransition> {
-        // A resumed session takes its own workspace proof. Under a second one
-        // that proof is only borrowed, and a borrowed proof's handoff also runs
-        // while the operation queues for the writer (writer_handoff.rs).
         if grant.resume.is_some() {
             return self.confirm_resumed_metadata(grant, evidence).await;
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let checked = self.check_binding_before_writer(&grant.binding).await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*checked;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
         if evidence.session_id != grant.binding.session_id
             || evidence.expected_generation != grant.binding.generation
         {
             return Err(RuntimeStoreError::Conflict);
         }
-        let mut tx = store.begin_writer().await?;
-        store.validate_metadata(&mut tx, &grant).await?;
-        let ready = store.confirm_native_session_in(&mut tx, evidence).await?;
+        let mut tx = self.begin_writer().await?;
+        self.validate_metadata(&mut tx, &grant).await?;
+        let ready = self.confirm_native_session_in(&mut tx, evidence).await?;
         tx.commit().await.map_err(db)?;
         Ok(ReadySessionTransition {
             metadata: grant,
@@ -333,11 +260,8 @@ mod confirm_refusal_tests {
     #[test]
     fn a_refused_confirmation_keeps_its_class_and_fencing_check() {
         assert_eq!(
-            confirm_refusal_line(
-                &RuntimeStoreError::Fenced,
-                Some("workspace_handoff_expired")
-            ),
-            "metadata_session_confirm refused class=Fenced reason=workspace_handoff_expired"
+            confirm_refusal_line(&RuntimeStoreError::Fenced, Some("resume_grant_not_issued")),
+            "metadata_session_confirm refused class=Fenced reason=resume_grant_not_issued"
         );
         assert_eq!(
             confirm_refusal_line(&RuntimeStoreError::Fenced, None),
@@ -345,7 +269,7 @@ mod confirm_refusal_tests {
         );
         // A code is only ever reported for a fenced refusal.
         assert_eq!(
-            confirm_refusal_line(&RuntimeStoreError::Conflict, Some("workspace_scope")),
+            confirm_refusal_line(&RuntimeStoreError::Conflict, Some("window")),
             "metadata_session_confirm refused class=Conflict reason=none"
         );
     }

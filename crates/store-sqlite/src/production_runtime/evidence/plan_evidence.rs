@@ -1,5 +1,4 @@
 //! Latest-only plan metadata, fenced independently of lifecycle observations.
-use super::dispatch_authority::RunAuthorityCheck;
 use super::*;
 use orkestr_v2_contracts::ledger::{
     LedgerAgentPlanItem, AGENT_PLAN_MAX_BYTES, AGENT_PLAN_MAX_ITEMS,
@@ -50,9 +49,7 @@ impl Store {
         // If a writer already holds the WAL or changed that snapshot, the
         // upgrade fails immediately instead of queueing ahead of replies.
         let mut tx = self.pool.begin().await.map_err(plan_write_error)?;
-        let row = self
-            .production_authorized_run_checked(&mut tx, provider, RunAuthorityCheck::PlanMetadata)
-            .await?;
+        let row = self.production_authorized_run(&mut tx, provider).await?;
         if row.get::<&str, _>("dispatch_state") != "delivery_unknown"
             || !matches!(row.get::<&str, _>("state"), "starting" | "running")
         {

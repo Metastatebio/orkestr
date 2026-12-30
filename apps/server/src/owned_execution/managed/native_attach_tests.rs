@@ -45,7 +45,6 @@ async fn execution(holds: &Holds) -> (ConfiguredExecution, Store, PathBuf) {
         launcher: PathBuf::from("/usr/bin/true"),
         launcher_sha256: "0".repeat(64),
         workspace: root.clone(),
-        workspace_authority: None,
         namespace: "synthetic-attach".into(),
         supervisor_key: "synthetic-attach".into(),
         provider: config::Provider::Codex,

@@ -1,10 +1,9 @@
 //! Synthetic child and actual Store fencing; no provider or manager endpoint.
 use super::*;
 use orkestr_v2_application::runtime::*;
-use orkestr_v2_store_sqlite::WorkspaceOperatorAllowlist;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 
-async fn exercise(replace_after_ack: bool) {
+async fn exercise(revoke_after_ack: bool) {
     let root = std::env::temp_dir().join(format!(
         "setup-stage-{}",
         std::time::SystemTime::now()
@@ -13,7 +12,7 @@ async fn exercise(replace_after_ack: bool) {
             .as_nanos()
     ));
     std::fs::create_dir(&root).unwrap();
-    for name in ["project/.git", "home", "tmp", "data"] {
+    for name in ["project", "home", "tmp", "data"] {
         std::fs::create_dir_all(root.join(name)).unwrap();
     }
     let store = Store::open(&root.join("data/core.sqlite3")).await.unwrap();
@@ -34,30 +33,11 @@ async fn exercise(replace_after_ack: bool) {
         .await
         .unwrap();
     let project = root.join("project").canonicalize().unwrap();
-    let allow = WorkspaceOperatorAllowlist::new(
-        vec![project.clone()],
-        vec![root.join("data")],
-        std::fs::metadata(&project).unwrap().uid(),
-    )
-    .unwrap();
-    let workspace = bound
-        .register_workspace(
-            &token,
-            &conversation,
-            "00000000-0000-4000-8000-000000000001".parse().unwrap(),
-            allow.installation(&project).unwrap(),
-        )
-        .await
-        .unwrap();
     let binding = bound
         .ensure_role_bindings(&owner, &conversation)
         .await
         .unwrap()
         .deep;
-    bound
-        .bind_workspace_session(&token, &workspace, &binding)
-        .await
-        .unwrap();
     let grant = bound.authorize_session_metadata(&binding).await.unwrap();
     let launcher = root.join("synthetic-broker");
     std::fs::write(&launcher, "#!/bin/sh\nexec /bin/cat\n").unwrap();
@@ -68,16 +48,12 @@ async fn exercise(replace_after_ack: bool) {
     let mut acknowledged = false;
     let mut before_open = |_child: &MetadataChild| {
         // A successful callback represents an ACK, not a retry or a new grant.
-        if !replace_after_ack {
+        if !revoke_after_ack {
             return Err(SetupFailure::Protocol(Blocker::Protocol));
         }
         acknowledged = true;
         tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current().block_on(bound.replace_workspace(
-                &token,
-                &workspace,
-                allow.installation(&project).unwrap(),
-            ))
+            tokio::runtime::Handle::current().block_on(store.revoke_session(&token))
         })
         .unwrap();
         Ok(())
@@ -91,11 +67,10 @@ async fn exercise(replace_after_ack: bool) {
         false,
         ToolProfile::None,
         Box::new(()),
-        None,
         Some(&mut before_open),
     );
     let events = crate::setup_diagnostics::take_events();
-    if replace_after_ack {
+    if revoke_after_ack {
         assert!(acknowledged);
         assert!(matches!(
             &result,
@@ -126,7 +101,7 @@ async fn exercise(replace_after_ack: bool) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn successful_before_open_then_workspace_replacement_is_postbind_failure() {
+async fn successful_before_open_then_revoked_session_is_postbind_failure() {
     exercise(true).await;
 }
 

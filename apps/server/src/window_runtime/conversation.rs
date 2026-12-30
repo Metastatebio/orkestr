@@ -11,11 +11,9 @@ use crate::{
     beta_config::BetaConfig,
     owned_execution::{ConfiguredExecution, WindowSetup, WindowTask},
 };
-use orkestr_v2_application::runtime::{
-    ProductionSupervisorConfig, ProductionTakeover, ProviderKind,
-};
+use orkestr_v2_application::runtime::{ProductionSupervisorConfig, ProductionTakeover};
 use orkestr_v2_contracts::{ExecutionWindowAdmission, ExecutionWindowRequest};
-use orkestr_v2_store_sqlite::{store_diagnostics::Operation as StoreOperation, Store};
+use orkestr_v2_store_sqlite::Store;
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -472,13 +470,12 @@ impl ConversationController {
             .await
             .map_err(|_| "conversation native provider unavailable")?;
         let provider = self.config.window_provider(&launch, native)?;
-        let claude = provider == ProviderKind::Claude;
         let authority = self
             .initial
             .take()
             .await
             .map_err(|_| "private window authority unavailable")?;
-        let (bound, credential, metadata, workspace) = match authority {
+        let (bound, credential, metadata) = match authority {
             WindowAuthority::Initial(cap) => {
                 let grant = cap
                     .store()
@@ -497,41 +494,11 @@ impl ConversationController {
                     .bind_execution_window(cap.credential(), &grant)
                     .await
                     .map_err(|_| "initial window binding refused")?;
-                let workspace = match self.config.workspace_profile().filter(|_| !claude) {
-                    Some(profile) => {
-                        let installation = profile
-                            .installation_for_window(
-                                &self.home,
-                                self.native_workspaces().collect(),
-                                self.config
-                                    .identity_split
-                                    .as_ref()
-                                    .map(|split| split.executor_uid),
-                                &self.manager,
-                            )
-                            .await?;
-                        let workspace = bound
-                            .register_workspace(
-                                grant.credential(),
-                                &self.config.conversation_id,
-                                profile.project_id,
-                                installation,
-                            )
-                            .await
-                            .map_err(|_| "initial workspace registration refused")?;
-                        bound
-                            .bind_workspace_session(grant.credential(), &workspace, cap.binding())
-                            .await
-                            .map_err(|_| "initial workspace binding refused")?;
-                        Some(Arc::new(workspace))
-                    }
-                    None => None,
-                };
                 let metadata = bound
                     .authorize_session_metadata(cap.binding())
                     .await
                     .map_err(|_| "opening metadata refused")?;
-                (bound, grant, metadata, workspace)
+                (bound, grant, metadata)
             }
             WindowAuthority::Retired(cap) => {
                 let grant = cap
@@ -554,46 +521,12 @@ impl ConversationController {
                         incarnation_id: cap.predecessor_incarnation().into(),
                     },
                 };
-                let (bound, metadata, workspace) =
-                    match self.config.workspace_profile().filter(|_| !claude) {
-                        Some(profile) => {
-                            let installation = profile
-                                .installation_for_window(
-                                    &self.home,
-                                    self.native_workspaces().collect(),
-                                    self.config
-                                        .identity_split
-                                        .as_ref()
-                                        .map(|split| split.executor_uid),
-                                    &self.manager,
-                                )
-                                .await?;
-                            let (bound, metadata, workspace) = StoreOperation::WorkspaceReattach
-                                .scope(self.store.reattach_terminal_supervisor_with_workspace(
-                                    grant.credential(),
-                                    config,
-                                    cap.prior_run_id(),
-                                    profile.project_id,
-                                    installation,
-                                ))
-                                .await
-                                .map_err(fenced_or("window workspace reattachment refused"))?;
-                            (bound, metadata, Some(Arc::new(workspace)))
-                        }
-                        None => {
-                            let (bound, metadata) = self
-                                .store
-                                .reattach_terminal_supervisor(
-                                    grant.credential(),
-                                    config,
-                                    cap.prior_run_id(),
-                                )
-                                .await
-                                .map_err(fenced_or("window predecessor reattachment refused"))?;
-                            (bound, metadata, None)
-                        }
-                    };
-                (bound, grant, metadata, workspace)
+                let (bound, metadata) = self
+                    .store
+                    .reattach_terminal_supervisor(grant.credential(), config, cap.prior_run_id())
+                    .await
+                    .map_err(fenced_or("window predecessor reattachment refused"))?;
+                (bound, grant, metadata)
             }
         };
         let context = Arc::new(Context::new(
@@ -611,22 +544,11 @@ impl ConversationController {
                 store: bound,
                 token: credential.credential().to_owned(),
                 metadata,
-                workspace,
             },
             context,
         )
         .await?
         .start_window()
-    }
-
-    fn native_workspaces(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        std::iter::once(self.config.workspace.clone()).chain(
-            self.config
-                .roles
-                .iter()
-                .flat_map(|roles| roles.launches())
-                .map(|role| role.workspace.clone()),
-        )
     }
 }
 
@@ -656,7 +578,7 @@ mod reattachment_refusal_tests {
     #[test]
     fn only_a_fenced_reattachment_releases_the_opening_at_once() {
         assert_eq!(
-            fenced_or("window workspace reattachment refused")(RuntimeStoreError::Fenced),
+            fenced_or("window predecessor reattachment refused")(RuntimeStoreError::Fenced),
             REATTACHMENT_FENCED
         );
         assert!(opening_released(REATTACHMENT_FENCED));

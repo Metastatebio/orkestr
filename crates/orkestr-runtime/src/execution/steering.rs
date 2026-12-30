@@ -84,8 +84,6 @@ impl CodexPump {
                 && !self.source.eof
                 && self.source.writing.is_none()
                 && self.source.steering.is_none()
-                && self.source.workspace_write.is_none()
-                && self.pending_workspace_exec().is_none()
                 && self.cursor.pending().is_none(),
             used,
             remaining: 128_usize.saturating_sub(used),
@@ -125,8 +123,6 @@ impl CodexPump {
                 || self.source.eof
                 || self.source.writing.is_some()
                 || self.source.steering.is_some()
-                || self.source.workspace_write.is_some()
-                || self.pending_workspace_exec().is_some()
                 || self.cursor.pending().is_some()
                 || delivery.provider() != &self.admission
                 || delivery.written_bytes() != 0

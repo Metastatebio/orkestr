@@ -67,7 +67,6 @@ def close(self):
         if getattr(self,'desk',None) and not self.desk.close():errors.append('desk_cleanup')
         if getattr(self,'provider_login',None) and not self.provider_login.close():errors.append('provider_login_cleanup')
         if getattr(self,'voice_ask',None) and not self.voice_ask.close():errors.append('voice_ask_cleanup')
-        if getattr(self,'workspace_commands',None) and not self.workspace_commands.close():errors.append('workspace_cleanup')
         if not self._terminate_all():
             errors.append("window_cleanup")
     except Exception:
@@ -90,7 +89,6 @@ def close(self):
     for window in list(self.windows.values()):
         window.children.close()
     if getattr(self,'adopted',None) is not None:self.adopted.close()
-    if getattr(self,'workspace_projects',None) is not None:self.workspace_projects.close()
     for item in (self.control, self.ledger, self.lock):
         if item is not None:
             try:

@@ -112,32 +112,6 @@ impl PreparingCodex {
             ToolProfile::None,
             resources,
             None,
-            None,
-        )
-    }
-    /// Explicit trusted descriptor setup. The Core launch is already consumed;
-    /// errors cannot authorize a second child or a fallback pathname launch.
-    #[allow(clippy::too_many_arguments)]
-    pub fn open_workspace_retained(
-        store: Store,
-        grant: BoundSessionMetadata,
-        credential: &str,
-        launch: &mut orkestr_v2_store_sqlite::WorkspaceLaunch,
-        launcher: &Path,
-        directories: ChildDirectories,
-        resources: Box<dyn Send + 'static>,
-    ) -> Result<Self, SetupFailure> {
-        Self::open_mode(
-            store,
-            grant,
-            launcher,
-            Path::new("/workspace"),
-            directories,
-            true,
-            ToolProfile::None,
-            resources,
-            Some((credential, launch)),
-            None,
         )
     }
     #[cfg(test)]
@@ -158,7 +132,6 @@ impl PreparingCodex {
             ToolProfile::None,
             Box::new(()),
             None,
-            None,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -171,13 +144,10 @@ impl PreparingCodex {
         actual_fd: bool,
         tool_profile: ToolProfile,
         resources: Box<dyn Send + 'static>,
-        workspace_launch: Option<(&str, &mut orkestr_v2_store_sqlite::WorkspaceLaunch)>,
         before_open: Option<BeforeOpen<'_>>,
     ) -> Result<Self, SetupFailure> {
         if grant.provider() != ProviderKind::Codex
-            || if workspace_launch.is_some() {
-                workspace != Path::new("/workspace")
-            } else if directories.managed_workspace() {
+            || if directories.managed_workspace() {
                 workspace != directories.workspace()
             } else {
                 workspace.canonicalize().ok().as_deref() != Some(workspace)
@@ -191,25 +161,7 @@ impl PreparingCodex {
             binding.role,
             || -> Result<_, SetupFailure> {
                 let launcher = TrustedLauncher::configured(launcher)?;
-                let pair = if let Some((credential, launch)) = workspace_launch {
-                    launcher.open_workspace_metadata_fd_retained(
-                        store,
-                        grant,
-                        credential,
-                        launch,
-                        directories,
-                        TransportBounds::default(),
-                        resources,
-                    )?
-                } else if tool_profile.workspace().is_some() {
-                    launcher.open_workspace_worker_metadata_fd_retained(
-                        store,
-                        grant,
-                        directories,
-                        TransportBounds::default(),
-                        resources,
-                    )?
-                } else if actual_fd {
+                let pair = if actual_fd {
                     launcher.open_metadata_fd_retained(
                         store,
                         grant,
@@ -227,9 +179,6 @@ impl PreparingCodex {
             Stage::CapabilityEnable,
             binding.role,
             || -> Result<_, SetupFailure> {
-                if let Some(trusted) = tool_profile.workspace() {
-                    child.enable_workspace_exec(trusted)?;
-                }
                 if tool_profile == ToolProfile::DeskLogin {
                     child.enable_desk_login()?;
                 }
@@ -262,9 +211,6 @@ impl PreparingCodex {
     fn queue(&mut self, mut frame: serde_json::Value) -> Result<(), SetupFailure> {
         if self.tool_profile == ToolProfile::DeskLogin {
             crate::broker::desk_tool::enable(&mut frame);
-        }
-        if let Some(trusted) = self.tool_profile.workspace() {
-            crate::broker::workspace_setup::enable(&mut frame, trusted);
         }
         if self.actual_fd {
             self.writing = Some(super::provider_write::PendingWrite::new(&frame)?);
@@ -332,9 +278,6 @@ impl PreparingCodex {
             let mut channel = handle.into_channel();
             if self.tool_profile == ToolProfile::DeskLogin {
                 channel.enable_desk_login()?;
-            }
-            if let Some(trusted) = self.tool_profile.workspace() {
-                channel.enable_workspace_exec(trusted)?;
             }
             if self.actual_fd {
                 channel.require_prepared()?;

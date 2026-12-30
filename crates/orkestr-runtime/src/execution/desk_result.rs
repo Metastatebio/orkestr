@@ -34,7 +34,6 @@ impl CodexPump {
     pub fn write_desk_login_result(&mut self, delivery: CompletedDeskLogin) -> Result<(), Blocker> {
         let result = (|| {
             if self.source.desk_write.is_some()
-                || self.source.workspace_write.is_some()
                 || self.cursor.pending().is_some()
                 || self.source.failed.is_some()
             {

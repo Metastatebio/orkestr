@@ -2,9 +2,8 @@
 
 // Owner/instance-level "host full access". Operator-only, default absent. When present, every
 // conversation served by this instance runs its Codex provider sessions directly on the host
-// with the `danger-full-access` sandbox and approval `never`, and a trusted workspace profile
-// may additionally opt into `host_privileged` commands. Equivalent to host root whenever the
-// service user has passwordless sudo.
+// with the `danger-full-access` sandbox and approval `never`. Equivalent to host root whenever
+// the service user has passwordless sudo.
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -27,9 +26,19 @@ fn enabled() -> bool {
     true
 }
 
+/// Any conventional variable name; host mode is not a boundary.
+fn environment_key_allowed(key: &str) -> bool {
+    let mut bytes = key.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && key.len() <= 128
+}
+
 impl HostFullAccess {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
-        let name = orkestr_runtime::workspace_exec::profile::host_environment_key_allowed;
+        let name = environment_key_allowed;
         if self.environment.len() > 256
             || !["HOME", "PATH"]
                 .iter()
@@ -45,13 +54,6 @@ impl HostFullAccess {
             return Err("invalid host full access environment");
         }
         Ok(())
-    }
-
-    pub(crate) fn environment(&self) -> Vec<(String, String)> {
-        self.environment
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()
     }
 }
 

@@ -89,8 +89,6 @@ mod turn_fixture;
 mod window_roles;
 #[path = "owned_execution/windows/window_task.rs"]
 mod window_task;
-#[path = "owned_execution/setup/workspace.rs"]
-mod workspace;
 use config::Config;
 use orkestr_v2_application::runtime::{ProductionSupervisorConfig, ProductionTakeover};
 use orkestr_v2_contracts::OwnerId;
@@ -126,7 +124,6 @@ pub struct ConfiguredExecution {
     initial_grant: Option<BoundSessionMetadata>,
     desk_setup: std::sync::Mutex<Option<orkestr_v2_store_sqlite::DeskLoginSetup>>,
     managed_setup: std::sync::Mutex<Option<orkestr_v2_store_sqlite::ManagedOperationSetup>>,
-    workspace_grant: Option<std::sync::Arc<orkestr_v2_store_sqlite::WorkspaceGrant>>,
     window: Option<std::sync::Arc<crate::window_runtime::context::Context>>,
     companion: Option<std::sync::Arc<window_roles::Companion>>,
     /// Claude windows activate on their first native setup only.
@@ -170,11 +167,6 @@ impl ConfiguredExecution {
         config: Config,
         scoped_directory: bool,
     ) -> Result<Self, &'static str> {
-        let installation = config
-            .workspace_authority
-            .as_ref()
-            .map(|policy| policy.installation(&config.workspace, home))
-            .transpose()?;
         let token = config.token(home)?;
         let owner = store
             .authenticate(&token)
@@ -236,20 +228,6 @@ impl ConfiguredExecution {
                 .map_err(|_| "execution supervisor authorization refused")?;
             (bound, None, directory)
         };
-        let workspace_grant = match (&config.workspace_authority, installation) {
-            (Some(policy), Some(installation)) => Some(std::sync::Arc::new(
-                policy
-                    .register(&bound, &token, &config.conversation_id, installation)
-                    .await?,
-            )),
-            _ => None,
-        };
-        if let (Some(workspace), Some(metadata)) = (&workspace_grant, &initial_grant) {
-            bound
-                .bind_workspace_session(&token, workspace, metadata.binding())
-                .await
-                .map_err(|_| "workspace restart binding refused")?;
-        }
         let control = crate::control_registry::ControlRegistry::new(
             owner.clone(),
             config.conversation_id.clone(),
@@ -265,7 +243,6 @@ impl ConfiguredExecution {
             initial_grant,
             desk_setup: std::sync::Mutex::new(None),
             managed_setup: std::sync::Mutex::new(None),
-            workspace_grant,
             window: None,
             companion: None,
             window_activated: std::sync::atomic::AtomicBool::new(false),

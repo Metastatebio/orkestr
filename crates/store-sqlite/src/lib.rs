@@ -116,26 +116,11 @@ pub use production_runtime::{
 };
 pub use source_context::ReleasedContinuation;
 
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-pub use production_runtime::{
-    CompletedWorkspaceExecDelivery, ConsumedWorkspaceExec, RootWorkspaceCustody,
-    WorkspaceDescriptors, WorkspaceDirectoryIdentity, WorkspaceExecAdmission,
-    WorkspaceExecConsumption, WorkspaceExecDelegation, WorkspaceExecNativeCall,
-    WorkspaceExecNativeRequestId, WorkspaceExecOutput, WorkspaceExecParent, WorkspaceExecProfile,
-    WorkspaceExecReceipt, WorkspaceExecResultConsumption, WorkspaceExecResultPreparation,
-    WorkspaceExecResultReservation, WorkspaceExecState, WorkspaceGrant, WorkspaceInstallation,
-    WorkspaceLaunch, WorkspaceLaunchConsumption, WorkspaceLaunchReservation,
-    WorkspaceLaunchReservationResult, WorkspaceOperatorAllowlist, WorkspacePreflight,
-};
 #[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
     coordinator_config: Option<std::sync::Arc<coordinator_attachment::CoordinatorConfig>>,
     authority: Option<production_runtime::Context>,
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    workspace_handles: std::sync::Arc<production_runtime::WorkspaceRegistry>,
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    workspace_check: Option<std::sync::Arc<production_runtime::WorkspaceCheck>>,
     /// Deep burst quiet window in ms (0 = off): a fresh verified owner chat
     /// input waits this long for the rest of its split message before its
     /// Deep turn is claimed (see `deep_groups`). Copied into every handle.
@@ -275,10 +260,6 @@ impl Store {
             pool,
             coordinator_config: None,
             authority: None,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            workspace_handles: Default::default(),
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            workspace_check: None,
             deep_burst_quiet_ms: 0,
             steer_waiting: SteerWaiting::Off,
             agent_timer_daily: Default::default(),

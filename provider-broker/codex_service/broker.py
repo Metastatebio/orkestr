@@ -46,15 +46,11 @@ def main(root, role="deep"):
         Channel, protocol, Refused, subreaper, reaped_exit, Pump = modules(package.root)
         fresh = ["open-owned-session", "--protocol", protocol]
         resumed = ["resume-owned-session", "--protocol", protocol]
-        workspace = ["open-owned-workspace-worker-session", "--protocol", protocol]
         worker = role.startswith("worker-")
-        workspace_enabled = worker and package.beta.get("workspace_exec") is not None
         if package.identity_split:
             from .identity import launch_context
-            context = launch_context()
-            require(context is not None and (sys.argv[1:]==workspace)==context.get('workspace_worker',False),
-                    'workspace_worker_capsule')
-        allowed = (fresh, workspace) if workspace_enabled else ((fresh,) if worker else (fresh, resumed))
+            require(launch_context() is not None, 'launch_context_required')
+        allowed = (fresh,) if worker else (fresh, resumed)
         require(role in package.role_profiles and sys.argv[1:] in allowed, "broker_operation")
         def stop(_number, _frame):
             from protocol import Failure
@@ -94,9 +90,6 @@ def main(root, role="deep"):
             pump = pump_type(Pump, subreaper)(config,
                 Channel(config.workspace, expected_native=expected_native,
                         quota_observer=quota_observer(package, config),
-                        workspace_exec=sys.argv[1:] == workspace,
-                        workspace_trusted=sys.argv[1:] == workspace and type(
-                            package.beta["workspace_exec"].get("trusted")) is dict,
                         host_full_access=getattr(config, "host_full_access", False) is True,
                         conversation_workspaces=conversation_workspace_paths(getattr(package, "beta", {}))
                         if not worker and getattr(config, "host_full_access", False) is True else (),

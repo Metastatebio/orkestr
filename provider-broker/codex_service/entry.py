@@ -275,7 +275,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     mode, *arguments = sys.argv[1:]
     if mode not in ("manager", "broker", "broker-fast", "broker-worker-0", "broker-claude",
-                    "broker-worker-1", "broker-worker-2", "broker-worker-3", "server", "launch-child", "recover-owner-password", "desk-anchor", "workspace-anchor", "provider-login-anchor", "voice-ask-anchor"):
+                    "broker-worker-1", "broker-worker-2", "broker-worker-3", "server", "launch-child", "recover-owner-password", "desk-anchor", "provider-login-anchor", "voice-ask-anchor"):
         raise ValueError("fixed entry mode")
     expected = arguments[0] if (mode == "manager" and len(arguments) == 1) or (mode == "recover-owner-password" and arguments) else None
     if mode == "recover-owner-password" and (os.geteuid() != 0 or expected is None):
@@ -318,9 +318,6 @@ def dispatch(root, mode, arguments, expected, manifest_digest, records):
     if mode == "desk-anchor":
         from codex_service.desk_anchor import main as desk_anchor
         return desk_anchor(package,arguments)
-    if mode == "workspace-anchor":
-        from codex_service.workspace_anchor import main as workspace_anchor
-        return workspace_anchor(package,arguments)
     if mode == "provider-login-anchor":
         from codex_service.provider_login_anchor import main as provider_login_anchor
         return provider_login_anchor(package,arguments)

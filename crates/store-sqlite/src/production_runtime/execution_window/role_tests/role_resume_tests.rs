@@ -2,9 +2,8 @@
 use super::*;
 use orkestr_v2_contracts::ExecutionAcceptanceRequest;
 
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-#[path = "role_resume_tests/terminal_handoff_tests.rs"]
-mod terminal_handoff;
+#[path = "role_resume_tests/restart_work_tests.rs"]
+mod restart_work;
 
 async fn accept(w: &Window, provider: &ProviderAdmission, key: &str) {
     w.bound
@@ -53,33 +52,23 @@ async fn accept(w: &Window, provider: &ProviderAdmission, key: &str) {
 async fn companion_resume_requires_exact_closed_predecessor_and_is_single_use() {
     resume_case(false, false).await;
 }
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn workspace_companion_resume_rebinds_only_exact_closed_predecessor_atomically() {
+async fn a_chat_with_a_project_row_resumes_like_any_other_and_keeps_the_row_current() {
     resume_case(true, false).await;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bounded_fast_successor_is_fresh_only_after_exact_closed_retirement() {
     resume_case(false, true).await;
 }
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bounded_fast_successor_preserves_workspace_without_resuming_native_history() {
+async fn a_fresh_fast_session_of_a_chat_with_a_project_row_gets_its_own_row() {
     resume_case(true, true).await;
 }
-async fn resume_case(with_workspace: bool, bounded: bool) {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    let (w, project) = if with_workspace {
-        let (window, project) = open_project_window().await;
-        (window, Some(project))
-    } else {
-        (Window::open().await, None)
-    };
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-    let w = {
-        assert!(!with_workspace);
-        Window::open().await
-    };
+async fn resume_case(with_project: bool, bounded: bool) {
+    let w = Window::open().await;
+    if with_project {
+        add_project(&w).await;
+    }
     let fast = w.ready_fast().await;
     w.activate().await;
     let fast_admission = w
@@ -171,33 +160,6 @@ async fn resume_case(with_workspace: bool, bounded: bool) {
     let config = fixtures::config(ProductionTakeover::ExpiredPredecessor {
         incarnation_id: retired.supervisor_incarnation().unwrap().into(),
     });
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    let (current, deep_metadata, current_project) = if let Some((allow, path, id)) = &project {
-        let (store, metadata, grant) =
-            w.f.store
-                .reattach_terminal_supervisor_with_workspace(
-                    credential.credential(),
-                    config,
-                    &deep_dispatch.provider().run.run_id,
-                    *id,
-                    allow.installation(path).unwrap(),
-                )
-                .await
-                .unwrap();
-        (store, metadata, Some(grant))
-    } else {
-        let (store, metadata) =
-            w.f.store
-                .reattach_terminal_supervisor(
-                    credential.credential(),
-                    config,
-                    &deep_dispatch.provider().run.run_id,
-                )
-                .await
-                .unwrap();
-        (store, metadata, None)
-    };
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
     let (current, deep_metadata) =
         w.f.store
             .reattach_terminal_supervisor(
@@ -207,6 +169,13 @@ async fn resume_case(with_workspace: bool, bounded: bool) {
             )
             .await
             .unwrap();
+    let incarnation = current.authority.as_ref().unwrap().incarnation.clone();
+    if with_project {
+        assert_eq!(
+            project_row(&current, &deep_metadata.binding().session_id).await,
+            Some((1, incarnation.clone()))
+        );
+    }
     let lost = current
         .ensure_role_bindings(&w.f.owner, &w.f.conversation)
         .await
@@ -249,16 +218,9 @@ async fn resume_case(with_workspace: bool, bounded: bool) {
         .await
         .unwrap();
         let before = fixtures::snapshot(&w.f.store).await;
-        assert!(metadata(
-            &current,
-            credential.credential(),
-            &lost,
-            bounded,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            current_project.as_ref(),
-        )
-        .await
-        .is_err());
+        assert!(metadata(&current, credential.credential(), &lost, bounded)
+            .await
+            .is_err());
         assert_eq!(before, fixtures::snapshot(&w.f.store).await);
         sqlx::query(&format!(
             "UPDATE execution_windows SET {column}=? WHERE id=?"
@@ -269,16 +231,9 @@ async fn resume_case(with_workspace: bool, bounded: bool) {
         .await
         .unwrap();
     }
-    let grant = metadata(
-        &current,
-        credential.credential(),
-        &lost,
-        bounded,
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        current_project.as_ref(),
-    )
-    .await
-    .unwrap();
+    let grant = metadata(&current, credential.credential(), &lost, bounded)
+        .await
+        .unwrap();
     assert_eq!(grant.binding().role, Role::Fast);
     if bounded {
         assert_ne!(grant.binding().session_id, lost.session_id);
@@ -286,16 +241,9 @@ async fn resume_case(with_workspace: bool, bounded: bool) {
     } else {
         assert_eq!(grant.binding().native_session_id, lost.native_session_id);
     }
-    assert!(metadata(
-        &current,
-        credential.credential(),
-        &lost,
-        bounded,
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        current_project.as_ref(),
-    )
-    .await
-    .is_err());
+    assert!(metadata(&current, credential.credential(), &lost, bounded)
+        .await
+        .is_err());
     assert_eq!(
         current
             .with_metadata_fence(&grant, || Ok::<_, ()>(1))
@@ -333,10 +281,42 @@ async fn resume_case(with_workspace: bool, bounded: bool) {
             fast.native_session_id
         );
     }
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    if let Some((_, path, _)) = project {
-        std::fs::remove_dir_all(path).unwrap();
+    // The previous release reopens this chat only with these exact rows.
+    let kept = project_row(&current, &ready.session_id).await;
+    assert_eq!(kept, with_project.then_some((1, incarnation)));
+}
+
+/// A chat whose project an earlier release recorded, with one row per session.
+async fn add_project(w: &Window) {
+    let project = Uuid::new_v4().to_string();
+    let context = w.f.handle.authority.as_ref().unwrap();
+    sqlx::query("INSERT INTO workspace_projects(id,owner_id,conversation_id,generation,active,identity_json) VALUES(?,?,?,1,1,'{}')")
+        .bind(&project)
+        .bind(w.f.owner.to_string())
+        .bind(w.f.conversation.to_string())
+        .execute(&w.f.store.pool)
+        .await
+        .unwrap();
+    for binding in [&w.roles.deep, &w.roles.fast] {
+        sqlx::query("INSERT INTO workspace_session_projects VALUES(?,?,1,?,?)")
+            .bind(binding.session_id.to_string())
+            .bind(&project)
+            .bind(&context.id)
+            .bind(&context.incarnation)
+            .execute(&w.f.store.pool)
+            .await
+            .unwrap();
     }
+}
+
+async fn project_row(store: &Store, session: &SessionId) -> Option<(i64, String)> {
+    sqlx::query_as(
+        "SELECT generation,incarnation_id FROM workspace_session_projects WHERE session_id=?",
+    )
+    .bind(session.to_string())
+    .fetch_optional(&store.pool)
+    .await
+    .unwrap()
 }
 
 async fn metadata(
@@ -344,116 +324,13 @@ async fn metadata(
     credential: &str,
     binding: &Binding,
     bounded: bool,
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))] workspace: Option<
-        &WorkspaceGrant,
-    >,
 ) -> Result<BoundSessionMetadata> {
     if bounded {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if let Some(workspace) = workspace {
-            return store
-                .authorize_bounded_fast_metadata_with_workspace(credential, binding, workspace)
-                .await;
-        }
         return store
             .authorize_bounded_fast_metadata(credential, binding)
-            .await;
-    }
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    if let Some(workspace) = workspace {
-        return store
-            .authorize_window_fast_metadata_with_workspace(credential, binding, workspace)
             .await;
     }
     store
         .authorize_window_fast_metadata(credential, binding)
         .await
-}
-
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-async fn open_project_window() -> (
-    Window,
-    (WorkspaceOperatorAllowlist, std::path::PathBuf, Uuid),
-) {
-    use std::os::unix::fs::MetadataExt;
-    let f = fixtures::setup().await;
-    let browser = browser(&f).await;
-    let mut roles = f
-        .handle
-        .ensure_role_bindings(&f.owner, &f.conversation)
-        .await
-        .unwrap();
-    let path = f.root.with_extension("workspace");
-    std::fs::create_dir_all(path.join(".git")).unwrap();
-    let allow = WorkspaceOperatorAllowlist::new(
-        vec![path.clone()],
-        vec![f.root.clone()],
-        std::fs::metadata(&path).unwrap().uid(),
-    )
-    .unwrap();
-    let id = Uuid::new_v4();
-    let grant = f
-        .handle
-        .register_workspace(
-            &f.token,
-            &f.conversation,
-            id,
-            allow.installation(&path).unwrap(),
-        )
-        .await
-        .unwrap();
-    for binding in [&roles.deep, &roles.fast] {
-        f.handle
-            .bind_workspace_session(&f.token, &grant, binding)
-            .await
-            .unwrap();
-    }
-    roles.deep = fixtures::ready(&f).await;
-    let old = input(&f, "old-project-input").await;
-    let source = input(&f, "project-window-input").await;
-    let status = f
-        .store
-        .admit_execution_window_authenticated(&browser, &f.conversation, &source)
-        .await
-        .unwrap()
-        .status;
-    let credential = f
-        .handle
-        .issue_execution_window_credential(
-            &f.token,
-            status.window_id,
-            1,
-            "role-test-boot",
-            status.expires_at_ms,
-            &"a".repeat(64),
-        )
-        .await
-        .unwrap();
-    let bound = f
-        .handle
-        .bind_execution_window(&f.token, &credential)
-        .await
-        .unwrap();
-    bound
-        .register_workspace(
-            credential.credential(),
-            &f.conversation,
-            id,
-            allow.installation(&path).unwrap(),
-        )
-        .await
-        .unwrap();
-    (
-        Window {
-            f,
-            browser_credential: browser,
-            bound,
-            credential,
-            status,
-            roles,
-            old,
-            source,
-        },
-        (allow, path, id),
-    )
 }

@@ -283,50 +283,21 @@ migration preserves historical windows, generations and consumed budgets;
 unfinished work remains subject to reconciliation. This flag supplies no proof
 of quiescence and grants no permission to replay an unfinished window.
 
-### Beta.3 opt-in project commands
+### Project folders
 
 The optional `workspace_exec` field requires `roles` and is copied into the
-protected beta configuration. Its closed fields are `conversation_id`,
-`project_id`, `workspace`, `allowed_roots`, `protected_roots`, `cgroup_root`, and
-`toolchain_root`. Use one explicitly selected conversation and one registered
-project: `allowed_roots` must equal `[workspace]`. All values are trusted operator
-configuration; no browser or native tool argument supplies a path or profile.
+protected beta configuration; `additional_workspace_exec` lists further ones.
+Its closed fields are `conversation_id`, `project_id`, `workspace`,
+`allowed_roots`, `protected_roots`, `cgroup_root` and `toolchain_root`, with the
+optional `trusted` and `project_owner_uid`. `allowed_roots` must equal
+`[workspace]`. All values are trusted operator configuration.
 
-Provision a private service-owned full Git clone with its Git/common directory
-inside that workspace, separate from Core, native account, credential and provider
-scratch roots. Include all private credential/account locations in
-`protected_roots`. Provision the Runtime's root-owned immutable command image and
-an empty delegated cgroup2 subtree with memory, pids and cpu controllers. Startup
-performs read-only readiness checks; packaging does not create those resources.
-
-No agent can start these commands now: only workers for the exact conversation
-could, and Core no longer starts workers. The setting is still read and checked.
-Those workers exposed `orkestr_workspace_exec`, whose
-only argument is a bounded `command` string. The provider retains its read-only
-mounts and subprocess prohibition. The separate command sandbox receives only
-the retained project descriptor as writable `/workspace`, the immutable image,
-private temporary storage, and no network or provider credentials. Core checks
-the current project, Worker, parent, lease and control revision at delegation,
-single consumption, actual spawn and result delivery.
-
-Each command is at most 30 seconds and is clipped to its original consumed lease;
-output is at most 128 KiB. Pending commands are never renewed or retried. Stop
-waits for the retained original command cleanup before confirming native Stopped.
-Native result delivery remains separate from assistant progress and acceptance.
-Real command execution, cancellation, restart and preserved-history qualification
-are required separately from this inert packaging step.
-
-An optional `workspace_exec.trusted` object selects the trusted owner profile
-described in `docs/v2/workspace-exec.md` (host toolchains, optional network,
-longer limits, detached jobs, explicit credential/skill allowlists that default
-to empty). Packaging checks only its closed shape; Runtime validates limits,
-overlaps and credential defaults at startup. It requires a command image whose
-supervisor supports the sealed layout mode.
+Packaging checks the shape, the folder and its Git directory. No command starts
+from these settings and Core ignores them; see `docs/v2/host-full-access.md`.
 
 The optional plan field `host_full_access` (instance-level, equivalent to host
-root; see `docs/v2/workspace-exec.md`) is validated with the same closed shape
-and copied into the protected beta configuration. A trusted profile with
-`host_privileged` requires it. The release receipt records
+root; see `docs/v2/host-full-access.md`) is validated with the same closed shape
+and copied into the protected beta configuration. The release receipt records
 `host_full_access_enabled`. When `host_full_access.providers` is true, the plan
 must also pin `code_mode_host` and `code_mode_host_sha256` (the same Codex
 release's `codex-code-mode-host`), which is packaged beside `native`. No other

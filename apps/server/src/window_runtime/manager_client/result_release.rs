@@ -26,9 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Who definitely refused a result release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ResultRefused {
-    /// Core refused before the frame was written: the workspace preflight or
-    /// the result fence (for example a workspace handoff that expired while
-    /// the release waited for Core's writer). The manager never saw it.
+    /// Core refused before the frame was written: the result fence. The manager
+    /// never saw it.
     Core,
     /// The manager answered `control_refused`, with its static refusal code
     /// (for example `managed_result_run_closed`) when it sends one.
@@ -128,19 +127,6 @@ impl ManagerClient {
         result: &CompletedManagedOperation,
         deadline: Instant,
     ) -> Result<std::result::Result<(), ResultRefused>> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = match tokio::time::timeout_at(
-            deadline.into(),
-            store.preflight_workspace(&self.owner, &self.conversation),
-        )
-        .await
-        {
-            Err(_) => return Err(ManagerError::Deadline),
-            Ok(Err(_)) => return Ok(Err(ResultRefused::Core)),
-            Ok(Ok(workspace)) => workspace,
-        };
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
         let mut request = self.request(
             "managed_result",
             &format!("managed-result:{}", result.id()),

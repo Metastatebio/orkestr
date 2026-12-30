@@ -44,8 +44,6 @@ pub(super) struct Config {
     pub launcher: PathBuf,
     pub launcher_sha256: String,
     pub workspace: PathBuf,
-    #[serde(default)]
-    pub workspace_authority: Option<super::workspace::WorkspacePolicy>,
     pub namespace: String,
     pub supervisor_key: String,
     #[serde(default)]
@@ -119,9 +117,10 @@ impl Config {
         let invalid = |_| "invalid execution configuration";
         let mut value: serde_json::Value =
             serde_json::from_slice(&private_file(path, home, 16 * 1024)?).map_err(invalid)?;
-        // A policy for the removed workers may still be there; it has no effect.
+        // Policies for removed features may still be there; they have no effect.
         if let Some(fields) = value.as_object_mut() {
             fields.remove("worker");
+            fields.remove("workspace_authority");
         }
         let config: Self = serde_json::from_value(value).map_err(invalid)?;
         let key = |value: &str| {
@@ -143,11 +142,6 @@ impl Config {
             policy.validate()?;
         }
         config.execution_budget.validate()?;
-        if config.workspace_authority.is_some()
-            && (config.provider != Provider::Codex || config.role != ExecutionRole::Deep)
-        {
-            return Err("descriptor workspace currently requires a dedicated Deep Codex factory");
-        }
         if config.role == ExecutionRole::Fast && config.provider != Provider::Codex {
             return Err("Fast presentation requires its own Codex factory");
         }

@@ -13,7 +13,7 @@ fn a_native_tool_call_is_accepted_only_with_a_tool_profile() {
         let mut c = channel();
         c.bind_tool_native(Some("native".into()));
         if enabled {
-            c.enable_workspace_exec(false).unwrap();
+            c.enable_desk_login().unwrap();
         }
         c.reserve_execution(7).unwrap();
         c.receive(
@@ -25,9 +25,9 @@ fn a_native_tool_call_is_accepted_only_with_a_tool_profile() {
         .unwrap();
         let call = json!({"id":"request","method":"item/tool/call","params":{
             "threadId":"native","turnId":"turn","callId":"call",
-            "tool":"orkestr_workspace_exec","arguments":{"command":"print(1)"}}});
+            "tool":"orkestr_desk_login","arguments":{"operation_id":"sign-in"}}});
         assert_eq!(c.accept_native_tool(&call).is_ok(), enabled);
-        assert_eq!(c.pending_workspace_exec().is_some(), enabled);
+        assert_eq!(c.pending_desk_login().is_some(), enabled);
     }
 }
 #[test]

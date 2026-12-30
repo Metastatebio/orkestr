@@ -1,5 +1,4 @@
 use super::*;
-use crate::production_runtime::dispatch_authority::RunAuthorityCheck;
 use sqlx::sqlite::SqliteRow;
 
 impl Store {
@@ -7,7 +6,6 @@ impl Store {
         &self,
         conn: &mut SqliteConnection,
         run: &SqliteRow,
-        check: RunAuthorityCheck,
     ) -> Result<()> {
         let acknowledging_cancel = run.get::<&str, _>("state") == "cancel_requested";
         let d=sqlx::query("SELECT * FROM worker_provider_delegations WHERE id=? AND admitted_run_id=? AND state='admitted'")
@@ -31,7 +29,6 @@ impl Store {
             conn,
             &d,
             run.get::<&str, _>("dispatch_state") == "delivery_unknown",
-            check,
         )
         .await
     }
@@ -40,7 +37,6 @@ impl Store {
         conn: &mut SqliteConnection,
         d: &SqliteRow,
         retained: bool,
-        check: RunAuthorityCheck,
     ) -> Result<()> {
         let c = self.context()?;
         if d.get::<&str, _>("owner_id") != c.owner.to_string()
@@ -69,13 +65,13 @@ impl Store {
             return Err(RuntimeStoreError::Fenced);
         }
         if retained && parent.get::<&str, _>("state") == "awaiting_acceptance" {
-            return self.worker_proposal_parent_in(conn, &parent, check).await;
+            return self.worker_proposal_parent_in(conn, &parent).await;
         }
         if parent.get::<&str, _>("state") != "running" {
             return Err(RuntimeStoreError::Fenced);
         }
         let canonical = super::super::admission::envelope(&parent)?;
-        Box::pin(self.production_authorized_run_checked(conn, &canonical, check)).await?;
+        Box::pin(self.production_authorized_run(conn, &canonical)).await?;
         Ok(())
     }
 }

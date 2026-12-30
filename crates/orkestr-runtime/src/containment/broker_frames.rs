@@ -4,7 +4,6 @@ use super::Error;
 mod claude;
 pub(super) mod desk;
 pub(super) mod work_context;
-pub(super) mod workspace;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;

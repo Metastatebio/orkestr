@@ -158,22 +158,6 @@ pub use running_renewal::{
 };
 #[path = "production_runtime/records/metadata.rs"]
 mod metadata;
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-mod workspace;
-#[path = "production_runtime/records/writer.rs"]
-mod writer;
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-pub(crate) use workspace::Registry as WorkspaceRegistry;
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-pub(crate) use workspace::WorkspaceCheck;
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-pub use workspace::WorkspacePreflight;
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-pub use workspace::{
-    RootWorkspaceCustody, WorkspaceDescriptors, WorkspaceDirectoryIdentity, WorkspaceGrant,
-    WorkspaceInstallation, WorkspaceLaunch, WorkspaceLaunchConsumption, WorkspaceLaunchReservation,
-    WorkspaceLaunchReservationResult, WorkspaceOperatorAllowlist,
-};
 #[path = "production_runtime/evidence/model_evidence.rs"]
 mod model_evidence;
 #[cfg(test)]
@@ -194,6 +178,10 @@ mod payload_tests;
 mod payloads;
 #[path = "production_runtime/evidence/plan_evidence.rs"]
 mod plan_evidence;
+#[path = "production_runtime/records/project_rows.rs"]
+mod project_rows;
+#[path = "production_runtime/records/writer.rs"]
+mod writer;
 pub use metadata::{BoundSessionMetadata, ReadySessionTransition};
 #[cfg(all(test, unix))]
 #[path = "production_runtime/fixtures/process_tests.rs"]
@@ -258,10 +246,6 @@ pub use timer_issuer::TimerSchedulerIssuer;
 pub use whatsapp_egress::{
     whatsapp_egress_fence, whatsapp_egress_route_id, EgressRoute, WHATSAPP_EGRESS_SESSION_S,
 };
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-mod workspace_exec;
-#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-pub use workspace_exec::*;
 #[cfg(test)]
 #[path = "production_runtime/stopping/native_attach_stop_tests.rs"]
 mod native_attach_stop_tests;
@@ -384,10 +368,6 @@ impl Store {
             changes: self.changes.clone(),
             whatsapp_chat_rules: self.whatsapp_chat_rules.clone(),
             pool: self.pool.clone(),
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            workspace_handles: self.workspace_handles.clone(),
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            workspace_check: None,
             authority: Some(Context {
                 owner: OwnerId(Uuid::parse_str(&owner).map_err(db)?),
                 provider: config.provider,
@@ -414,10 +394,6 @@ impl Store {
             changes: store.changes.clone(),
             whatsapp_chat_rules: store.whatsapp_chat_rules.clone(),
             pool: store.pool.clone(),
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            workspace_handles: store.workspace_handles.clone(),
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            workspace_check: None,
             authority: Some(self.context()?.clone()),
         };
         let mut tx = result.pool.begin().await.map_err(db)?;

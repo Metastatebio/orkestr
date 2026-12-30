@@ -21,9 +21,8 @@ session and CSRF.
   workspace returns `409 whatsapp_chat_conflict`.
 - Provider, model and effort become the conversation settings (revision 1). Claude
   is refused (`409 provider_unavailable`) when the server has no Claude turns.
-- `workspace` (optional, absolute) is recorded with the chat. Worker command execution in a directory stays operator
-  configuration (`workspace_exec` in the beta config). The browser never assigns
-  it.
+- `workspace` (optional, absolute) is recorded with the chat. Which folder an
+  agent works in stays operator configuration. The browser never assigns it.
 - Participants never come from the browser.
   `GET /api/v2/whatsapp-chats` reports only `available`, `providers`, how many
   numbers a group gets (`participants`), and the owner's provisions.

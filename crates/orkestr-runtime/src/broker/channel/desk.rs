@@ -18,12 +18,11 @@ impl DeskState {
     }
 }
 impl BrokerChannel {
+    pub(crate) fn bind_tool_native(&mut self, native: Option<String>) {
+        self.native = native;
+    }
     pub(crate) fn enable_desk_login(&mut self) -> Result<(), Blocker> {
-        if self.execution_claimed
-            || self.pending.is_some()
-            || self.next != 2
-            || self.workspace_tool.enabled
-        {
+        if self.execution_claimed || self.pending.is_some() || self.next != 2 {
             return Err(Blocker::Protocol);
         }
         self.desk.enabled = true;
@@ -33,15 +32,8 @@ impl BrokerChannel {
         self.desk.pending.as_ref()
     }
     pub(super) fn accept_native_tool(&mut self, frame: &Value) -> Result<(), Blocker> {
-        if self.desk.enabled {
-            self.accept_desk_call(frame)
-        } else {
-            // Refused there unless the workspace profile is enabled.
-            self.accept_workspace_call(frame)
-        }
-    }
-    fn accept_desk_call(&mut self, frame: &Value) -> Result<(), Blocker> {
-        if self.desk.cancelled
+        if !self.desk.enabled
+            || self.desk.cancelled
             || self.terminal_observed
             || self.desk.pending.is_some()
             || self.pending.is_some()

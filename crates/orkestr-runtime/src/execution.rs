@@ -21,8 +21,6 @@ mod steering;
 mod thread_work;
 mod window_deadline;
 mod work_context;
-mod workspace_pump;
-mod workspace_result;
 pub use claude_pump::{ClaudePump, StoppingClaude};
 pub use claude_session::{PreparingClaude, ReadyClaude};
 pub use pump::{CodexPump, StopFailure, StoppingCodex};

@@ -22,10 +22,7 @@ mod sign_in;
 pub(crate) use managed_operations::ManagedProof;
 pub(crate) use sign_in::SignInCommand;
 mod wire;
-mod workspace;
 use wire::*;
-#[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
-mod control_order_tests;
 
 const MAX_FRAME: usize = 8192;
 const INTEGER_LIMIT: u64 = 1 << 53;

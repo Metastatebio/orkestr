@@ -11,10 +11,6 @@ impl ResumeLink {
     pub(super) fn setup_id(&self) -> &str {
         &self.id
     }
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    pub(super) fn workspace_identity(&self) -> &str {
-        &self.id
-    }
 }
 impl Store {
     /// Reserve setup once for the exact owner-accepted predecessor. Reopening or
@@ -27,20 +23,13 @@ impl Store {
         binding: &Binding,
     ) -> Result<BoundSessionMetadata> {
         self.supervisor_credential(credential)?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self.check_binding_before_writer(binding).await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let c = store.context()?;
-        let mut tx = store.begin_writer().await?;
+        let c = self.context()?;
+        let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
         let terminal: String = sqlx::query_scalar("SELECT event_id FROM production_acceptances WHERE run_id=? AND owner_id=? AND conversation_id=?")
             .bind(prior_run.to_string()).bind(c.owner.to_string()).bind(binding.conversation_id.to_string())
             .fetch_optional(&mut *tx).await.map_err(db)?.ok_or(RuntimeStoreError::Fenced)?;
-        store
-            .reserve_terminal_metadata(tx, prior_run, binding, terminal)
+        self.reserve_terminal_metadata(tx, prior_run, binding, terminal)
             .await
     }
     pub(super) async fn reserve_terminal_metadata(
@@ -72,8 +61,6 @@ impl Store {
                 prior_run: prior_run.clone(),
                 terminal_event: EventId(terminal.parse().map_err(db)?),
             }),
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            setup_workspace: Default::default(),
         };
         let link = grant.resume.as_ref().ok_or(RuntimeStoreError::Fenced)?;
         let existing: i64 = sqlx::query_scalar(
@@ -120,6 +107,7 @@ impl Store {
             .bind(binding.session_id.to_string()).bind(i64::try_from(binding.generation).map_err(db)?)
             .execute(&mut *tx).await.map_err(db)?;
         self.validate_accepted_binding(tx, &grant).await?;
+        self.keep_project_row(tx, binding).await?;
         Ok(grant)
     }
     async fn validate_accepted_binding(
@@ -130,8 +118,6 @@ impl Store {
         let c = self.context()?;
         c.validate(tx).await?;
         self.window_metadata_in(tx, &grant.binding).await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        self.validate_workspace_binding(tx, &grant.binding).await?;
         let link = grant.resume.as_ref().ok_or(RuntimeStoreError::Fenced)?;
         if c.id != grant.context.id
             || c.incarnation != grant.context.incarnation
@@ -211,14 +197,8 @@ impl Store {
         if !valid(&evidence.protocol_version) || !valid(&evidence.source_event_key) {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self.check_binding_before_writer(&grant.binding).await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        store.validate_resume_metadata(&mut tx, &grant).await?;
+        let mut tx = self.begin_writer().await?;
+        self.validate_resume_metadata(&mut tx, &grant).await?;
         let link = grant.resume.as_ref().ok_or(RuntimeStoreError::Fenced)?;
         let digest = crate::runtime::ledger::hash(
             "accepted-session-metadata-v1",

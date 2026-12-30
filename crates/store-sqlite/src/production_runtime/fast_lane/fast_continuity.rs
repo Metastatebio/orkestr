@@ -49,45 +49,8 @@ impl Store {
         credential: &str,
         binding: &Binding,
     ) -> Result<BoundSessionMetadata> {
-        self.bounded_fast_metadata(
-            credential,
-            binding,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            None,
-        )
-        .await
-    }
-
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    pub async fn authorize_bounded_fast_metadata_with_workspace(
-        &self,
-        credential: &str,
-        binding: &Binding,
-        workspace: &WorkspaceGrant,
-    ) -> Result<BoundSessionMetadata> {
-        self.bounded_fast_metadata(credential, binding, Some(workspace))
-            .await
-    }
-
-    async fn bounded_fast_metadata(
-        &self,
-        credential: &str,
-        binding: &Binding,
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))] workspace: Option<
-            &WorkspaceGrant,
-        >,
-    ) -> Result<BoundSessionMetadata> {
         self.supervisor_credential(credential)?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let checked_workspace = match workspace {
-            Some(workspace) => workspace.check_before_writer(self).await?,
-            None => self.check_binding_before_writer(binding).await?,
-        };
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*checked_workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let c = store.context()?;
+        let c = self.context()?;
         if c.provider != ProviderKind::Codex
             || binding.owner_id != c.owner
             || binding.role != Role::Fast
@@ -95,13 +58,13 @@ impl Store {
         {
             return Err(RuntimeStoreError::Fenced);
         }
-        let mut tx = store.begin_writer().await?;
+        let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;
         let window = c
             .window_scope(&mut tx)
             .await?
             .ok_or(RuntimeStoreError::Fenced)?;
-        store.window_metadata_in(&mut tx, binding).await?;
+        self.window_metadata_in(&mut tx, binding).await?;
         let row = sqlx::query("SELECT * FROM session_bindings WHERE id=?")
             .bind(binding.session_id.to_string())
             .fetch_optional(&mut *tx)
@@ -115,13 +78,6 @@ impl Store {
             && row.get::<String, _>("provider_namespace") != c.namespace
         {
             return Err(RuntimeStoreError::Fenced);
-        }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if let Some(workspace) = workspace {
-            store.workspace_grant_in(&mut tx, workspace).await?;
-            if *workspace.exec_identity().2 != binding.conversation_id {
-                return Err(RuntimeStoreError::Fenced);
-            }
         }
         let fresh = if binding.state == SessionState::Starting {
             if binding.native_session_id.is_some()
@@ -148,7 +104,7 @@ impl Store {
             {
                 return Err(RuntimeStoreError::Fenced);
             }
-            let incarnation = match binding.state {
+            match binding.state {
                 SessionState::Ready => {
                     // Current-window replacement needs a real accepted/Stopped
                     // predecessor, never merely a terminal label or interrupt ACK.
@@ -159,7 +115,6 @@ impl Store {
                     if valid != 1 {
                         return Err(RuntimeStoreError::Fenced);
                     }
-                    c.incarnation.clone()
                 }
                 SessionState::Lost => {
                     let predecessor = execution_window::effective_predecessor(
@@ -176,33 +131,15 @@ impl Store {
                         .bind(binding.session_id.to_string()).bind(&c.id).bind(predecessor)
                         .bind(c.owner.to_string()).bind(binding.conversation_id.to_string()).bind(binding.generation as i64)
                         .fetch_optional(&mut *tx).await.map_err(db)?;
-                    prior.ok_or(RuntimeStoreError::Fenced)?
+                    prior.ok_or(RuntimeStoreError::Fenced)?;
                 }
                 _ => return Err(RuntimeStoreError::Fenced),
-            };
+            }
             let unresolved: i64 = sqlx::query_scalar("SELECT count(*) FROM production_resume_metadata WHERE session_id=? AND state!='confirmed'")
                 .bind(binding.session_id.to_string()).fetch_one(&mut *tx).await.map_err(db)?;
             if unresolved != 0 {
                 return Err(RuntimeStoreError::Fenced);
             }
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            {
-                if binding.state == SessionState::Lost {
-                    if let Some(workspace) = workspace {
-                        store
-                            .rebind_window_fast_workspace_in(
-                                &mut tx,
-                                workspace,
-                                binding,
-                                &incarnation,
-                            )
-                            .await?;
-                    }
-                }
-                store.validate_workspace_binding(&mut tx, binding).await?;
-            }
-            #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-            let _ = incarnation;
             sqlx::query("UPDATE session_bindings SET state='retired' WHERE id=?")
                 .bind(binding.session_id.to_string())
                 .execute(&mut *tx)
@@ -214,10 +151,6 @@ impl Store {
             let fresh = crate::runtime::binding(&row)?;
             sqlx::query("INSERT INTO production_fast_continuity(session_id,predecessor_session_id,context_id,incarnation_id,created_at_ms) VALUES(?,?,?,?,?)")
                 .bind(fresh.session_id.to_string()).bind(binding.session_id.to_string()).bind(&c.id).bind(&c.incarnation).bind(now(&mut tx).await?)
-                .execute(&mut *tx).await.map_err(db)?;
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            sqlx::query("INSERT INTO workspace_session_projects(session_id,project_id,generation,context_id,incarnation_id) SELECT ?,project_id,generation,context_id,incarnation_id FROM workspace_session_projects WHERE session_id=? AND context_id=? AND incarnation_id=?")
-                .bind(fresh.session_id.to_string()).bind(binding.session_id.to_string()).bind(&c.id).bind(&c.incarnation)
                 .execute(&mut *tx).await.map_err(db)?;
             execution_window::handoff_context::bind(
                 &mut tx,
@@ -232,10 +165,9 @@ impl Store {
             context: c.clone(),
             binding: fresh,
             resume: None,
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            setup_workspace: Default::default(),
         };
-        store.validate_metadata(&mut tx, &grant).await?;
+        self.validate_metadata(&mut tx, &grant).await?;
+        self.keep_project_row(&mut tx, &grant.binding).await?;
         tx.commit().await.map_err(db)?;
         Ok(grant)
     }

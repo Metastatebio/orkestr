@@ -31,7 +31,6 @@ impl PreparingCodex {
             true,
             ToolProfile::DeskLogin,
             resources,
-            None,
             Some(&mut gate),
         )
     }

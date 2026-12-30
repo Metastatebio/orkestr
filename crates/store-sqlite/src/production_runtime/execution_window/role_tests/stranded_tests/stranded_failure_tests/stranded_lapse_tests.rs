@@ -411,8 +411,8 @@ async fn lapsed_deep_closes_before_the_window_deadline_on_the_owner_side() {
     assert_eq!(window_state(&fresh, window).await, "closed");
 }
 
-#[path = "stranded_lapse_tests/stranded_workspace_history_tests.rs"]
-mod workspace_history;
+#[path = "stranded_lapse_tests/stranded_history_tests.rs"]
+mod long_history;
 
 #[path = "stranded_lapse_tests/model_rejection_tests.rs"]
 mod model_rejection;

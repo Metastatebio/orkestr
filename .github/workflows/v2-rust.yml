@@ -373,6 +373,8 @@ jobs:
         run: |
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider codex --report "$RUNNER_TEMP/v2-single-agent-codex.json"
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider claude --report "$RUNNER_TEMP/v2-single-agent-claude.json"
+      - name: Chat with a project folder of another user over real HTTP
+        run: sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/project_folder_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-project-folder.json"
       - name: Owner auto-accept of Deep and Fast without a browser session over real HTTP
         run: |
           sudo /usr/bin/python3 -B tests/service_auto_accept_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-auto-accept.json"

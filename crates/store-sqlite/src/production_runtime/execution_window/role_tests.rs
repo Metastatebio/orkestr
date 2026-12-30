@@ -380,6 +380,38 @@ async fn decide(w: &Window, p: &ProviderAdmission, done: EventId) {
         .unwrap();
 }
 
+/// The same database over one connection that counts every 1000 SQL steps.
+async fn counting_store(
+    f: &fixtures::Case,
+) -> (Store, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let operations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = operations.clone();
+    let mut store = f.store.clone();
+    store.pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .after_connect(move |connection, _| {
+            let counted = counted.clone();
+            Box::pin(async move {
+                connection
+                    .lock_handle()
+                    .await?
+                    .set_progress_handler(1_000, move || {
+                        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        true
+                    });
+                Ok(())
+            })
+        })
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(f.root.join("core.sqlite3"))
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+    (store, operations)
+}
+
 #[path = "role_tests/role_resume_tests.rs"]
 mod resume;
 

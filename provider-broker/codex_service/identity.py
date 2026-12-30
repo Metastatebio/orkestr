@@ -89,10 +89,7 @@ def receive_launch_context(package, descriptor=6):
             'manager_pid', 'manager_start', 'owner_id', 'conversation_id', 'manifest_sha256',
             'window_id', 'generation', 'role', 'request_id','setup','preferences'}
     if mcp:required.add('managed_mcp_url')
-    require(type(value) is dict and required <= set(value) <= required|{'workspace_worker'}, 'launch_capsule_fields')
-    require(type(value.get('workspace_worker',False)) is bool and (not value.get('workspace_worker',False) or
-            type(value['role']) is str and value['role'].startswith('worker-') and
-            type(value['setup']) is dict and value['setup'].get('role')=='worker'), 'workspace_worker_capsule')
+    require(type(value) is dict and set(value) == required, 'launch_capsule_fields')
     if mcp:
         from .managed_advertisement import valid_url
         valid_url(value.get('managed_mcp_url'))

@@ -3,13 +3,6 @@ use super::*;
 use crate::runtime::ledger::{self, hash, secret};
 use sqlx::sqlite::SqliteRow;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RunAuthorityCheck {
-    Execution,
-    Cancellation,
-    PlanMetadata,
-}
-
 impl Store {
     pub(crate) async fn check_context_in(
         &self,
@@ -29,24 +22,21 @@ impl Store {
         conn: &mut SqliteConnection,
         p: &ProviderAdmission,
     ) -> Result<SqliteRow> {
-        self.production_authorized_run_checked(conn, p, RunAuthorityCheck::Execution)
-            .await
+        self.production_authorized_run_checked(conn, p, false).await
     }
     // Negative authority only: used solely by the existing cancellation writer.
-    // Workspace revocation must not prevent issuing owned cleanup control.
     pub(super) async fn production_authorized_run_for_cancel(
         &self,
         conn: &mut SqliteConnection,
         p: &ProviderAdmission,
     ) -> Result<SqliteRow> {
-        self.production_authorized_run_checked(conn, p, RunAuthorityCheck::Cancellation)
-            .await
+        self.production_authorized_run_checked(conn, p, true).await
     }
-    pub(super) async fn production_authorized_run_checked(
+    async fn production_authorized_run_checked(
         &self,
         conn: &mut SqliteConnection,
         p: &ProviderAdmission,
-        check: RunAuthorityCheck,
+        issuing_cancel: bool,
     ) -> Result<SqliteRow> {
         let c = self.context()?;
         c.validate(conn).await?;
@@ -62,7 +52,6 @@ impl Store {
                 .await
                 .map_err(db)?
                 .ok_or(RuntimeStoreError::NotFound)?;
-        let issuing_cancel = check == RunAuthorityCheck::Cancellation;
         self.window_effect_in(
             conn,
             p,
@@ -104,11 +93,6 @@ impl Store {
         // Timer disable/rollback fences even an already-admitted input. Keep
         // cancellation authority usable so an owned process can still be stopped.
         if p.run.purpose == AdmissionPurpose::Execution {
-            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-            if !issuing_cancel {
-                self.validate_workspace_binding_for_run(conn, &p.binding, check)
-                    .await?;
-            }
             let held = super::cut_turn::run_held(conn, row.get("event_id")).await?;
             if held {
                 return Err(RuntimeStoreError::Fenced);
@@ -119,12 +103,7 @@ impl Store {
             // Keep that nested SQL state machine off every caller's stack,
             // including the Deep branch that never polls Worker lineage.
             // Cancellation retains the original parent execution checks.
-            let parent_check = if check == RunAuthorityCheck::PlanMetadata {
-                check
-            } else {
-                RunAuthorityCheck::Execution
-            };
-            Box::pin(self.worker_lineage_in(conn, &row, parent_check)).await?;
+            Box::pin(self.worker_lineage_in(conn, &row)).await?;
         }
         Ok(row)
     }
@@ -136,16 +115,8 @@ impl Store {
         if !valid(key) {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_binding_before_writer(&candidate.provider.binding)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        let row = store
+        let mut tx = self.begin_writer().await?;
+        let row = self
             .production_authorized_run(&mut tx, &candidate.provider)
             .await?;
         if candidate.provider.run.purpose != AdmissionPurpose::Execution {

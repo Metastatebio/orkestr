@@ -116,17 +116,8 @@ impl Store {
         if expected_generation == 0 || expected_generation > i64::MAX as u64 {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        *stage = RenewalStage::Workspace;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_run_workspace_before_writer(&admission.run_id)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
         *stage = RenewalStage::Writer;
-        let mut tx = store.begin_writer().await?;
+        let mut tx = self.begin_writer().await?;
         *stage = RenewalStage::Checks;
         context.validate(&mut tx).await?;
         let row =
@@ -152,7 +143,7 @@ impl Store {
         if provider.run != *admission {
             return Err(RuntimeStoreError::Conflict);
         }
-        store.production_authorized_run(&mut tx, &provider).await?;
+        self.production_authorized_run(&mut tx, &provider).await?;
         if running_only
             && (row.get::<&str, _>("state") != "running"
                 || row.get::<&str, _>("dispatch_state") != "delivery_unknown")

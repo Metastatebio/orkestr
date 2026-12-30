@@ -40,13 +40,6 @@ impl ConfiguredExecution {
         .map_err(|_| "execution child directories unavailable")?;
         // The opaque grant selects fresh setup or exact native resume. Neither
         // caller text nor persisted status can supply a replacement identity.
-        // Window execution keeps the provider's existing read-only launch.
-        // Its registered project is granted only to the separate command sandbox.
-        let mut launch = if self.window.is_none() {
-            self.workspace_launch(&grant).await?
-        } else {
-            None
-        };
         let mut setup = if let Some(context) = &self.window {
             let store = self.store.clone();
             let launcher = self.config.launcher.clone();
@@ -78,16 +71,6 @@ impl ConfiguredExecution {
             })
             .await
             .map_err(|_| "window setup worker lost")?
-        } else if let Some(launch) = launch.as_mut() {
-            PreparingCodex::open_workspace_retained(
-                self.store.clone(),
-                grant,
-                &self.token,
-                launch,
-                &self.config.launcher,
-                directories,
-                self.children.retain(),
-            )
         } else {
             PreparingCodex::open_retained(
                 self.store.clone(),

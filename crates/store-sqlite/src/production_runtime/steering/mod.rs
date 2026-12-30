@@ -68,16 +68,8 @@ impl Store {
         if c.provider != ProviderKind::Codex || cap.provider().run.role != Role::Deep {
             return Err(RuntimeStoreError::Fenced);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_binding_before_writer(&cap.provider().binding)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        let row = store
+        let mut tx = self.begin_writer().await?;
+        let row = self
             .production_authorized_run(&mut tx, cap.provider())
             .await?;
         if row.get::<&str, _>("dispatch_state") != "delivery_unknown"
@@ -109,16 +101,8 @@ impl Store {
         if !valid(native_turn_id) {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = self
-            .check_binding_before_writer(&authority.provider.binding)
-            .await?;
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
-        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-        let store = self;
-        let mut tx = store.begin_writer().await?;
-        current(store, &mut tx, authority).await?;
+        let mut tx = self.begin_writer().await?;
+        current(self, &mut tx, authority).await?;
         let prior: Option<String> = sqlx::query_scalar(
             "SELECT native_turn_id FROM production_steering_turns WHERE run_id=?",
         )

@@ -5,7 +5,6 @@ use std::{io::Write, time::Instant};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Phase {
     Request,
-    WorkspacePreflight,
     BeginWriter,
     AuthenticateOwner,
     Supervisor,
@@ -14,9 +13,7 @@ pub(super) enum Phase {
     Descendants,
     TerminalBinding,
     TakeoverRows,
-    PhysicalHandoff,
     RebindWindow,
-    RebindWorkspace,
     ReserveMetadata,
 }
 
@@ -25,7 +22,7 @@ pub(super) struct Diagnostics {
     started: Instant,
     elapsed: Vec<(Phase, u128)>,
     /// The check behind the latest `Fenced` refusal (fence_reason.rs): a
-    /// closed code such as `workspace_handoff_expired`, never a value.
+    /// closed code such as `resume_binding`, never a value.
     reason: Option<&'static str>,
 }
 impl Diagnostics {
@@ -35,16 +32,11 @@ impl Diagnostics {
         Self {
             phase: Phase::Request,
             started: Instant::now(),
-            elapsed: Vec::with_capacity(14),
+            elapsed: Vec::with_capacity(11),
             reason: None,
         }
     }
-    /// A new attempt: an earlier attempt's code never describes this one.
-    pub(super) fn start_attempt(&mut self) {
-        let _ = super::super::fence_reason::take();
-        self.reason = None;
-    }
-    /// Take the recorded fence code right where an attempt was refused, before
+    /// Take the recorded fence code right where the restart was refused, before
     /// any await can move this task to another thread. Codes are thread-local,
     /// so this is a best-effort observation, never authority.
     pub(super) fn note_fence(&mut self) {
@@ -106,33 +98,23 @@ mod tests {
     fn a_fenced_reattachment_names_the_check_that_refused_it() {
         let _ = crate::production_runtime::fence_reason::take();
         let mut diagnostics = Diagnostics::new();
-        diagnostics.enter(Phase::PhysicalHandoff);
-        let _ = crate::production_runtime::fence_reason::fenced("workspace_handoff_expired");
+        diagnostics.enter(Phase::RebindWindow);
+        let _ = crate::production_runtime::fence_reason::fenced("resume_binding");
         diagnostics.note_fence();
         let line = emitted(&diagnostics, &Err(RuntimeStoreError::Fenced));
-        assert!(line.starts_with("terminal_reattachment phase=PhysicalHandoff class=Fenced "));
+        assert!(line.starts_with("terminal_reattachment phase=RebindWindow class=Fenced "));
         assert!(line
             .lines()
             .next()
             .unwrap()
-            .ends_with(" reason=workspace_handoff_expired"));
+            .ends_with(" reason=resume_binding"));
         // The code was taken: a later, unrelated refusal cannot reuse it.
         assert_eq!(crate::production_runtime::fence_reason::take(), None);
     }
 
     #[test]
-    fn a_later_attempt_never_reports_an_earlier_attempts_code() {
-        let mut diagnostics = Diagnostics::new();
-        let _ = crate::production_runtime::fence_reason::fenced("workspace_handoff_expired");
-        diagnostics.note_fence();
-        diagnostics.start_attempt();
-        let line = emitted(&diagnostics, &Err(RuntimeStoreError::Fenced));
-        assert!(line.lines().next().unwrap().ends_with(" reason=unrecorded"));
-    }
-
-    #[test]
     fn a_stale_code_or_another_error_class_is_never_reported_as_the_reason() {
-        let _ = crate::production_runtime::fence_reason::fenced("workspace_scope");
+        let _ = crate::production_runtime::fence_reason::fenced("window");
         let mut diagnostics = Diagnostics::new();
         diagnostics.note_fence();
         let line = emitted(&diagnostics, &Err(RuntimeStoreError::Fenced));
@@ -144,7 +126,7 @@ mod tests {
     #[test]
     fn failed_diagnostic_sink_preserves_original_result() {
         let mut diagnostics = Diagnostics::new();
-        diagnostics.enter(Phase::PhysicalHandoff);
+        diagnostics.enter(Phase::RebindWindow);
         let result: Result<()> = Err(RuntimeStoreError::Fenced);
         diagnostics.emit_to(&result, &mut Broken);
         assert!(matches!(result, Err(RuntimeStoreError::Fenced)));
