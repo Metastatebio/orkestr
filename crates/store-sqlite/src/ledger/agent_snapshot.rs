@@ -3,6 +3,19 @@
 use super::rows::{requests_with_answers, task, TASK_SELECT};
 use super::*;
 
+/// The requests an owner's message or its quote names. What WhatsApp shows of a message Core does
+/// not know names none: it can be old, and nothing vouches for it.
+pub(super) fn named_numbers(text: &str) -> Vec<i64> {
+    let known: Vec<&str> = text
+        .split("\n\n")
+        .filter(|paragraph| !paragraph.contains(crate::whatsapp::ingress::QUOTED_BY_WHATSAPP))
+        .collect();
+    let mut numbers = super::binding_text::request_numbers(&known.join("\n\n"));
+    let words = super::binding_text::body(text);
+    numbers.extend(super::bind_approval::plain_numbers(words));
+    numbers
+}
+
 /// The open approvals of other chats that the owner's own message `input`, or
 /// its quote, names.
 pub(super) async fn named_elsewhere(
@@ -21,12 +34,7 @@ pub(super) async fn named_elsewhere(
     .fetch_optional(&mut *c)
     .await
     .map_err(unavailable)?;
-    let numbers = text.map_or_else(Vec::new, |text| {
-        let mut numbers = super::binding_text::request_numbers(&text);
-        let words = super::binding_text::body(&text);
-        numbers.extend(super::bind_approval::plain_numbers(words));
-        numbers
-    });
+    let numbers = text.map_or_else(Vec::new, |text| named_numbers(&text));
     if numbers.is_empty() {
         return Ok(Vec::new());
     }

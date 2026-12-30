@@ -156,7 +156,12 @@ pub enum MediaKind {
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub enum Quote {
-    Resolved { provider_message_id: WireId },
+    Resolved {
+        provider_message_id: WireId,
+        // What WhatsApp shows of the quoted message. Sent only to a Core whose route asks for it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+    },
     Unavailable {},
 }
 

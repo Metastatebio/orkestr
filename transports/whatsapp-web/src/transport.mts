@@ -20,6 +20,8 @@ const MEDIA_CLASS = new Map<string, MediaKind>([
   ['image', 'image'], ['document', 'document'], ['audio', 'audio'], ['ptt', 'voice_note'],
   ['video', 'video'], ['ptv', 'video'], ['sticker', 'sticker'],
 ]);
+/** Core keeps this many characters of a quoted message. */
+const QUOTE_CHARS = 500;
 const MEDIA_TRIES = 3;
 const MEDIA_RETRY_MS = 1_000;
 /** Files fetched and stored at the same time, over all chats. */
@@ -134,11 +136,20 @@ type InboundObservation = {
   sender_id: string | null; from_me: boolean; observed_at_ms: string;
   change: 'message' | 'edit' | 'delete'; provider_class: string; media_kind: MediaKind | null;
 };
-type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown; settled: boolean };
+type InboundRoute = { scope: Scope; sequence: string; media_limits: unknown; quoteText: boolean; settled: boolean };
 type Backpressure = { state: 'backpressure'; scope: Scope; retry_after_ms: number };
 // Nobody could say yet whether Core serves this sender. The message is not final.
 type Unresolved = { unresolved: true };
 type ChatObservations = { probing?: Promise<unknown>; tail?: Promise<InboundRoute | Unresolved | null> };
+
+/** What a reply shows of the message it quotes. The library gives a file's small picture as its body, so that is left out. */
+function quotedText(quote: ProviderMessage) {
+  const raw = record(quote.rawData) ? quote.rawData : {};
+  const kind = MEDIA_CLASS.get(quote.type);
+  const text = kind ? [raw.caption, raw.filename].find(value => typeof value === 'string' && value.trim()) ?? kind.replace('_', ' ')
+    : readableText(quote) ?? (quote.type === 'chat' ? quote.body : '');
+  return typeof text === 'string' ? [...text.slice(0, 2 * QUOTE_CHARS)].slice(0, QUOTE_CHARS).join('') : '';
+}
 
 const SENDER_TRIES = 3;
 const SENDER_RETRY_MS = 1_000;
@@ -656,7 +667,7 @@ export class WhatsAppTransport implements ReplaySession {
     }
     const [media, quote] = await Promise.all([
       mediaKind ? this.#inboundMedia(scope, eventId, message, mediaKind, type === 'edit', route.media_limits, fail) : undefined,
-      type === 'message' && message.hasQuotedMsg ? this.#quote(message) : undefined,
+      type === 'message' && message.hasQuotedMsg ? this.#quote(message, route.quoteText) : undefined,
     ]);
     if (this.#session.signal.aborted) return false;
     const files = {
@@ -759,7 +770,7 @@ export class WhatsAppTransport implements ReplaySession {
     }
     if ('state' in value || !sequence(value.sequence)) throw new Error('invalid_core_inbound_route');
     const settled = finalReceipt(value.receipt, observation.event_id, value.sequence);
-    return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits, settled };
+    return { scope: value.scope, sequence: value.sequence, media_limits: value.media_limits, quoteText: value.quote_text === true, settled };
   }
 
   // A number stays with its private ID. That WhatsApp has none is asked again after some minutes.
@@ -811,12 +822,14 @@ export class WhatsAppTransport implements ReplaySession {
     return 'unresolved';
   }
 
-  async #quote(message: ProviderMessage): Promise<Quote> {
+  async #quote(message: ProviderMessage, withText: boolean): Promise<Quote> {
     try {
       const quote = await timed(() => message.getQuotedMessage(), this.#session.signal, this.timeoutMs);
       // The library rebuilds a quoted message from the reply. Its ID names the chat; `from` and `to` can be a member or missing.
       if (quote && quote.id.remote === message.id.remote && wireId(quote.id._serialized)) {
-        return { state: 'resolved', provider_message_id: quote.id._serialized };
+        // Core does not know every message, such as one from before it sent to this chat.
+        const text = withText ? quotedText(quote) : '';
+        return { state: 'resolved', provider_message_id: quote.id._serialized, ...(text && { text }) };
       }
     } catch { /* The contract carries an unavailable quote without guessing the ID. */ }
     return { state: 'unavailable' };

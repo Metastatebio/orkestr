@@ -139,6 +139,11 @@
             }
           ]
         },
+        "quote_text": {
+          "description": "This Core takes the text of a quoted message.",
+          "type": "boolean",
+          "default": false
+        },
         "receipt": {
           "anyOf": [
             {
