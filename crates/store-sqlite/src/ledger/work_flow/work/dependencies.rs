@@ -171,8 +171,8 @@ async fn decode(
             conversation_id: ConversationId(id),
         });
     let mut evidence = Vec::new();
-    let mut state = get("state")?;
-    let mut reason = optional("reason")?;
+    let state = get("state")?;
+    let reason = optional("reason")?;
     let source = match get("source")?.as_str() {
         "m2" => {
             let dependency =
