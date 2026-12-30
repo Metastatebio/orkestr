@@ -8,7 +8,7 @@ Cross-component Python tests (execution, identity, intake, boundaries), policy t
 
 - `run_adapter_tests.py` (adapter runner)
 - `check_boundaries.py`
-- `contracts/`, `capabilities/`, `policy/`
+- `contracts/`, `policy/`
 
 ## Depends on / used by
 
