@@ -1,6 +1,5 @@
 """Core keeps timer authority; native readers receive only a live read-only view."""
 from contextlib import redirect_stderr, redirect_stdout
-import ctypes
 import errno
 import io
 import json
@@ -9,7 +8,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -17,7 +15,7 @@ import uuid
 
 import test_resource_namespace as fixture
 from codex_bounded import trust
-from codex_service import capability_dispatch, capability_gateway, entry, manager_shutdown
+from codex_service import entry, manager_shutdown
 from codex_service.contract import Refused
 from codex_service.resource_contract import context
 from codex_service.resource_namespace import Activation
@@ -53,7 +51,7 @@ class TimerGrantNamespaceTests(unittest.TestCase):
                                 env={'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1'}, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_manager_joins_dispatch_workers_before_releasing_bootstrap_mounts(self):
+    def test_manager_shutdown_releases_bootstrap_mounts(self):
         # Match the bootstrap's seven resource kinds and both sparse private homes.
         other_uid = 62004
         other = self.directory('other-home', other_uid)
@@ -72,41 +70,17 @@ class TimerGrantNamespaceTests(unittest.TestCase):
 
         initial = ns('mnt')
         out = io.StringIO()
-        watcher_started = threading.Event()
-        job_started = threading.Event()
-        journal = capability_dispatch.Journal(self.root / 'dispatch-journal', None, None)
-
-        def serve(_tool, _scope, _args, _key, job):
-            job_started.set()
-            job.cancelled.wait(3)
 
         def dispatch_manager(*_):
-            with patch.object(capability_gateway.Gateway, 'run_watcher', side_effect=lambda _: watcher_started.set()):
-                gateway = capability_gateway.Gateway(None, None, None, None, journal=journal, watchers=range(5))
-                self.addCleanup(gateway.close)
-                self.assertTrue(watcher_started.wait(2))
-                with patch.object(gateway, 'serve', side_effect=serve):
-                    scope = {'conversation_id': str(uuid.uuid4()), 'provider': 'codex'}
-                    job = gateway.start(capability_gateway.LIST, scope, {}, None, 0)
-                    self.assertTrue(job_started.wait(2))
-                receipt = verify(self.selected, context(self.runtime, self.beta, self.profile, self.claude_config))
-                self.assertEqual(len(receipt['targets']), 7)
-                self.assertEqual(len(receipt['projects']), len(workspaces))
-                # The exact restore syscall fails while either gateway worker shares CLONE_FS.
-                libc = ctypes.CDLL(None, use_errno=True)
-                from codex_service.resource_namespace import _ACTIVE, CLONE_NEWNS
-                self.assertEqual(libc.setns(_ACTIVE.original, CLONE_NEWNS), -1)
-                self.assertEqual(ctypes.get_errno(), errno.EINVAL)
-
-                manager = SimpleNamespace(managed=SimpleNamespace(gateway=gateway, close=lambda: None),
-                    child=None, egress=None, windows={}, control=None, ledger=None, lock=None, failed=False,
-                    _uncertain_all=lambda _: None, _terminate_all=lambda: True, _capture_orphans=lambda: None)
-                self.assertTrue(manager_shutdown.close(manager))
-                self.assertTrue(job.cancelled.is_set())
-                self.assertTrue(job.done.is_set())
-                self.assertFalse(any(worker.is_alive() for worker in gateway.workers))
-                self.assertEqual(out.getvalue(), '')
-                return 0
+            receipt = verify(self.selected, context(self.runtime, self.beta, self.profile, self.claude_config))
+            self.assertEqual(len(receipt['targets']), 7)
+            self.assertEqual(len(receipt['projects']), len(workspaces))
+            manager = SimpleNamespace(managed=SimpleNamespace(close=lambda: None),
+                child=None, egress=None, windows={}, control=None, ledger=None, lock=None, failed=False,
+                _uncertain_all=lambda _: None, _terminate_all=lambda: True, _capture_orphans=lambda: None)
+            self.assertTrue(manager_shutdown.close(manager))
+            self.assertEqual(out.getvalue(), '')
+            return 0
 
         documents = {'service.json': self.runtime, 'beta.json': self.beta, 'profile.json': self.profile}
         self.beta['claude'] = {}

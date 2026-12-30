@@ -149,17 +149,10 @@ class PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "beta_legacy_companions"):
                 Package(self.root)
 
-    def test_unknown_beta_key_is_refused_even_with_a_valid_registry(self):
-        self.fixture.alter("beta.json", lambda value: value.update(capability_registry={}, unexpected=True))
+    def test_unknown_beta_key_is_refused(self):
+        self.fixture.alter("beta.json", lambda value: value.update(unexpected=True))
         with self.assertRaisesRegex(Refused, "^beta_format$"):
             Package(self.root, self.fixture.receipt["manifest_sha256"])
-
-    def test_registry_refuses_unknown_fields_and_non_boolean_lock(self):
-        for invalid in ({"extra": True}, {"lock_operations": 1}):
-            with self.subTest(registry=invalid):
-                self.fixture.alter("beta.json", lambda value: value.update(capability_registry=invalid))
-                with self.assertRaisesRegex(Refused, "^beta_capability_registry$"):
-                    Package(self.root, self.fixture.receipt["manifest_sha256"])
 
     def test_optional_maintenance_marker_is_external_root_controlled_and_not_inventory(self):
         directory = self.fixture.root / "operator-maintenance"

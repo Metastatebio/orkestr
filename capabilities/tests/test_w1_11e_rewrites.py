@@ -80,24 +80,6 @@ def host_defs(path, names, **scope):
 
 
 class Rewrites(unittest.TestCase):
-    def test_gateway_observation_schemas_are_supported(self):
-        provider = str(ROOT.parent / "provider-broker")
-        with patch.object(sys, "path", [provider, *sys.path]):
-            from codex_service.capability_gateway import check_schema, validate_arguments
-
-        examples = {
-            "orkestr.app-links/install": {},
-            "orkestr.local-files/plan": {"conversation": CHAT, "dry_run": True},
-            "platform.owner-notify/deliver-batch": {"event_id": "fixture:batch", "text": "Batch text"},
-            "platform.owner-notify/deliver-immediate": {"event_id": "fixture:open", "title": "Notice", "severity": "info"},
-        }
-        for operation, arguments in examples.items():
-            with self.subTest(operation=operation):
-                package, name = operation.split("/")
-                schema = json.loads((ROOT / package / "schemas" / f"{name}.json").read_bytes())
-                check_schema(schema)
-                validate_arguments(schema, arguments)
-
     def test_owner_notify_requests_a_typed_core_effect(self):
         tool = ROOT / "platform.owner-notify/bin/deliver-immediate"
         notice = {"event_id": "fixture:open", "title": "Sample queue", "severity": "warn"}

@@ -17,12 +17,6 @@ def close(self):
     # stop. cleanup() below still has to prove that every process is gone.
     for window in list(getattr(self, 'windows', {}).values()):
         window.children.killed = False
-    gateway = getattr(getattr(self, 'managed', None), 'gateway', None)
-    if gateway is not None:
-        # Stop capability work while Core can still acknowledge settlement.
-        # All manager threads must release CLONE_FS before namespace restore.
-        try:gateway.close()
-        except Exception:errors.append('capability_gateway_cleanup')
     if getattr(self, "service_peer", None) is not None:
         try:self.service_peer.close()
         except Exception:errors.append("service_peer_cleanup")
