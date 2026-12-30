@@ -79,6 +79,10 @@ pub(crate) async fn answer_survives_system_stop(
         .map_err(crate::db)
 }
 
+/// The sequence at which run `r` ended. A join with the view would build it
+/// over every run first.
+const CUT: &str = "COALESCE((SELECT max(e.sequence) FROM events e WHERE e.id IN (SELECT t.event_id FROM production_terminal_evidence t WHERE t.run_id=r.id)),-1)";
+
 /// ORK-792's one release continuation of the cut `run`
 /// (`source_binding_released_once`), with ledger answers fenced to it left
 /// out. `holder` is `""` at admission, else the continuation being
@@ -97,7 +101,6 @@ pub(crate) async fn released_once_past_answers(
     run: &RunId,
     holder: &str,
 ) -> crate::Result<bool> {
-    let cut = "COALESCE((SELECT max(e.sequence) FROM production_terminal_evidence t JOIN events e ON e.id=t.event_id WHERE t.run_id=r.id),-1)";
     let sql = format!(
         "SELECT EXISTS(SELECT 1 {RUN} AND r.role='deep' AND r.state='cancelled' AND b.role='deep' AND b.provider_kind=r.provider_kind AND b.native_session_id=r.native_session_id AND r.provider_kind=COALESCE(s.provider,'codex')
  AND ((b.state='ready' AND b.generation=r.binding_generation+1
@@ -113,8 +116,8 @@ pub(crate) async fn released_once_past_answers(
                  WHERE om.id=o.message_id AND om.sequence<=ob.through_scope_sequence
                  AND NOT EXISTS(SELECT 1 FROM source_admission_fences omf WHERE omf.message_id=om.id))))
  )
- AND NOT EXISTS(SELECT 1 FROM source_admission_fences f JOIN messages m ON m.id=f.message_id WHERE f.source_run_id=r.id AND f.message_id<>?4 AND m.sequence>{cut} AND NOT {})
- AND (?4='' OR EXISTS(SELECT 1 FROM messages h WHERE h.id=?4 AND h.owner_id=r.owner_id AND h.conversation_id=r.conversation_id AND h.sequence>{cut})))",
+ AND NOT EXISTS(SELECT 1 FROM source_admission_fences f JOIN messages m ON m.id=f.message_id WHERE f.source_run_id=r.id AND f.message_id<>?4 AND m.sequence>{CUT} AND NOT {})
+ AND (?4='' OR EXISTS(SELECT 1 FROM messages h WHERE h.id=?4 AND h.owner_id=r.owner_id AND h.conversation_id=r.conversation_id AND h.sequence>{CUT})))",
         answer("o.message_id"),
         answer("f.message_id"),
     );
@@ -126,4 +129,11 @@ pub(crate) async fn released_once_past_answers(
         .fetch_one(&mut *tx)
         .await
         .map_err(crate::db)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn the_end_of_one_run_is_read_without_walking_every_run() {
+    let sql = format!("SELECT {CUT} FROM production_runs r WHERE r.id=?");
+    crate::query_plan_tests::assert_indexed(&sql, 1, &[]).await;
 }
