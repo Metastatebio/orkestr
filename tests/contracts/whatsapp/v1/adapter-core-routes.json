@@ -71,7 +71,6 @@
     {"method": "GET", "path": "/payloads/{uuid}"},
     {"method": "GET", "path": "/steering/{key}"},
     {"method": "POST", "path": "/inputs/{uuid}/retire"},
-    {"method": "POST", "path": "/messages/{uuid}/revisions"},
     {"method": "POST", "path": "/posts/{uuid}/delivered"}
   ],
   "wrong_method_routes": [

@@ -347,7 +347,7 @@ pub fn Conversation(
                 crate::archived_history_view::ArchivedHistory { key: "archived-{id}-{generation}", id: id.clone(), session_scope, onexpired }
                 crate::intelligence_view::IntelligencePanel { key:"intelligence-{id}-{generation}", id:id.clone(), csrf:csrf.clone(), session_scope, execution, onexpired }
                 crate::accepted_results_view::AcceptedReplies { key: "accepted-{id}-{generation}", id: id.clone(), session_scope, messages: messages(), posts: posts(), updates: updates.read().values().cloned().collect::<Vec<_>>(), update: Some(accepted_revision), inline: true, opening: !opened(), files: files_open.then_some(chat_files), question_anchor, onexpired,
-                    live: Some(crate::accepted_results_view::LiveContext { status: live_status.clone(), csrf: csrf.clone(), execution }) }
+                    live: Some(crate::accepted_results_view::LiveContext { status: live_status.clone(), execution }) }
                 if let Some(notice) = failure {
                     article { class: "assistant-proposal run-failed", role: "alert",
                         h3 { "Reply failed" }

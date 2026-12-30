@@ -108,7 +108,6 @@
 .message-menu-list { position: absolute; z-index: 6; top: calc(100% + .2rem); left: 0; display: flex; flex-direction: column; min-width: 10rem; padding: .3rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); }
 .message-menu-item { display: block; width: 100%; min-height: 2.4rem; text-align: left; border: 0; background: transparent; color: var(--text); border-radius: .4rem; padding: .35rem .7rem; font-size: .85rem; }
 .message-menu-item:hover:not(:disabled), .message-menu-item:focus-visible { background: var(--surface-3); }
-.message-menu-danger { color: var(--danger-text); }
 .message-menu-notice { margin: .15rem 0 0; font-size: .72rem; opacity: .8; }
 
 /* Files panel (ORK-809): one place for a chat's files. A full-height sheet

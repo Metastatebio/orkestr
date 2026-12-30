@@ -173,9 +173,6 @@ impl Projection {
         {
             return;
         }
-        if notice.change.kind == orkestr_v2_contracts::MessageRevisionKind::Delete {
-            state.can_revise = false;
-        }
         state.latest = Some(notice.change);
     }
 }

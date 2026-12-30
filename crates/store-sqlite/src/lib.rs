@@ -78,7 +78,6 @@ pub mod ledger;
 mod message_revisions;
 #[path = "sqlite/open_error.rs"]
 mod open_error;
-pub use message_revisions::MessageRevisionError;
 #[path = "sqlite/pool/mod.rs"]
 mod pool;
 #[path = "sqlite/preflight/mod.rs"]

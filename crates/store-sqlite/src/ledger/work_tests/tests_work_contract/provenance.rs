@@ -208,7 +208,7 @@ async fn work_contract_rejects_stale_source_without_writes() {
 async fn work_contract_rejects_edited_source_without_writes() {
     let lab = trusted_lab().await;
     lab.store()
-        .revise_owner_message(
+        .seed_revision(
             lab.case.browser(),
             lab.case.owner(),
             &lab.c,

@@ -16,7 +16,7 @@ fn notice(sequence: i64, target: i64, change: Value, agent_notified: bool) -> Va
     row(
         sequence,
         "[Message corrected] synthetic",
-        json!({"can_revise": false, "notice_for": {"target_message_id": id(target as u32), "change": change, "agent_notified": agent_notified, "agent_saw_earlier_text": true}}),
+        json!({"notice_for": {"target_message_id": id(target as u32), "change": change, "agent_notified": agent_notified, "agent_saw_earlier_text": true}}),
     )
 }
 fn page(rows: Vec<Value>, last: i64) -> ConversationSnapshot {
@@ -34,7 +34,7 @@ fn an_edit_shows_the_new_text_over_the_immutable_original() {
     let input = Input::from(&message(row(
         1,
         "original",
-        json!({"can_revise": true, "latest": change(2, "edit", Some("corrected"))}),
+        json!({"latest": change(2, "edit", Some("corrected"))}),
     )));
     assert_eq!(input.text, "corrected");
     assert_eq!(input.revisions.revision, 2);
@@ -42,7 +42,6 @@ fn an_edit_shows_the_new_text_over_the_immutable_original() {
         input.revisions.edited_from,
         Some(MessageRevisionSource::Web)
     );
-    assert!(input.revisions.can_revise);
     assert!(!input.revisions.deleted);
 }
 
@@ -57,11 +56,7 @@ fn a_caption_edited_in_whatsapp_keeps_the_file_card() {
     for (source, cards) in [("whatsapp", 1), ("web", 0)] {
         let mut latest = change(1, "edit", Some("new caption"));
         latest["source"] = json!(source);
-        let input = Input::from(&message(row(
-            1,
-            &original,
-            json!({"can_revise": true, "latest": latest}),
-        )));
+        let input = Input::from(&message(row(1, &original, json!({"latest": latest}))));
         let files = orkestr_v2_ui::message_file_refs::references(&input.text);
         assert_eq!(files.len(), cards);
         assert_eq!(
@@ -72,37 +67,24 @@ fn a_caption_edited_in_whatsapp_keeps_the_file_card() {
 }
 
 #[test]
-fn a_removal_hides_the_text_and_the_controls() {
+fn a_removal_hides_the_text() {
     let input = Input::from(&message(row(
         1,
         "private text",
-        json!({"can_revise": true, "latest": change(1, "delete", None)}),
+        json!({"latest": change(1, "delete", None)}),
     )));
     assert_eq!(input.text, "");
     assert!(input.revisions.deleted);
-    assert!(!input.revisions.can_revise);
     assert_eq!(input.revisions.edited_from, None);
     let rows = ordered(&[input], &[], &[]).unwrap();
     assert!(!rows[0].is_replyable());
 }
 
 #[test]
-fn a_message_the_server_does_not_mark_offers_no_controls() {
-    let input = Input::from(&message(
-        json!({"message_id": id(1), "sequence": 1, "actor_kind": "owner", "text": "member"}),
-    ));
-    assert!(!input.revisions.can_revise);
-    assert_eq!(input.text, "member");
-}
-
-#[test]
 fn a_catch_up_notice_updates_the_older_row_it_names() {
     let mut view = Projection::default();
-    view.page(page(
-        vec![row(1, "original", json!({"can_revise": true}))],
-        1,
-    ))
-    .unwrap();
+    view.page(page(vec![row(1, "original", json!({}))], 1))
+        .unwrap();
     view.page(page(
         vec![notice(2, 1, change(1, "edit", Some("corrected")), true)],
         2,
@@ -111,12 +93,10 @@ fn a_catch_up_notice_updates_the_older_row_it_names() {
     assert_eq!(shown(&view, 1).text, "corrected");
     let notice_row = shown(&view, 2);
     assert!(notice_row.revisions.notice.is_some());
-    assert!(!notice_row.revisions.can_revise);
     view.page(page(vec![notice(3, 1, change(2, "delete", None), true)], 3))
         .unwrap();
     let target = shown(&view, 1);
     assert!(target.revisions.deleted);
-    assert!(!target.revisions.can_revise);
     assert_eq!(view.messages.get(&1).unwrap().text, "original");
 }
 
@@ -127,7 +107,7 @@ fn an_older_notice_cannot_undo_a_newer_change() {
         vec![row(
             1,
             "original",
-            json!({"can_revise": true, "latest": change(2, "edit", Some("newest"))}),
+            json!({"latest": change(2, "edit", Some("newest"))}),
         )],
         1,
     ))
@@ -143,16 +123,13 @@ fn an_older_notice_cannot_undo_a_newer_change() {
 #[test]
 fn a_page_replayed_with_a_revision_is_not_a_conflict() {
     let mut view = Projection::default();
-    view.page(page(
-        vec![row(1, "original", json!({"can_revise": true}))],
-        1,
-    ))
-    .unwrap();
+    view.page(page(vec![row(1, "original", json!({}))], 1))
+        .unwrap();
     view.page(page(
         vec![row(
             1,
             "original",
-            json!({"can_revise": true, "latest": change(1, "edit", Some("corrected"))}),
+            json!({"latest": change(1, "edit", Some("corrected"))}),
         )],
         1,
     ))
@@ -163,18 +140,17 @@ fn a_page_replayed_with_a_revision_is_not_a_conflict() {
 #[test]
 fn a_change_to_one_merged_part_leaves_the_shown_text_alone() {
     let mut view = Projection::default();
-    view.page(page(vec![row(1, "merged", json!({"can_revise": true}))], 1))
+    view.page(page(vec![row(1, "merged", json!({}))], 1))
         .unwrap();
     let part = row(
         2,
         "[Message corrected] synthetic",
-        json!({"can_revise": false, "notice_for": {"target_message_id": id(1), "change": change(1, "delete", None), "agent_notified": true, "agent_saw_earlier_text": true, "part": true}}),
+        json!({"notice_for": {"target_message_id": id(1), "change": change(1, "delete", None), "agent_notified": true, "agent_saw_earlier_text": true, "part": true}}),
     );
     view.page(page(vec![part], 2)).unwrap();
     let target = shown(&view, 1);
     assert_eq!(target.text, "merged");
     assert!(!target.revisions.deleted);
-    assert!(target.revisions.can_revise);
 }
 
 #[test]

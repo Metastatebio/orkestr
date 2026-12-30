@@ -105,7 +105,6 @@ pub fn UpdateBubble(
     can_reply: bool,
     /// The text read for it (ORK-797 reader, shared with accepted answers).
     answer: Answer,
-    onexpired: EventHandler<()>,
 ) -> Element {
     let text = match &answer {
         Answer::Read(Some(text)) if !orkestr_v2_ui::payload::silent_assistant_reply(text) => {
@@ -131,8 +130,7 @@ pub fn UpdateBubble(
             crate::message_actions_view::MessageMenu { message_id: update.payload_id.to_string(),
                 copy: Some(display.clone()),
                 reply: can_reply.then(|| crate::message_actions_view::ReplyTarget { draft_key: conversation.clone(), composer: "composer".into(),
-                    author: orkestr_v2_ui::chat_timeline::QuoteAuthor::Assistant, text: display }),
-                onexpired }
+                    author: orkestr_v2_ui::chat_timeline::QuoteAuthor::Assistant, text: display }) }
             } }
         }
     } }
