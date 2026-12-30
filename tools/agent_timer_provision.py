@@ -18,8 +18,7 @@ one directory. The directory is owned by the caller with mode 0710 and the
 not list the others. Each grant file is 0600 and owned by the --chown user, the
 agent that reads it (agent_timer.py refuses a file owned by anyone else).
 
-Same shape as thread_ask_provision.py (whose login, selection and atomic 0600
-install it reuses). For each selected eligible conversation (not restricted
+The login, selection and atomic 0600 install are grant_provision.py's. For each selected eligible conversation (not restricted
 or archived) this makes sure an agent-timer grant is issued and installed as
 DIR/<conversation>.grant, where `agent_timer.py` looks when
 ORKESTR_V2_AGENT_TIMER_GRANT_DIR=DIR is set in the Deep agent's environment.
@@ -30,7 +29,7 @@ Never set that variable for Fast: Fast is read-only and must not get the tool.
 - --revoke revokes the selected grants and deletes their files.
 - A selected ineligible conversation that still holds a grant is revoked.
 
-Use a grant directory separate from the thread-ask one. Grants are
+Grants are
 owner-scoped, not thread-isolated: any process that can read DIR can use any
 conversation's grant (for that conversation only). Keep DIR private to the
 agents' user. Grants and credentials are never printed.
@@ -45,7 +44,7 @@ import stat
 import sys
 
 _SPEC = importlib.util.spec_from_file_location(
-    'thread_ask_provision', Path(__file__).resolve().with_name('thread_ask_provision.py'))
+    'grant_provision', Path(__file__).resolve().with_name('grant_provision.py'))
 _BASE = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_BASE)
 ProvisionError, private_json, select, valid_grant_file = (

@@ -289,7 +289,7 @@ class ClientTests(unittest.TestCase):
                 self.client.request("POST", suffix, body={})
         self.assertEqual(self.server.observed, [])
 
-    def test_health_features_and_thread_ask_inputs_route(self):
+    def test_health_features_and_timer_inputs_route(self):
         self.client.ensure_login()
         self.assertEqual(self.client.features, frozenset())
         original = self.respond
@@ -303,13 +303,6 @@ class ClientTests(unittest.TestCase):
         self.client.session._verified_at = None
         self.client.ensure_login()
         self.assertEqual(self.client.features, frozenset({"message_author"}))
-        self.assertTrue(self.client._path("GET", "/thread-ask-inputs?after_sequence=0&limit=20")
-                        .endswith("/thread-ask-inputs?after_sequence=0&limit=20"))
-        for suffix in ("/thread-ask-inputs?after=1", "/thread-ask-inputs?limit=101"):
-            with self.subTest(suffix=suffix), self.assertRaises(ClientError):
-                self.client._path("GET", suffix)
-        with self.assertRaises(ClientError):
-            self.client._path("POST", "/thread-ask-inputs")
         # ORK-896: timer inputs may also list task ledger system continuations.
         self.assertTrue(self.client._path("GET", "/timer-inputs?after_sequence=0&limit=50&include=ledger")
                         .endswith("/timer-inputs?after_sequence=0&limit=50&include=ledger"))

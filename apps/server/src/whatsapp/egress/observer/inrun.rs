@@ -1370,9 +1370,6 @@ mod tests {
         async fn timer_outcome(&self, _claim: &str, _text: &str) -> ViewResult<Value> {
             unused()
         }
-        async fn thread_ask_inputs(&self, _after: i64, _limit: u16) -> ViewResult<Value> {
-            unused()
-        }
         async fn snapshot(&self, after: Option<i64>, _limit: u16) -> ViewResult<Value> {
             let messages = if after == Some(4) {
                 json!([{"message_id": MESSAGE, "sequence": 5, "text": "Please check the deploy."}])

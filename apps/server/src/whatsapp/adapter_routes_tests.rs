@@ -88,7 +88,8 @@ async fn core_routes_every_adapter_conversation_route() {
         let path = sample_route(route, &prefix, &sample);
         let (status, value) = unauthenticated(&case.state, method, &path).await;
         // Unrouted paths reach the API fallback; a wrong method gets 405.
-        let unrouted = status == 405 || (status == 404 && value["message"] == "Endpoint not found");
+        let unrouted = matches!(status, 405 | 410)
+            || (status == 404 && value["message"] == "Endpoint not found");
         assert!(!unrouted, "{method} {path}: {status} {value}");
         checked += 1;
     }

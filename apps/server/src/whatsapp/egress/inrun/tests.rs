@@ -291,8 +291,6 @@ impl Sim {
                     } else {
                         web_excerpt(text)
                     },
-                    thread_name: None,
-                    thread_ask: false,
                     internal_context: internal,
                 };
                 self.watches.insert(

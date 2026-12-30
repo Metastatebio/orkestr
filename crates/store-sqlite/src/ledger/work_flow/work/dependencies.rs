@@ -2,22 +2,13 @@ use super::*;
 use crate::ledger::task_wait_label::current_wait;
 use sqlx::Row;
 
-mod handoff_hash;
-
 const THREAD_LIMIT: i64 = 4;
-
-#[derive(Clone, Copy)]
-pub(in crate::ledger) enum ReadScope {
-    Owner,
-    Agent,
-}
 
 pub(in crate::ledger) async fn thread(
     c: &mut Conn,
     owner: &str,
     conversation: &str,
     now: i64,
-    read_scope: ReadScope,
 ) -> Result<WorkDependencies> {
     let sources = SOURCES.replace("/* CURRENT_WAIT */", current_wait!());
     let with = format!("WITH {sources}");
@@ -43,7 +34,7 @@ pub(in crate::ledger) async fn thread(
         .map_err(unavailable)?;
     let mut projected = Vec::with_capacity(rows.len());
     for row in rows {
-        if let Some(dependency) = decode(c, owner, &row, read_scope).await? {
+        if let Some(dependency) = decode(c, owner, &row).await? {
             projected.push(dependency);
         }
     }
@@ -60,8 +51,7 @@ pub(in crate::ledger) async fn thread(
     })
 }
 
-// Owner-scoped sources of one thread: live edges, and inferred edges for
-// review.
+// Owner-scoped sources of one thread.
 const SOURCES: &str = r#"subjects(kind,id) AS (
  SELECT 'task',id FROM ledger_tasks WHERE owner_id=?1 AND conversation_id=?2
    AND lifecycle IN ('active','planned')
@@ -134,43 +124,6 @@ conditions AS (
  FROM field_subjects f JOIN json_each(CASE WHEN json_valid(f.fields) THEN f.fields END,'$.blockers') j
  WHERE j.type IN ('object','text')
 ),
-ask_evidence AS (
- SELECT e.* FROM subjects s JOIN ledger_evidence_refs e
-   ON e.owner_id=?1 AND e.task_id=s.id WHERE s.kind='task' AND e.kind IN ('thread_ask','message')
- UNION ALL
- SELECT e.* FROM subjects s JOIN ledger_evidence_refs e
-   ON e.owner_id=?1 AND e.goal_id=s.id WHERE s.kind='goal' AND e.kind IN ('thread_ask','message')
-),
-exact_ask_links AS (
- SELECT e.task_id,e.goal_id,a.id,e.sequence FROM ask_evidence e JOIN thread_asks a
-  ON a.owner_id=e.owner_id AND a.source_conversation_id=e.conversation_id
-    AND a.id=e.source_id WHERE e.kind='thread_ask'
- UNION ALL
- SELECT e.task_id,e.goal_id,a.id,e.sequence FROM ask_evidence e JOIN thread_asks a
-  ON a.owner_id=e.owner_id AND a.source_conversation_id=e.conversation_id
-    AND a.reply_message_id=e.source_id WHERE e.kind='message'
-),
-ask_links AS (
- SELECT task_id,goal_id,id,max(sequence) AS evidence_seq
- FROM exact_ask_links GROUP BY task_id,goal_id,id
-),
-asks AS (
- SELECT CASE WHEN l.task_id IS NULL THEN 'goal' ELSE 'task' END,coalesce(l.task_id,l.goal_id),
-   a.id,'Reply from the requested thread',coalesce(a.outcome,'waiting'),
-   coalesce(a.outcome_detail,'Review the exact thread-ask receipt'),0,'thread_ask',4,0,
-   a.target_conversation_id,e.id,a.return_path,json_array(a.reply_message_id,a.collected_run_id)
- FROM ask_links l JOIN thread_asks a ON a.owner_id=?1 AND a.id=l.id
- JOIN ledger_evidence_refs e ON e.owner_id=a.owner_id AND e.sequence=l.evidence_seq
- WHERE NOT EXISTS(SELECT 1 FROM thread_ask_handoffs h WHERE h.ask_id=a.id AND h.owner_id=a.owner_id)
-),
-handoffs AS (
- SELECT 'task',h.source_task_id,a.id,h.desired_result,
-   coalesce(h.decision,'proposed'),h.reason,0,'thread_handoff',4,0,
-   CASE WHEN h.decision='accepted' THEN a.target_conversation_id ELSE a.source_conversation_id END,
-   NULL,h.revision,NULL
- FROM subjects s JOIN thread_ask_handoffs h ON s.kind='task' AND h.source_task_id=s.id AND h.owner_id=?1
- JOIN thread_asks a ON a.id=h.ask_id AND a.owner_id=h.owner_id
-),
 holds AS (
  SELECT 'task',c.task_id,c.id,'Continuation held',c.state,c.hold,1,'continuation',3,0,
    NULL,c.message_id,0,NULL
@@ -184,14 +137,13 @@ holds AS (
 ),
 candidates AS (
  SELECT * FROM m2 UNION ALL SELECT * FROM requests UNION ALL SELECT * FROM holds
- UNION ALL SELECT * FROM conditions UNION ALL SELECT * FROM asks UNION ALL SELECT * FROM handoffs
+ UNION ALL SELECT * FROM conditions
 )"#;
 
 async fn decode(
     c: &mut Conn,
     owner: &str,
     row: &sqlx::sqlite::SqliteRow,
-    read_scope: ReadScope,
 ) -> Result<Option<WorkDependency>> {
     let get = |col| row.try_get::<String, _>(col).map_err(unavailable);
     let optional = |col| row.try_get::<Option<String>, _>(col).map_err(unavailable);
@@ -262,55 +214,6 @@ async fn decode(
             }
             WorkDependencySource::Recorded
         }
-        "thread_ask" => {
-            evidence.extend(dependency_evidence(c, owner, &subject, uuid(&get("aux")?)?).await?);
-            let (reply_message_id, collected_run_id) =
-                serde_json::from_str(&get("other")?).map_err(unavailable)?;
-            WorkDependencySource::ThreadAsk {
-                id: uuid(&get("id")?)?,
-                returned: optional("marker")?,
-                reply_message_id,
-                collected_run_id,
-            }
-        }
-        "thread_handoff" => {
-            use orkestr_v2_contracts::ThreadHandoffState;
-            let id = uuid(&get("id")?)?;
-            let Some(handoff) = Store::thread_handoff_projection(
-                c,
-                owner,
-                id,
-                matches!(read_scope, ReadScope::Agent),
-            )
-            .await?
-            else {
-                return Ok(None);
-            };
-            actor = ResponsibleParty::Thread {
-                conversation_id: handoff.responsible_conversation_id,
-            };
-            state = match handoff.state {
-                ThreadHandoffState::Proposed => "proposed",
-                ThreadHandoffState::Declined => "declined",
-                ThreadHandoffState::Unavailable => "unavailable",
-                ThreadHandoffState::Accepted => match handoff.receiver_task_lifecycle {
-                    Some(TaskLifecycle::Completed) => "fulfilled",
-                    Some(TaskLifecycle::Cancelled) => "cancelled",
-                    _ => "accepted",
-                },
-            }
-            .into();
-            reason = handoff.reason;
-            for evidence_id in handoff.evidence_ids {
-                evidence.extend(dependency_evidence(c, owner, &subject, evidence_id).await?);
-            }
-            WorkDependencySource::ThreadHandoff {
-                id,
-                revision: handoff.revision,
-                receiver_task_id: handoff.receiver_task_id,
-                decision_run_id: handoff.decision_run_id,
-            }
-        }
         _ => return Err(ResourceError::Unavailable),
     };
     Ok(Some(WorkDependency {
@@ -319,7 +222,7 @@ async fn decode(
         reason,
         state,
         actor,
-        inferred: matches!(source, WorkDependencySource::ThreadAsk { .. }),
+        inferred: false,
         evidence,
         source,
     }))
@@ -337,37 +240,4 @@ async fn dependency_evidence(
         DependencySubject::Thread { .. } => return Err(ResourceError::Unavailable),
     };
     reads::summary_evidence(c, owner, subject, id).await
-}
-
-pub(in crate::ledger) async fn hash_ask_receipts(
-    c: &mut Conn,
-    owner: &str,
-    hash: &mut sha2::Sha256,
-) -> Result<()> {
-    use sha2::Digest;
-
-    let mut after = String::new();
-    loop {
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-            "SELECT a.id,coalesce(a.outcome,''),coalesce(a.outcome_detail,''),coalesce(a.return_path,'')
-             FROM thread_asks a WHERE a.owner_id=?1 AND a.id>?2 AND EXISTS(
-              SELECT 1 FROM ledger_evidence_refs e
-              WHERE e.owner_id=a.owner_id AND e.conversation_id=a.source_conversation_id
-                AND ((e.kind='thread_ask' AND e.source_id=a.id)
-                  OR (e.kind='message' AND e.source_id=a.reply_message_id)))
-             ORDER BY a.id LIMIT 512",
-        ).bind(owner).bind(&after).fetch_all(&mut *c).await.map_err(unavailable)?;
-        let done = rows.len() < 512;
-        for (id, outcome, reason, return_path) in rows {
-            for value in [&id, &outcome, &reason, &return_path] {
-                hash.update(value.as_bytes());
-                hash.update([0]);
-            }
-            after = id;
-        }
-        if done {
-            break;
-        }
-    }
-    handoff_hash::update(c, owner, hash).await
 }

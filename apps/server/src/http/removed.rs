@@ -20,7 +20,17 @@ fn removed(path: &str) -> bool {
         return false;
     };
     let parts: Vec<&str> = path.split('/').collect();
-    matches!(parts.as_slice(), ["memory", ..])
+    matches!(
+        parts.as_slice(),
+        ["memory", ..]
+            | ["thread-ask-grants"]
+            | [
+                "conversations",
+                _,
+                "thread-ask-grant" | "thread-asks" | "thread-ask-inputs",
+                ..
+            ]
+    )
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ grant).
 
 A grant alone reaches nothing: the owner still has to connect a folder for
 this conversation in his browser, and every write needs his confirmation
-there. Use a grant directory separate from the thread-ask one.
+there. Use a grant directory of its own.
 CREDENTIALS is a private JSON file {"username": ..., "password": ...} of the
 owner; it is used for one machine login. Grants and credentials are never
 printed.

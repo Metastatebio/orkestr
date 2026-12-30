@@ -240,8 +240,12 @@ pub(crate) mod ledger_fixture;
 #[path = "production_runtime/timers/ledger_system.rs"]
 mod ledger_system;
 mod local_files;
-mod thread_asks;
-pub(crate) use thread_asks::unavailable_conversation;
+#[cfg(test)]
+#[path = "production_runtime/fixtures/turn_fixture.rs"]
+mod turn_fixture;
+#[path = "production_runtime/authority/turn_scope.rs"]
+mod turn_scope;
+pub(crate) use turn_scope::unavailable_conversation;
 #[path = "production_runtime/timers/timer_issuer.rs"]
 mod timer_issuer;
 #[path = "production_runtime/timers/timer_schedule.rs"]
@@ -252,7 +256,6 @@ mod timer_supervisor;
 mod timer_window;
 mod whatsapp_egress;
 pub use ledger_system::LedgerSystemTick;
-pub use thread_asks::{ThreadAskCursor, ThreadAskTick};
 pub use timer_issuer::TimerSchedulerIssuer;
 pub use whatsapp_egress::{
     whatsapp_egress_fence, whatsapp_egress_route_id, EgressRoute, WHATSAPP_EGRESS_SESSION_S,
