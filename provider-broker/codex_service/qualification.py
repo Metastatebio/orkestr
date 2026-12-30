@@ -18,7 +18,7 @@ from codex_bounded.trust import Refused as CustodyRefused, digest, process, prot
 from .contract import Refused, require
 
 FORMAT = 'orkestr-split-qualification-v1'
-CODE_WORKFLOWS = frozenset(('native_fresh_resume', 'native_tools_stop', 'workspace_commands',
+CODE_WORKFLOWS = frozenset(('native_fresh_resume', 'native_tools_stop',
     'attachment_export', 'provider_routing', 'source_continuation', 'fast_sampler'))
 BOUNDARY = frozenset(('core_private', 'executor_no_authority', 'ipc_denied', 'maintenance_hold'))
 INSTANCE = frozenset(('provider_accounts', 'business_resources', 'profile_parity', 'ipc_preflight'))
