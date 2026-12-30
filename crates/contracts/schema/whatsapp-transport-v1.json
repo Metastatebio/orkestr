@@ -461,6 +461,9 @@
             "state": {
               "type": "string",
               "const": "resolved"
+            },
+            "text": {
+              "type": "string"
             }
           },
           "additionalProperties": false,
