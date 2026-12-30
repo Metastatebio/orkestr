@@ -357,7 +357,6 @@ keeps this table equal to the registry.
 | `cmd_goal` | command | core |
 | `cmd_tasks` | command | core |
 | `cmd_caps` | command | core |
-| `cmd_lanes` | command | core |
 | `relay_working_ack` | relay | core |
 | `relay_input_refusal` | relay | core |
 | `mark_read` | relay | not produced live |
