@@ -56,6 +56,9 @@ pub struct InboundRoute {
     pub media_limits: Option<MediaLimits>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receipt: Option<IngressReceipt>,
+    /// This Core takes the text of a quoted message.
+    #[serde(default)]
+    pub quote_text: bool,
 }
 
 #[cfg_attr(test, derive(JsonSchema))]
