@@ -1,8 +1,9 @@
 """A chat with a project folder over real HTTP: new session, restart, way back.
 
-The folder belongs to another user, the executor has its own ACL entry on it,
-the package still names it in `workspace_exec`, and Core's database has the
-project row. The synthetic native reads and commits in the folder with real Git.
+The chat starts in the package's ordinary workspace. Its project folder is
+another one: it belongs to another user, the executor has its own ACL entry on
+it, the package still names it in `workspace_exec`, and Core's database has the
+project row. The synthetic native reads and commits there with real Git.
 
 `--previous TREE SERVER` runs the same chat alternately on an earlier release
 (its own source tree and Core) and on this one, over one database. Each phase is
@@ -55,10 +56,10 @@ class ProjectRehearsal(host.HostRehearsal):
         self.refresh_manifest()
 
     def configure_host_native(self):
+        self.mapped = self.fixture.workspace  # no folder of its own to start in
         super().configure_host_native()
-        folder = self.mapped
+        self.project = folder = self.fixture.directory('projects') / 'conversation'; folder.mkdir()
         subprocess.run(['/usr/bin/git', 'init', '-q', str(folder)], check=True, capture_output=True)
-        (folder / '.git/info/exclude').write_text('role\nmode\n')
         (folder / 'notes.txt').write_text('first\n')
         git(folder, 'add', 'notes.txt')
         git(folder, '-c', 'user.name=Synthetic', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'first')
@@ -66,9 +67,6 @@ class ProjectRehearsal(host.HostRehearsal):
             os.chown(parent, PROJECT_UID, PROJECT_UID); os.chmod(parent, 0o700)
             for name in files:
                 os.chown(Path(parent) / name, PROJECT_UID, PROJECT_UID)
-        # The two mode files stay the executor's own; the folder is only shared with it.
-        for name in ('role', 'mode'):
-            os.chown(folder / name, UID, GID)
         os.chown(folder.parent, PROJECT_UID, PROJECT_UID)
         for command in (['-Rm', f'u:{UID}:rwX,g::---,o::---', str(folder)],
                         ['-Rdm', f'u::rwx,u:{UID}:rwx,g::---,o::---', str(folder)],
@@ -76,7 +74,7 @@ class ProjectRehearsal(host.HostRehearsal):
             subprocess.run(['/usr/bin/setfacl', *command], check=True, capture_output=True)
         # Every start of the native reads the folder with Git, changes a file and commits it.
         source = self.fixture.root / 'synthetic-managed-host.c'; text = source.read_text()
-        work = ('exec </dev/null >/dev/null 2>&1; test \\"$(git status --porcelain)\\" = \\"\\" && '
+        work = ('exec </dev/null >/dev/null 2>&1; cd ' + str(folder) + ' && test \\"$(git status --porcelain)\\" = \\"\\" && '
                 'git log -1 && echo more >> notes.txt && git add notes.txt && '
                 'git -c user.name=Synthetic -c user.email=fixture@example.invalid commit -qm native')
         mark = '    ++instance; save(); record("spawn", 0, 0);'
@@ -92,8 +90,8 @@ class ProjectRehearsal(host.HostRehearsal):
 
     def name_folder(self, conversation):
         path = self.package.root / 'beta.json'; beta = json.loads(path.read_text())
-        folder = str(self.mapped)
-        beta['conversation_workspaces'] = {conversation: {'path': folder, 'shared': True}}
+        folder = str(self.project)
+        beta.pop('conversation_workspaces', None)
         # In a real package the manager's private file view adds this from the
         # settings below (test_resource_namespace.py); the fixture has no such view.
         beta['managed_host']['environment'].update(GIT_CONFIG_COUNT='1',
@@ -114,7 +112,7 @@ class ProjectRehearsal(host.HostRehearsal):
         # What a chat with a project already has: its project and the opt-in to the
         # command, which the release before checks at every start.
         identity = [[str(path), path.stat().st_dev, path.stat().st_ino, path.stat().st_uid]
-                    for path in (self.mapped, self.mapped / '.git', self.mapped / '.git')]
+                    for path in (self.project, self.project / '.git', self.project / '.git')]
         core = self.package.data / 'core.sqlite3'
         with sqlite3.connect(core) as db:
             db.execute('INSERT INTO workspace_projects(id,owner_id,conversation_id,generation,active,identity_json) '
@@ -129,14 +127,14 @@ class ProjectRehearsal(host.HostRehearsal):
 
     def save(self, path):
         value = {name: getattr(self, name) for name in STATE}
-        value.update(mapped=str(self.mapped), grants=self.grants(), paths={name: str(getattr(self.fixture, name)) for name in PATHS})
+        value.update(project=str(self.project), grants=self.grants(), paths={name: str(getattr(self.fixture, name)) for name in PATHS})
         path.write_text(json.dumps(value)); path.chmod(0o600)
 
     @classmethod
     def take_over(cls, path, binary):
         value = json.loads(Path(path).read_text()); case = cls.__new__(cls)
         for name in STATE: setattr(case, name, value[name])
-        case.mapped = Path(value['mapped']); case.expected_grants = value['grants']
+        case.project = Path(value['project']); case.expected_grants = value['grants']
         case.fixture = SimpleNamespace(**{name: Path(item) for name, item in value['paths'].items()},
                                        close=lambda: None)
         case.uid, case.gid, case.digest = UID, GID, digest
@@ -228,16 +226,16 @@ class ProjectRehearsal(host.HostRehearsal):
 def phase(state, binary, turns, report):
     case = ProjectRehearsal.take_over(state, binary); result = {}
     try:
-        before = len(git(case.mapped, 'rev-list', 'HEAD').split())
+        before = len(git(case.project, 'rev-list', 'HEAD').split())
         case.start_rehearsal()
         result['sessions'] = [case.turn(number) for number in turns]
         case.end_windows(); case.project_row()
         assert case.grants() == case.expected_grants, case.grants()
         assert [len(rows) for rows in case.expected_grants] == [1, 1]
-        result['commits'] = len(git(case.mapped, 'rev-list', 'HEAD').split()) - before
+        result['commits'] = len(git(case.project, 'rev-list', 'HEAD').split()) - before
         assert result['commits'] >= 1, 'the native committed nothing in the folder'
-        assert git(case.mapped, 'status', '--porcelain') == ''
-        assert case.mapped.stat().st_uid == PROJECT_UID
+        assert git(case.project, 'status', '--porcelain') == ''
+        assert case.project.stat().st_uid == PROJECT_UID
         result['release'] = json.loads((case.fixture.package / 'manifest.json').read_text())['source_commit']
         result['runs'] = len(case.rows('SELECT id FROM production_runs'))
         result['old_command_rows'] = len(case.rows('SELECT id FROM workspace_exec_delegations'))
