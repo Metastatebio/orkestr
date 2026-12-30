@@ -3,9 +3,10 @@ import { record } from './wire.mjs';
 
 const MAX_NAME = 200;
 const MAX_CONTACT_VALUE = 80;
-const MAX_CARDS = 100;
+/** Core refuses a text of more than 32 KiB. */
+const MAX_CARDS_BYTES = 30 * 1024;
 const MAX_VALUES_PER_CARD = 5;
-const MAX_POLL_OPTIONS = 50;
+const MAX_POLL_OPTIONS = 20;
 
 /** Types that WhatsApp writes itself, or whose content also arrives as messages of its own. */
 const NOTICES = new Set(['gp2', 'e2e_notification', 'notification', 'notification_template', 'group_notification',
@@ -29,9 +30,13 @@ function quoted(value: unknown, max = MAX_NAME) {
   return text && `"${text}"`;
 }
 
-function plain(value: unknown) {
-  return line(value, MAX_CONTACT_VALUE).replace(/["“”[\]]/g, '');
+/** A phone number or email address stands without quotation marks only if it looks like one. */
+function contactValue(value: string, form: RegExp) {
+  const text = line(value, MAX_CONTACT_VALUE);
+  return form.test(text) ? text : quoted(text);
 }
+const PHONE = /^(?=.*[0-9])[0-9+().\/ -]+$/;
+const EMAIL = /^[\w.+%-]+@[\w.-]+$/;
 
 function unescaped(value: string) {
   return value.replace(/\\([\\,;nN])/g, (_, character: string) => character.toLowerCase() === 'n' ? ' ' : character);
@@ -50,8 +55,8 @@ function contactCard(vcard: unknown, displayName: unknown) {
     switch (property?.toUpperCase()) {
       case 'FN': name ||= unescaped(value); break;
       case 'ORG': company ||= unescaped(value.replace(/(?<!\\);/g, ' ')); break;
-      case 'TEL': phones.push(plain(unescaped(value)) || plain(/;waid=(\d+)/i.exec(parameters)?.[1])); break;
-      case 'EMAIL': emails.push(plain(unescaped(value))); break;
+      case 'TEL': phones.push(contactValue(unescaped(value), PHONE) || contactValue(/;waid=(\d+)/i.exec(parameters)?.[1] ?? '', PHONE)); break;
+      case 'EMAIL': emails.push(contactValue(unescaped(value), EMAIL)); break;
     }
   }
   const values = [phones, emails].flatMap(list => [...new Set(list.filter(Boolean))].slice(0, MAX_VALUES_PER_CARD));
@@ -82,8 +87,17 @@ export function readableText({ type, rawData }: Pick<ProviderMessage, 'type' | '
     case 'vcard': return contactCard(raw.body, raw.vcardFormattedName);
     case 'multi_vcard': {
       const cards = Array.isArray(raw.vcardList) ? raw.vcardList : [];
-      const lines = cards.slice(0, MAX_CARDS).map(card => record(card) ? contactCard(card.vcard, card.displayName) : contactCard('', ''));
-      if (cards.length > MAX_CARDS) lines.push(`[Contact card] and ${cards.length - MAX_CARDS} more`);
+      const lines: string[] = [];
+      let bytes = 0;
+      for (const card of cards) {
+        const text = record(card) ? contactCard(card.vcard, card.displayName) : contactCard('', '');
+        bytes += Buffer.byteLength(text) + 1;
+        if (bytes > MAX_CARDS_BYTES) {
+          lines.push(`[Contact card] and ${cards.length - lines.length} more`);
+          break;
+        }
+        lines.push(text);
+      }
       return lines.join('\n') || contactCard('', '');
     }
     // `body` of a location is its small picture, not text.

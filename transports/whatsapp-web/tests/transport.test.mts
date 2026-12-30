@@ -1258,3 +1258,27 @@ test('a message of a type nobody passes on names its type once and nothing else'
     ['view_once_unavailable_fanout', scope.chat_id]]);
   await fixture.transport.close();
 });
+
+test('a message Core holds is not reported again when its text would differ now', async () => {
+  const core = new MockCore();
+  const answer = core.request.bind(core);
+  const held = new Set<unknown>();
+  // Core stores the text together with a held receipt.
+  core.request = async (method, value) => {
+    const result = await answer(method, value);
+    assert(record(value) && record(result.value));
+    const event = value.event_id;
+    if (core.reports.some(r => r.kind === 'inbound_event' && r.event_id === event)) held.add(event);
+    return held.has(event) ? { ...result, value: { ...result.value, receipt: { event_id: event, sequence: epoch,
+      disposition: { state: 'held', event_id: event, reason: 'intake_held' } } } } : result;
+  };
+  const place = (lat: number): ProviderMessage => ({ ...named('live'), type: whatsapp.MessageTypes.LOCATION,
+    rawData: { lat, lng: 2.5, isLive: true } });
+  const fixture = await setup(core, epoch, undefined, 1000, { inbound: () => {} });
+  await ready(fixture);
+  assert.equal(await fixture.transport.replay(place(1.5)), true);
+  assert.equal(await fixture.transport.replay(place(1.75)), true);
+  assert.deepEqual(core.reports.flatMap(r => r.kind === 'inbound_event' && r.change.type === 'message' ? [r.change.text] : []),
+    ['[Live location, only where it started] 1.5/2.5']);
+  await fixture.transport.close();
+});
