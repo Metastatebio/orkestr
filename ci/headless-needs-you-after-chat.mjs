@@ -118,7 +118,7 @@ export async function needsYouAfterChat(browser, origin, home) {
 
     // Quoting the source scopes the reply. Opt out to test visibility without
     // the binder recording a response.
-    await api('/api/v2/task-center/enrollment-policy', 'PUT', { conversation: thread, enrolled: false });
+    await api(`/api/v2/task-center/enrollment-policy?conversation=${thread}`, 'PUT', { conversation: thread, enrolled: false });
     const post = `[data-post-id="${answered.source}"]`;
     await page.waitForSelector(`${post} .message-menu-toggle`, { visible: true });
     await page.$eval(`${post} .message-menu-toggle`, button => button.click());
