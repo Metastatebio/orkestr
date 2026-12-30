@@ -8,11 +8,14 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 static char role[16], native[64], turn[100];
 static int instance, turns;
+/* The input whose turn leaves a detached descendant behind. */
+#define STOPPED_INPUT 6
 
 static const char *value(const char *line, const char *key) {
     const char *p = strstr(line, key);
@@ -63,10 +66,39 @@ static void terminal(const char *status) {
     fflush(stdout);
 }
 
+/* A descendant that left the native's session and process group. It appends a
+   tick every 20 ms and, one second after the interrupt, tries to report more
+   text for the stopped turn on the native's own output. */
+static void detached_descendant(void) {
+    pid_t middle = fork();
+    if (middle < 0) exit(56);
+    if (middle) {
+        int result;
+        if (waitpid(middle, &result, 0) != middle || result) exit(57);
+        return;
+    }
+    if (setsid() < 0) _exit(1);
+    pid_t child = fork();
+    if (child) _exit(child < 0);
+    alarm(120);
+    for (int after = 0;; usleep(20000)) {
+        FILE *f = fopen("/account/sessions/descendant-ticks", "a");
+        if (!f || fputs("tick\n", f) < 0 || fclose(f)) _exit(2);
+        if (!after && access("/account/sessions/descendant-interrupted", F_OK)) continue;
+        if (++after != 50) continue;
+        f = fopen("/account/sessions/descendant-late", "w");
+        if (f) fclose(f);
+        printf("{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"%s\","
+               "\"turnId\":\"%s\",\"delta\":\"synthetic late text\"}}\n", native, turn);
+        fflush(stdout);
+    }
+}
+
 static void held_turn(int input, const char *mode) {
     char release[64];
     snprintf(release, sizeof(release), "release-%d", input);
     time_t deadline = time(NULL) + 60;
+    if (input == STOPPED_INPUT) detached_descendant();
     while (access(release, F_OK)) {
         if (time(NULL) >= deadline) exit(47);
         fd_set read; FD_ZERO(&read); FD_SET(STDIN_FILENO, &read);
@@ -81,6 +113,10 @@ static void held_turn(int input, const char *mode) {
         const char *id = value(line, "\"id\"");
         if (!id) exit(50);
         record("interrupt", input, 0);
+        if (input == STOPPED_INPUT) {
+            FILE *f = fopen("/account/sessions/descendant-interrupted", "w");
+            if (!f || fclose(f)) exit(58);
+        }
         printf("{\"id\":%ld,\"result\":{}}\n", strtol(id, NULL, 10));
         fflush(stdout);
         if (!strcmp(mode, "ack-only")) {
