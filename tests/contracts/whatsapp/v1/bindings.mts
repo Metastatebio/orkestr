@@ -21,6 +21,7 @@ export interface Attachment {
 export interface QuoteResolved {
   provider_message_id: WireId;
   state: "resolved";
+  text?: string;
 }
 
 export interface QuoteUnavailable {
