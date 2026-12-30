@@ -15,6 +15,7 @@
 
 use std::fmt::Write as _;
 
+use serde::Deserialize as _;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
