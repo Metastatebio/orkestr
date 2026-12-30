@@ -164,13 +164,14 @@ class StopRehearsal(FastHostRehearsal):
         settled = self.recorded()
         time.sleep(3)
         assert self.recorded() == settled, (settled, self.recorded())
-        # The closing window cancels the idle Fast; its broker then proves that it reaped everything.
+        # The closing window cancels the idle Fast. Its broker has a quarter of a second to reap and
+        # leave by itself, then Root kills it. Root writes either end only after the whole tree is gone.
         ends = {row['role']: (row['state'], row['exit_code']) for row in self.claims()}
-        assert ends.pop('deep')[0] == 'exited', self.claims()
-        assert ends == ({'fast': ('quarantined', REAPED_EXIT)} if self.companion else {}), self.claims()
+        assert ends['deep'][0] == 'exited' and set(ends) == ({'deep', 'fast'} if self.companion else {'deep'}), ends
+        assert not self.companion or ends['fast'] in (('quarantined', REAPED_EXIT), ('quarantined', -9)), ends
         return dict(companion=self.companion, seconds_after_stop=dict(cancelled=cancelled, processes_gone=gone,
                                                                       window_closed=closed),
-                    descendant_ticks=settled['ticks'] // 5, server_sha256=self.server_sha256)
+                    descendant_ticks=settled['ticks'] // 5, ends=ends, server_sha256=self.server_sha256)
 
 
 def remaining_children():
