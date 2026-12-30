@@ -21,7 +21,7 @@ impl ConfiguredExecution {
     ) -> Result<Self, &'static str> {
         config.validate()?;
         // A Claude conversation runs only its Deep role in this window: no
-        // Codex Fast companion, Worker slots or descriptor workspace profile.
+        // Codex Fast companion or descriptor workspace profile.
         let claude = match provider {
             orkestr_v2_application::runtime::ProviderKind::Codex => None,
             orkestr_v2_application::runtime::ProviderKind::Claude => Some(
@@ -117,7 +117,6 @@ impl ConfiguredExecution {
                     max_run_ms: config.window_max_lifetime_ms() as u64,
                     max_idle_ms: None,
                 },
-                worker: None,
             },
             store,
             token,
@@ -126,15 +125,6 @@ impl ConfiguredExecution {
                 owner.clone(),
                 config.conversation_id.clone(),
             ),
-            tasks: crate::worker_tasks::WorkerTaskAccess::new(
-                owner.clone(),
-                config.conversation_id.clone(),
-            ),
-            worker_reaps: crate::worker_execution::WorkerReaps::new(
-                owner.clone(),
-                config.conversation_id.clone(),
-                config.namespace.clone(),
-            ),
             owner,
             children: crate::owned_children::ChildSet::default(),
             workspace_exec,
@@ -142,16 +132,6 @@ impl ConfiguredExecution {
             desk_setup: std::sync::Mutex::new(None),
             managed_setup: std::sync::Mutex::new(None),
             workspace_grant,
-            window_workers: config
-                .roles
-                .as_ref()
-                .filter(|_| claude.is_none())
-                .map(|roles| {
-                    crate::worker_execution::WindowWorkers::new(
-                        context.clone(),
-                        roles.workers.clone(),
-                    )
-                }),
             window: Some(context),
             companion: None,
             window_activated: std::sync::atomic::AtomicBool::new(false),

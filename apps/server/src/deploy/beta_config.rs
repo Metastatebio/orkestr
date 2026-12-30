@@ -67,7 +67,7 @@ pub(crate) struct BetaConfig {
     /// absent means the enabled built-in default.
     #[serde(default)]
     pub capacity_fallback: Option<capacity_fallback::CapacityFallbackConfig>,
-    /// The Codex model a Deep or Worker turn requests when its chat has none
+    /// The Codex model a Deep turn requests when its chat has none
     /// selected; absent means the built-in `CODEX_DEFAULT_MODEL`.
     #[serde(default)]
     pub codex_default_model: Option<String>,
@@ -75,7 +75,7 @@ pub(crate) struct BetaConfig {
     #[serde(default)]
     pub provider_routing: Option<provider_routing::ProviderRouting>,
     /// Total window lifetime (minutes) an active window may be extended to
-    /// while its Deep or Worker runs are still working. Default 60, at most 240.
+    /// while its Deep runs are still working. Default 60, at most 240.
     #[serde(default)]
     pub window_max_minutes: Option<u32>,
     /// Per-conversation override of `window_max_minutes` (for example long
@@ -88,7 +88,7 @@ pub(crate) struct BetaConfig {
     pub claude: Option<ClaudeWindow>,
     /// Per-conversation Codex and Claude Deep/Fast working directory (for
     /// example a migrated V1 thread's workspace with its AGENTS.md or
-    /// CLAUDE.md). Host full access only; Workers keep their own workspaces.
+    /// CLAUDE.md). Host full access only.
     #[serde(default)]
     pub conversation_workspaces:
         std::collections::HashMap<ConversationId, conversation_workspaces::ConversationWorkspace>,
@@ -276,7 +276,7 @@ impl BetaConfig {
         }
         if let Some(profile) = &self.workspace_exec {
             profile.validate_with(self.host_full_access.as_ref())?;
-            if self.roles.is_none() {
+            if self.roles.as_ref().is_none_or(|r| r.workers.is_none()) {
                 return Err("workspace execution requires configured Worker roles");
             }
         } else if !self.additional_workspace_exec.is_empty() {

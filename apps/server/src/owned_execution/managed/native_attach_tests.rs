@@ -51,7 +51,6 @@ async fn execution(holds: &Holds) -> (ConfiguredExecution, Store, PathBuf) {
         provider: config::Provider::Codex,
         role: config::ExecutionRole::Deep,
         execution_budget: Default::default(),
-        worker: None,
         provider_routing: None,
     };
     let mut execution = ConfiguredExecution::from_config(&store, &root, config, false)

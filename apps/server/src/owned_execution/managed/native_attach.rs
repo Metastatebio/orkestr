@@ -9,7 +9,7 @@
 //! withdrawn queue row. Bootstrap and a window's first claim are never gated,
 //! because a window that ran no turn has no canonical close; a window admitted
 //! just before the hold runs the turn it was admitted for and then closes, and
-//! `GET /native-attach` reports `native_idle` only after that. Fast, Worker
+//! `GET /native-attach` reports `native_idle` only after that. Fast
 //! and parallel Deep slot factories carry no holds: each has its own session
 //! binding and native session, never this one.
 use super::*;

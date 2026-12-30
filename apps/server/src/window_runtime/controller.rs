@@ -128,12 +128,11 @@ impl Controller {
         (&self.config.owner_id, &self.config.conversation_id)
     }
 
-    pub(crate) fn roles_configured(&self, owner: &OwnerId, conversation: &ConversationId) -> bool {
-        owner == &self.config.owner_id && !conversation.0.is_nil() && self.config.roles.is_some()
-    }
-
     pub(crate) fn fast_configured(&self, owner: &OwnerId, conversation: &ConversationId) -> bool {
-        self.config.legacy_companions && self.roles_configured(owner, conversation)
+        self.config.legacy_companions
+            && self.config.roles.is_some()
+            && owner == &self.config.owner_id
+            && !conversation.0.is_nil()
     }
 
     pub(super) fn existing(
@@ -546,8 +545,7 @@ pub(super) fn selected_config(
         config.conversation_id = conversation.clone();
     }
     // A configured per-conversation directory replaces the Codex and Claude
-    // Deep and Fast working directory of this conversation only. Workers keep
-    // their own configured workspaces. The Claude launcher accepts it only as
+    // Deep and Fast working directory of this conversation only. The Claude launcher accepts it only as
     // one of the same operator-pinned directories (host full access).
     if let Some(workspace) = base.conversation_workspaces.get(conversation) {
         config.workspace = workspace.path().to_path_buf();

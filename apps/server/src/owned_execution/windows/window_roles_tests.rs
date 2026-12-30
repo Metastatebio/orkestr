@@ -126,7 +126,6 @@ async fn companion() -> (Arc<Companion>, std::path::PathBuf) {
             OwnerId(uuid::Uuid::new_v4()),
             ConversationId(uuid::Uuid::new_v4()),
         )),
-        tasks: None,
     });
     (companion, directory)
 }

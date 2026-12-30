@@ -19,7 +19,6 @@ mod managed_operations;
 mod result_release;
 pub(crate) use result_release::ResultRefused;
 mod sign_in;
-mod workers;
 pub(crate) use managed_operations::{ManagedProof, ObservedManagedRequest};
 pub(crate) use sign_in::SignInCommand;
 mod wire;

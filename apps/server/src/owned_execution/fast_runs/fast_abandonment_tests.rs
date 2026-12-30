@@ -39,7 +39,6 @@ async fn execution(with_source: bool) -> (ConfiguredExecution, PathBuf) {
         provider: config::Provider::Codex,
         role: config::ExecutionRole::Fast,
         execution_budget: Default::default(),
-        worker: None,
         provider_routing: None,
     };
     let mut execution = ConfiguredExecution::from_config(&store, &root, config, false)
@@ -48,7 +47,6 @@ async fn execution(with_source: bool) -> (ConfiguredExecution, PathBuf) {
     let companion = window_roles::Companion::new(crate::execution_registry::ExecutionScope {
         store: execution.store.clone(),
         control: Some(execution.control.clone()),
-        tasks: None,
     });
     execution.companion = Some(companion);
     // A late follow-up is real durable input, not a volatile test cursor.

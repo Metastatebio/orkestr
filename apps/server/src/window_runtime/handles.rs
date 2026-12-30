@@ -67,18 +67,14 @@ impl Handles {
         if generation.window.is_nil()
             || generation.number == 0
             || scope
-                .tasks
-                .as_ref()
-                .is_some_and(|tasks| !tasks.matches_scope(&self.owner, &self.conversation))
-            || scope
                 .control
                 .as_ref()
                 .is_none_or(|c| !c.matches_scope(&self.owner, &self.conversation))
             || fast.as_ref().is_some_and(|scope| {
-                scope.tasks.is_some()
-                    || scope.control.as_ref().is_none_or(|control| {
-                        !control.matches_scope(&self.owner, &self.conversation)
-                    })
+                scope
+                    .control
+                    .as_ref()
+                    .is_none_or(|control| !control.matches_scope(&self.owner, &self.conversation))
             })
         {
             return Err("invalid window handle scope");

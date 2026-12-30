@@ -10,7 +10,7 @@
 //! and Core steps are both idempotent, so a lost reply is retried safely and a
 //! Core refusal never leaves Core closed while the manager still blocks.
 //!
-//! Besides proposals awaiting acceptance, Core also fails a Worker left
+//! Besides proposals awaiting acceptance, Core also fails a stored Worker left
 //! `cancel_requested` after its lease deadline, and closes a window whose open
 //! failed before it ran anything as `failed` (restoring its retired
 //! predecessor), so neither shape blocks the conversation any longer.

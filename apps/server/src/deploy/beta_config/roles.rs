@@ -14,12 +14,15 @@ pub(crate) struct RoleLaunch {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Roles {
     pub fast: RoleLaunch,
-    pub workers: [RoleLaunch; 4],
+    /// The four Worker places of an earlier release. A launch file may still
+    /// carry them and they are checked like every launcher; nothing starts them.
+    #[serde(default)]
+    pub workers: Option<[RoleLaunch; 4]>,
 }
 
 impl Roles {
     pub(crate) fn launches(&self) -> impl Iterator<Item = &RoleLaunch> {
-        std::iter::once(&self.fast).chain(self.workers.iter())
+        std::iter::once(&self.fast).chain(self.workers.iter().flatten())
     }
 
     pub(crate) fn validate(&self, deep: &std::path::Path) -> Result<(), &'static str> {
@@ -74,6 +77,19 @@ mod tests {
             value["fast"][key] = serde_json::json!("untrusted");
             assert!(serde_json::from_value::<Roles>(value).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_launch_file_is_valid_with_and_without_worker_entries() {
+        let deep = std::path::Path::new("/opt/example/launcher-deep");
+        let with: Roles = serde_json::from_value(input()).unwrap();
+        with.validate(deep).unwrap();
+        assert_eq!(with.launches().count(), 5);
+        let mut value = input();
+        value.as_object_mut().unwrap().remove("workers");
+        let without: Roles = serde_json::from_value(value).unwrap();
+        without.validate(deep).unwrap();
+        assert_eq!(without.launches().count(), 1);
     }
 
     #[test]

@@ -134,7 +134,6 @@ impl ConfiguredExecution {
                     crate::execution_registry::ExecutionScope {
                         store: self.store.clone(),
                         control: Some(self.control.clone()),
-                        tasks: self.config.worker.as_ref().map(|_| self.tasks.clone()),
                     },
                     self.companion_scope(),
                 )

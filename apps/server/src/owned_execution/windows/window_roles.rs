@@ -352,22 +352,6 @@ impl ConfiguredExecution {
         let Some(roles) = &config.roles else {
             return Ok(());
         };
-        self.config.worker = Some(
-            if let Some(run_ms) = self
-                .workspace_exec
-                .as_ref()
-                .and_then(|dispatcher| dispatcher.worker_run_ms())
-            {
-                crate::worker_execution::WorkerPolicy::window_trusted_workspace_tasks(run_ms)
-            } else if self.workspace_exec.is_some() {
-                crate::worker_execution::WorkerPolicy::window_workspace_tasks()
-            } else {
-                crate::worker_execution::WorkerPolicy::window_owner_tasks()
-            },
-        );
-        // Worker authorization belongs to the owner agent, independently of
-        // the retired Fast/pool composition. Old launcher inventory is kept
-        // readable without spawning a second conversation session.
         if !config.legacy_companions {
             return Ok(());
         }
@@ -382,7 +366,6 @@ impl ConfiguredExecution {
         let companion = Companion::new(ExecutionScope {
             store: self.store.clone(),
             control: Some(control.clone()),
-            tasks: None,
         });
         let fast = Self {
             config: Config {
@@ -400,27 +383,23 @@ impl ConfiguredExecution {
                 provider: config::Provider::Codex,
                 role: config::ExecutionRole::Fast,
                 execution_budget: budget::ExecutionBudget {
-                    // Fast stays quick; long work belongs to Deep or a Worker.
+                    // Fast stays quick; long work belongs to Deep.
                     max_run_ms: FAST_MAX_RUN_MS,
                     max_idle_ms: None,
                 },
-                worker: None,
             },
             store: self.store.clone(),
             owner: self.owner.clone(),
             token: self.token.clone(),
             directory: directory::window_fast(home, &config.conversation_id)?,
             control,
-            tasks: self.tasks.clone(),
             children: self.children.clone(),
-            worker_reaps: self.worker_reaps.clone(),
             workspace_exec: None,
             initial_grant: None,
             desk_setup: std::sync::Mutex::new(None),
             managed_setup: std::sync::Mutex::new(None),
             workspace_grant: self.workspace_grant.clone(),
             window: Some(context),
-            window_workers: None,
             companion: Some(companion.clone()),
             window_activated: std::sync::atomic::AtomicBool::new(false),
             supervisor_lease: self.supervisor_lease.clone(),
@@ -451,23 +430,19 @@ impl ConfiguredExecution {
                 provider: config::Provider::Codex,
                 role: config::ExecutionRole::Deep,
                 execution_budget: self.config.execution_budget.clone(),
-                worker: None,
             },
             store: self.store.clone(),
             owner: self.owner.clone(),
             token: self.token.clone(),
             directory: self.directory.clone(),
             control: self.control.clone(),
-            tasks: self.tasks.clone(),
             children: self.children.clone(),
-            worker_reaps: self.worker_reaps.clone(),
             workspace_exec: None,
             initial_grant: None,
             desk_setup: std::sync::Mutex::new(None),
             managed_setup: std::sync::Mutex::new(None),
             workspace_grant: None,
             window: self.window.clone(),
-            window_workers: None,
             companion: None,
             window_activated: std::sync::atomic::AtomicBool::new(false),
             supervisor_lease: self.supervisor_lease.clone(),
@@ -486,13 +461,13 @@ impl ConfiguredExecution {
         shutdown: watch::Receiver<bool>,
     ) -> Result<(), &'static str> {
         match self.fast_factory.take() {
-            // The Codex execution future contains its tool/worker state. Keep
+            // The Codex execution future contains its tool state. Keep
             // it on the heap just as the legacy JoinSet did, rather than
             // embedding it in the default window/controller poll frame.
             None => Box::pin(self.run(shutdown)).await,
             Some(fast) => {
-                // A lost or failed Fast companion fails alone: Deep (and its
-                // Workers) keep the window. Core still decides retirement.
+                // A lost or failed Fast companion fails alone: Deep keeps
+                // the window. Core still decides retirement.
                 let companion = self.companion.clone();
                 let parallel = self.parallel_factory.take();
                 let slots = self.deep_slots.clone();

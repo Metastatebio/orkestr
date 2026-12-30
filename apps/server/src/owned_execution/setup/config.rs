@@ -55,8 +55,6 @@ pub(super) struct Config {
     #[serde(default)]
     pub execution_budget: super::budget::ExecutionBudget,
     #[serde(default)]
-    pub worker: Option<crate::worker_execution::WorkerPolicy>,
-    #[serde(default)]
     pub provider_routing: Option<crate::beta_config::provider_routing::ProviderRouting>,
 }
 
@@ -135,27 +133,17 @@ impl Config {
         {
             return Err("unsupported execution configuration");
         }
-        if let Some(policy) = &config.worker {
-            policy.validate()?;
-        }
         if let Some(policy) = &config.provider_routing {
             policy.validate()?;
         }
         config.execution_budget.validate()?;
         if config.workspace_authority.is_some()
-            && (config.provider != Provider::Codex
-                || config.role != ExecutionRole::Deep
-                || config.worker.is_some())
+            && (config.provider != Provider::Codex || config.role != ExecutionRole::Deep)
         {
             return Err("descriptor workspace currently requires a dedicated Deep Codex factory");
         }
-        if config.role == ExecutionRole::Fast
-            && (config.provider != Provider::Codex || config.worker.is_some())
-        {
-            return Err("Fast presentation requires its own Codex factory without Workers");
-        }
-        if config.provider == Provider::Claude && config.worker.is_some() {
-            return Err("Claude Worker execution is not available");
+        if config.role == ExecutionRole::Fast && config.provider != Provider::Codex {
+            return Err("Fast presentation requires its own Codex factory");
         }
         canonical(&config.workspace)?;
         if !config.workspace.is_dir()
