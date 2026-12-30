@@ -11,9 +11,7 @@ use crate::{
     beta_config::BetaConfig,
     owned_execution::{ConfiguredExecution, WindowSetup, WindowTask},
 };
-use orkestr_v2_application::runtime::{
-    ProductionSupervisorConfig, ProductionTakeover, ProviderKind,
-};
+use orkestr_v2_application::runtime::{ProductionSupervisorConfig, ProductionTakeover};
 use orkestr_v2_contracts::{ExecutionWindowAdmission, ExecutionWindowRequest};
 use orkestr_v2_store_sqlite::Store;
 use std::{
