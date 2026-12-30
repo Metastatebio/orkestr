@@ -54,7 +54,7 @@ function providerTime(message: ProviderMessage) {
 }
 
 /** Names a chat or message in the log without its WhatsApp ID, which can hold a phone number. */
-function reference(id: string) {
+export function reference(id: string) {
   return sha256(id).slice(0, 12);
 }
 

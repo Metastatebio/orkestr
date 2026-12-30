@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { LEAF_CONFIG_ENV, LeafConfigError, loadLeafConfig } from './config.mjs';
 import { GROUP_JOURNAL_DIRECTORY, GroupJournal } from './group-journal.mjs';
 import { openWhatsAppWeb, type SessionObserver } from './index.mjs';
-import { InboundRecovery } from './recovery.mjs';
+import { InboundRecovery, reference } from './recovery.mjs';
 import { failureCode, failureDetail, supervise } from './supervisor.mjs';
 
 export const EXIT_OK = 0;
@@ -47,6 +47,7 @@ export async function runLeaf({ env, signal, log, backoffMs }: LeafRun): Promise
     providerFailed: (code, error, epoch) => {
       log(`ALERT whatsapp_leaf provider_failed epoch=${epoch} code=${code} detail=${failureDetail(error)}`);
     },
+    messageDropped: (type, chatId) => log(`whatsapp_leaf message_dropped type=${type} chat=${reference(String(chatId))}`),
     sendUnclear: (reason, epoch) => log(`whatsapp_leaf send_unclear epoch=${epoch} reason=${reason}`),
     signalFailed: (operation, epoch) => log(`whatsapp_leaf chat_signal_failed epoch=${epoch} operation=${operation}`),
   };

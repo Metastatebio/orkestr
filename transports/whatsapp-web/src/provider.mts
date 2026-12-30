@@ -26,6 +26,9 @@ export interface ProviderEvents {
   message_edit: [message: ProviderMessage, text: string];
   message_revoke_everyone: [message: ProviderMessage, previous?: ProviderMessage];
   message_ack: [message: ProviderMessage, ack: number];
+  message_ciphertext: [message: ProviderMessage];
+  message_ciphertext_failed: [message: ProviderMessage];
+  vote_update: [vote: { parentMessage: ProviderMessage }];
 }
 
 export interface ProviderGroupMember {
