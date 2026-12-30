@@ -22,6 +22,9 @@ MODULES_SERVICE = ("__init__.py", "contract.py", "ledger.py", "budget.py", "cust
                    "managed_ingress.py", "managed_journal.py", "managed_budget.py", "managed_control.py", "managed_client.py", "managed_native.py", "managed_runs.py",
                    "managed_socket_owner.py", "managed_http.py", "managed_advertisement.py", "managed_capabilities.py", "managed_context.py",
                    "qualification.py", "qualification_publish.py", "fast_sampler.py", "fast_sample_kernel.py", "fast_sample_evidence.py")
+# Settings of the removed workers. A package that still names them starts as if
+# they were absent.
+RETIRED_FIELDS = {"managed_workers", "managed_worker_execution_budget_ms"}
 # Shared with the server and packager: room for many per-conversation
 # command profiles.
 MAX_BETA_CONFIG_BYTES = 262144
@@ -240,7 +243,7 @@ class Package:
 
     def _bind(self):
         value = self.runtime
-        require(set(value) - IDENTITY_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "provider_quota", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
+        require(set(value) - IDENTITY_FIELDS - RETIRED_FIELDS - {"resource_namespace", "agent_timer_grants", "qualification_record", "operator_recovery", "desk_login", "managed_operations", "managed_limits", "password_rotation_ready", "attachment_export_dir", "live_map", "desktop_broker", "provider_quota", "timer_config", "v1_chat_icons_dir", "whatsapp_chats", "claude_quota_projection", "codex_quota_projection", "metrics_port", "trusted_loopback_proxy"} == {"format", "uid", "gid", "owner_id", "conversation_id", "home",
                 "bootstrap_file", "ledger_directory", "endpoint_directory", "port", "trusted_origin"}
                 and value["format"] == "orkestr-v2-codex-service-v1", "service_format")
         require("password_rotation_ready" not in value or type(value["password_rotation_ready"]) is bool,

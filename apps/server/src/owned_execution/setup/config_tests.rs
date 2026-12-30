@@ -70,19 +70,12 @@ fn private_explicit_config_is_validated_without_launching_anything() {
 }
 
 #[test]
-fn fast_is_explicit_and_refuses_worker_or_unsupported_provider_authority() {
+fn fast_is_explicit_and_refuses_unsupported_provider_authority() {
     let mut fixture = Fixture::new();
     fixture.value["role"] = json!("fast");
     fixture.write();
     assert!(fixture.load().unwrap().role == super::config::ExecutionRole::Fast);
-    for (field, value) in [
-        ("role", json!("worker")),
-        ("provider", json!("claude")),
-        (
-            "worker",
-            json!({"mode":"parent-input-once-v1", "lifetime_ms":1000}),
-        ),
-    ] {
+    for (field, value) in [("role", json!("worker")), ("provider", json!("claude"))] {
         let original = fixture.value.clone();
         fixture.value[field] = value;
         fixture.write();
@@ -139,14 +132,26 @@ fn modified_launcher_is_rechecked_and_errors_never_include_token_values() {
 }
 
 #[test]
-fn a_worker_policy_is_refused_like_any_unknown_field() {
-    let mut fixture = Fixture::new();
-    fixture.value["worker"] = json!({"mode":"parent-input-once-v1", "lifetime_ms":1000});
-    fixture.write();
-    assert!(fixture.load().is_err());
-    fixture.value.as_object_mut().unwrap().remove("worker");
-    fixture.write();
-    assert!(fixture.load().is_ok());
+fn a_policy_of_the_removed_workers_is_ignored_whatever_it_says() {
+    for provider in ["codex", "claude"] {
+        for policy in [
+            json!({"mode":"parent-input-once-v1", "lifetime_ms":1000}),
+            json!({"mode":"unknown", "extra":[1]}),
+            json!(null),
+        ] {
+            let mut fixture = Fixture::new();
+            fixture.value["provider"] = json!(provider);
+            fixture.value["worker"] = policy;
+            fixture.write();
+            assert!(fixture.load().is_ok());
+            fixture.value["workers"] = json!([]);
+            fixture.write();
+            assert!(
+                fixture.load().is_err(),
+                "another unknown field stays refused"
+            );
+        }
+    }
 }
 
 #[test]
@@ -172,17 +177,13 @@ fn only_private_finite_execution_budgets_are_accepted() {
 }
 
 #[test]
-fn claude_selection_is_private_explicit_refuses_worker_and_allows_renewed_long_runs() {
+fn claude_selection_is_private_explicit_and_allows_renewed_long_runs() {
     let mut fixture = Fixture::new();
     fixture.write();
     assert!(fixture.load().unwrap().provider == super::config::Provider::Codex);
     fixture.value["provider"] = json!("claude");
     fixture.write();
     assert!(fixture.load().unwrap().provider == super::config::Provider::Claude);
-    fixture.value["worker"] = json!({"mode":"parent-input-once-v1", "lifetime_ms":1000});
-    fixture.write();
-    assert!(fixture.load().is_err());
-    fixture.value.as_object_mut().unwrap().remove("worker");
     // Claude runs renew their lease like Codex; the ordinary budget bound applies.
     fixture.value["execution_budget"] = json!({"max_run_ms":3_600_000});
     fixture.write();

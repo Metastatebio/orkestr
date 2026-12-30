@@ -116,8 +116,14 @@ impl Config {
                 return Err("isolated execution requires a private data home");
             }
         }
-        let config: Self = serde_json::from_slice(&private_file(path, home, 16 * 1024)?)
-            .map_err(|_| "invalid execution configuration")?;
+        let invalid = |_| "invalid execution configuration";
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&private_file(path, home, 16 * 1024)?).map_err(invalid)?;
+        // A policy for the removed workers may still be there; it has no effect.
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("worker");
+        }
+        let config: Self = serde_json::from_value(value).map_err(invalid)?;
         let key = |value: &str| {
             !value.is_empty()
                 && value.len() <= 128

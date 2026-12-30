@@ -71,7 +71,7 @@ class ManagedPackageTests(identity_tests.SplitPackageTests):
             self.assertEqual(manager.managed.limits['window_request_burst'],48)
         finally:manager.close()
 
-    def test_a_package_that_still_names_worker_settings_is_refused(self):
+    def test_a_package_that_still_names_worker_settings_starts_without_them(self):
         from codex_service.package import Package
         self.select_split();service=self.fixture.package/'service.json';manifest=self.fixture.package/'manifest.json'
         baseline=json.loads(service.read_text())
@@ -79,9 +79,11 @@ class ManagedPackageTests(identity_tests.SplitPackageTests):
             value=dict(baseline);value.update(flags);service.write_text(json.dumps(value))
             record=json.loads(manifest.read_text());record['files']['service.json']=self.digest(service)
             manifest.write_text(json.dumps(record));return Package(self.fixture.package,self.digest(manifest))
-        for flags in ({'managed_workers':True},{'managed_worker_execution_budget_ms':300000}):
-            with self.assertRaisesRegex(Refused,'service_format'):selected({'managed_operations':True,**flags})
-        self.assertFalse([name for name in selected({'managed_operations':True}).environment() if 'WORKER' in name])
+        plain=selected({'managed_operations':True}).environment()
+        for flags in ({'managed_workers':True},{'managed_worker_execution_budget_ms':300000},
+                      {'managed_workers':'unexpected','managed_worker_execution_budget_ms':-1}):
+            self.assertEqual(selected({'managed_operations':True,**flags}).environment(),plain)
+        with self.assertRaisesRegex(Refused,'service_format'):selected({'managed_operations':True,'managed_worker':True})
 
 
 class PacketTests(unittest.TestCase):
