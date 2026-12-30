@@ -1,5 +1,6 @@
 use super::*;
 use crate::ledger::tests_fixture::*;
+use orkestr_v2_contracts::InputAuthor;
 use serde_json::json;
 
 const LINK: &str = "https://core.example.test/#ledger";
@@ -172,6 +173,39 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
     assert_eq!(open_items(&mut c, &owner, 0).await, 2);
     assert_eq!(open_items(&mut c, &owner, 1).await, 3);
     drop(c);
+    lab.finish().await;
+}
+
+/// At its limit a chat has one plain line, until the owner writes there. Then its checks run again.
+#[tokio::test]
+async fn a_chat_stopped_by_its_limit_is_listed_until_the_owner_writes() {
+    use crate::ledger::tests_system_rules::*;
+    let mut lab = Lab::new().await;
+    let owner = lab.case.owner().to_string();
+    let texts = async |lab: &Lab| -> Vec<String> {
+        let mut c = lab.store().pool.acquire().await.unwrap();
+        let items = open(&mut c, &owner, now_ms()).await.unwrap();
+        items.into_iter().map(|(_, text)| text).collect()
+    };
+    let (sup, tasks, _) = at_the_limit(&mut lab).await;
+    // Two checks were stopped and Core asked its question: one line, not the question.
+    assert_eq!(texts(&lab).await, [STOPPED]);
+
+    // The chat withdraws the question: still stopped, still listed.
+    let cancel = json!({"kind": "request.cancel", "request_id": direction(&lab).await.id});
+    lab.agent("withdraw", serde_json::from_value(cancel).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(texts(&lab).await, [STOPPED]);
+
+    lab.message("go", "continue", Some(InputAuthor::Owner))
+        .await;
+    assert_eq!(texts(&lab).await, [""; 0]);
+    scheduled_wait(&lab, "again", tasks[3]).await;
+    due_now(lab.store()).await;
+    let tick = sup.advance_ledger_system(false, &[]).await.unwrap();
+    assert_eq!((tick.admitted, tick.closed), (1, 0));
+    assert_eq!(texts(&lab).await, [""; 0]);
     lab.finish().await;
 }
 

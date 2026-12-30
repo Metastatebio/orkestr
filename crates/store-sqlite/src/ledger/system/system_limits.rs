@@ -108,6 +108,35 @@ pub(crate) async fn chain(c: &mut Conn, owner: &str, conversation: &str) -> Resu
     i64::try_from(count).map_err(unavailable)
 }
 
+/// Chats whose automatic work is stopped by the chain limit now: Core dropped or holds back the
+/// continuation of an open task since the last one that ran, and the owner wrote nothing since.
+pub(crate) async fn stopped(c: &mut Conn, owner: &str) -> Result<Vec<String>> {
+    let chats: Vec<(String, String)> = sqlx::query_as(&super::task_center::visible(
+        "SELECT DISTINCT s.conversation_id,v.name FROM ledger_system_continuations s
+         JOIN visible v ON v.conversation_id=s.conversation_id
+         JOIN ledger_tasks t ON t.id=s.task_id AND t.owner_id=s.owner_id
+         WHERE s.owner_id=?1 AND t.lifecycle IN ('planned','active')
+           AND (s.deferral='needs_direction' OR EXISTS(SELECT 1 FROM ledger_events e
+             WHERE e.owner_id=s.owner_id AND e.entity='continuation' AND e.entity_id=s.id
+               AND e.event='continuation.system_replaced_by_direction'
+               AND e.occurred_ms>=(SELECT max(x.admitted_ms) FROM ledger_system_continuations x
+                 WHERE x.owner_id=s.owner_id AND x.conversation_id=s.conversation_id)))
+         ORDER BY v.name",
+    ))
+    .bind(owner)
+    .fetch_all(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let mut stopped = Vec::new();
+    for (id, name) in chats {
+        let (limits, _) = limits_in(c, owner, &id).await?;
+        if !limits.disabled() && chain(c, owner, &id).await? >= i64::from(limits.max_hops) {
+            stopped.push(name);
+        }
+    }
+    Ok(stopped)
+}
+
 /// Whether the task waits for the owner's direction (an open blocking
 /// `direction` request).
 pub(crate) async fn needs_direction(c: &mut Conn, owner: &str, task: LedgerTaskId) -> Result<bool> {
@@ -166,7 +195,7 @@ pub(crate) async fn open_direction(
         "{} was continued automatically {max_hops} times in a row without you; the next step was {step}. Should it continue, and how?",
         task.short_ref
     );
-    let context = "Automatic continuations stop at this limit so they cannot loop. Nothing reserved to you was approved by them.";
+    let context = "Automatic continuations stop at this limit so they cannot loop. Nothing reserved to you was approved by them. Any message of the owner in this chat lifts the limit; what was stopped does not come back by itself: then plan the checks that are still needed again and withdraw this question.";
     let asked = SystemRequest {
         action: None,
         request_key: &request_key,

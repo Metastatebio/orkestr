@@ -19,6 +19,7 @@ const WRITE_MS: i64 = 30 * 60 * 1000;
 /// A list that waited longer for WhatsApp could name what is answered by now.
 const SEND_MS: i64 = 4 * 60 * 60 * 1000;
 const NAMED: usize = 12;
+const STOPPED: &str = "automatic work has stopped after too many tries. Write \"continue\" in that chat if it should go on.";
 
 fn due(setting: &WeeklyOverview, now: i64) -> Result<Option<String>> {
     let start = zoned::next(&setting.timezone, None, MINUTE_OF_DAY, now - WRITE_MS)
@@ -60,8 +61,8 @@ pub(crate) async fn draft_needs_you(
     Ok(news.then_some((key, text)))
 }
 
-/// Chat and text of every open question, the earliest deadline first. Then what blocks an active
-/// goal on the owner, unless the blocker names an open question of its chat (R-12). A goal that
+/// Chat and text of every open question, the earliest deadline first. Then the chats whose
+/// automatic work is stopped by its limit. Then what blocks an active goal on the owner, unless the blocker names an open question of its chat (R-12). A goal that
 /// waits for a later date is left out.
 async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String)>> {
     let answered = needs_you_chat::answered(c, owner, None).await?;
@@ -78,6 +79,8 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String
             items.push((chat, request.question));
         }
     }
+    let stopped = system_limits::stopped(c, owner).await?;
+    items.extend(stopped.into_iter().map(|chat| (chat, STOPPED.to_owned())));
     let goals: Vec<(String, String, String)> = sqlx::query_as(&visible(&format!(
         "SELECT g.conversation_id,v.name,g.state
          FROM ledger_goals g JOIN visible v ON v.conversation_id=g.conversation_id
