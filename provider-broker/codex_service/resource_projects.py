@@ -1,7 +1,6 @@
 """Exact private-namespace project/Git projections; original home stays private."""
 import os
 from pathlib import Path
-import stat
 
 from .contract import require
 from .resource_contract import overlap
