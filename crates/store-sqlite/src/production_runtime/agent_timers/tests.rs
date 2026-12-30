@@ -1,5 +1,5 @@
 use super::super::tests::{setup, Case};
-use super::super::thread_asks::tests::{asking_turn, conversation, next_turn};
+use super::super::turn_fixture::{asking_turn, conversation, next_turn};
 use super::*;
 use crate::timers::{TimerImportRequest, TimerTarget};
 use orkestr_v2_contracts::{
@@ -142,17 +142,6 @@ async fn grant_lifecycle_and_scope() {
     assert!(!revoked.issued && revoked.generation == 2);
     assert_eq!(
         f.store.agent_timers(&second, &c).await,
-        Err(ResourceError::Unauthorized)
-    );
-    // A thread-ask grant is not a timer grant.
-    let ask = f
-        .store
-        .issue_thread_ask_grant(&f.token, &f.owner, &c, &Default::default())
-        .await
-        .unwrap()
-        .grant;
-    assert_eq!(
-        f.store.agent_timers(&ask, &c).await,
         Err(ResourceError::Unauthorized)
     );
     let directory = f
@@ -771,10 +760,10 @@ async fn a_members_turn_neither_sees_the_mailboxes_nor_sets_a_mail_start() {
     let (_, owners) = asking_turn(&f, &c, "owner").await;
     let set = on_mail("set", "Work", Some("bank.example"), &[]);
     let made = f.store.create_agent_timer(&g, &c, &set).await.unwrap();
-    super::super::thread_asks::tests::finish(&f, &c, &owners, "Set.", "owner").await;
+    super::super::turn_fixture::finish(&f, &c, &owners, "Set.", "owner").await;
 
     let member = Some(orkestr_v2_contracts::InputAuthor::Member);
-    super::super::thread_asks::tests::input_by(&f, &c, "member", member).await;
+    super::super::turn_fixture::input_by(&f, &c, "member", member).await;
     next_turn(&f, &c, "member").await;
     let listed = f.store.agent_timers(&g, &c).await.unwrap();
     assert!(listed.mail_accounts.is_empty());
@@ -1409,7 +1398,7 @@ async fn a_timer_turn_re_arms_its_own_watcher_without_fencing_itself() {
         .unwrap()
         .timer
         .namespace;
-    super::super::thread_asks::tests::finish(&f, &c, &owner_turn, "Set.", "turn").await;
+    super::super::turn_fixture::finish(&f, &c, &owner_turn, "Set.", "turn").await;
     let gen = generation(&f, watcher).await;
     // The watcher fires and starts the next Deep turn.
     sqlx::query("UPDATE dormant_timers SET next_due_ms=0 WHERE namespace=?")
@@ -1442,7 +1431,7 @@ async fn a_timer_turn_re_arms_its_own_watcher_without_fencing_itself() {
         .await
         .unwrap();
     assert_eq!(held, 0, "the running timer turn is not fenced");
-    super::super::thread_asks::tests::finish(&f, &c, &p, "Checked.", "timer-turn").await;
+    super::super::turn_fixture::finish(&f, &c, &p, "Checked.", "timer-turn").await;
 }
 
 #[path = "interval_tests.rs"]

@@ -10,9 +10,6 @@ pub(crate) use execution_window::{enqueue_trusted_intent, ensure_queue_capacity}
 pub(crate) use execution_window::{
     restorable_key, restore_withdrawn_continuation, restore_withdrawn_intent, Restore,
 };
-#[cfg(test)]
-#[path = "production_runtime/fixtures/historical_guard_fixture.rs"]
-mod historical_guard_fixture;
 pub use execution_window::{
     ClosedExecutionWindowRetirement, ExecutionWindowBootstrap, ExecutionWindowCredential,
     ExecutionWindowRetirement, LeftInput, OperatorProviderPolicy, RetiredExecutionWindowContext,
@@ -182,9 +179,6 @@ mod model_evidence;
 #[path = "production_runtime/evidence/model_evidence_tests.rs"]
 mod model_evidence_tests;
 #[cfg(test)]
-#[path = "production_runtime/evidence/model_migration_tests.rs"]
-mod model_migration_tests;
-#[cfg(test)]
 #[path = "production_runtime/evidence/observation_tests.rs"]
 mod observation_tests;
 #[path = "production_runtime/evidence/observations.rs"]
@@ -246,8 +240,12 @@ pub(crate) mod ledger_fixture;
 #[path = "production_runtime/timers/ledger_system.rs"]
 mod ledger_system;
 mod local_files;
-mod thread_asks;
-pub(crate) use thread_asks::unavailable_conversation;
+#[cfg(test)]
+#[path = "production_runtime/fixtures/turn_fixture.rs"]
+mod turn_fixture;
+#[path = "production_runtime/authority/turn_scope.rs"]
+mod turn_scope;
+pub(crate) use turn_scope::unavailable_conversation;
 #[path = "production_runtime/timers/timer_issuer.rs"]
 mod timer_issuer;
 #[path = "production_runtime/timers/timer_schedule.rs"]
@@ -258,7 +256,6 @@ mod timer_supervisor;
 mod timer_window;
 mod whatsapp_egress;
 pub use ledger_system::LedgerSystemTick;
-pub use thread_asks::{ThreadAskCursor, ThreadAskTick};
 pub use timer_issuer::TimerSchedulerIssuer;
 pub use whatsapp_egress::{
     whatsapp_egress_fence, whatsapp_egress_route_id, EgressRoute, WHATSAPP_EGRESS_SESSION_S,

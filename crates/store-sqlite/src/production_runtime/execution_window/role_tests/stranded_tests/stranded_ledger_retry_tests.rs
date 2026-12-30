@@ -3,7 +3,7 @@
 //! timer occurrence it has no sender, so it is queued again exactly once
 //! under its retry key; an owner message released the same way is not.
 use super::*;
-use orkestr_v2_contracts::{EventId, MessageInput};
+use orkestr_v2_contracts::MessageInput;
 
 /// An admitted system continuation of `w`'s conversation (its ledger rows
 /// as the supervisor pass writes them), joined to the busy window.
@@ -59,16 +59,6 @@ async fn joined(w: &Window) -> ExecutionWindowRequest {
         .await
         .unwrap();
     request
-}
-
-async fn queue(store: &Store, event: &EventId) -> (String, String, Option<String>) {
-    sqlx::query_as(
-        "SELECT state,request_key,window_id FROM execution_window_queue WHERE event_id=?",
-    )
-    .bind(event.to_string())
-    .fetch_one(&store.pool)
-    .await
-    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

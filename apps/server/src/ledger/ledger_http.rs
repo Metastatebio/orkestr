@@ -39,8 +39,6 @@ use orkestr_v2_contracts::ledger::{
 };
 use orkestr_v2_store_sqlite::{ledger::LedgerTaskFilter, ResourceError};
 
-#[path = "ledger_coordinator_http.rs"]
-mod coordinator;
 #[path = "operator_alerts_http.rs"]
 mod operator_alerts;
 #[path = "ledger_request_http.rs"]
@@ -87,7 +85,6 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/v2/conversations/{id}/ledger/whatsapp-activity",
             get(whatsapp_activity),
         )
-        .merge(coordinator::router())
         .merge(task_registration::router())
         .merge(request_context::router())
         .merge(whatsapp_goals::router())

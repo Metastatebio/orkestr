@@ -23,9 +23,6 @@ mod native_attach;
 mod native_reset;
 #[path = "handoff/provider_handoff.rs"]
 pub(super) mod provider_handoff;
-#[cfg(test)]
-#[path = "handoff/provider_handoff_migration_fixture.rs"]
-pub(super) mod provider_handoff_migration_fixture;
 pub use bootstrap::ExecutionWindowBootstrap;
 mod conversation_status;
 #[path = "policy/credential.rs"]

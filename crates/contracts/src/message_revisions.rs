@@ -20,13 +20,6 @@ impl MessageRevisionKind {
             Self::Delete => "delete",
         }
     }
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "edit" => Some(Self::Edit),
-            "delete" => Some(Self::Delete),
-            _ => None,
-        }
-    }
 }
 
 /// Where the owner made the change.
@@ -42,13 +35,6 @@ impl MessageRevisionSource {
         match self {
             Self::Web => "web",
             Self::Whatsapp => "whatsapp",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "web" => Some(Self::Web),
-            "whatsapp" => Some(Self::Whatsapp),
-            _ => None,
         }
     }
 }
@@ -141,9 +127,6 @@ pub struct MessageRevisionNotice {
 /// original; a client shows `latest` over it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MessageRevisionState {
-    /// The server would accept an edit or removal of this message.
-    #[serde(default)]
-    pub can_revise: bool,
     /// One source within a merged input changed. The displayed aggregate
     /// stays intact, but a bookmark to the original input is stale.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -152,34 +135,6 @@ pub struct MessageRevisionState {
     pub latest: Option<MessageRevisionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_for: Option<MessageRevisionNotice>,
-}
-
-/// One change in a message's audit record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MessageRevisionEntry {
-    pub revision_id: Uuid,
-    pub revision: i64,
-    pub kind: MessageRevisionKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    pub source: MessageRevisionSource,
-    pub notice_message_id: MessageId,
-    pub agent_notified: bool,
-    pub agent_saw_earlier_text: bool,
-    pub created_at_ms: i64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub part: bool,
-}
-
-/// The audit record of one message: the original and every change, oldest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MessageRevisionHistory {
-    pub conversation_id: ConversationId,
-    pub message_id: MessageId,
-    pub original_text: String,
-    pub revisions: Vec<MessageRevisionEntry>,
 }
 
 #[cfg(test)]

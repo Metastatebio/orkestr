@@ -71,7 +71,7 @@ async fn routed_fenced_and_revised_owner_inputs_cannot_lift_terminal_stop() {
     let browser = format!("browser:{}", Uuid::new_v4().simple());
     f.store.save_session(&browser, &f.owner).await.unwrap();
     f.store
-        .revise_owner_message(
+        .seed_revision(
             &browser,
             &f.owner,
             &c,

@@ -1,5 +1,4 @@
 use super::*;
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -20,18 +19,6 @@ pub enum WorkDependencySource {
         id: LedgerRequestId,
         blocking: bool,
         response_id: Option<LedgerResponseId>,
-    },
-    ThreadAsk {
-        id: Uuid,
-        returned: Option<String>,
-        reply_message_id: Option<Uuid>,
-        collected_run_id: Option<Uuid>,
-    },
-    ThreadHandoff {
-        id: Uuid,
-        revision: i64,
-        receiver_task_id: Option<LedgerTaskId>,
-        decision_run_id: Option<Uuid>,
     },
     Recorded,
     Continuation {

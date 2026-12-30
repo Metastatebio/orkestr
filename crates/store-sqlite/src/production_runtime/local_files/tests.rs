@@ -1,5 +1,5 @@
 use super::super::tests::{setup, Case};
-use super::super::thread_asks::tests::{asking_turn, conversation};
+use super::super::turn_fixture::{asking_turn, conversation};
 use super::view::package_name;
 use super::*;
 use orkestr_v2_contracts::LOCAL_FILE_QUEUE_MAX;

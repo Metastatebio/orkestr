@@ -57,12 +57,6 @@ impl Config {
     }
 }
 
-pub(in crate::postfix) fn tracker_mailboxes() -> Vec<super::RustInbox> {
-    Config::load()
-        .map(|config| config.mailboxes.into_values().collect())
-        .unwrap_or_default()
-}
-
 impl PostfixService {
     pub fn from_env(store: Store) -> Option<Self> {
         match Config::load().and_then(|config| Self::start(store, config)) {

@@ -60,7 +60,7 @@ owner's tab ── poll every 2 s ─► POST /local-files/poll ────┘ 
 
 - **Agent side.** A per-conversation local-files grant, the same design as
   the agent-timer grant: shown once, stored as a hash, rotated by a new
-  issue, revoked at once. It is separate from thread-ask and timer grants.
+  issue, revoked at once. It is separate from the timer grant.
   The operator may issue it with the owner's dedicated service credential
   (as for agent-timer grants); a revoked or expired credential cannot.
   It is sent as `x-orkestr-local-files-grant` with no cookie, bearer or

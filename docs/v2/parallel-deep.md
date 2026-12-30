@@ -105,7 +105,6 @@ writer per conversation. That is why parallel turns are read-only.
    - no steering;
    - no timer inputs (`dormant_timer_inputs` are never parallel;
      timers are typically outreach);
-   - no thread asks to other conversations;
    - only owner chat inputs.
 
 **Defer.** A parallel turn whose request needs a write or an external action
@@ -254,7 +253,7 @@ exists, which is always the case with the switch off.
 | `runtime/claims.rs` `next` | next input of `runtime/inbox_order.rs`, `Busy` on a live claim | canonical skips a head claimed by a parallel slot |
 | `runtime/ledger.rs` order check | claim is the earliest pending, or passed only automatic inputs | ignores rows claimed by another parallel slot |
 | `production_runtime/records/status.rs` latest Deep | single latest Deep run | canonical runs only (else `drive_session` would see "scope changed") |
-| `thread_asks/mod.rs` running Deep | "the" running Deep run | canonical runs only; parallel runs ask nothing |
+| `authority/turn_scope.rs` running Deep | "the" running Deep run | canonical runs only |
 | `worker/admission.rs` parent | Deep parent | parallel parent refused |
 | `cancellation.rs` Stop boundary | Deep Stop holds the queue | parallel Stop holds nothing else |
 | `execution_window/credential.rs` readiness | exactly one Deep readiness per context | canonical readiness only |
@@ -380,8 +379,8 @@ Phase 1 (#376, migration 0082) and phases 2 and 3 (the runtime PR, migration
     parallel slot, keeps it at `FAST_SANDBOX` and refuses to steer it. The
     native launches with the Fast home, so no MCP servers, apps or hooks.
   - Core: refuses steering and Worker delegation for a slot run, and never
-    gives a slot a timer, steer, thread-ask or agent-relayed input. A slot
-    native's own thread asks or agent timers (conversation-scoped HTTP
+    gives a slot a timer, steer or agent-relayed input. A slot
+    native's own agent timers (conversation-scoped HTTP
     grants) are stopped only by the network-off sandbox, as for Fast.
 - **Turn content** (Core dispatch):
   - a slot turn gets the bounded history digest plus the read-only note;

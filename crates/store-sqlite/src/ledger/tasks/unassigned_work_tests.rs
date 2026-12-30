@@ -247,7 +247,7 @@ async fn unassigned_owner_watch_tracks_declaration_and_invalidated_source() {
     lab.case.finish_turn(&lab.c, "preserved-final").await;
     let before_edit = owner_watch(&lab).await;
     lab.store()
-        .revise_owner_message(
+        .seed_revision(
             lab.case.adapter(),
             lab.case.owner(),
             &lab.c,

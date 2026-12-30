@@ -8,7 +8,6 @@ use crate::timers::{
     authority::DurableTimerEnable, TimerEnableRequest, TimerImportRequest, TimerSchedule,
     TimerTarget,
 };
-use orkestr_v2_contracts::EventId;
 
 /// One due occurrence of a fresh timer, admitted with its queued window intent.
 pub(in super::super) async fn fired(w: &Window) -> ExecutionWindowRequest {
@@ -69,16 +68,6 @@ pub(in super::super) async fn fired(w: &Window) -> ExecutionWindowRequest {
         window_id: None,
         predecessor_window_id: None,
     }
-}
-
-async fn queue(store: &Store, event: &EventId) -> (String, String, Option<String>) {
-    sqlx::query_as(
-        "SELECT state,request_key,window_id FROM execution_window_queue WHERE event_id=?",
-    )
-    .bind(event.to_string())
-    .fetch_one(&store.pool)
-    .await
-    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

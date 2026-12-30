@@ -27,51 +27,41 @@ async fn approval_poll_uses_the_pending_index() {
     case.finish().await;
 }
 
+/// A stored restricted conversation with one approval that still waits.
 async fn live_approval(case: &Case) -> String {
-    let session = case
-        .store
-        .update_restricted_thread(
-            &case.token,
-            &case.owner,
-            &case.conversation,
-            &RestrictedThreadUpdate {
-                expected_revision: 0,
-                enabled: true,
-                policy: serde_json::from_value(
-                    serde_json::json!({"workspace": "/srv/ws", "endpoint": "stub"}),
-                )
-                .unwrap(),
-            },
-        )
-        .await
-        .unwrap()
-        .session_id
-        .unwrap();
-    let audit = case
-        .store
-        .restricted_audit_begin(
-            &case.conversation,
-            &session,
-            "send_message",
-            "{}",
-            RestrictedDecision::Ask,
-            RestrictedDecider::Policy,
-            None,
-        )
+    let (id, conversation) = (Uuid::new_v4().to_string(), case.conversation.to_string());
+    sqlx::query("INSERT INTO restricted_threads(conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms) VALUES(?,?,1,1,'{}','synthetic-session',1)")
+        .bind(&conversation)
+        .bind(case.owner.to_string())
+        .execute(&case.store.pool)
         .await
         .unwrap();
-    case.store
-        .restricted_approval_create(
-            &case.conversation,
-            &session,
-            audit,
-            "send_message",
-            "Synthetic action",
-            None,
-            600_000,
-        )
+    let audit = sqlx::query("INSERT INTO restricted_audit(conversation_id,session_id,at_ms,action,request_json,decision,decider) VALUES(?,'synthetic-session',1,'send_message','{}','ask','policy')")
+        .bind(&conversation)
+        .execute(&case.store.pool)
         .await
         .unwrap()
+        .last_insert_rowid();
+    sqlx::query("INSERT INTO restricted_approvals(id,conversation_id,session_id,audit_id,action,summary,state,created_at_ms,expires_at_ms) VALUES(?,?,'synthetic-session',?,'send_message','Synthetic action','pending',?,?)")
+        .bind(&id)
+        .bind(&conversation)
+        .bind(audit)
+        .bind(now_ms())
+        .bind(now_ms() + 600_000)
+        .execute(&case.store.pool)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_restricted_conversation_stays_one() {
+    let case = Case::new().await;
+    let restricted = || case.store.is_restricted_conversation(&case.conversation);
+    assert!(!restricted().await.unwrap());
+    live_approval(&case).await;
+    assert!(restricted().await.unwrap());
+    case.finish().await;
 }
 
 #[tokio::test]
@@ -111,14 +101,6 @@ async fn approval_expiring_at_poll_time_is_filtered_out_without_waiting_for_a_wr
         case.count("SELECT count(*) FROM restricted_approvals WHERE state='pending'")
             .await,
         1
-    );
-    assert_eq!(
-        case.store
-            .restricted_approval_status(&expired)
-            .await
-            .unwrap()
-            .state,
-        RestrictedApprovalState::Expired
     );
     case.finish().await;
 }

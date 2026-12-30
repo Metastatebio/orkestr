@@ -1,15 +1,11 @@
 //! The "needs you" journey with a synthetic push transport (a local service
 //! behind the sender's injected resolver and connector), never a real push
 //! service or phone: work blocked -> one push -> the owner sees the pending
-//! item -> approves -> work may resume. Real phone delivery is a separate,
+//! item -> approves -> no further alert. Real phone delivery is a separate,
 //! manual check.
 use super::*;
 use crate::push_send::tests::{probe, service, LOOPBACK};
-use orkestr_v2_contracts::{
-    ConversationId, ConversationInput, OwnerId, RestrictedApprovalDecision,
-    RestrictedApprovalScope, RestrictedApprovalState, RestrictedDecider, RestrictedDecision,
-    RestrictedPolicy, RestrictedThreadUpdate,
-};
+use orkestr_v2_contracts::{ConversationId, ConversationInput, OwnerId};
 use orkestr_v2_store_sqlite::{
     browser_devices::DevicePolicy, push_subscriptions::PushSubscription,
 };
@@ -29,8 +25,16 @@ struct Journey {
     owner: OwnerId,
     token: String,
     conversation: ConversationId,
-    session: String,
     push: Push,
+}
+
+/// The journey's database: the stored rows the notifier follows.
+async fn core(root: &std::path::Path) -> sqlx::SqlitePool {
+    sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap()
 }
 
 async fn journey() -> Journey {
@@ -75,35 +79,14 @@ async fn journey() -> Journey {
         .await
         .unwrap();
     let conversation = summary.conversation_id;
-    let workspace = root.join("workspace");
-    fs::create_dir(&workspace).unwrap();
-    let policy: RestrictedPolicy = serde_json::from_value(serde_json::json!({
-        "workspace": workspace.to_str().unwrap(),
-        "endpoint": "synthetic",
-    }))
-    .unwrap();
-    store
-        .update_restricted_thread(
-            &token,
-            &owner,
-            &conversation,
-            &RestrictedThreadUpdate {
-                expected_revision: 0,
-                enabled: true,
-                policy,
-            },
-        )
+    let core = core(&root).await;
+    sqlx::query("INSERT INTO restricted_threads(conversation_id,owner_id,enabled,revision,policy_json,session_id,updated_at_ms) VALUES(?,?,1,1,'{}','synthetic-session',1)")
+        .bind(conversation.to_string())
+        .bind(owner.to_string())
+        .execute(&core)
         .await
         .unwrap();
-    // The runner's view of the thread carries its approval session.
-    let session = store
-        .restricted_enabled_threads()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|thread| thread.conversation_id == conversation)
-        .unwrap()
-        .session_id;
+    core.close().await;
     let push = Push::configure(&root, Some("on"), Some(crate::push_send::tests::HOST))
         .unwrap()
         .unwrap();
@@ -113,54 +96,46 @@ async fn journey() -> Journey {
         owner,
         token,
         conversation,
-        session,
         push,
     }
 }
 
 impl Journey {
-    /// The restricted runner stops and asks: work is blocked on this row.
+    /// Work is blocked on this approval.
     async fn block(&self, action: &str) -> String {
-        let audit = self
-            .store
-            .restricted_audit_begin(
-                &self.conversation,
-                &self.session,
-                action,
-                "{}",
-                RestrictedDecision::Ask,
-                RestrictedDecider::Policy,
-                None,
-            )
-            .await
-            .unwrap();
-        self.store
-            .restricted_approval_create(
-                &self.conversation,
-                &self.session,
-                audit,
-                action,
-                "Synthetic action",
-                None,
-                600_000,
-            )
+        let (id, now) = (uuid::Uuid::new_v4().to_string(), now_ms());
+        let core = core(&self.root).await;
+        let audit = sqlx::query("INSERT INTO restricted_audit(conversation_id,session_id,at_ms,action,request_json,decision,decider) VALUES(?,'synthetic-session',?,?,'{}','ask','policy')")
+            .bind(self.conversation.to_string())
+            .bind(now)
+            .bind(action)
+            .execute(&core)
             .await
             .unwrap()
-    }
-    async fn decide(&self, id: &str, approve: bool) {
-        self.store
-            .decide_restricted_approval(
-                &self.token,
-                &self.owner,
-                &self.conversation,
-                id,
-                &RestrictedApprovalDecision {
-                    approve,
-                    scope: RestrictedApprovalScope::Once,
-                },
-            )
+            .last_insert_rowid();
+        sqlx::query("INSERT INTO restricted_approvals(id,conversation_id,session_id,audit_id,action,summary,state,created_at_ms,expires_at_ms) VALUES(?,?,'synthetic-session',?,?,'Synthetic action','pending',?,?)")
+            .bind(&id)
+            .bind(self.conversation.to_string())
+            .bind(audit)
+            .bind(action)
+            .bind(now)
+            .bind(now + 600_000)
+            .execute(&core)
             .await
             .unwrap();
+        core.close().await;
+        id
+    }
+    async fn decide(&self, id: &str, approve: bool) {
+        let core = core(&self.root).await;
+        let state = if approve { "approved" } else { "denied" };
+        sqlx::query("UPDATE restricted_approvals SET state=?,decided_at_ms=1 WHERE id=?")
+            .bind(state)
+            .bind(id)
+            .execute(&core)
+            .await
+            .unwrap();
+        core.close().await;
     }
     async fn subscribe(&self) {
         assert!(self
@@ -179,11 +154,7 @@ impl Journey {
     }
     /// Move an approval's creation time (a late insert or a clock step back).
     async fn created_at(&self, id: &str, at: i64) {
-        let pool = sqlx::SqlitePool::connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new().filename(self.root.join("core.sqlite3")),
-        )
-        .await
-        .unwrap();
+        let pool = core(&self.root).await;
         sqlx::query("UPDATE restricted_approvals SET created_at_ms=? WHERE id=?")
             .bind(at)
             .bind(id)
@@ -271,12 +242,8 @@ async fn an_approval_is_retried_until_accepted_and_never_replayed() {
         (pending[0].id.as_str(), &pending[0].conversation_id),
         (id.as_str(), &j.conversation)
     );
-    // The owner approves; the blocked runner sees it and continues.
+    // The owner approves.
     j.decide(&id, true).await;
-    assert_eq!(
-        j.store.restricted_approval_status(&id).await.unwrap().state,
-        RestrictedApprovalState::Approved
-    );
     assert_eq!(
         restarted
             .round(&j.push, &j.store, T0 + 700 * SECOND)
@@ -583,11 +550,7 @@ async fn store_errors_while_sending_use_up_the_budget() {
     let (port, seen) = service(vec![Some(CREATED)]).await;
     let n = notifier(&j, port);
     let id = j.block("x").await;
-    let pool = sqlx::SqlitePool::connect_with(
-        sqlx::sqlite::SqliteConnectOptions::new().filename(j.root.join("core.sqlite3")),
-    )
-    .await
-    .unwrap();
+    let pool = core(&j.root).await;
     // The device list cannot be read: every send attempt fails in the store.
     sqlx::query("ALTER TABLE push_subscriptions RENAME TO push_subscriptions_away")
         .execute(&pool)

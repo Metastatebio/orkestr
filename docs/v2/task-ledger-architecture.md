@@ -157,7 +157,6 @@ thresholds are constants in `ledger/tasks/task_center/signals.rs`.
 | `POST /api/v2/conversations/{id}/ledger/commands` | Agent commands |
 | `GET`, `PUT /api/v2/conversations/{id}/ledger/system-limits` | Limits for automatic runs |
 | `/api/v2/conversations/{id}/ledger/whatsapp…` | Status, footer, goals and tasks in WhatsApp |
-| `/api/v2/conversations/{id}/ledger/coordinator-…` | Coordinator cards and their answers |
 
 The command types are listed in `crates/contracts/src/ledger/command.rs`. Lists come in
 pages. If a cursor is refused with 409, start again at the first page.

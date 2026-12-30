@@ -177,7 +177,7 @@ impl Store {
         context.require_timer_supervisor()?;
         let mut tx = self.begin_writer().await?;
         context.validate(&mut tx).await?;
-        let recovered = if !super::thread_asks::unavailable_conversation(
+        let recovered = if !super::turn_scope::unavailable_conversation(
             &mut tx,
             owner,
             &conversation.to_string(),
@@ -232,7 +232,7 @@ impl Store {
         };
         let conversation = due.conversation.to_string();
         let unavailable =
-            super::thread_asks::unavailable_conversation(&mut tx, owner, &conversation)
+            super::turn_scope::unavailable_conversation(&mut tx, owner, &conversation)
                 .await
                 .map_err(runtime)?;
         let queued: i64 = sqlx::query_scalar(

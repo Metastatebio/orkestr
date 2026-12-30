@@ -132,7 +132,7 @@ def send_owner_message(session, target, text, sleep, notify=lambda notice: None,
             position = body.get('position')
             return sent(f"Sent. Queued{f' (position {js_text(position)})' if js_truthy(position) else ''}.")
         if admitted_status == 409 and body.get('code') == 'restricted_conversation':
-            return sent('Sent to the restricted thread.')
+            return failed('Saved, but nothing runs here. Restricted threads no longer exist.')
         if admitted_status in (409, 202):
             request = None
             conflicts += 1

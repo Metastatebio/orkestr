@@ -2,7 +2,7 @@ use super::*;
 use crate::production_runtime::{
     observation_tests::input,
     tests::{setup, Case},
-    thread_asks::tests::next_turn,
+    turn_fixture::next_turn,
 };
 use crate::timers::{
     authority::DurableTimerEnable,

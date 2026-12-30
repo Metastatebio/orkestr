@@ -135,7 +135,7 @@ class ThinCliTests(unittest.TestCase):
         names = [row['command'] for row in rows]
         self.assertEqual(len(names), len(set(names)))
         delegated_or_native = {r['command'] for r in rows if r['status'] == 'v2'}
-        self.assertTrue({'attach', 'whereiam', 'post', 'desk', 'timer', 'ask'} <= delegated_or_native)
+        self.assertTrue({'attach', 'whereiam', 'post', 'desk', 'timer'} <= delegated_or_native)
 
     def test_whereiam_lists_granted_desks(self):
         grant = self.private_file('grant', GRANT)

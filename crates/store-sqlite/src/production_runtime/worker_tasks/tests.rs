@@ -301,7 +301,6 @@ mod auth_tests;
 mod durable_hold_tests;
 mod payload_tests;
 mod replay_tests;
-mod upgrade_tests;
 
 #[tokio::test]
 async fn owner_budget_digest_legacy_compatibility_and_changed_replay_conflict() {

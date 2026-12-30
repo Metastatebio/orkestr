@@ -7,20 +7,18 @@ pub(super) async fn existing(
     ctx: &Ctx<'_>,
     here: &str,
     draft: &RequestOpen,
-    coordinator: bool,
 ) -> Result<Option<LedgerReceipt>> {
     let candidates = sqlx::query(
         "SELECT * FROM ledger_requests WHERE owner_id=?1 AND conversation_id=?2
-         AND kind=?3 AND request_key<>?4 AND coalesce(asked_by_coordinator,0)=?5
-         AND (expires_ms IS NULL OR expires_ms>?6)
-         AND ((question=?7 AND task_id IS ?8) OR (kind='approval' AND action_digest=?9))
+         AND kind=?3 AND request_key<>?4 AND coalesce(asked_by_coordinator,0)=0
+         AND (expires_ms IS NULL OR expires_ms>?5)
+         AND ((question=?6 AND task_id IS ?7) OR (kind='approval' AND action_digest=?8))
          ORDER BY number DESC LIMIT 100",
     )
     .bind(&ctx.owner)
     .bind(here)
     .bind(draft.request_kind.as_str())
     .bind(&draft.request_key)
-    .bind(coordinator)
     .bind(ctx.now)
     .bind(&draft.question)
     .bind(draft.task_id.map(|id| id.to_string()))

@@ -62,16 +62,7 @@ impl Store {
             .await
             .map_err(db)?,
         };
-        // A pre-ledger upgrade fixture cannot carry numbered reply context.
-        #[cfg(test)]
-        let legacy =
-            super::execution_window::provider_handoff_migration_fixture::legacy_dispatch_fixture(
-                &mut tx,
-            )
-            .await?;
-        #[cfg(not(test))]
-        let legacy = false;
-        let answers = if legacy || claim.provider.run.role == Role::Worker {
+        let answers = if claim.provider.run.role == Role::Worker {
             Vec::new()
         } else {
             crate::ledger::whatsapp_turn::answers_for_dispatch(
@@ -95,11 +86,7 @@ impl Store {
                 None => crate::ledger::whatsapp_turn::annotate(&answers, &message_id, text),
             },
         };
-        let read_before = if legacy {
-            None
-        } else {
-            super::steering::read_before(&mut tx, row.get("id")).await?
-        };
+        let read_before = super::steering::read_before(&mut tx, row.get("id")).await?;
         let text = match read_before {
             Some(note) => super::cut_release_note::with_update_note(&text, note),
             None => text,
@@ -207,10 +194,8 @@ impl Store {
             .await?;
         // The window's work deadline for a Deep turn (ORK-860): context for the
         // turn's prompt only; the window enforces it, this read changes nothing.
-        // Historical unit fixtures dispatch on a database from before windows
-        // existed (see handoff_context::attach); production always reads.
-        let work_deadline_ms = if !legacy
-            && claim.provider.run.role == orkestr_v2_contracts::runtime::Role::Deep
+        let work_deadline_ms = if claim.provider.run.role
+            == orkestr_v2_contracts::runtime::Role::Deep
         {
             let deadline: Option<i64> = sqlx::query_scalar("SELECT work_deadline_ms FROM execution_windows WHERE owner_id=? AND conversation_id=? AND context_id=? AND incarnation_id=? AND state='active' ORDER BY generation DESC LIMIT 1")
                     .bind(row.get::<String, _>("owner_id"))
@@ -247,15 +232,12 @@ impl Store {
         // The carried inputs share the run's one-shot delivery fence. If
         // launch fails or the capability is lost after this commit, delivery
         // is unknown and a later turn does not replay those inputs.
-        let text = if won
-            && !legacy
-            && row.get::<&str, _>("role") == "deep"
-            && row.get::<i64, _>("deep_slot") == 0
-        {
-            super::cut_release::host_results::attach(&mut tx, &row, text).await?
-        } else {
-            text
-        };
+        let text =
+            if won && row.get::<&str, _>("role") == "deep" && row.get::<i64, _>("deep_slot") == 0 {
+                super::cut_release::host_results::attach(&mut tx, &row, text).await?
+            } else {
+                text
+            };
         if won && ledger_enrolled && row.try_get::<i64, _>("deep_slot").unwrap_or(0) == 0 {
             crate::ledger::disposition::start(
                 &mut tx,
