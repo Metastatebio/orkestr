@@ -196,14 +196,14 @@ test("product CI routes only protected branch pushes and merge groups to AWS", (
     ["PR target", { ...events.pr(1), event_name: "pull_request_target", event: allowedPR }, false],
     ["workflow run", { ...events.integration(1), event_name: "workflow_run" }, false],
   ];
-  const files = ["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"];
+  const files = ["ci.yml", "hygiene.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"];
   for (const file of files) {
     for (const [id, job] of Object.entries(load(file).jobs)) {
       const arm64 = id === "linux-image-arm64";
       const hosted = arm64 ? "ubuntu-24.04-arm" : "ubuntu-24.04";
       const aws = run => [`orkestr-aws-run-${run}`, `orkestr-aws-run-${run}-${arm64 ? "arm64" : "x64"}`];
       // The queue question stays hosted: it must not take a runner the queue waits for.
-      const eligible = (file !== "release-debs.yml" || id !== "policy") && id !== "queue";
+      const eligible = id !== "queue";
       const runner = (github, vars) => field(job["runs-on"], expressionContext(
         { repository, ...github },
         {

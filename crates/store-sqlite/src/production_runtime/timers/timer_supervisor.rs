@@ -127,7 +127,6 @@ impl Store {
             goal_completion_pilot: self.goal_completion_pilot.clone(),
             coordinator_config: None,
             changes: self.changes.clone(),
-            capability_registry: self.capability_registry.clone(),
             whatsapp_chat_rules: self.whatsapp_chat_rules.clone(),
             pool: self.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
@@ -206,55 +205,6 @@ impl Store {
         sqlx::query("UPDATE production_supervisors SET lease_deadline_ms=0 WHERE context_id=? AND incarnation_id=? AND generation=?")
             .bind(&c.id).bind(&c.incarnation).bind(c.generation).execute(&mut *tx).await.map_err(db)?;
         Ok(Some(tx))
-    }
-    /// The ordinary Core timer supervisor is the sole shadow consumer. The
-    /// configuration check precedes all database access, including on restart.
-    pub async fn advance_capability_shadow(&self) -> Result<()> {
-        self.advance_capability_pass(false).await
-    }
-
-    pub async fn advance_capability_live_maintenance(&self) -> Result<()> {
-        self.advance_capability_pass(true).await
-    }
-
-    async fn advance_capability_pass(&self, live: bool) -> Result<()> {
-        use crate::{capability_registry::runner, ResourceError};
-        if !self.capability_runner_enabled()
-            || (live && self.capability_registry.live_runners.is_empty())
-        {
-            return Ok(());
-        }
-        let context = self.context()?;
-        context.require_timer_supervisor()?;
-        let map = |error| match error {
-            ResourceError::Unavailable => RuntimeStoreError::Unavailable,
-            _ => RuntimeStoreError::Conflict,
-        };
-        let mut tx = match self.capability_runner_write().await {
-            Ok(tx) => tx,
-            Err(ResourceError::Conflict("capability_maintenance")) => return Ok(()),
-            Err(error) => return Err(map(error)),
-        };
-        context.validate(&mut tx).await?;
-        let now = crate::conversation_resources::now_ms();
-        let wake = if live {
-            runner::supervise_live_alerts(self, &mut tx, &context.owner, now).await
-        } else {
-            runner::shadow_pass(self, &mut tx, &context.owner, now)
-                .await
-                .map(|()| Vec::new())
-        }
-        .map_err(map)?;
-        match self.commit_capability_runner(tx).await {
-            Err(ResourceError::Conflict("capability_maintenance")) => Ok(()),
-            result => {
-                result.map_err(map)?;
-                for conversation in wake {
-                    self.changes.wake_inbox(&conversation);
-                }
-                Ok(())
-            }
-        }
     }
 }
 

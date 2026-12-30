@@ -196,7 +196,7 @@ impl<C: CoreView> Pass<'_, C> {
     pub async fn continue_notice(
         &mut self,
         data: &mut InputState,
-        kind: Continuation<'_>,
+        kind: Continuation,
         identity: Option<Value>,
         carried: Vec<InputState>,
     ) -> Value {

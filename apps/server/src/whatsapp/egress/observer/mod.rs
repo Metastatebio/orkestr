@@ -263,15 +263,7 @@ async fn drive_with_effects<V: ExtrasView>(
         relay: binding.relay.clone(),
         footer: binding.footer.clone(),
     };
-    if let Err(error) = commands
-        .drive(
-            &mut state.commands,
-            None,
-            now_ms as f64 / 1000.0,
-            &orkestr_v2_store_sqlite::whatsapp_egress::local_utc_offset,
-        )
-        .await
-    {
+    if let Err(error) = commands.drive(&mut state.commands).await {
         report.errors.push(("commands", error.into()));
     }
     state.ledger.refresh(binding).await?;

@@ -364,14 +364,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     // Optional: the Files panel's folder view reads through the workspace
     // reader socket; without one the panel says this host cannot show it.
     state = state.with_workspace_reader_from_env();
-    state.reconcile_capability_invocations().await;
-    let registry_state = state.clone();
-    let registry_sweep = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-            registry_state.reconcile_capability_invocations().await;
-        }
-    });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let execution = match (execution_config, execution_set) {
         (None, None) => None,
@@ -416,20 +408,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let beta_state = state.clone();
     let timer_state = state.clone();
     let restricted_state = state.clone();
-    #[cfg(target_os = "linux")]
-    let discovery = {
-        let enabled = std::env::var("ORKESTR_V2_CAPABILITY_GATEWAY_ENABLED").as_deref() == Ok("1");
-        match orkestr_v2_server::serve_gateway_discovery(state.clone(), &home, enabled).await {
-            Ok(discovery) => discovery,
-            Err(error) => {
-                eprintln!(
-                    "capability registry: discovery socket unavailable ({})",
-                    error.kind()
-                );
-                None
-            }
-        }
-    };
     // Optional host selector for the Core WhatsApp route; a refusal never stops startup.
     #[cfg(unix)]
     let whatsapp_route = orkestr_v2_server::whatsapp_route::WhatsAppRoute::from_env_with(
@@ -517,12 +495,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(route) = whatsapp_route {
         route.shutdown().await;
     }
-    registry_sweep.abort();
     file_index.abort();
-    #[cfg(target_os = "linux")]
-    if let Some(discovery) = discovery {
-        discovery.abort();
-    }
     if let Some(timers) = &timers {
         timers.request_shutdown();
     }

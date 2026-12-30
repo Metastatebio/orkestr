@@ -43,8 +43,6 @@ pub const SWITCH_COMMAND: Uuid = ns(0x2a7c4e91_5b3d_4f08_9e6a_c1d2b3a4f5e6);
 pub const GOALS_COMMAND: Uuid = ns(0xce72c1c6_a2a5_4db4_b00b_b6be84e7ffc1);
 /// `caps_command.NAMESPACE`: `/caps` replies.
 pub const CAPS_COMMAND: Uuid = ns(0xcc5f1c0c_39de_4e51_9699_a8f07b4f55c2);
-/// `lanes_command.NAMESPACE`: `/lanes` replies.
-pub const LANES_COMMAND: Uuid = ns(0x7d0f2b64_3c1a_4e55_9a8b_5e6f1c2d3a47);
 
 /// Core-only namespace for answers keyed by the Core input message ID. The
 /// adapter keys these exports by its own ledger row, which Core never sees.

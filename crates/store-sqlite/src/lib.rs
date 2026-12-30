@@ -132,18 +132,6 @@ pub use production_runtime::{
     WorkspaceLaunch, WorkspaceLaunchConsumption, WorkspaceLaunchReservation,
     WorkspaceLaunchReservationResult, WorkspaceOperatorAllowlist, WorkspacePreflight,
 };
-type CapabilityWriteFence =
-    std::sync::Arc<std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>>;
-
-#[derive(Clone, Default)]
-struct CapabilityRegistryControls {
-    reads: std::sync::Arc<capability_registry::read::ReadRuntime>,
-    writes_held: CapabilityWriteFence,
-    lock_operations: bool,
-    live_runners: capability_registry::runner::LiveRunners,
-    effect_receipts: Option<std::sync::Arc<dyn capability_registry::runner::EffectReceiptLookup>>,
-}
-
 #[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
@@ -166,7 +154,6 @@ pub struct Store {
     /// Commit revision for the browser live channel (hooks on every pooled
     /// connection; shared by every handle of the same pool).
     changes: ChangeFeed,
-    capability_registry: std::sync::Arc<CapabilityRegistryControls>,
     whatsapp_chat_rules: std::sync::Arc<whatsapp::chat_rules::ChatRules>,
 }
 fn db(error: impl std::any::Any) -> StoreError {
@@ -302,7 +289,6 @@ impl Store {
             agent_timer_daily: Default::default(),
             goal_completion_pilot: None,
             changes,
-            capability_registry: Default::default(),
             whatsapp_chat_rules: Default::default(),
         })
     }
@@ -338,7 +324,6 @@ impl Store {
         self
     }
     pub async fn close(&self) {
-        self.capability_read_pool().close().await;
         // SQLx 0.8.6 can finish its permit wait before a checked-out
         // connection closes, or leave a late return in the idle queue. Its
         // actual connection count must reach zero before a stopped-namespace
@@ -484,8 +469,9 @@ pub use production_runtime::{
     SteeringReservation,
 };
 
-#[path = "capability/capability_registry/mod.rs"]
-pub mod capability_registry;
+#[cfg(test)]
+#[path = "sqlite/capability_tables_rollback.rs"]
+mod capability_tables_rollback;
 
 #[path = "message/attachment_store/mod.rs"]
 pub mod attachment_store;

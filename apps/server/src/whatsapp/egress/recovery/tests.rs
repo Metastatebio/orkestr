@@ -28,7 +28,6 @@ struct Stub {
     calls: Vec<Value>,
     rows: Vec<InputState>,
     alerts: BTreeMap<String, f64>,
-    reserved: HashSet<String>,
     progress: BTreeMap<(String, String), Option<String>>,
     uncertain: HashSet<String>,
     finals: HashSet<String>,
@@ -203,21 +202,6 @@ impl CoreView for Stub {
         Ok(false)
     }
 
-    async fn switch_history(&mut self) -> Vec<Value> {
-        self.snapshot["switch_history"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    async fn switch_model(&mut self, args: &[String]) {
-        self.calls
-            .push(json!({"method": "TOOL", "route": "model-switch", "body": args}));
-        if let Some(after) = self.snapshot.get("settings_after_switch").cloned() {
-            self.snapshot["settings"] = after;
-        }
-    }
-
     async fn deep_status(&mut self, run_id: &str) -> Result<Option<Value>, CoreError> {
         Ok(self.snapshot["runs"]
             .as_array()
@@ -242,10 +226,6 @@ impl CoreView for Stub {
         }
         self.alerts.insert(model.to_owned(), now);
         true
-    }
-
-    async fn reserve_model_recovery(&mut self, window_id: &str) -> bool {
-        self.reserved.insert(window_id.to_owned())
     }
 
     async fn row(&mut self, remote_id: &str) -> Option<InputState> {

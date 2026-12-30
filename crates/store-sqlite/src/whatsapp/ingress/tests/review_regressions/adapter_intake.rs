@@ -1,7 +1,7 @@
 use super::*;
 #[tokio::test]
 async fn full_whatsapp_intake_matches_adapter_bytes() {
-    let dir = crate::capability_registry::tests::Scratch::new();
+    let dir = crate::test_template::Scratch::new();
     let path = dir.db();
     let (store, owner, conversation, session) = setup(&path).await;
     let rules = path.with_file_name("Règles du chat.md");

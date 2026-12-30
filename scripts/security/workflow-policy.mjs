@@ -26,12 +26,12 @@ const requirePolicy = (condition, code) => { if (!condition) throw new Error(cod
 function permissions(value) {
   requirePolicy(record(value) && Object.keys(value).every(key => key === "contents") && value.contents === "read", "workflow_permissions");
 }
-// Image cache admission, release provenance collection and the question whether the
-// merge queue has tested a pushed commit use read-only Actions metadata.
+// Image cache admission and the question whether the merge queue has tested a
+// pushed commit use read-only Actions metadata.
 function actionsReadPermissions(job, filename, id) {
   const value = job.permissions;
   const queueQuestion = ["ci.yml", "v2-browser.yml"].includes(filename) && id === "queue";
-  if (!(queueQuestion || ["v2-image.yml", "release-debs.yml", "v2-rust.yml"].includes(filename)) ||
+  if (!(queueQuestion || ["v2-image.yml", "v2-rust.yml"].includes(filename)) ||
     !record(value) || !("actions" in value)) return false;
   requirePolicy(Object.keys(value).sort().join(",") === "actions,contents" &&
     value.contents === "read" && value.actions === "read", "workflow_permissions");
@@ -102,7 +102,7 @@ export const awsRunnerSelections = Object.freeze({
   x64: `\${{ fromJSON( ${awsTrustedEvent} && format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}`,
   arm64: `\${{ fromJSON( ${awsTrustedEvent} && format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-arm64"]', github.run_id) || '"ubuntu-24.04-arm"') }}`,
 });
-const awsRunnerFiles = new Set(["ci.yml", "hygiene.yml", "release-debs.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"]);
+const awsRunnerFiles = new Set(["ci.yml", "hygiene.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"]);
 const awsRunnerSelection = runner => Object.values(awsRunnerSelections).includes(runner);
 function awsRunnerJob(job, filename) {
   if (!awsRunnerSelection(job["runs-on"])) return false;

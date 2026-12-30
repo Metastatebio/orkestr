@@ -38,7 +38,7 @@ fn wire(value: &str) -> WireId {
 }
 
 struct Rehearsal {
-    _scratch: crate::capability_registry::tests::Scratch,
+    _scratch: crate::test_template::Scratch,
     path: std::path::PathBuf,
     store: Store,
     owner: OwnerId,
@@ -48,7 +48,7 @@ struct Rehearsal {
 
 impl Rehearsal {
     async fn new() -> Self {
-        let scratch = crate::capability_registry::tests::Scratch::new();
+        let scratch = crate::test_template::Scratch::new();
         let path = scratch.db();
         let store = Store::open(&path).await.unwrap();
         let home = store

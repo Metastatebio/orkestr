@@ -9,18 +9,15 @@
 //! in-process reads and changes, and queues the answer as a notice final on
 //! the relay route path: reply prefix, compact notice footer, no quote.
 //!
-//! A command found started after a restart is answered as the adapter does:
-//! the switch family except `/status` replies that it may or may not have
-//! applied; every other command runs again (goal and task changes keep their
-//! idempotency key). Core's `goals/sources` step is in-process: the source
+//! A command found started after a restart runs again; goal and task changes
+//! keep their idempotency key. Core's `goals/sources` step is in-process: the source
 //! message of a goal or task change is the command message itself.
 
 use super::adapter_exports::{self, Audience};
 use super::commands::{
-    self, Author, Command, GoalsPlan, Kind as CommandKind, LedgerTransport, PendingStore, Resource,
-    SwitchPlan, TransportError, CAPS_ROUTE, STATUS_ROUTE,
+    self, Author, Command, GoalsPlan, Kind as CommandKind, LedgerTransport, Resource,
+    TransportError,
 };
-use super::host_tools::{self, Gateway, GatewaySwitchTool};
 use super::kinds::{self, Kind};
 use super::producer::{self, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
@@ -44,27 +41,12 @@ use uuid::Uuid;
 /// Commands read per page.
 pub const PAGE: u32 = 32;
 
-/// State one binding's answerer keeps between passes. Both fields are
-/// rebuildable: after a restart the cursor starts at 0 and the egress store
-/// shows which commands are answered; a waiting `/switch yes` confirmation
-/// lasts two minutes and is lost with the process, as a new `/switch` asks again.
+/// Where one binding's answerer is between passes. After a restart it starts
+/// at 0, and the egress store shows which commands are answered.
 #[derive(Debug, Default)]
 pub struct AnswerState {
     /// Every command up to this binding sequence is answered.
     pub answered_through: u64,
-    /// The waiting provider-switch confirmation.
-    pub pending: Option<Value>,
-    active: Option<(Uuid, f64)>,
-}
-
-impl PendingStore for Option<Value> {
-    fn pop(&mut self) -> Option<Value> {
-        self.take()
-    }
-
-    fn save(&mut self, value: Value) {
-        *self = Some(value);
-    }
 }
 
 /// One Core-owned binding whose captured commands this pass answers.
@@ -78,7 +60,7 @@ pub struct CommandAnswers<'a> {
     pub scope: SendScope,
     pub owner: OwnerId,
     pub conversation: ConversationId,
-    /// The export scrub of switch-family and `/lanes` replies.
+    /// The export scrub of switch-family replies.
     pub audience: Audience,
     pub relay: RelaySettings,
     pub footer: DebugFooter,
@@ -100,7 +82,6 @@ pub fn output_kind(command: &Command) -> &'static Kind {
         CommandKind::GoalsTasks if first == "/goal" => "cmd_goal",
         CommandKind::GoalsTasks => "cmd_tasks",
         CommandKind::Caps => "cmd_caps",
-        CommandKind::Lanes => "cmd_lanes",
     };
     kinds::kind(id).expect("registered command kind")
 }
@@ -209,13 +190,7 @@ impl CommandAnswers<'_> {
     /// Answer every captured command not yet queued, in sequence. Returns how
     /// many replies this pass queued; a binding Core does not send for
     /// queues nothing and leaves its commands for a later pass.
-    pub async fn drive(
-        &self,
-        state: &mut AnswerState,
-        mut gateway: Gateway<'_>,
-        now: f64,
-        utc_offset: &(dyn Fn(i64) -> i64 + Sync),
-    ) -> Result<usize, SourceError> {
+    pub async fn drive(&self, state: &mut AnswerState) -> Result<usize, SourceError> {
         let mut queued = 0;
         loop {
             let page = self
@@ -257,42 +232,10 @@ impl CommandAnswers<'_> {
                         Err(RuntimeStoreError::Fenced) => return Ok(queued),
                         Err(error) => return Err(error.into()),
                     }
-                    let active = state
-                        .active
-                        .filter(|(message, _)| *message == ingress.message_id.0);
-                    let recovering = reply == CommandReply::Started && active.is_none();
                     if reply == CommandReply::Pending && !self.start(&command, &identity).await? {
                         return Ok(queued);
                     }
-                    let started = active.map_or(now, |(_, started)| started);
-                    let text = if let Some(gateway) = gateway.as_deref_mut() {
-                        self.answer(
-                            &ingress,
-                            &command,
-                            recovering,
-                            &mut state.pending,
-                            Some(gateway),
-                            started,
-                            utc_offset,
-                        )
-                        .await
-                    } else {
-                        state.active = (!recovering).then_some((ingress.message_id.0, started));
-                        let Some(text) = self
-                            .answer_durably(
-                                &ingress,
-                                &command,
-                                recovering,
-                                &mut state.pending,
-                                started,
-                                utc_offset,
-                            )
-                            .await?
-                        else {
-                            return Ok(queued);
-                        };
-                        text
-                    };
+                    let text = self.answer(&ingress, &command).await;
                     let output = command_output(
                         &command,
                         ingress.message_id.0,
@@ -315,59 +258,11 @@ impl CommandAnswers<'_> {
                         Err(error) => return Err(error.into()),
                     }
                 }
-                state.active = None;
                 state.answered_through = ingress.sequence;
             }
             if !full {
                 return Ok(queued);
             }
-        }
-    }
-
-    async fn answer_durably(
-        &self,
-        ingress: &IngressCommand,
-        command: &Command,
-        recovering: bool,
-        pending: &mut Option<Value>,
-        now: f64,
-        utc_offset: &(dyn Fn(i64) -> i64 + Sync),
-    ) -> Result<Option<String>, SourceError> {
-        use orkestr_v2_store_sqlite::capability_registry::core_calls::CallSource;
-
-        let mut gateway = host_tools::DeferredGateway::default();
-        loop {
-            let mut candidate = pending.clone();
-            let text = self
-                .answer(
-                    ingress,
-                    command,
-                    recovering,
-                    &mut candidate,
-                    Some(&mut gateway),
-                    now,
-                    utc_offset,
-                )
-                .await;
-            let Some(call) = gateway.missing.take() else {
-                *pending = candidate;
-                return Ok(Some(text));
-            };
-            let result = host_tools::request(
-                self.store,
-                &self.owner,
-                &self.conversation,
-                &self.scope.binding_id,
-                &ingress.message_id,
-                CallSource::Command,
-                &call,
-            )
-            .await
-            .map_err(|_| SourceError::Source)?;
-            let Some(result) = result else {
-                return Ok(None);
-            };
-            gateway.results.push((call, result));
         }
     }
 
@@ -391,53 +286,26 @@ impl CommandAnswers<'_> {
     }
 
     /// The handler's reply text (footer included) for one command.
-    #[allow(clippy::too_many_arguments)]
-    async fn answer(
-        &self,
-        ingress: &IngressCommand,
-        command: &Command,
-        recovering: bool,
-        pending: &mut Option<Value>,
-        gateway: Gateway<'_>,
-        now: f64,
-        utc_offset: &(dyn Fn(i64) -> i64 + Sync),
-    ) -> String {
+    async fn answer(&self, ingress: &IngressCommand, command: &Command) -> String {
         let author = author(ingress.author_role);
         let message = ingress.message_id.0;
-        let owner = author == Author::Owner;
         match command.kind {
-            CommandKind::Switch => match commands::switch_plan(&command.text, author, recovering) {
-                SwitchPlan::ThreadStatus => {
-                    let response = if owner {
-                        self.read(STATUS_ROUTE, message).await
+            CommandKind::Switch => match commands::switch_reply(&command.text, author) {
+                Some(text) => text,
+                None => {
+                    let response = if author == Author::Owner {
+                        self.store
+                            .whatsapp_command_status(&self.owner, &self.conversation, message)
+                            .await
+                            .ok()
+                            .map(|text| json!({ "text": text }))
                     } else {
                         None
                     };
                     commands::status_reply(author, response.as_ref())
                 }
-                SwitchPlan::Reply(text) => text,
-                SwitchPlan::Tool(op) => {
-                    let mut tool = GatewaySwitchTool {
-                        gateway,
-                        conversation: &self.conversation,
-                    };
-                    commands::switch_reply(
-                        &op,
-                        &self.conversation.to_string(),
-                        now,
-                        &mut tool,
-                        pending,
-                    )
-                }
             },
-            CommandKind::Caps => {
-                let response = if owner {
-                    self.read(CAPS_ROUTE, message).await
-                } else {
-                    None
-                };
-                commands::caps_reply(author, response.as_ref())
-            }
+            CommandKind::Caps => commands::CAPS_REPLY.to_owned(),
             CommandKind::GoalsTasks => {
                 let binding = self.scope.binding_id.as_str();
                 let remote_id = message.to_string();
@@ -453,32 +321,6 @@ impl CommandAnswers<'_> {
                     &rewrite,
                 )
             }
-            CommandKind::Lanes => {
-                let file = if owner {
-                    host_tools::lanes_file(gateway, &self.conversation)
-                } else {
-                    None
-                };
-                commands::lanes_reply(author, file.as_deref(), now, utc_offset)
-            }
-        }
-    }
-
-    /// Core's `{"text": ...}` for `/status` or `/caps`, or `None` when the
-    /// read failed.
-    async fn read(&self, route: &str, message: Uuid) -> Option<Value> {
-        if route == STATUS_ROUTE {
-            self.store
-                .whatsapp_command_status(&self.owner, &self.conversation, message)
-                .await
-                .ok()
-                .map(|text| json!({ "text": text }))
-        } else {
-            self.store
-                .whatsapp_command_caps(&self.owner, &self.conversation, message)
-                .await
-                .ok()
-                .map(to_json)
         }
     }
 
@@ -585,11 +427,8 @@ mod tests {
 
     #[test]
     fn help_is_a_prefixed_notice_with_the_compact_footer() {
-        let command = capture("/help", false, false).unwrap();
-        let text = match commands::switch_plan(&command.text, Author::Member, false) {
-            SwitchPlan::Reply(text) => text,
-            other => panic!("{other:?}"),
-        };
+        let command = capture("/help", false).unwrap();
+        let text = commands::switch_reply(&command.text, Author::Member).unwrap();
         let footer = DebugFooter::default();
         let output = command_output(
             &command,
@@ -610,7 +449,7 @@ mod tests {
             output.parts[0],
             format!(
                 "assistant: {}{SWITCH_FOOTER}\n\n{}",
-                commands::whatsapp_help(),
+                commands::WHATSAPP_HELP,
                 footer.block(None)
             )
         );
@@ -628,7 +467,7 @@ mod tests {
             bare.parts,
             vec![format!(
                 "assistant: {}{SWITCH_FOOTER}",
-                commands::whatsapp_help()
+                commands::WHATSAPP_HELP
             )]
         );
     }
@@ -644,9 +483,8 @@ mod tests {
             ("/tasks", "cmd_tasks"),
             ("/task 2 done", "cmd_tasks"),
             ("/caps", "cmd_caps"),
-            ("/lanes", "cmd_lanes"),
         ] {
-            let command = capture(text, false, true).unwrap();
+            let command = capture(text, false).unwrap();
             let output_kind = output_kind(&command);
             assert_eq!(output_kind.id, kind, "{text}");
             assert_eq!(output_kind.namespace, command.kind.namespace(), "{text}");

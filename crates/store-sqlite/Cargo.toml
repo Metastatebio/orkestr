@@ -19,7 +19,6 @@ serde_json.workspace = true
 base64 = "=0.22.1"
 sha2.workspace = true
 subtle = "2.6.1"
-semver = "=1.0.28"
 regex = "=1.12.3"
 unicase = "=2.10.0"
 unicode-normalization = "=0.1.26"

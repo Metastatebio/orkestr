@@ -1,34 +1,27 @@
 //! Chat commands the WhatsApp adapter answers without a model turn: `/help`,
-//! `/status`, `/model`, `/switch`, `/goal`, `/task`, `/tasks`, `/caps` and
-//! `/lanes`.
+//! `/status`, `/model`, `/switch`, `/goal`, `/task`, `/tasks` and `/caps`.
 //!
-//! A byte-identical port of the Python adapter's intake capture, role gating
-//! and reply texts (`switch_command`, `switch_tool`, `goals_command`,
-//! `goals_tasks_client`, `caps_command`, `lanes_command`, `adapter_commands`).
-//! Everything here is pure: Core responses, switch tool results, the lanes
-//! file and the local clock come in as values or through the small traits
-//! below. A reply text includes the command's footer and is the export text
-//! before the export stage (path scrubbing when [`Kind::scrub_text`], and the
-//! goal footer on routine-footer chats). The `egress/commands.json` contract
-//! fixture pins every case.
+//! Intake capture, role gating and reply texts match the earlier Python
+//! adapter. Everything here is pure: Core responses come in as values or
+//! through the small trait below. A reply text includes the command's footer
+//! and is the export text before the export stage (path scrubbing when
+//! [`Kind::scrub_text`], and the goal footer on routine-footer chats). The
+//! `egress/commands.json` contract fixture pins every case.
 //!
-//! A row found `started` after a restart is answered again: goals, tasks,
-//! caps, lanes and `/status` simply re-run (goal and task changes keep their
-//! Core idempotency key), while every other switch-family command gets
-//! [`SWITCH_RECOVERY`] and never re-runs the tool.
+//! `/model` and `/switch` answer that the model cannot be changed here.
+//!
+//! A row found `started` after a restart is answered again; goal and task
+//! changes keep their Core idempotency key.
 
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::Deserialize as _;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::identity;
 use orkestr_v2_contracts::ledger::{valid_date, GoalPace, OPEN_GOALS_MAX};
 use orkestr_v2_store_sqlite::whatsapp_ingress::{self, CommandKind};
-
-/// Python exception class name for an input the adapter would fail on.
-type PyResult<T> = Result<T, &'static str>;
 
 // ------------------------------------------------------------------ capture
 
@@ -37,8 +30,6 @@ type PyResult<T> = Result<T, &'static str>;
 pub enum Kind {
     /// `/help`, `/status`, `/model` and `/switch`.
     Switch,
-    /// `/lanes` in the coordinator's own chat.
-    Lanes,
     /// `/caps`.
     Caps,
     /// `/goal`, `/task` and `/tasks`.
@@ -50,7 +41,6 @@ impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Switch => "switch",
-            Kind::Lanes => "lanes",
             Kind::Caps => "caps",
             Kind::GoalsTasks => "goals_tasks",
         }
@@ -60,7 +50,6 @@ impl Kind {
     pub fn namespace(self) -> Uuid {
         match self {
             Kind::Switch => identity::SWITCH_COMMAND,
-            Kind::Lanes => identity::LANES_COMMAND,
             Kind::Caps => identity::CAPS_COMMAND,
             Kind::GoalsTasks => identity::GOALS_COMMAND,
         }
@@ -69,7 +58,7 @@ impl Kind {
     /// Whether the export stage scrubs the reply (`scrub_text`); goals and
     /// caps replies are exported as rendered.
     pub fn scrub_text(self) -> bool {
-        matches!(self, Kind::Switch | Kind::Lanes)
+        self == Kind::Switch
     }
 }
 
@@ -115,19 +104,17 @@ pub fn reply_export_id(kind: Kind, remote_id: &str) -> Uuid {
 ///
 /// A message with attachments is never a command. The relay's
 /// `[WhatsApp: <group>]` header is removed and the body stripped; then the
-/// switch family, `/lanes` (only when `lanes_enabled`), `/caps` and goals
-/// and tasks are tried in that order. Every verified author is captured: the
+/// switch family, `/caps` and goals and tasks are tried in that order. Every verified author is captured: the
 /// handlers gate the role. Core ingress applies the same rule
 /// ([`whatsapp_ingress::capture_command`]).
-pub fn capture(text: &str, has_attachments: bool, lanes_enabled: bool) -> Option<Command> {
-    whatsapp_ingress::capture_command(text, has_attachments, lanes_enabled).map(Command::from)
+pub fn capture(text: &str, has_attachments: bool) -> Option<Command> {
+    whatsapp_ingress::capture_command(text, has_attachments).map(Command::from)
 }
 
 impl From<whatsapp_ingress::CapturedCommand> for Command {
     fn from(command: whatsapp_ingress::CapturedCommand) -> Self {
         let kind = match command.kind {
             CommandKind::Switch => Kind::Switch,
-            CommandKind::Lanes => Kind::Lanes,
             CommandKind::Caps => Kind::Caps,
             CommandKind::GoalsTasks => Kind::GoalsTasks,
         };
@@ -138,174 +125,46 @@ impl From<whatsapp_ingress::CapturedCommand> for Command {
     }
 }
 
-/// The rest of `text` after `word` (lowercase ASCII letters), matched like
-/// Python's `re.I` on a Unicode pattern.
-fn py_ci_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
-    let mut chars = text.chars();
-    for letter in word.bytes() {
-        if !py_ci_eq(chars.next()?, letter) {
-            return None;
-        }
-    }
-    Some(chars.as_str())
-}
-
-/// Python `re.I` equality with one lowercase ASCII letter, including the
-/// non-ASCII case equivalents CPython's `sre` folds onto ASCII letters.
-fn py_ci_eq(c: char, letter: u8) -> bool {
-    if c.is_ascii() {
-        return c.to_ascii_lowercase() as u32 == u32::from(letter);
-    }
-    matches!(
-        (letter, c as u32),
-        (b'i', 0x130 | 0x131) | (b'k', 0x212a) | (b's', 0x17f)
-    )
-}
-
 // ------------------------------------------------------------------ /help, /status, /model, /switch
 
 /// Footer of every switch-family reply.
 pub const SWITCH_FOOTER: &str = "\n\n\u{2699}\u{fe0f} WhatsApp command \u{b7} no model turn";
-/// The model switch forms (`/switch`, `/switch help`, and after an error).
-pub const HELP: &str = "Model switch (owner only, handled without a model turn)\n\
-/model \u{b7} show this chat's agent model and effort\n\
-/model <name> [effort] \u{b7} set this chat's agent model and optional effort\n\
-/switch status \u{b7} this chat's agent model, plus all chats\n\
-/switch <model> [effort] \u{b7} set this chat's agent model and optional effort\n\
-/switch deep <model> [effort] \u{b7} alias for /switch <model> [effort]\n  \
-add `all` for every Codex chat, `from <old>` to change only chats on <old>\n  \
-`default` as model clears the model override\n\
-/switch claude | /switch codex \u{b7} switch to that provider's default model (asks /switch yes)\n\
-/switch <codex model> for claude \u{b7} move the Claude chats to Codex (asks /switch yes)\n\
-/switch back \u{b7} undo the latest switch of this chat\n\
-/switch back all \u{b7} undo the latest fallback switch\n\
-/switch yes \u{b7} confirm a provider switch within 2 minutes\n\
-/switch help \u{b7} show these forms\n\
-Try /switch gpt-6.1-sol high";
-const WHATSAPP_HELP_HEAD: &str = "*Orkestr help*\n\n\
+/// The `/help` text.
+pub const WHATSAPP_HELP: &str = "*Orkestr help*\n\n\
 Send an ordinary message to talk to this chat.\n\n\
-/status \u{b7} current thread result, wait and next step (owner only)\n\n";
-const WHATSAPP_HELP_TAIL: &str = "\n\n*Reply footer*\n\
+/status \u{b7} current thread result, wait and next step (owner only)\n\n\
+*Reply footer*\n\
 Agent reply footers show the model and reasoning effort when reported, plus \
 provider quotas, reset times, queue length and host load.";
-/// The reply to a `/switch` that may have run when the adapter restarted.
-pub const SWITCH_RECOVERY: &str = "The adapter restarted while this /switch was running, so it may or may not have applied. Check with /switch status.";
-const RETIRED_FAST: &str = "That option is no longer available. Use /switch <model> or /switch codex|claude for this chat.";
+/// The owner's answer to every `/model` and `/switch`.
+pub const MODEL_REPLY: &str =
+    "The model can't be changed from WhatsApp. Ask in this chat if you want another one.";
 const SWITCH_DENIED: &str =
     "Only the verified WhatsApp owner of this chat can use model commands. Nothing was changed.";
 const STATUS_DENIED: &str = "Only the verified WhatsApp owner can request this thread's status.";
 const STATUS_FAILED: &str = "I couldn't verify this thread\u{2019}s status. No work was started.";
-const NO_PENDING: &str = "No provider switch is waiting for confirmation (it expires after 2 minutes). Send the /switch command again.";
-const NO_ROW: &str = "This chat has no live settings row.";
-const NOTHING_TO_BACK: &str =
-    "Nothing to switch back in this chat: no switch of it is still in effect.";
-/// Core route (under `/api/v2/conversations/{id}`) whose `text` answers `/status`.
-pub const STATUS_ROUTE: &str = "/ledger/whatsapp-status";
 const STATUS_MAX_CHARS: usize = 2400;
-const EFFORTS: [&str; 8] = [
-    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-];
-const KEYWORDS: [&str; 16] = [
-    "deep",
-    "fast",
-    "model",
-    "provider",
-    "all",
-    "for",
-    "from",
-    "status",
-    "back",
-    "yes",
-    "help",
-    "claude",
-    "codex",
-    "openai",
-    "azure",
-    "openrouter",
-];
-const CLAUDE_EFFORTS: [&str; 4] = ["low", "medium", "high", "max"];
-const CLAUDE_DEFAULT: &str = "opus";
-const CODEX_DEFAULT: &str = "gpt-6.1-sol";
-const CONFIRM_S: f64 = 120.0;
-const PLAN_LIMIT: usize = 6;
-const CATALOG_REFUSED: i32 = 5;
-
-/// The full `/help` text.
-pub fn whatsapp_help() -> String {
-    format!("{WHATSAPP_HELP_HEAD}{HELP}{WHATSAPP_HELP_TAIL}")
-}
 
 /// Whether a stored switch-family text is `/status` (answered from Core).
 pub fn is_status(text: &str) -> bool {
     text.to_lowercase() == "/status"
 }
 
-/// Where a model command's scope reaches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scope {
-    /// This chat.
-    Chat,
-    /// Every Codex chat (`all`).
-    All,
-    /// The Claude chats (`for claude`).
-    Claude,
-}
-
-/// A parsed `/model` or `/switch` command.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SwitchOp {
-    /// `/model` (chat only) or `/switch status`.
-    Status { chat_only: bool },
-    /// `/switch` or `/switch help`.
-    Help,
-    /// `/switch yes`: confirm the waiting provider switch.
-    Yes,
-    /// `/switch back` or `/switch back all`.
-    Back { all: bool },
-    /// `/switch claude|codex`: that provider's default model.
-    Provider { provider: String },
-    /// A model change for the primary agent.
-    Set {
-        model: String,
-        effort: Option<String>,
-        scope: Scope,
-        from: Option<String>,
-    },
-}
-
-/// How a switch-family command is answered before any tool call.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SwitchPlan {
-    /// `/status`: read [`STATUS_ROUTE`] for the owner, then [`status_reply`].
-    ThreadStatus,
-    /// Answered without the switch tool (help, denial, usage error, restart
-    /// notice); footer included.
-    Reply(String),
-    /// Needs the root switch tool: answer with [`switch_reply`].
-    Tool(SwitchOp),
-}
-
-/// The first step for one stored switch-family command.
-pub fn switch_plan(text: &str, author: Author, recovering: bool) -> SwitchPlan {
+/// The reply (footer included) to a switch-family command; `None` for
+/// `/status`, which reads the owner's status from Core, then [`status_reply`].
+pub fn switch_reply(text: &str, author: Author) -> Option<String> {
     if is_status(text) {
-        return SwitchPlan::ThreadStatus;
+        return None;
     }
-    let reply = |text: String| SwitchPlan::Reply(text + SWITCH_FOOTER);
-    if recovering {
-        // Running a second `/switch back` could undo one more switch.
-        return reply(SWITCH_RECOVERY.to_owned());
-    }
-    if matches!(author, Author::Owner | Author::Member) && text.to_lowercase() == "/help" {
-        return reply(whatsapp_help());
-    }
-    if author != Author::Owner {
-        return reply(SWITCH_DENIED.to_owned());
-    }
-    match parse_switch(text) {
-        Err(error) => reply(format!("{error}\n\n{HELP}")),
-        Ok(SwitchOp::Help) => reply(HELP.to_owned()),
-        Ok(op) => SwitchPlan::Tool(op),
-    }
+    let reply =
+        if matches!(author, Author::Owner | Author::Member) && text.to_lowercase() == "/help" {
+            WHATSAPP_HELP
+        } else if author != Author::Owner {
+            SWITCH_DENIED
+        } else {
+            MODEL_REPLY
+        };
+    Some(format!("{reply}{SWITCH_FOOTER}"))
 }
 
 /// The `/status` reply from Core's `{"text": ...}` (`None`: the read failed).
@@ -322,1039 +181,6 @@ pub fn status_reply(author: Author, response: Option<&Value>) -> String {
         }
     };
     format!("{text}{SWITCH_FOOTER}")
-}
-
-/// Parse one `/model` or `/switch` text; `Err` is the usage error.
-pub fn parse_switch(text: &str) -> Result<SwitchOp, String> {
-    let parts = py_split(text);
-    let mut words: &[&str] = parts.get(1..).unwrap_or(&[]);
-    let chat_only = parts.first().is_some_and(|p| p.to_lowercase() == "/model");
-    if chat_only && words.is_empty() {
-        return Ok(SwitchOp::Status { chat_only: true });
-    }
-    if words.iter().any(|w| denied(w)) {
-        return Err("Fable models are not allowed.".into());
-    }
-    let mut low: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
-    if !chat_only {
-        if words.is_empty() || low == ["help"] {
-            return Ok(SwitchOp::Help);
-        }
-        if low == ["status"] {
-            return Ok(SwitchOp::Status { chat_only: false });
-        }
-        if low == ["yes"] {
-            return Ok(SwitchOp::Yes);
-        }
-        if low == ["back"] || low == ["back", "all"] {
-            return Ok(SwitchOp::Back {
-                all: low.len() == 2,
-            });
-        }
-        if low[0] == "fast" {
-            return Err(RETIRED_FAST.into());
-        }
-        // Deep and model are compatibility aliases for the primary agent.
-        if matches!(low[0].as_str(), "deep" | "model" | "provider") {
-            let provider_form = low[0] == "provider";
-            words = &words[1..];
-            low.remove(0);
-            if provider_form && low != ["codex"] && low != ["claude"] {
-                return Err("Use /switch provider codex|claude.".into());
-            }
-        }
-        if low == ["claude"] || low == ["codex"] {
-            return Ok(SwitchOp::Provider {
-                provider: low[0].clone(),
-            });
-        }
-    }
-    if words.is_empty() {
-        return Err("Give a model name.".into());
-    }
-    if EFFORTS.contains(&low[0].as_str()) {
-        return Err(format!(
-            "Ignored effort {} because a model name is required first. Nothing changed.",
-            py_repr_str(words[0])
-        ));
-    }
-    let model = words[0];
-    if !model_ok(model) {
-        let (name, effort) = model.split_once('/').unwrap_or((model, ""));
-        if model_ok(name)
-            && !EFFORTS.contains(&name.to_lowercase().as_str())
-            && EFFORTS.contains(&effort.to_lowercase().as_str())
-        {
-            let prefix = parts[..parts.len() - words.len()].join(" ");
-            return Err(format!("Did you mean `{prefix} {name} {effort}`?"));
-        }
-        return Err(format!("Invalid model name {}.", py_repr_str(model)));
-    }
-    let effort = low
-        .get(1)
-        .filter(|e| EFFORTS.contains(&e.as_str()) || e.as_str() == "default")
-        .cloned();
-    let mut i = if effort.is_some() { 2 } else { 1 };
-    if chat_only && i < words.len() {
-        return Err(format!(
-            "I did not understand {} for /model.",
-            py_repr_str(words[i])
-        ));
-    }
-    let mut scope = Scope::Chat;
-    let mut from = None;
-    while i < words.len() {
-        let w = low[i].as_str();
-        if w == "all" && scope == Scope::Chat {
-            scope = Scope::All;
-        } else if w == "for"
-            && i + 1 < words.len()
-            && low[i + 1] == "claude"
-            && scope == Scope::Chat
-        {
-            scope = Scope::Claude;
-            i += 1;
-        } else if w == "from" && i + 1 < words.len() && from.is_none() && model_ok(words[i + 1]) {
-            from = Some(words[i + 1].to_owned());
-            i += 1;
-        } else {
-            return Err(format!("I did not understand {}.", py_repr_str(words[i])));
-        }
-        i += 1;
-    }
-    if scope == Scope::Claude && claude_hint(model) {
-        return Err(format!(
-            "`for claude` moves Claude chats to a Codex model; {model} is a Claude model."
-        ));
-    }
-    Ok(SwitchOp::Set {
-        model: model.to_owned(),
-        effort,
-        scope,
-        from,
-    })
-}
-
-/// Never a Fable model, in any spelling or position (owner policy).
-fn denied(value: &str) -> bool {
-    value.to_lowercase().contains("fable")
-}
-
-/// `switch_command.model_ok`: `default` or a plain model name.
-fn model_ok(value: &str) -> bool {
-    if value == "default" {
-        return true;
-    }
-    // `^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$`; `$` also matches before a final newline.
-    let shape = value.strip_suffix('\n').unwrap_or(value).as_bytes();
-    let shaped = !shape.is_empty()
-        && shape.len() <= 120
-        && shape[0].is_ascii_alphanumeric()
-        && shape[1..]
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(b));
-    shaped
-        && !value.bytes().all(|b| b.is_ascii_digit())
-        && !KEYWORDS.contains(&value.to_lowercase().as_str())
-}
-
-/// `^(claude|opus|sonnet|haiku)`, case-insensitive.
-fn claude_hint(value: &str) -> bool {
-    ["claude", "opus", "sonnet", "haiku"]
-        .iter()
-        .any(|word| py_ci_prefix(value, word).is_some())
-}
-
-/// One run of the root switch tool (`orkestr-model-switch`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToolOutput {
-    pub code: i32,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-/// The root switch tool, as the adapter's `Switcher` uses it.
-pub trait SwitchTool {
-    /// Run the tool with `args`; `kind` (`status`, `dry`, `apply`) picks its
-    /// timeout. An untrusted or missing tool answers code 127.
-    fn call(&mut self, args: &[String], kind: &str) -> ToolOutput;
-    /// The tool's switch records, newest first.
-    fn history(&mut self) -> Vec<PyJson>;
-}
-
-/// The single waiting provider-switch confirmation of this binding.
-pub trait PendingStore {
-    /// Remove and return the waiting confirmation (`None` when absent or unreadable).
-    fn pop(&mut self) -> Option<Value>;
-    /// Store a new waiting confirmation.
-    fn save(&mut self, value: Value);
-}
-
-/// The reply (footer included) to one owner `/model` or `/switch` operation.
-///
-/// Reads `--status --json` (except for `yes`), runs the dry run and, unless a
-/// provider switch needs `/switch yes`, the apply; `now` dates and checks the
-/// waiting confirmation.
-pub fn switch_reply(
-    op: &SwitchOp,
-    conversation: &str,
-    now: f64,
-    tool: &mut dyn SwitchTool,
-    pending: &mut dyn PendingStore,
-) -> String {
-    let text = answer(op, conversation, now, tool, pending).unwrap_or_else(|error| {
-        format!("\u{274c} /switch failed ({error}). Nothing is retried; check /switch status.")
-    });
-    text + SWITCH_FOOTER
-}
-
-fn answer(
-    op: &SwitchOp,
-    conversation: &str,
-    now: f64,
-    tool: &mut dyn SwitchTool,
-    pending: &mut dyn PendingStore,
-) -> PyResult<String> {
-    match op {
-        SwitchOp::Help => return Ok(HELP.to_owned()),
-        SwitchOp::Yes => return confirm(conversation, now, tool, pending),
-        _ => {}
-    }
-    let status = match tool_status(tool) {
-        Ok(status) => status,
-        Err(error) => {
-            let error = chars_prefix(&error, 300);
-            let error = if error.is_empty() {
-                "status failed"
-            } else {
-                error
-            };
-            return Ok(format!(
-                "\u{274c} Could not read the model settings: {error}"
-            ));
-        }
-    };
-    let args = match op {
-        SwitchOp::Status { chat_only } => return status_text(&status, conversation, *chat_only),
-        SwitchOp::Provider { provider } => match provider_args(provider, conversation, &status)? {
-            Ok(args) => args,
-            Err(note) => return Ok(note),
-        },
-        SwitchOp::Back { all: true } => {
-            let history = tool.history();
-            let mut latest = None;
-            for record in &history {
-                if is_str(record.get("kind")?, "switch") {
-                    latest = Some(record);
-                    break;
-                }
-            }
-            if let Some(latest) = latest.filter(|r| r.truthy()) {
-                if !is_str(latest.get("layer")?, "deep") {
-                    return Ok("The latest switch is for a retired role. Use /switch back for this chat's agent.".into());
-                }
-            }
-            strings(&["--revert", "latest"])
-        }
-        SwitchOp::Back { all: false } => {
-            let history = tool.history();
-            match back_args(conversation, &status, &history)? {
-                Ok(args) => args,
-                Err(note) => return Ok(note),
-            }
-        }
-        SwitchOp::Set { .. } => set_args(op, conversation, &status)?,
-        SwitchOp::Help | SwitchOp::Yes => unreachable!("answered above"),
-    };
-    pending.pop(); // A new change replaces any waiting confirmation.
-    let (text, waiting) = execute(tool, conversation, &args, false, now)?;
-    if let Some(waiting) = waiting {
-        pending.save(waiting);
-    }
-    Ok(text)
-}
-
-fn confirm(
-    conversation: &str,
-    now: f64,
-    tool: &mut dyn SwitchTool,
-    pending: &mut dyn PendingStore,
-) -> PyResult<String> {
-    let Some(value) = pending.pop().filter(json_truthy) else {
-        return Ok(NO_PENDING.into());
-    };
-    let Value::Object(map) = &value else {
-        return Err("AttributeError");
-    };
-    if map.get("conversation").and_then(Value::as_str) != Some(conversation) {
-        return Ok(NO_PENDING.into());
-    }
-    let expires = match map.get("expires_at") {
-        None => 0.0,
-        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
-        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
-        Some(_) => return Err("TypeError"),
-    };
-    if expires < now {
-        return Ok(NO_PENDING.into());
-    }
-    let args = match map.get("args") {
-        None => return Err("KeyError"),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| item.as_str().map(str::to_owned).ok_or("TypeError"))
-            .collect::<PyResult<Vec<_>>>()?,
-        Some(_) => return Err("TypeError"),
-    };
-    Ok(execute(tool, conversation, &args, true, now)?.0)
-}
-
-fn json_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(map) => !map.is_empty(),
-    }
-}
-
-/// `Switcher.status`: the tool's `--status --json`, or the error text.
-fn tool_status(tool: &mut dyn SwitchTool) -> Result<PyJson, String> {
-    let out = tool.call(&strings(&["--status", "--json"]), "status");
-    if out.code != 0 {
-        let line = first_line(&out.stderr);
-        return Err(if line.is_empty() {
-            format!("status failed ({})", out.code)
-        } else {
-            line.to_owned()
-        });
-    }
-    py_json_loads(&out.stdout)
-}
-
-fn strings(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| (*s).to_owned()).collect()
-}
-
-/// The value after `flag` in `args`; `IndexError` when `flag` is last.
-fn flag_value<'a>(args: &'a [String], flag: &str) -> PyResult<Option<&'a str>> {
-    match args.iter().position(|a| a == flag) {
-        None => Ok(None),
-        Some(i) => args
-            .get(i + 1)
-            .map(|v| Some(v.as_str()))
-            .ok_or("IndexError"),
-    }
-}
-
-fn has(args: &[String], flag: &str) -> bool {
-    args.iter().any(|a| a == flag)
-}
-
-/// `chats` row of this conversation.
-fn chat_row<'a>(status: &'a PyJson, conversation: &str) -> PyResult<Option<&'a PyJson>> {
-    match status.get("chats")? {
-        Some(PyJson::List(items)) => {
-            for chat in items {
-                if !matches!(chat, PyJson::Dict(_)) {
-                    return Err("AttributeError");
-                }
-                if is_str(chat.field("conversation"), conversation) {
-                    return Ok(Some(chat));
-                }
-            }
-            Ok(None)
-        }
-        Some(value) if value.truthy() => Err(iteration_error(value)),
-        _ => Ok(None),
-    }
-}
-
-/// The error of iterating a truthy non-list value and calling `.get` on its items.
-fn iteration_error(value: &PyJson) -> &'static str {
-    match value {
-        PyJson::Str(_) | PyJson::Dict(_) => "AttributeError",
-        _ => "TypeError",
-    }
-}
-
-/// `switch_command.status_text`.
-fn status_text(status: &PyJson, conversation: &str, chat_only: bool) -> PyResult<String> {
-    let row = chat_row(status, conversation)?;
-    let codex = status.get("global_codex_default")?;
-    let mut lines = Vec::new();
-    if let Some(row) = row {
-        let provider = or_str(row.field("provider"), "codex");
-        let model = if truthy(row.field("model")) {
-            row.field("model").map(PyJson::py_str).unwrap_or_default()
-        } else if provider == "codex" {
-            format!("default ({})", py_str_of(or_get(codex, "model")?))
-        } else {
-            "default".to_owned()
-        };
-        lines.push(format!("This chat ({}):", or_str(row.field("name"), "?")));
-        lines.push(format!(
-            "Agent: {provider} {model}, effort {}",
-            or_str(row.field("effort"), "default")
-        ));
-    } else {
-        lines.push(NO_ROW.to_owned());
-    }
-    if chat_only {
-        return Ok(lines.join("\n"));
-    }
-    let counts = deep_counts(status.get("deep")?)?;
-    lines.push(String::new());
-    lines.push(format!("All live chats: {counts}"));
-    lines.push(format!(
-        "Global Codex default: {}/{}",
-        or_str(or_get(codex, "model")?, "?"),
-        or_str(or_get(codex, "effort")?, "default")
-    ));
-    Ok(lines.join("\n"))
-}
-
-/// `label ×count` by descending count (stable), or `none`.
-fn deep_counts(deep: Option<&PyJson>) -> PyResult<String> {
-    let items = match deep {
-        Some(PyJson::Dict(items)) => items,
-        Some(value) if value.truthy() => return Err("AttributeError"),
-        _ => return Ok("none".into()),
-    };
-    let mut keyed = Vec::new();
-    for (label, count) in items {
-        let key = match count.number() {
-            Some(Num::Int(i)) => i as f64,
-            Some(Num::Float(f)) => f,
-            None => return Err("TypeError"),
-        };
-        keyed.push((key, label, count));
-    }
-    keyed.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    let joined = keyed
-        .iter()
-        .map(|(_, label, count)| format!("{label} \u{d7}{}", count.py_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    Ok(if joined.is_empty() {
-        "none".into()
-    } else {
-        joined
-    })
-}
-
-/// `switch_command.set_args`: the primary agent's model change.
-fn set_args(op: &SwitchOp, conversation: &str, status: &PyJson) -> PyResult<Vec<String>> {
-    let SwitchOp::Set {
-        model,
-        effort,
-        scope,
-        from,
-    } = op
-    else {
-        unreachable!("set_args takes a Set");
-    };
-    let mut args = strings(&["--layer", "deep", "--to", model]);
-    if let Some(effort) = effort {
-        args.extend(strings(&["--effort", effort]));
-    }
-    let mut provider = None;
-    match scope {
-        Scope::All => args.extend(strings(&["--scope", "codex"])),
-        Scope::Claude => {
-            args.extend(strings(&["--scope", "claude"]));
-            provider = Some("codex");
-        }
-        Scope::Chat => {
-            args.extend(strings(&["--scope", conversation]));
-            let row = chat_row(status, conversation)?;
-            let current = or_str(row.and_then(|r| r.field("provider")), "codex");
-            if model != "default" {
-                let wanted = if claude_hint(model) {
-                    "claude"
-                } else {
-                    "codex"
-                };
-                if wanted != current {
-                    provider = Some(wanted);
-                }
-            }
-        }
-    }
-    if let Some(from) = from {
-        args.extend(strings(&["--from", from]));
-    }
-    if let Some(provider) = provider {
-        args.extend(strings(&["--provider", provider]));
-    }
-    Ok(args)
-}
-
-/// `/switch claude|codex`: the arguments, or the immediate reply.
-fn provider_args(
-    provider: &str,
-    conversation: &str,
-    status: &PyJson,
-) -> PyResult<Result<Vec<String>, String>> {
-    let Some(row) = chat_row(status, conversation)? else {
-        return Ok(Err(NO_ROW.into()));
-    };
-    let current = or_str(row.field("provider"), "codex");
-    if current == provider {
-        let codex = or_get(status.get("global_codex_default")?, "model")?;
-        let model = if truthy(row.field("model")) {
-            row.field("model").map(PyJson::py_str).unwrap_or_default()
-        } else if current == "codex" && truthy(codex) {
-            format!("default ({})", py_str_of(codex))
-        } else {
-            "default".to_owned()
-        };
-        let effort = or_str(row.field("effort"), "default");
-        let full = status_text(status, conversation, false)?;
-        return Ok(Err(format!(
-            "Already on {current} {model}, effort {effort}.\n\n{full}"
-        )));
-    }
-    let (model, effort) = if provider == "claude" {
-        let effort = match row.field("effort") {
-            Some(PyJson::Str(e)) if CLAUDE_EFFORTS.contains(&e.as_str()) => e.clone(),
-            _ => "high".to_owned(),
-        };
-        (CLAUDE_DEFAULT.to_owned(), effort)
-    } else {
-        let configured = or_get(status.get("global_codex_default")?, "model")?;
-        let model = match configured {
-            Some(PyJson::Str(m)) if !m.is_empty() => m.clone(),
-            Some(value) if value.truthy() => return Err("TypeError"),
-            _ => CODEX_DEFAULT.to_owned(),
-        };
-        let model = if !model_ok(&model) || denied(&model) || claude_hint(&model) {
-            CODEX_DEFAULT.to_owned()
-        } else {
-            model
-        };
-        (model, "high".to_owned())
-    };
-    Ok(Ok(strings(&[
-        "--layer",
-        "deep",
-        "--to",
-        &model,
-        "--effort",
-        &effort,
-        "--scope",
-        conversation,
-        "--provider",
-        provider,
-    ])))
-}
-
-/// `switch_command.back_args`: undo the newest switch of this chat that
-/// still holds, or the reply when there is none.
-fn back_args(
-    conversation: &str,
-    status: &PyJson,
-    history: &[PyJson],
-) -> PyResult<Result<Vec<String>, String>> {
-    let Some(row) = chat_row(status, conversation)? else {
-        return Ok(Err(NO_ROW.into()));
-    };
-    let codex = PyJson::Str("codex".into());
-    let provider = row
-        .field("provider")
-        .filter(|v| v.truthy())
-        .unwrap_or(&codex);
-    let current = [
-        ("provider", Some(provider)),
-        ("model", row.field("model")),
-        ("effort", row.field("effort")),
-    ];
-    for record in history {
-        if !is_str(record.get("kind")?, "switch") || !is_str(record.get("layer")?, "deep") {
-            continue;
-        }
-        let changed: &[PyJson] = match record.get("changed")? {
-            Some(PyJson::List(items)) => items,
-            Some(value) if value.truthy() => return Err(iteration_error(value)),
-            _ => &[],
-        };
-        let mut mine = Vec::new();
-        for change in changed {
-            if !matches!(change, PyJson::Dict(_)) {
-                return Err("AttributeError");
-            }
-            if is_str(change.field("conversation"), conversation) {
-                mine.push(change);
-            }
-        }
-        let Some(change) = mine.first() else {
-            continue;
-        };
-        let after: Vec<(&str, &PyJson)> = match change.field("after") {
-            Some(PyJson::Dict(items)) => items
-                .iter()
-                .filter(|(k, _)| current.iter().any(|(c, _)| c == k))
-                .map(|(k, v)| (k.as_str(), v))
-                .collect(),
-            Some(value) if value.truthy() => return Err("AttributeError"),
-            _ => Vec::new(),
-        };
-        if after
-            .iter()
-            .any(|(k, v)| !py_eq(lookup(&current, k).flatten(), Some(v)))
-        {
-            continue; // Changed again since: not the switch that is in effect here.
-        }
-        let before = change.field("before");
-        let record_id = || record.field("record").map(PyJson::py_str).ok_or("KeyError");
-        if changed.len() == 1 {
-            or_get(before, "provider")?;
-            return Ok(Ok(vec!["--revert".into(), record_id()?]));
-        }
-        let mut args = vec![
-            "--layer".to_owned(),
-            "deep".to_owned(),
-            "--to".to_owned(),
-            or_str(or_get(before, "model")?, "default"),
-            "--scope".to_owned(),
-            conversation.to_owned(),
-        ];
-        if truthy(or_get(before, "effort")?) {
-            args.push("--effort".into());
-            args.push(py_str_of(or_get(before, "effort")?));
-        }
-        let after_provider = lookup(&after, "provider");
-        let before_provider = or_get(before, "provider")?;
-        if truthy(before_provider) && !py_eq(before_provider, after_provider) {
-            args.push("--provider".into());
-            args.push(py_str_of(before_provider));
-        }
-        record_id()?;
-        return Ok(Ok(args));
-    }
-    Ok(Err(NOTHING_TO_BACK.into()))
-}
-
-/// The value of `key` in a list of pairs (`None` when absent).
-fn lookup<V: Copy>(pairs: &[(&str, V)], key: &str) -> Option<V> {
-    pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
-}
-
-fn undo_hint(args: &[String]) -> PyResult<&'static str> {
-    Ok(match flag_value(args, "--scope")? {
-        Some("codex" | "claude" | "all") => {
-            "/switch back to undo for this chat, /switch back all for every chat."
-        }
-        _ => "/switch back to undo.",
-    })
-}
-
-fn effort_notice(effort: Option<&str>, ignored: &[String]) -> String {
-    if effort == Some("default") {
-        return "Effort 'default' was ignored because the switch tool treats it as an omitted effort."
-            .into();
-    }
-    bullet(ignored)
-}
-
-fn bullet(lines: &[String]) -> String {
-    let mut shown: Vec<String> = lines
-        .iter()
-        .take(PLAN_LIMIT)
-        .map(|line| format!("\u{2022} {line}"))
-        .collect();
-    if lines.len() > PLAN_LIMIT {
-        shown.push(format!(
-            "\u{2022} \u{2026} and {} more",
-            lines.len() - PLAN_LIMIT
-        ));
-    }
-    shown.join("\n")
-}
-
-/// Dry run, then apply: the reply text and the confirmation to store.
-fn execute(
-    tool: &mut dyn SwitchTool,
-    conversation: &str,
-    args: &[String],
-    confirmed: bool,
-    now: f64,
-) -> PyResult<(String, Option<Value>)> {
-    if flag_value(args, "--layer")? == Some("fast") {
-        // A pre-migration pending confirmation cannot revive Fast.
-        return Ok((RETIRED_FAST.into(), None));
-    }
-    let mut dry = args.to_vec();
-    dry.push("--dry-run".into());
-    if confirmed {
-        dry.push("--yes".into());
-    }
-    let out = tool.call(&dry, "dry");
-    if out.code != 0 {
-        if let Some(refusal) = catalog_refusal(&out.stderr, out.code) {
-            return Ok((refusal, None));
-        }
-        let text = format!(
-            "\u{274c} /switch refused: {}. Nothing was applied.",
-            reason(&out.stderr, out.code).trim_end_matches('.')
-        );
-        let text = if out.code == 2 {
-            format!("{text}\n\n{HELP}")
-        } else {
-            text
-        };
-        return Ok((text, None));
-    }
-    let effort = flag_value(args, "--effort")?;
-    let (header, lines, ignored) = plan_details(&out.stdout, effort);
-    if header.is_none() && has(args, "--revert") {
-        // "nothing to revert ..." or "... superseded ...": the tool says why.
-        let why = first_line(&out.stdout);
-        let why = if why.is_empty() {
-            "no switch in effect."
-        } else {
-            why
-        };
-        return Ok((format!("Nothing to switch back: {why}"), None));
-    }
-    if planned_count(header.as_deref()) == Some(0) {
-        if let Some(effort) = effort {
-            let mut text = format!(
-                "Nothing changed. The tool planned no update for the requested model and effort {effort}."
-            );
-            let notice = effort_notice(Some(effort), &ignored);
-            if !notice.is_empty() {
-                text = format!("{text}\n{notice}");
-            }
-            return Ok((format!("{text}\n\n{HELP}"), None));
-        }
-        return Ok(("Nothing to change: already on that setting.".into(), None));
-    }
-    let provider_switch = has(args, "--provider")
-        || header.as_deref().unwrap_or("").contains("PROVIDER SWITCH")
-        || out.stdout.contains("WARNING");
-    if !confirmed && provider_switch {
-        let provider = flag_value(args, "--provider")?.unwrap_or("the previous provider");
-        let mut text = format!(
-            "\u{26a0}\u{fe0f} Provider switch to {provider}:\n{}\nEach chat finishes its current turn, then continues on {provider} with a one-time handoff. Reply /switch yes within 2 minutes to apply.",
-            bullet(&lines)
-        );
-        let notice = effort_notice(effort, &ignored);
-        if !notice.is_empty() {
-            text = format!("{text}\n{notice}\n\n{HELP}");
-        }
-        let waiting =
-            json!({"args": args, "expires_at": now + CONFIRM_S, "conversation": conversation});
-        return Ok((text, Some(waiting)));
-    }
-    let mut full = args.to_vec();
-    full.push("--reason".into());
-    full.push(format!(
-        "WhatsApp /switch by the owner in conversation {conversation}"
-    ));
-    if confirmed {
-        full.push("--yes".into());
-    }
-    let out = tool.call(&full, "apply");
-    if out.code != 0 && out.code != 1 {
-        if let Some(refusal) = catalog_refusal(&out.stderr, out.code) {
-            return Ok((refusal, None));
-        }
-        return Ok((
-            format!(
-                "\u{274c} /switch did not apply: {}",
-                reason(&out.stderr, out.code)
-            ),
-            None,
-        ));
-    }
-    Ok((applied_text(args, &out.stdout, effort)?, None))
-}
-
-/// `switch_command.applied_text`: the reply composed from the apply output.
-fn applied_text(args: &[String], out: &str, effort: Option<&str>) -> PyResult<String> {
-    // Apply recomputes the plan, so its rows can differ from the dry run.
-    let (header, lines, mut ignored) = plan_details(out, effort);
-    if planned_count(header.as_deref()) == Some(0) {
-        let text = "Nothing changed. The tool found no changes to apply.";
-        let notice = effort_notice(effort, &ignored);
-        return Ok(if notice.is_empty() {
-            text.to_owned()
-        } else {
-            format!("{text}\n{notice}\n\n{HELP}")
-        });
-    }
-    let out_lines = py_splitlines(out);
-    let summary = out_lines
-        .iter()
-        .find_map(|l| l.strip_prefix("applied: "))
-        .unwrap_or("");
-    let counts = applied_counts(summary);
-    let skipped: Vec<String> = out_lines
-        .iter()
-        .filter_map(|l| py_strip(l).strip_prefix("skipped ").map(str::to_owned))
-        .collect();
-    let (applied, applied_ignored) = applied_details(out, effort);
-    if !applied.is_empty() || !skipped.is_empty() {
-        ignored = applied_ignored;
-    }
-    let scope = flag_value(args, "--scope")?;
-    let revert = has(args, "--revert");
-    let changed_zero = counts.is_some_and(|c| c.0 == "0");
-    let changed_nonzero = counts.is_some_and(|c| c.0 != "0");
-    let mut text = if revert {
-        "\u{2705} Switched back".to_owned()
-    } else {
-        let place = match scope {
-            Some("codex") => "all Codex chats",
-            Some("claude") => "the Claude chats",
-            _ => "this chat",
-        };
-        if changed_zero {
-            format!("Agent switch for {place}")
-        } else {
-            format!("\u{2705} Agent switched for {place}")
-        }
-    };
-    if let Some((changed, skipped_count)) = counts {
-        let _ = write!(text, " ({changed} changed, {skipped_count} skipped)");
-    }
-    let shown: &[String] = if !applied.is_empty() {
-        &applied
-    } else if skipped.is_empty() {
-        &lines
-    } else {
-        &[]
-    };
-    if shown.is_empty() {
-        text.push('.');
-    } else {
-        text.push_str(":\n");
-        text.push_str(&bullet(shown));
-    }
-    if !skipped.is_empty() {
-        if applied.is_empty() && !lines.is_empty() && changed_nonzero {
-            text.push_str("\nApply plan\n");
-            text.push_str(&bullet(&lines));
-        }
-        text.push_str("\nSkipped\n");
-        text.push_str(&bullet(&skipped));
-    }
-    if counts.is_none() || changed_nonzero {
-        text.push('\n');
-        text.push_str(if revert {
-            "/switch back to undo."
-        } else {
-            undo_hint(args)?
-        });
-    }
-    let mut notice = effort_notice(effort, &ignored);
-    let missing_applied_rows = changed_nonzero && shown.is_empty();
-    let settings_mismatch = skipped.iter().any(|line| line.contains(": server stored "));
-    if let Some(effort) = effort.filter(|e| !e.is_empty()) {
-        if notice.is_empty() && (missing_applied_rows || settings_mismatch) {
-            notice = format!(
-                "The tool did not report whether effort {effort} was applied. Check /switch status."
-            );
-        }
-    }
-    if !notice.is_empty() {
-        text = format!("{text}\n{notice}\n\n{HELP}");
-    }
-    Ok(text)
-}
-
-/// `(\d+) (?:changed|restored), (\d+) skipped`, leftmost match.
-fn applied_counts(summary: &str) -> Option<(&str, &str)> {
-    let bytes = summary.as_bytes();
-    let digits = |from: usize| {
-        bytes[from..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .count()
-    };
-    let mut i = 0;
-    while i < bytes.len() {
-        if !bytes[i].is_ascii_digit() {
-            i += 1;
-            continue;
-        }
-        let end = i + digits(i);
-        let tail = &summary[end..];
-        if let Some(rest) = tail
-            .strip_prefix(" changed, ")
-            .or_else(|| tail.strip_prefix(" restored, "))
-        {
-            let start = summary.len() - rest.len();
-            let n = digits(start);
-            if n > 0 && rest[n..].starts_with(" skipped") {
-                return Some((&summary[i..end], &rest[..n]));
-            }
-        }
-        i = end;
-    }
-    None
-}
-
-/// `switch_tool.first_line`: the first non-blank line, stripped, at most 300 chars.
-fn first_line(text: &str) -> &str {
-    py_splitlines(text)
-        .into_iter()
-        .map(py_strip)
-        .find(|line| !line.is_empty())
-        .map_or("", |line| chars_prefix(line, 300))
-}
-
-/// `switch_tool.reason`: the tool's refusal without its prefix, or `exit N`.
-fn reason(err: &str, code: i32) -> String {
-    let line = first_line(err);
-    for prefix in ["refused: ", "V2 API error: "] {
-        if let Some(rest) = line.strip_prefix(prefix) {
-            return rest.to_owned();
-        }
-    }
-    if line.is_empty() {
-        format!("exit {code}")
-    } else {
-        line.to_owned()
-    }
-}
-
-/// The tool's one chat-facing catalog line for exit 5.
-fn catalog_refusal(err: &str, code: i32) -> Option<String> {
-    if code != CATALOG_REFUSED {
-        return None;
-    }
-    let line = py_strip(err.split('\n').next().unwrap_or(""));
-    Some(if line.is_empty() {
-        "Cannot verify the model list right now; nothing changed.".to_owned()
-    } else {
-        line.to_owned()
-    })
-}
-
-/// `switch_tool.plan_details`: the plan header, its change lines and the
-/// ignored-effort notes.
-fn plan_details(out: &str, effort: Option<&str>) -> (Option<String>, Vec<String>, Vec<String>) {
-    let rows = py_splitlines(out);
-    let mut rows = rows.into_iter();
-    let header = rows
-        .by_ref()
-        .find_map(|line| line.strip_prefix("plan:"))
-        .map(|rest| py_strip(rest).to_owned());
-    let rest: Vec<String> = rows
-        .take_while(|line| !line.starts_with("applied: "))
-        .map(str::to_owned)
-        .collect();
-    let (lines, ignored) = change_details(&rest, effort);
-    (header, lines, ignored)
-}
-
-/// `switch_tool.applied_details`: only changes the settings API acknowledged.
-fn applied_details(out: &str, effort: Option<&str>) -> (Vec<String>, Vec<String>) {
-    let result = out
-        .find("\napplied: ")
-        .map_or("", |i| &out[i + "\napplied: ".len()..]);
-    let rows: Vec<String> = py_splitlines(result)
-        .into_iter()
-        .filter_map(|line| line.strip_prefix("  changed "))
-        .map(|line| format!("  {line}"))
-        .collect();
-    change_details(&rows, effort)
-}
-
-fn change_details(rows: &[String], effort: Option<&str>) -> (Vec<String>, Vec<String>) {
-    let mut lines = Vec::new();
-    let mut ignored = Vec::new();
-    for row in rows {
-        // "  <name padded to 40> <before> -> <after>[  [note]]"; values have no spaces.
-        let Some((name, before, after, note)) = plan_row(row) else {
-            continue;
-        };
-        let name = py_strip(name);
-        lines.push(format!(
-            "{name}: {before} \u{2192} {after}{}",
-            py_rstrip(note)
-        ));
-        let actual = after.rsplit('/').next().unwrap_or(after);
-        if let Some(effort) = effort.filter(|e| !e.is_empty() && *e != "default") {
-            if actual != effort {
-                let why = if py_lstrip(note).starts_with("[effort ") {
-                    py_strip(note)
-                } else {
-                    "(the tool gave no reason)"
-                };
-                ignored.push(format!(
-                    "{name}: effort {effort} was ignored. The tool reported {actual} {why}."
-                ));
-            }
-        }
-    }
-    (lines, ignored)
-}
-
-/// `^  (.+?)\s+(\S+) -> (\S+)(.*)$`: name, before, after, note.
-fn plan_row(line: &str) -> Option<(&str, &str, &str, &str)> {
-    let rest = line.strip_prefix("  ")?;
-    let chars: Vec<(usize, char)> = rest.char_indices().collect();
-    let byte = |k: usize| chars.get(k).map_or(rest.len(), |(i, _)| *i);
-    for (k, &(_, c)) in chars.iter().enumerate().skip(1) {
-        if !py_space(c) {
-            continue;
-        }
-        let mut q = k;
-        while q < chars.len() && py_space(chars[q].1) {
-            q += 1;
-        }
-        let mut r = q;
-        while r < chars.len() && !py_space(chars[r].1) {
-            r += 1;
-        }
-        if r == q {
-            continue;
-        }
-        let Some(after) = rest[byte(r)..].strip_prefix(" -> ") else {
-            continue;
-        };
-        let end = after.find(py_space).unwrap_or(after.len());
-        if end == 0 {
-            continue;
-        }
-        return Some((
-            &rest[..byte(k)],
-            &rest[byte(q)..byte(r)],
-            &after[..end],
-            &after[end..],
-        ));
-    }
-    None
-}
-
-/// `for (\d+) (?:conversation|thread)` in the plan header.
-fn planned_count(header: Option<&str>) -> Option<u128> {
-    let header = header.unwrap_or("");
-    let bytes = header.as_bytes();
-    for i in 0..bytes.len() {
-        if !bytes[i..].starts_with(b"for ") {
-            continue;
-        }
-        let start = i + 4;
-        let end = start
-            + bytes[start..]
-                .iter()
-                .take_while(|b| b.is_ascii_digit())
-                .count();
-        if end == start {
-            continue;
-        }
-        let tail = &header[end..];
-        if tail.starts_with(" conversation") || tail.starts_with(" thread") {
-            return Some(header[start..end].parse().unwrap_or(u128::MAX));
-        }
-    }
-    None
 }
 
 // ------------------------------------------------------------------ /goal, /task, /tasks
@@ -2226,214 +1052,11 @@ fn tasks_list(rows: &[Value], rewrite: &dyn Fn(&str) -> String) -> String {
 
 // ------------------------------------------------------------------ /caps
 
-/// Core route (under `/api/v2/conversations/{id}`) whose `text` answers `/caps`.
-pub const CAPS_ROUTE: &str = "/capabilities/caps";
-const CAPS_DENIED: &str = "Only the verified WhatsApp owner of this chat can use /caps.";
-const CAPS_UNAVAILABLE: &str = "Capabilities are unavailable right now.";
+/// The reply to `/caps`. Its list is gone; the word stays a command because
+/// stored ones are read again.
+pub const CAPS_REPLY: &str = "The /caps list no longer exists. Ask this chat what it can do.";
 
-/// The `/caps` reply (no footer) from Core's `{"text": ...}` (`None`: the
-/// read failed). Core is read only for the owner.
-pub fn caps_reply(author: Author, response: Option<&Value>) -> String {
-    if author != Author::Owner {
-        return CAPS_DENIED.into();
-    }
-    match response.and_then(|v| v.get("text")).and_then(Value::as_str) {
-        Some(text) if !py_strip(text).is_empty() => text.to_owned(),
-        _ => CAPS_UNAVAILABLE.into(),
-    }
-}
-
-// ------------------------------------------------------------------ /lanes
-
-/// Largest lanes export read.
-pub const LANES_MAX_FILE_BYTES: usize = 2_000_000;
-const LANES_FOOTER: &str =
-    "\n\n\u{2699}\u{fe0f} /lanes \u{b7} handled by the adapter, no model turn";
-const LANES_DENIED: &str = "Only the verified WhatsApp owner of this chat can use /lanes.";
-const LANES_UNAVAILABLE: &str = "Coordinator lanes are unavailable right now.";
-const LANE_ORDER: [&str; 5] = ["Working", "Waiting", "Stalled?", "No output", "Idle"];
-const MAX_LANES_REPLY_CHARS: usize = 4000;
-const MAX_LANE_NAME_CHARS: usize = 60;
-const MAX_LANE_TEXT_CHARS: usize = 120;
-/// Seconds glibc `localtime` can express (its year is an `int`).
-const LOCALTIME_SECONDS: (i128, i128) = (-67_768_040_609_740_800, 67_768_036_191_676_799);
-
-/// The `/lanes` reply (footer included).
-///
-/// `file` is the trusted lanes export (`None`: missing, unreadable or
-/// untrusted); an expired or malformed export is unavailable, never stale.
-/// `utc_offset` gives the local UTC offset in seconds at a UTC second.
-pub fn lanes_reply(
-    author: Author,
-    file: Option<&[u8]>,
-    now: f64,
-    utc_offset: &dyn Fn(i64) -> i64,
-) -> String {
-    let text = if author != Author::Owner {
-        LANES_DENIED.to_owned()
-    } else {
-        render_lanes(file, now, utc_offset).unwrap_or_else(|| LANES_UNAVAILABLE.to_owned())
-    };
-    text + LANES_FOOTER
-}
-
-fn load_lanes(file: Option<&[u8]>, now: f64) -> Option<PyJson> {
-    let bytes = file?;
-    if bytes.len() > LANES_MAX_FILE_BYTES {
-        return None;
-    }
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let doc: PyJson = serde_json::from_slice(bytes).ok()?;
-    let finite = |v: Option<&PyJson>| v.and_then(PyJson::as_f64);
-    let valid = matches!(doc, PyJson::Dict(_))
-        && py_eq(doc.field("schema"), Some(&PyJson::Int(1)))
-        && doc.field("available") == Some(&PyJson::Bool(true))
-        && finite(doc.field("expires_at")).is_some_and(|t| t >= now)
-        && matches!(doc.field("lanes"), Some(PyJson::List(_)))
-        && finite(doc.field("generated_at")).is_some();
-    valid.then_some(doc)
-}
-
-/// `HH:MM` local time, or `None` where Python's `time.localtime` fails.
-fn clock(ts: &PyJson, utc_offset: &dyn Fn(i64) -> i64) -> Option<String> {
-    let seconds = match ts {
-        PyJson::Int(i) => *i,
-        PyJson::Float(f) if f.is_finite() && f.abs() < 1e19 => f.floor() as i128,
-        _ => return None,
-    };
-    if !(LOCALTIME_SECONDS.0..=LOCALTIME_SECONDS.1).contains(&seconds) {
-        return None;
-    }
-    let utc = seconds as i64;
-    let day = (utc + utc_offset(utc)).rem_euclid(86_400);
-    Some(format!("{:02}:{:02}", day / 3600, day % 3600 / 60))
-}
-
-/// `lanes_command.clean`: one line, no controls or bidi marks, markup
-/// neutralised, at most `limit` chars.
-fn clean(value: &str, limit: usize) -> String {
-    let mut flat = String::with_capacity(value.len());
-    for c in value.chars() {
-        if py_space(c) {
-            flat.push(' ');
-        } else if !is_bidi(c) && !is_other(c) {
-            flat.push(wa_markup(c));
-        }
-    }
-    truncate(py_split(&flat).join(" "), limit)
-}
-
-fn is_bidi(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x202a..=0x202e | 0x2066..=0x2069 | 0x200e | 0x200f | 0x061c
-    )
-}
-
-fn render_lanes(file: Option<&[u8]>, now: f64, utc_offset: &dyn Fn(i64) -> i64) -> Option<String> {
-    let doc = load_lanes(file, now)?;
-    let mut lines = vec![format!(
-        "Coordinator lanes ({})",
-        clock(doc.field("generated_at")?, utc_offset)?
-    )];
-    let Some(PyJson::List(entries)) = doc.field("lanes") else {
-        return None;
-    };
-    let mut lanes: Vec<&PyJson> = entries
-        .iter()
-        .filter(|lane| matches!(lane.field("name"), Some(PyJson::Str(_))))
-        .collect();
-    let rank = |lane: &&PyJson| match lane.field("state") {
-        Some(PyJson::Str(state)) => LANE_ORDER
-            .iter()
-            .position(|s| s == state)
-            .unwrap_or(LANE_ORDER.len()),
-        _ => LANE_ORDER.len(),
-    };
-    lanes.sort_by_key(rank);
-    let mut body: Vec<Vec<String>> = Vec::new();
-    for (i, lane) in lanes.iter().enumerate() {
-        let raw = lane
-            .field("state")
-            .map_or("None".to_owned(), PyJson::py_str);
-        let mut state = clean(&raw, MAX_LANE_NAME_CHARS);
-        let minutes = match lane.field("no_output_minutes") {
-            Some(PyJson::Int(m)) => Some(*m),
-            Some(PyJson::Bool(b)) => Some(i128::from(*b)),
-            _ => None,
-        };
-        if let (true, Some(minutes)) = (state == "No output", minutes) {
-            state = format!("no output {minutes}m");
-        } else if let (true, Some(PyJson::Str(waiting))) =
-            (state == "Waiting", lane.field("waiting_on"))
-        {
-            state = format!("waiting ({})", clean(waiting, MAX_LANE_TEXT_CHARS));
-        } else {
-            state = state.to_lowercase();
-        }
-        let since = match lane.field("since") {
-            Some(ts) if ts.as_f64().is_some() => format!(" since {}", clock(ts, utc_offset)?),
-            _ => String::new(),
-        };
-        let name = lane.field("name").map(PyJson::py_str).unwrap_or_default();
-        let mut block = vec![format!(
-            "{} {}: {state}{since}",
-            i + 1,
-            clean(&name, MAX_LANE_NAME_CHARS)
-        )];
-        if let Some(PyJson::Str(next)) = lane.field("next") {
-            block.push(format!("   Next: {}", clean(next, MAX_LANE_TEXT_CHARS)));
-        }
-        body.push(block);
-    }
-    if lanes.is_empty() {
-        lines.push("No open lanes.".into());
-    }
-    let extra: Vec<String> = [("shell_jobs", "shell jobs"), ("monitors", "monitors")]
-        .iter()
-        .filter_map(|(key, label)| match doc.field(key) {
-            Some(PyJson::Int(n)) if *n != 0 => Some(format!("{n} {label}")),
-            _ => None,
-        })
-        .collect();
-    let tail: Vec<String> = if extra.is_empty() {
-        Vec::new()
-    } else {
-        vec![format!("+{}", extra.join(", "))]
-    };
-    // Whole lanes only, with an explicit marker for what did not fit.
-    let assemble = |index: usize| {
-        let mut parts = lines.clone();
-        parts.extend(body[..index].iter().flatten().cloned());
-        if index < body.len() {
-            parts.push(format!("(+{} more)", body.len() - index));
-        }
-        parts.extend(tail.iter().cloned());
-        parts.join("\n")
-    };
-    let mut kept = 0;
-    for index in 0..=body.len() {
-        if char_len(&assemble(index)) <= MAX_LANES_REPLY_CHARS {
-            kept = index;
-        }
-    }
-    Some(chars_prefix(&assemble(kept), MAX_LANES_REPLY_CHARS).to_owned())
-}
-
-// ------------------------------------------------------------------ JSON with Python semantics
-
-/// A JSON value as Python's `json.loads` returns it: objects keep their
-/// order (a repeated key keeps its first position and last value).
-#[derive(Clone, Debug, PartialEq)]
-pub enum PyJson {
-    Null,
-    Bool(bool),
-    Int(i128),
-    Float(f64),
-    Str(String),
-    List(Vec<PyJson>),
-    Dict(Vec<(String, PyJson)>),
-}
+// ------------------------------------------------------------------ JSON numbers
 
 #[derive(Clone, Copy, Debug)]
 enum Num {
@@ -2455,374 +1078,6 @@ impl Num {
             Num::Float(f) => f,
         }
     }
-}
-
-impl PyJson {
-    /// Parse like `json.loads`; `Err` is Python's message where it is known.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        py_json_loads(text)
-    }
-
-    /// `dict.get` on a dict; `AttributeError` on anything else.
-    fn get(&self, key: &str) -> PyResult<Option<&PyJson>> {
-        match self {
-            PyJson::Dict(_) => Ok(self.field(key)),
-            _ => Err("AttributeError"),
-        }
-    }
-
-    /// A dict's value for `key` (`None` for a missing key or a non-dict).
-    fn field(&self, key: &str) -> Option<&PyJson> {
-        match self {
-            PyJson::Dict(items) => items.iter().find(|(k, _)| k == key).map(|(_, v)| v),
-            _ => None,
-        }
-    }
-
-    fn truthy(&self) -> bool {
-        match self {
-            PyJson::Null => false,
-            PyJson::Bool(b) => *b,
-            PyJson::Int(i) => *i != 0,
-            PyJson::Float(f) => *f != 0.0,
-            PyJson::Str(s) => !s.is_empty(),
-            PyJson::List(items) => !items.is_empty(),
-            PyJson::Dict(items) => !items.is_empty(),
-        }
-    }
-
-    /// An int or float (never a bool).
-    fn as_f64(&self) -> Option<f64> {
-        match self {
-            PyJson::Int(i) => Some(*i as f64),
-            PyJson::Float(f) => Some(*f),
-            _ => None,
-        }
-    }
-
-    /// A number in Python's sense, where `True == 1`.
-    fn number(&self) -> Option<Num> {
-        match self {
-            PyJson::Bool(b) => Some(Num::Int(i128::from(*b))),
-            PyJson::Int(i) => Some(Num::Int(*i)),
-            PyJson::Float(f) => Some(Num::Float(*f)),
-            _ => None,
-        }
-    }
-
-    /// Python's `str(value)`.
-    fn py_str(&self) -> String {
-        match self {
-            PyJson::Str(s) => s.clone(),
-            other => other.py_repr(),
-        }
-    }
-
-    /// Python's `repr(value)`.
-    fn py_repr(&self) -> String {
-        match self {
-            PyJson::Null => "None".into(),
-            PyJson::Bool(true) => "True".into(),
-            PyJson::Bool(false) => "False".into(),
-            PyJson::Int(i) => i.to_string(),
-            PyJson::Float(f) => py_float_repr(*f),
-            PyJson::Str(s) => py_repr_str(s),
-            PyJson::List(items) => format!(
-                "[{}]",
-                items
-                    .iter()
-                    .map(PyJson::py_repr)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            PyJson::Dict(items) => format!(
-                "{{{}}}",
-                items
-                    .iter()
-                    .map(|(k, v)| format!("{}: {}", py_repr_str(k), v.py_repr()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        }
-    }
-}
-
-impl From<&Value> for PyJson {
-    fn from(value: &Value) -> Self {
-        match value {
-            Value::Null => PyJson::Null,
-            Value::Bool(b) => PyJson::Bool(*b),
-            Value::Number(n) => match int_of(Some(value)) {
-                Some(i) => PyJson::Int(i),
-                None => PyJson::Float(n.as_f64().unwrap_or(f64::NAN)),
-            },
-            Value::String(s) => PyJson::Str(s.clone()),
-            Value::Array(items) => PyJson::List(items.iter().map(PyJson::from).collect()),
-            Value::Object(map) => {
-                PyJson::Dict(map.iter().map(|(k, v)| (k.clone(), v.into())).collect())
-            }
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for PyJson {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(PyJsonVisitor)
-    }
-}
-
-struct PyJsonVisitor;
-
-impl<'de> Visitor<'de> for PyJsonVisitor {
-    type Value = PyJson;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a JSON value")
-    }
-
-    fn visit_bool<E: de::Error>(self, v: bool) -> Result<PyJson, E> {
-        Ok(PyJson::Bool(v))
-    }
-
-    fn visit_i64<E: de::Error>(self, v: i64) -> Result<PyJson, E> {
-        Ok(PyJson::Int(i128::from(v)))
-    }
-
-    fn visit_u64<E: de::Error>(self, v: u64) -> Result<PyJson, E> {
-        Ok(PyJson::Int(i128::from(v)))
-    }
-
-    fn visit_f64<E: de::Error>(self, v: f64) -> Result<PyJson, E> {
-        Ok(PyJson::Float(v))
-    }
-
-    fn visit_str<E: de::Error>(self, v: &str) -> Result<PyJson, E> {
-        Ok(PyJson::Str(v.to_owned()))
-    }
-
-    fn visit_string<E: de::Error>(self, v: String) -> Result<PyJson, E> {
-        Ok(PyJson::Str(v))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<PyJson, E> {
-        Ok(PyJson::Null)
-    }
-
-    fn visit_none<E: de::Error>(self) -> Result<PyJson, E> {
-        Ok(PyJson::Null)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<PyJson, A::Error> {
-        let mut items = Vec::new();
-        while let Some(item) = seq.next_element()? {
-            items.push(item);
-        }
-        Ok(PyJson::List(items))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<PyJson, A::Error> {
-        let mut items: Vec<(String, PyJson)> = Vec::new();
-        while let Some((key, value)) = map.next_entry::<String, PyJson>()? {
-            match items.iter_mut().find(|(k, _)| *k == key) {
-                Some(slot) => slot.1 = value,
-                None => items.push((key, value)),
-            }
-        }
-        Ok(PyJson::Dict(items))
-    }
-}
-
-/// `json.loads` with Python's error text for a missing value, extra data and
-/// a byte order mark.
-fn py_json_loads(text: &str) -> Result<PyJson, String> {
-    if text.starts_with('\u{feff}') {
-        return Err(json_error(
-            "Unexpected UTF-8 BOM (decode using utf-8-sig)",
-            text,
-            0,
-        ));
-    }
-    let json_space = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
-    let start = text.len() - text.trim_start_matches(json_space).len();
-    let value_text = &text[start..];
-    let starts = ["null", "true", "false", "NaN", "Infinity", "-Infinity"];
-    let value_start = match value_text.chars().next() {
-        Some('"' | '{' | '[') => true,
-        Some('-') => {
-            value_text[1..].starts_with(|c: char| c.is_ascii_digit())
-                || value_text.starts_with("-Infinity")
-        }
-        Some(c) if c.is_ascii_digit() => true,
-        Some(_) => starts.iter().any(|s| value_text.starts_with(s)),
-        None => false,
-    };
-    if !value_start {
-        return Err(json_error(
-            "Expecting value",
-            text,
-            char_len(&text[..start]),
-        ));
-    }
-    let mut stream = serde_json::Deserializer::from_str(text).into_iter::<PyJson>();
-    match stream.next() {
-        Some(Ok(value)) => {
-            let end = stream.byte_offset();
-            let rest = &text[end..];
-            let skipped = rest.len() - rest.trim_start_matches(json_space).len();
-            if skipped < rest.len() {
-                return Err(json_error(
-                    "Extra data",
-                    text,
-                    char_len(&text[..end + skipped]),
-                ));
-            }
-            Ok(value)
-        }
-        Some(Err(error)) => Err(error.to_string()),
-        None => Err(json_error(
-            "Expecting value",
-            text,
-            char_len(&text[..start]),
-        )),
-    }
-}
-
-/// `json.JSONDecodeError` text: `<msg>: line L column C (char P)`.
-fn json_error(message: &str, doc: &str, pos: usize) -> String {
-    let before: Vec<char> = doc.chars().take(pos).collect();
-    let line = before.iter().filter(|c| **c == '\n').count() + 1;
-    let column = match before.iter().rposition(|c| *c == '\n') {
-        Some(i) => pos - i,
-        None => pos + 1,
-    };
-    format!("{message}: line {line} column {column} (char {pos})")
-}
-
-fn truthy(value: Option<&PyJson>) -> bool {
-    value.is_some_and(PyJson::truthy)
-}
-
-/// Python's `str(value or default)`.
-fn or_str(value: Option<&PyJson>, default: &str) -> String {
-    match value {
-        Some(value) if value.truthy() => value.py_str(),
-        _ => default.to_owned(),
-    }
-}
-
-/// Python's `str(value)`, where a missing value is `None`.
-fn py_str_of(value: Option<&PyJson>) -> String {
-    value.map_or_else(|| "None".to_owned(), PyJson::py_str)
-}
-
-/// `(value or {}).get(key)`.
-fn or_get<'a>(value: Option<&'a PyJson>, key: &str) -> PyResult<Option<&'a PyJson>> {
-    match value {
-        Some(value) if value.truthy() => value.get(key),
-        _ => Ok(None),
-    }
-}
-
-fn is_str(value: Option<&PyJson>, text: &str) -> bool {
-    matches!(value, Some(PyJson::Str(s)) if s == text)
-}
-
-/// Python `==` (numbers by value, `True == 1`; a missing value is `None`).
-fn py_eq(a: Option<&PyJson>, b: Option<&PyJson>) -> bool {
-    let a = a.unwrap_or(&PyJson::Null);
-    let b = b.unwrap_or(&PyJson::Null);
-    match (a.number(), b.number()) {
-        (Some(x), Some(y)) => x.equals(y),
-        _ => a == b,
-    }
-}
-
-/// Python's float `repr`: shortest round trip, exponent outside `1e-4..1e16`.
-fn py_float_repr(value: f64) -> String {
-    if value.is_nan() {
-        return "nan".into();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "inf" } else { "-inf" }.into();
-    }
-    let sci = format!("{value:e}");
-    let (mantissa, exponent) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exponent: i64 = exponent.parse().unwrap_or(0);
-    let (negative, mantissa) = match mantissa.strip_prefix('-') {
-        Some(m) => (true, m),
-        None => (false, mantissa),
-    };
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let point = exponent + 1;
-    let body = if -4 < point && point <= 16 {
-        if point <= 0 {
-            format!("0.{}{digits}", "0".repeat((-point) as usize))
-        } else if point as usize >= digits.len() {
-            format!("{digits}{}.0", "0".repeat(point as usize - digits.len()))
-        } else {
-            format!(
-                "{}.{}",
-                &digits[..point as usize],
-                &digits[point as usize..]
-            )
-        }
-    } else {
-        let fraction = if digits.len() > 1 {
-            format!(".{}", &digits[1..])
-        } else {
-            String::new()
-        };
-        let e = point - 1;
-        format!(
-            "{}{fraction}e{}{:02}",
-            &digits[..1],
-            if e < 0 { '-' } else { '+' },
-            e.abs()
-        )
-    };
-    if negative {
-        format!("-{body}")
-    } else {
-        body
-    }
-}
-
-/// Python's `repr(str)`.
-fn py_repr_str(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::new();
-    out.push(quote);
-    for c in text.chars() {
-        let code = c as u32;
-        match c {
-            _ if c == quote || c == '\\' => {
-                out.push('\\');
-                out.push(c);
-            }
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            _ if code < 0x20 || code == 0x7f => {
-                let _ = write!(out, "\\x{code:02x}");
-            }
-            _ if code < 0x7f || is_printable(c) => out.push(c),
-            _ if code <= 0xff => {
-                let _ = write!(out, "\\x{code:02x}");
-            }
-            _ if code <= 0xffff => {
-                let _ = write!(out, "\\u{code:04x}");
-            }
-            _ => {
-                let _ = write!(out, "\\U{code:08x}");
-            }
-        }
-    }
-    out.push(quote);
-    out
 }
 
 // ------------------------------------------------------------------ Python text semantics
@@ -2849,10 +1104,6 @@ fn py_strip(text: &str) -> &str {
     text.trim_matches(py_space)
 }
 
-fn py_lstrip(text: &str) -> &str {
-    text.trim_start_matches(py_space)
-}
-
 fn py_rstrip(text: &str) -> &str {
     text.trim_end_matches(py_space)
 }
@@ -2860,38 +1111,6 @@ fn py_rstrip(text: &str) -> &str {
 /// Python's `str.split()`.
 fn py_split(text: &str) -> Vec<&str> {
     text.split(py_space).filter(|w| !w.is_empty()).collect()
-}
-
-/// Python's `str.splitlines()`.
-fn py_splitlines(text: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if matches!(
-            c,
-            '\n' | '\r'
-                | '\u{b}'
-                | '\u{c}'
-                | '\u{1c}'
-                | '\u{1d}'
-                | '\u{1e}'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
-        ) {
-            lines.push(&text[start..i]);
-            start = i + c.len_utf8();
-            if c == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
-                chars.next();
-                start += 1;
-            }
-        }
-    }
-    if start < text.len() {
-        lines.push(&text[start..]);
-    }
-    lines
 }
 
 /// Python's `text[:n]` on code points.
@@ -3089,7 +1308,7 @@ const OTHER_RANGES: &[u32] = &[
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, VecDeque};
+    use std::{collections::VecDeque, fmt};
 
     use super::*;
 
@@ -3146,60 +1365,17 @@ mod tests {
         }
     }
 
-    /// Scripted switch tool results; records every argument list.
-    struct Tool {
-        responses: VecDeque<Value>,
-        calls: Vec<Value>,
-        history: Vec<PyJson>,
-    }
-
-    impl SwitchTool for Tool {
-        fn call(&mut self, args: &[String], kind: &str) -> ToolOutput {
-            self.calls.push(json!({"args": args, "kind": kind}));
-            let r = self.responses.pop_front().expect("tool script exhausted");
-            ToolOutput {
-                code: r["code"].as_i64().expect("code") as i32,
-                stdout: r["out"].as_str().expect("out").to_owned(),
-                stderr: r["err"].as_str().expect("err").to_owned(),
-            }
-        }
-
-        fn history(&mut self) -> Vec<PyJson> {
-            self.history.clone()
-        }
-    }
-
-    /// The `ledger_meta` row holding the waiting confirmation.
-    struct Pending(Option<String>);
-
-    impl PendingStore for Pending {
-        fn pop(&mut self) -> Option<Value> {
-            self.0
-                .take()
-                .and_then(|raw| serde_json::from_str(&raw).ok())
-        }
-
-        fn save(&mut self, value: Value) {
-            self.0 = Some(value.to_string());
-        }
-    }
-
     fn differ(what: &str, got: &impl fmt::Debug, want: &impl fmt::Debug) -> String {
         format!("{what}:\n  got  {got:?}\n  want {want:?}")
     }
 
     fn check_case(case: &Value, fixture: &Value) -> Result<(), String> {
-        let conversation = fixture["conversation"].as_str().unwrap();
         let binding = fixture["binding"].as_str().unwrap();
         let from = fixture["rewrite"]["from"].as_str().unwrap();
         let to = fixture["rewrite"]["to"].as_str().unwrap();
         let rewrite = |text: &str| text.replace(from, to);
         let message = case["message"].as_str().unwrap();
-        let command = capture(
-            message,
-            case["attachments"].as_bool().unwrap(),
-            case["lanes_enabled"].as_bool().unwrap(),
-        );
+        let command = capture(message, case["attachments"].as_bool().unwrap());
         let got = command
             .as_ref()
             .map(|c| json!({"kind": c.kind.as_str(), "text": c.text}));
@@ -3213,53 +1389,21 @@ mod tests {
         let command = command.unwrap();
         let author = Author::from_role(case["role"].as_str());
         let remote_id = case["remote_id"].as_str().unwrap();
-        let now = case["now"].as_f64().unwrap();
-        let recovering = case["recovering"].as_bool().unwrap();
         let mut core = Core {
             responses: case["core"].as_array().unwrap().iter().cloned().collect(),
             calls: Vec::new(),
         };
-        let mut tool = Tool {
-            responses: case["tool"].as_array().unwrap().iter().cloned().collect(),
-            calls: Vec::new(),
-            history: case["history"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(PyJson::from)
-                .collect(),
-        };
-        let mut pending = Pending(match &case["pending"] {
-            Value::Null => None,
-            stored => Some(match stored.get("raw") {
-                Some(raw) => raw.as_str().unwrap().to_owned(),
-                None => stored["json"].to_string(),
-            }),
-        });
-        let mut read = |route: &str| {
-            core.request("GET", route, None, &[200])
-                .ok()
-                .map(|(_, value)| value)
-        };
         let text = match command.kind {
-            Kind::Switch => match switch_plan(&command.text, author, recovering) {
-                SwitchPlan::ThreadStatus => {
-                    let response = (author == Author::Owner)
-                        .then(|| read(STATUS_ROUTE))
-                        .flatten();
-                    status_reply(author, response.as_ref())
-                }
-                SwitchPlan::Reply(text) => text,
-                SwitchPlan::Tool(op) => {
-                    switch_reply(&op, conversation, now, &mut tool, &mut pending)
-                }
-            },
-            Kind::Caps => {
+            Kind::Switch => switch_reply(&command.text, author).unwrap_or_else(|| {
                 let response = (author == Author::Owner)
-                    .then(|| read(CAPS_ROUTE))
+                    .then(|| {
+                        core.request("GET", "/ledger/whatsapp-status", None, &[200])
+                            .ok()
+                    })
                     .flatten();
-                caps_reply(author, response.as_ref())
-            }
+                status_reply(author, response.as_ref().map(|(_, value)| value))
+            }),
+            Kind::Caps => CAPS_REPLY.to_owned(),
             Kind::GoalsTasks => goals_tasks_reply(
                 &command.text,
                 author,
@@ -3268,30 +1412,6 @@ mod tests {
                 &mut core,
                 &rewrite,
             ),
-            Kind::Lanes => {
-                let file = &case["lanes_file"];
-                let bytes = (!file.is_null() && file["trusted"].as_bool().unwrap()).then(|| {
-                    let mut bytes = Vec::new();
-                    if file["bom"].as_bool().unwrap() {
-                        bytes.extend_from_slice(b"\xef\xbb\xbf");
-                    }
-                    bytes.extend_from_slice(file["text"].as_str().unwrap().as_bytes());
-                    bytes.resize(bytes.len() + file["pad"].as_u64().unwrap() as usize, b' ');
-                    bytes
-                });
-                let offsets: HashMap<String, i64> = case["offsets"]
-                    .as_object()
-                    .unwrap()
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.as_i64().unwrap()))
-                    .collect();
-                let offset = |t: i64| {
-                    *offsets
-                        .get(&t.to_string())
-                        .unwrap_or_else(|| panic!("no offset for {t}"))
-                };
-                lanes_reply(author, bytes.as_deref(), now, &offset)
-            }
         };
         let want_text = export["text"].as_str().unwrap();
         if text != want_text {
@@ -3309,17 +1429,6 @@ mod tests {
         let calls = Value::Array(core.calls);
         if calls != case["calls"] {
             return Err(differ("Core calls", &calls, &case["calls"]));
-        }
-        let tool_calls = Value::Array(tool.calls);
-        if tool_calls != case["tool_calls"] {
-            return Err(differ("tool calls", &tool_calls, &case["tool_calls"]));
-        }
-        let pending_after = pending
-            .0
-            .map(|raw| serde_json::from_str::<Value>(&raw).unwrap())
-            .unwrap_or(Value::Null);
-        if pending_after != case["pending_after"] {
-            return Err(differ("pending", &pending_after, &case["pending_after"]));
         }
         Ok(())
     }

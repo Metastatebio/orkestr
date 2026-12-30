@@ -25,9 +25,8 @@ pub use whatsapp::automatic_reply_transport;
 pub use whatsapp::route as whatsapp_route;
 
 use capability::{
-    app_links_http, capability_read_http, capability_registry_http, google_connect,
-    intelligence_http, local_files_http, mcp_oauth, memory_service, sites_http,
-    workspace_files_http,
+    app_links_http, google_connect, intelligence_http, local_files_http, mcp_oauth, memory_service,
+    sites_http, workspace_files_http,
 };
 pub use conversation::thread_icons;
 use conversation::{
@@ -101,7 +100,6 @@ use axum::{
     Json, Router,
 };
 #[cfg(target_os = "linux")]
-pub use capability_registry_http::serve_gateway_discovery;
 use orkestr_v2_application::StoreError;
 use orkestr_v2_contracts::*;
 use orkestr_v2_store_sqlite::Store;
@@ -274,10 +272,6 @@ impl AppState {
         // Root maintenance is installed before any dispatcher, timer or listener.
         self.deploy_drain
             .bind_maintenance(config.deploy_maintenance_marker.as_deref(), home)?;
-        self.store = self
-            .store
-            .with_capability_lock_operations(config.capability_registry.lock_operations)
-            .with_live_capability_runners(config.capability_registry.live_runners.clone());
         self.release_interruptions = config
             .release_interruption_dir
             .as_deref()
@@ -486,8 +480,6 @@ impl AppState {
             return Err("origin cannot contain user information");
         }
         let deploy_drain = Arc::<deploy_drain::DeployDrain>::default();
-        let write_fence = Arc::clone(&deploy_drain);
-        let store = store.with_capability_write_fence(move || write_fence.registry_writes_held());
         Ok(Self {
             timers: timer_http::DurableOwnerController::new(store.clone()),
             tracker_mail: Arc::new(tracker_mail_runtime::TrackerMailRuntime::new()?),
@@ -917,8 +909,6 @@ pub fn router(state: AppState) -> Router {
         .merge(thread_asks_http::router())
         .merge(local_files_http::router())
         .merge(agent_timers_http::router())
-        .merge(capability_registry_http::router())
-        .merge(capability_read_http::router())
         .merge(ledger_http::router())
         .merge(task_center_http::router())
         .merge(task_center_enrollment_http::router())

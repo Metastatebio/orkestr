@@ -26,8 +26,6 @@ pub(super) mod provider_handoff;
 #[cfg(test)]
 #[path = "handoff/provider_handoff_migration_fixture.rs"]
 pub(super) mod provider_handoff_migration_fixture;
-#[path = "handoff/provider_handoff_status.rs"]
-pub(super) mod provider_handoff_status;
 pub use bootstrap::ExecutionWindowBootstrap;
 mod conversation_status;
 #[path = "policy/credential.rs"]
