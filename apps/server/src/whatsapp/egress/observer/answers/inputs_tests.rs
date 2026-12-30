@@ -76,9 +76,6 @@ impl CoreView for View {
     async fn timer_outcome(&self, _claim_id: &str, _text: &str) -> ViewResult<Value> {
         unused()
     }
-    async fn thread_ask_inputs(&self, _after: i64, _limit: u16) -> ViewResult<Value> {
-        unused()
-    }
     async fn snapshot(&self, _after: Option<i64>, _limit: u16) -> ViewResult<Value> {
         unused()
     }
