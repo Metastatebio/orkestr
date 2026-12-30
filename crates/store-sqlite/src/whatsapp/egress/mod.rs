@@ -110,10 +110,3 @@ fn valid_digest(value: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
-
-/// The same host-local offset used to display time in coordination exports.
-pub fn local_utc_offset(utc_seconds: i64) -> i64 {
-    jiff::Timestamp::from_second(utc_seconds).map_or(0, |time| {
-        i64::from(jiff::tz::TimeZone::system().to_offset(time).seconds())
-    })
-}

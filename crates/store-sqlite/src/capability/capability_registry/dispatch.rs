@@ -267,7 +267,7 @@ impl Store {
         call: &DispatchStart,
         boot_id: Uuid,
     ) -> Result<DispatchAuthorization> {
-        if call.id.as_str() == super::core_calls::MODEL {
+        if call.id.as_str() == "orkestr.whatsapp-model-switch" {
             return Err(ResourceError::NotFound);
         }
         self.check_capability_lock_operations()?;

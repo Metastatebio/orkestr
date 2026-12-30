@@ -109,12 +109,6 @@ pub struct InputState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_failure_seen_at: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_recovery_plan: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_recovery_target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_recovery_revision: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation_guard: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readmitted: Option<Value>,

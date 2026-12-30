@@ -13,7 +13,7 @@ pub(crate) mod tests;
 pub use chat_signals::ChatSignal;
 pub use command::{
     capture as capture_command, capture_body as capture_command_body, CapturedCommand, CommandKind,
-    CommandReply, IngressCommand, LANES_CAPABILITY,
+    CommandReply, IngressCommand,
 };
 pub use completion::Completion;
 pub use copies::CopyTried;
@@ -25,7 +25,6 @@ pub use reservation::{Observation, Reservation};
 mod apply;
 pub(crate) use apply::author_prefix;
 pub(crate) mod command;
-pub(crate) use command::host_call_kind;
 mod completion;
 pub(crate) mod media;
 pub(crate) use media::without_notes;

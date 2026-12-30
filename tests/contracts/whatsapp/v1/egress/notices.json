@@ -212,35 +212,6 @@
    "recent": [],
    "result": "Your message was interrupted by a server error before it finished. It is being retried now in a new turn.",
    "text": "Hello, can you please do this?"
-  },
-  {
-   "kind": "model_recovery",
-   "lang": "tr",
-   "recent": [
-    "tr"
-   ],
-   "rejected": "gpt-x.2",
-   "result": "Model gpt-x.2 is unavailable. I switched this whole chat to claude-y.1 and retried your message. The chat will keep this model setting until you change it.",
-   "target": "claude-y.1",
-   "text": "Merhaba, bunu yapar mısın?"
-  },
-  {
-   "kind": "model_recovery",
-   "lang": "de",
-   "recent": [],
-   "rejected": "unknown",
-   "result": "Model unknown is unavailable. I switched this whole chat to gpt-x.3 and retried your message. The chat will keep this model setting until you change it.",
-   "target": "gpt-x.3",
-   "text": "Kannst du das bitte machen?"
-  },
-  {
-   "kind": "model_recovery",
-   "lang": "en",
-   "recent": [],
-   "rejected": "gpt-x.2",
-   "result": "Model gpt-x.2 is unavailable. I switched this whole chat to gpt-x.3 and retried your message. The chat will keep this model setting until you change it.",
-   "target": "gpt-x.3",
-   "text": "Hello, can you please do this?"
   }
  ],
  "detect": [
@@ -3285,10 +3256,6 @@
   "letters": {
    "de": "ßä",
    "tr": "ğşıçİĞŞ"
-  },
-  "model_recovery": {
-   "model_recovery": "Model %s is unavailable. I switched this whole chat to %s and retried your message. The chat will keep this model setting until you change it.",
-   "model_unavailable": "Model %s is not available for chats. Choose another model and send the message again."
   },
   "recent": 8,
   "silent_final_acknowledgement": "Noted.",

@@ -342,12 +342,6 @@ pub const KINDS: &[Kind] = &[
         identity::CAPS_COMMAND,
         Status::Core,
     ),
-    entry(
-        "cmd_lanes",
-        Family::Command,
-        identity::LANES_COMMAND,
-        Status::Core,
-    ),
     // Outputs the V1 relay and server wrote on the same route
     entry(
         "relay_working_ack",

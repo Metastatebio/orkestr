@@ -75,8 +75,8 @@ pub(super) async fn commit_input(
     if text.trim().is_empty() && !has_files {
         return refuse(RefusalReason::UnsupportedInput);
     }
-    let command =
-        super::command::at_ingress(tx, &conversation, text, quote.is_some(), has_files).await?;
+    // A quoted message is never a command.
+    let command = super::command::capture_body(text, quote.is_some() || has_files);
     if command.is_some() && !super::command::core_owned(tx, binding_id).await? {
         return Ok(IngressDisposition::Held {
             reason: HoldReason::IntakeHeld,

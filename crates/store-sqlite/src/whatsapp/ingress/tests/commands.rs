@@ -131,7 +131,7 @@ async fn captured_commands_never_reach_the_model_and_survive_restart() {
     )
     .await;
     assert!(queued(&store, &message(&quoted)).await.0);
-    // `/lanes` is a command only where its capability is granted.
+    // `/lanes` is ordinary text.
     let lanes = send(&store, &session, "lanes", "owner", "/lanes", None).await;
     assert!(queued(&store, &message(&lanes)).await.0);
     store.close().await;
@@ -208,48 +208,19 @@ async fn captured_commands_never_reach_the_model_and_survive_restart() {
 
 #[test]
 fn capture_follows_the_adapter_rule() {
-    use super::super::command::{capture, capture_body, host_call_kind};
-    use super::super::completion::content_digest_for;
+    use super::super::command::{capture, capture_body};
     let switch = |text: &str| CapturedCommand {
         kind: CommandKind::Switch,
         text: text.into(),
     };
     assert_eq!(
-        capture("[WhatsApp: G]\n\n/help", false, false),
+        capture("[WhatsApp: G]\n\n/help", false),
         Some(switch("/help"))
     );
-    assert_eq!(capture_body("[WhatsApp: G]\n\n/help", false, false), None);
-    assert_eq!(capture_body("/help", true, false), None);
-    assert_eq!(capture_body("/lanes", false, false), None);
-    assert_eq!(
-        capture_body("/LANES ", false, true).map(|c| c.kind),
-        Some(CommandKind::Lanes)
-    );
-    assert_eq!(capture_body("/goals", false, false), None);
-    assert_eq!(
-        host_call_kind(
-            "[WhatsApp: Owner]\n\n/lanes",
-            "Owner",
-            &content_digest_for("/lanes", &[]).unwrap()
-        ),
-        Some(LANES_CAPABILITY)
-    );
-    assert_eq!(
-        host_call_kind(
-            "[WhatsApp: Owner]\n\nOwner: /model",
-            "Owner",
-            &content_digest_for("/model", &[]).unwrap()
-        ),
-        Some("orkestr.whatsapp-model-switch")
-    );
-    assert_eq!(
-        host_call_kind(
-            "[WhatsApp: Owner]\n\nOther: /lanes",
-            "Owner",
-            &content_digest_for("/lanes", &[]).unwrap()
-        ),
-        None
-    );
+    assert_eq!(capture_body("[WhatsApp: G]\n\n/help", false), None);
+    assert_eq!(capture_body("/help", true), None);
+    assert_eq!(capture_body("/lanes", false), None);
+    assert_eq!(capture_body("/goals", false), None);
 }
 
 #[tokio::test]

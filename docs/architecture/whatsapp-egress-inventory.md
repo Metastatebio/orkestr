@@ -165,23 +165,20 @@ messages, newest first.
 The adapter captures commands at intake for any verified author, stores them
 completed (nothing reaches the model) and answers with one notice final.
 Capture order: switch family (`/help`, `/status`, `/model`, `/switch`),
-`/lanes` (only in the configured coordinator conversation), `/caps`, then
-`/goal`, `/task`, `/tasks`. Attachments disable capture. `/goals` is not a
+`/caps`, then `/goal`, `/task`, `/tasks`. Attachments disable capture. `/goals` is not a
 command.
 
 | Kind | Who | Source data | Rendering | Footer | Export |
 | --- | --- | --- | --- | --- | --- |
 | `cmd_help` | Owner and members | Constant | Help text | `⚙️ WhatsApp command · no model turn` | `uuid5(SWITCH_COMMAND, <input>)`, `command: switch` |
 | `cmd_status` | Owner | Core `/ledger/whatsapp-status` text | Passthrough | Same | Same |
-| `cmd_model` | Owner | Root model-switch tool, dry run then apply | Adapter texts; provider change asks `/switch yes` | Same | Same |
-| `cmd_switch` | Owner | Same tool and its records (`/switch back`) | Same | Same | Same |
+| `cmd_model`, `cmd_switch` | Owner | Constant | Help, a usage error, or that switching is not configured | Same | Same |
 | `cmd_goal` | Owner | Core `/ledger/whatsapp/goals` and `goals/commands` | Numbered list, markup neutralised, 4,300 characters | `⚙️ /goal · handled by the adapter, no model turn` | `uuid5(GOALS_COMMAND, <input>)` |
 | `cmd_tasks` | Owner | Core `/ledger/whatsapp/tasks` and `tasks/commands` | `Open tasks (N)` list | Same with `/task` or `/tasks` | Same |
-| `cmd_caps` | Owner | Core `/capabilities/caps` text | Passthrough | None | `uuid5(CAPS_COMMAND, <input>)` |
-| `cmd_lanes` | Owner | Root-owned lane file | Lane list with local time | `⚙️ /lanes · handled by the adapter, no model turn` | `uuid5(LANES_COMMAND, <input>)` |
+| `cmd_caps` | Everyone | Constant | Says that the list no longer exists | None | `uuid5(CAPS_COMMAND, <input>)` |
 
-Non-owners get a fixed denial for every command except `/help`. A command
-found started after a restart answers that it may or may not have applied.
+Non-owners get a fixed denial for every command except `/help` and `/caps`.
+A command found started after a restart runs again.
 The pinned adapter posts goal changes to `goals/sources`, which Core does not
 route, so goal changes currently answer `Goals are not available right now.`
 
@@ -191,12 +188,9 @@ commits a captured command as an admitted message whose inbox row is retired,
 without a queue intent. `egress::command_answers` answers it through the
 producer: reply input `uuid5(<command namespace>, <Core message id>)`
 registered first as the `started` mark, the handler of `egress::commands` with
-Core's in-process status, caps, goals and tasks reads and changes (the
+Core's in-process status, goals and tasks reads and changes (the
 command message is the change's source message, so no `goals/sources` route is
-needed), then a notice final on the route path. `/model`, `/switch` and
-`/lanes` call host-tool capabilities through `egress::host_tools`; without a
-gateway they answer like an adapter host without the tool, and `/lanes` is
-captured only in a chat granted `orkestr.coordinator-lanes`.
+needed), then a notice final on the route path.
 
 ### Relay and V1 outputs on the same route
 
@@ -294,13 +288,8 @@ R-J uses migration **0145** for every W3 schema change. It applies after
   policy updates advance the revision.
 - `message_local_origins` records the V1-local origin and mirror decision at
   admission. UTF-8 byte ranges reference the original request in the admitted text.
-- `capability_core_calls` and `capability_core_call_results` keep the
-  owner-message authority, claim and bounded result for Core-initiated
-  host calls. The Root broker uses the private capability socket and
-  checks the installed `orkestr.whatsapp-model-switch` package. Its runner accepts Core
-  calls from the configured owner, validates the adapter's argument shape,
-  and runs the pinned Host tool under the same deadline. Deployment needs
-  the reviewed capability packages and explicit owner grants.
+- `capability_core_calls` and `capability_core_call_results` are empty and
+  unused. They belonged to a capability runtime that was never switched on.
 - `native_attach_hold_intervals` imports the Root attach receipts.
   `production_held_input_releases` records a Stop release in the writer
   transaction that returns the input to the queue. The latest hold or

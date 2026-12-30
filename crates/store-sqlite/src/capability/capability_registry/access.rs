@@ -80,10 +80,12 @@ impl Store {
             let manifest = row.manifest()?;
             let eligible_chat = chat_ref(conversation);
             let declared = &manifest.v1().grants.chats;
-            let whatsapp_owner_scope = matches!(id.as_str(), core_calls::MODEL | core_calls::LANES)
-                && declared
-                    .iter()
-                    .any(|chat| chat.as_str() == "chat:whatsapp-owner")
+            let whatsapp_owner_scope = matches!(
+                id.as_str(),
+                "orkestr.whatsapp-model-switch" | "orkestr.coordinator-lanes"
+            ) && declared
+                .iter()
+                .any(|chat| chat.as_str() == "chat:whatsapp-owner")
                 && sqlx::query_scalar::<_, bool>(
                     "SELECT EXISTS(SELECT 1 FROM whatsapp_ingress_bindings
                         WHERE owner_id=? AND conversation_id=? AND state='enabled')",

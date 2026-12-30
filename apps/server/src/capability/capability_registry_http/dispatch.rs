@@ -8,7 +8,6 @@ use orkestr_v2_store_sqlite::capability_registry::{
     read::TOKEN_HEADER,
 };
 
-mod core_calls;
 mod stop;
 
 const PURPOSE: &str = "capability-dispatch-v1";
@@ -165,7 +164,6 @@ fn routes(recovery: bool, version: Option<u32>, records: RecordSource) -> Router
         Some(version) => recovery_routes.merge(
             Router::new()
                 .route(START_PATH, get(ready).post(start))
-                .merge(core_calls::router())
                 .layer(Extension(Version(version))),
         ),
         None => recovery_routes,

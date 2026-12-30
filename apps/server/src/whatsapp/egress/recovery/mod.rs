@@ -215,25 +215,12 @@ pub trait CoreView {
     /// Whether the input a release cut holds can be closed. Its retirement
     /// commits with the notice, so this writes nothing.
     async fn closable(&mut self, message_id: &str) -> Result<bool, CoreError>;
-    /// The settings history the model switch tool reports.
-    async fn switch_history(&mut self) -> Vec<Value>;
-    /// Run the model switch tool with `args`.
-    async fn switch_model(&mut self, args: &[String]);
-    fn switch_pending(&self) -> bool {
-        false
-    }
-    fn save_switch_plan(&mut self, _plan: &Value) {}
-    async fn stored_switch_plan(&mut self) -> Option<Value> {
-        None
-    }
     /// `GET /execution?run_id=`: the Deep status of one run.
     async fn deep_status(&mut self, run_id: &str) -> Result<Option<Value>, CoreError>;
     /// `GET /steering/<key>`: Core's delivery state of one steer.
     async fn steering(&mut self, request_key: &str) -> Result<Option<Value>, CoreError>;
     /// Claim the per-chat alert cooldown of `model` (one per hour).
     async fn claim_model_alert(&mut self, model: &str, now: f64) -> bool;
-    /// Reserve the one model recovery of a window.
-    async fn reserve_model_recovery(&mut self, window_id: &str) -> bool;
     /// One input row of the binding.
     async fn row(&mut self, remote_id: &str) -> Option<InputState>;
     /// Open rows queued behind `remote_id`, in queue order (at most 64).
