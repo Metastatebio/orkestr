@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 SPEC = importlib.util.spec_from_file_location(
-    "grant_provision", Path(__file__).resolve().parents[1] / "grant_provision.py")
+    "agent_timer_provision", Path(__file__).resolve().parents[1] / "agent_timer_provision.py")
 PROV = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PROV)
 

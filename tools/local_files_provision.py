@@ -49,7 +49,7 @@ ProvisionError, private_json, valid_grant_file, install = (
     _TIMER.ProvisionError, _TIMER.private_json, _TIMER.valid_grant_file, _TIMER.install)
 
 
-class Api(_TIMER._BASE.Api):
+class Api(_TIMER.CoreApi):
     def grant(self, conversation):
         return self.call('GET', f'/api/v2/conversations/{conversation}/local-files-grant')
 
