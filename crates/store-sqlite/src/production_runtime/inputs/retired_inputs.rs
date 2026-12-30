@@ -302,8 +302,5 @@ pub(super) async fn retire_inbox_row(
 }
 
 #[cfg(test)]
-#[path = "retired_inputs/migration_fixture.rs"]
-pub(super) mod migration_fixture;
-#[cfg(test)]
 #[path = "retired_inputs/tests.rs"]
 mod tests;

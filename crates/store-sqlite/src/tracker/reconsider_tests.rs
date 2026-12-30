@@ -1,30 +1,6 @@
 //! Retry fairness and atomic failure of extracted evidence.
 use super::*;
 
-fn reply() -> TrackerEventInput {
-    let mut value = event(
-        TrackerEventKind::InterviewInvite,
-        "Unknown company",
-        None,
-        2000,
-    );
-    value.message_ref = Some("222222222222222222222222".into());
-    value.requires_thread = true;
-    value.thread_refs = vec!["111111111111111111111111".into()];
-    value
-}
-
-fn sent() -> TrackerEventInput {
-    let mut value = event(
-        TrackerEventKind::Applied,
-        "Fabrikam",
-        Some("Engineer"),
-        1000,
-    );
-    value.message_ref = Some("111111111111111111111111".into());
-    value
-}
-
 #[tokio::test]
 async fn pending_reconsideration_rotates_past_an_unmatched_first_page() {
     let c = Case::new().await;

@@ -474,6 +474,31 @@ async fn abandoned_conversation_resumes_its_native_session_in_a_successor_window
     assert_eq!(metadata.binding().generation, p.deep.binding.generation + 1);
 }
 
+async fn queue(store: &Store, event: &EventId) -> (String, String, Option<String>) {
+    sqlx::query_as(
+        "SELECT state,request_key,window_id FROM execution_window_queue WHERE event_id=?",
+    )
+    .bind(event.to_string())
+    .fetch_one(&store.pool)
+    .await
+    .unwrap()
+}
+
+async fn retire_old(store: &Store, w: &Window) {
+    store
+        .retire_owner_input_for_browser(
+            &w.browser_credential,
+            &w.f.conversation,
+            &w.old.input_message_id,
+            &orkestr_v2_contracts::OwnerInputRetirementRequest {
+                request_key: "synthetic:retire-old-input".into(),
+                reason: "Synthetic old input must never replay".into(),
+            },
+        )
+        .await
+        .unwrap();
+}
+
 #[path = "stranded_tests/stranded_decision_tests.rs"]
 mod decisions;
 

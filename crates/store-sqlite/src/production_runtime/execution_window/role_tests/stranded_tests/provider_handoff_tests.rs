@@ -27,21 +27,6 @@ fn request(w: &Window) -> ProviderHandoffRequest {
     }
 }
 
-async fn retire_old(store: &Store, w: &Window) {
-    store
-        .retire_owner_input_for_browser(
-            &w.browser_credential,
-            &w.f.conversation,
-            &w.old.input_message_id,
-            &orkestr_v2_contracts::OwnerInputRetirementRequest {
-                request_key: "synthetic:retire-old-input".into(),
-                reason: "Synthetic old input must never replay".into(),
-            },
-        )
-        .await
-        .unwrap();
-}
-
 #[tokio::test]
 async fn provider_handoff_database_failure_rolls_back_settings_and_binding_retirement() {
     let p = pending().await;

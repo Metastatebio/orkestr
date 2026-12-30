@@ -1,4 +1,31 @@
-use super::{upgrade::populated_payload_prefix, *};
+use super::*;
+
+/// Oldest published schema of each public release line: version 84 is the
+/// `v2.0.0-beta.4` to `v2.0.0-beta.6` images, version 135 the first public
+/// source of this repository. An older database cannot exist outside a test.
+const SUPPORTED_STARTS: [i64; 2] = [84, 135];
+
+async fn populated_payload_prefix(dir: &Directory) -> SqliteConnection {
+    let mut conn = populated_dispatch_prefix(dir).await;
+    for migration in sqlx::migrate!("./migrations").iter().skip(4).take(10) {
+        conn.apply(migration).await.unwrap();
+    }
+    sqlx::raw_sql("INSERT INTO projects(id,owner_id,request_key,payload_digest,name) VALUES('production-project','owner','project-key','digest','Synthetic');
+    INSERT INTO conversations(id,owner_id,project_id,sequence) VALUES('production-conversation','owner','production-project',3);
+    INSERT INTO messages VALUES('production-message','owner','production-conversation','production-input','digest','synthetic','owner',1);
+    INSERT INTO events(id,owner_id,conversation_id,message_id,sequence) VALUES('production-input-event','owner','production-conversation','production-message',1);
+    INSERT INTO session_bindings(id,owner_id,conversation_id,role,provider_kind,provider_namespace,native_session_id,state) VALUES('production-session','owner','production-conversation','deep','codex','synthetic','production-native','busy');
+    INSERT INTO production_supervisors VALUES('production-context','owner','codex','synthetic','key','production-incarnation',1,9999999999999);
+    INSERT INTO production_readiness VALUES('production-session','production-context','production-incarnation','synthetic-v1','ready','digest');
+    INSERT INTO production_runs VALUES('production-run','production-context','production-incarnation','owner','production-conversation','production-session','production-native','codex',1,'production-message','production-input-event',1,1,'production-key','digest',1,1,9999999999999,1,'awaiting_acceptance','delivery_unknown',NULL,NULL,NULL);
+    INSERT INTO production_run_leases VALUES('production-run',1,9999999999999,1,'execution');
+    INSERT INTO reasoning_inbox(conversation_id,sequence,message_id,event_id,state,claimant_session_id,claim_generation,claim_deadline_ms,admitted_run_id) VALUES('production-conversation',1,'production-message','production-input-event','consumed','production-session',1,9999999999999,'production-run');
+    INSERT INTO events(id,owner_id,conversation_id,sequence,kind,schema_version) VALUES('progress','owner','production-conversation',2,'provider_observed',8),('completion','owner','production-conversation',3,'provider_observed',5);
+    INSERT INTO outbox(event_id) VALUES('production-input-event'),('progress'),('completion');
+    INSERT INTO production_observations VALUES('progress','production-run',1,'progress-digest','progress',1,1,'running'),('completion','production-run',2,'completion-digest','completed_proposal',1,1,'awaiting_acceptance');
+    INSERT INTO production_payloads VALUES('payload','progress','owner','production-conversation','production-run','synthetic progress');").execute(&mut conn).await.unwrap();
+    conn
+}
 
 async fn capture(conn: &mut SqliteConnection) -> BTreeMap<String, (Vec<String>, Vec<String>)> {
     let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -28,7 +55,7 @@ async fn selected(
         .collect::<Vec<_>>()
         .join(" || '|' || ");
     let filter = if table == "_sqlx_migrations" {
-        format!(" WHERE version<={}", prefix.unwrap_or(50))
+        format!(" WHERE version<={}", prefix.unwrap_or(i64::MAX))
     } else {
         String::new()
     };
@@ -41,10 +68,8 @@ async fn selected(
 }
 
 #[tokio::test]
-async fn populated_prefixes_copy_first_edges_to_50_preserve_rows_and_rollback_source() {
-    for prefix in [
-        14, 17, 31, 33, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
-    ] {
+async fn supported_starts_upgrade_a_copy_and_keep_every_row_and_the_source() {
+    for prefix in SUPPORTED_STARTS {
         let dir = Directory::new();
         let mut conn = populated_payload_prefix(&dir).await;
         for migration in sqlx::migrate!("./migrations")

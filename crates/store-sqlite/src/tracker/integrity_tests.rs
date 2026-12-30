@@ -1,30 +1,6 @@
 //! Immutable history, bounded late evidence and source/row scope fences.
 use super::*;
 
-fn reply() -> TrackerEventInput {
-    let mut value = event(
-        TrackerEventKind::InterviewInvite,
-        "Unknown company",
-        None,
-        2000,
-    );
-    value.message_ref = Some("222222222222222222222222".into());
-    value.requires_thread = true;
-    value.thread_refs = vec!["111111111111111111111111".into()];
-    value
-}
-
-fn sent() -> TrackerEventInput {
-    let mut value = event(
-        TrackerEventKind::Applied,
-        "Fabrikam",
-        Some("Engineer"),
-        1000,
-    );
-    value.message_ref = Some("111111111111111111111111".into());
-    value
-}
-
 #[tokio::test]
 async fn reply_before_sent_is_retained_then_applied_once_without_replaying_drops() {
     let c = Case::new().await;

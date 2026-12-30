@@ -62,16 +62,7 @@ impl Store {
             .await
             .map_err(db)?,
         };
-        // A pre-ledger upgrade fixture cannot carry numbered reply context.
-        #[cfg(test)]
-        let legacy =
-            super::execution_window::provider_handoff_migration_fixture::legacy_dispatch_fixture(
-                &mut tx,
-            )
-            .await?;
-        #[cfg(not(test))]
-        let legacy = false;
-        let answers = if legacy || claim.provider.run.role == Role::Worker {
+        let answers = if claim.provider.run.role == Role::Worker {
             Vec::new()
         } else {
             crate::ledger::whatsapp_turn::answers_for_dispatch(
