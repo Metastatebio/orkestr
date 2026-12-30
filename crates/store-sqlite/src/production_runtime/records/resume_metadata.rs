@@ -138,7 +138,6 @@ impl Store {
             || c.owner != grant.context.owner
             || c.namespace != grant.context.namespace
             || c.provider != grant.context.provider
-            || grant.parent_run.is_some()
             || !matches!(grant.binding.role, Role::Deep | Role::Fast)
             || grant.binding.state != SessionState::Ready
             || grant.binding.provider_kind != c.provider

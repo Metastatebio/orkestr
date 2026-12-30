@@ -1,8 +1,8 @@
 //! Pure live-map presentation: activity rules, filtering and labels. The map is
 //! observation only; nothing here starts, stops or routes work.
 use orkestr_v2_contracts::{
-    runtime::RunState, ExecutionPhase, ExecutionWindowState, HostLiveMapStatus, LiveAgent,
-    LiveConversation, LiveMap, LiveRole, LiveSession, LiveView,
+    ExecutionPhase, ExecutionWindowState, HostLiveMapStatus, LiveAgent, LiveConversation, LiveMap,
+    LiveRole, LiveSession, LiveView,
 };
 
 /// Poll cadence for the Live map page.
@@ -175,18 +175,6 @@ pub fn phase_label(phase: ExecutionPhase) -> &'static str {
         ExecutionPhase::Completed => "finished",
         ExecutionPhase::Failed => "failed",
         ExecutionPhase::Blocked => "blocked",
-    }
-}
-pub fn run_label(state: RunState) -> &'static str {
-    match state {
-        RunState::Starting => "starting",
-        RunState::Running => "running",
-        RunState::CancelRequested => "stopping",
-        RunState::Cancelled => "stopped",
-        RunState::Blocked => "blocked",
-        RunState::Failed => "failed",
-        RunState::AwaitingAcceptance => "awaiting acceptance",
-        RunState::Succeeded => "finished",
     }
 }
 pub fn window_label(state: ExecutionWindowState) -> &'static str {

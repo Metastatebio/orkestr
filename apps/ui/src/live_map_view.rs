@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use orkestr_v2_contracts::{LiveConversation, LiveMap, LiveRole};
 use orkestr_v2_ui::{
     live_map::{
-        ago, conversation_active, host_status, kind_label, phase_label, run_label, short_id,
+        ago, conversation_active, host_status, kind_label, phase_label, short_id,
         unlinked_conversations, views, window_label, SessionRow, ViewRow, REFRESH_MS,
     },
     session_scope::SessionScope,

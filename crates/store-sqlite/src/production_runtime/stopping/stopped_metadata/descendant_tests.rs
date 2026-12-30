@@ -134,9 +134,12 @@ async fn stopped_resume_checks_pending_descendants_at_issue_fence_and_confirm() 
 #[tokio::test]
 async fn stopped_parent_with_confirmed_unresolved_worker_setup_cannot_resume() {
     let f = setup().await;
-    // This helper confirms an actual distinct Worker metadata binding but does
-    // not admit its run. A stopped parent is insufficient to settle that setup.
-    let (parent, _) = crate::production_runtime::worker::tests::running(&f).await;
+    // A stored worker session that was confirmed but never got a run. A stopped
+    // parent is insufficient to settle that setup.
+    let parent = running(&f).await;
+    stored_workers::confirmed(&f.handle, &parent.run.run_id, "unresolved")
+        .await
+        .unwrap();
     let cancel = f
         .handle
         .request_cancel(&f.owner, &parent.run.run_id, "stop-with-setup")
