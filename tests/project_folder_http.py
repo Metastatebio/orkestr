@@ -72,14 +72,14 @@ class ProjectRehearsal(host.HostRehearsal):
                         ['-Rdm', f'u::rwx,u:{UID}:rwx,g::---,o::---', str(folder)],
                         ['-m', f'u:{UID}:--x,g::---,o::---', str(folder.parent)]):
             subprocess.run(['/usr/bin/setfacl', *command], check=True, capture_output=True)
-        # Every start of the native reads the folder with Git, changes a file and commits it.
+        # In every turn the native reads the folder with Git, changes a file and commits it.
         source = self.fixture.root / 'synthetic-managed-host.c'; text = source.read_text()
         work = ('exec </dev/null >/dev/null 2>&1; cd ' + str(folder) + ' && test \\"$(git status --porcelain)\\" = \\"\\" && '
                 'git log -1 && echo more >> notes.txt && git add notes.txt && '
                 'git -c user.name=Synthetic -c user.email=fixture@example.invalid commit -qm native')
-        mark = '    ++instance; save(); record("spawn", 0, 0);'
+        mark = '            char mode[32]; read_fixed("mode", mode, sizeof(mode));'
         assert text.count(mark) == 1
-        text = text.replace(mark, '    if (system("' + work + '")) return 77;\n' + mark)
+        text = text.replace(mark, '            if (system("' + work + '")) return 77;\n' + mark)
         source.write_text(text)
         subprocess.run(['/usr/bin/cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
             '-DORKESTR_TEST_AUTHORITY_CORE=' + json.dumps(str(self.package.data / 'core.sqlite3')),
@@ -233,7 +233,7 @@ def phase(state, binary, turns, report):
         assert case.grants() == case.expected_grants, case.grants()
         assert [len(rows) for rows in case.expected_grants] == [1, 1]
         result['commits'] = len(git(case.project, 'rev-list', 'HEAD').split()) - before
-        assert result['commits'] >= 1, 'the native committed nothing in the folder'
+        assert result['commits'] == len(turns), result
         assert git(case.project, 'status', '--porcelain') == ''
         assert case.project.stat().st_uid == PROJECT_UID
         result['release'] = json.loads((case.fixture.package / 'manifest.json').read_text())['source_commit']
