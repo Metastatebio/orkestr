@@ -12,7 +12,6 @@ from .contract import Refused,canonical,require,unique
 from .managed_ingress import MAX_PACKET,packet,source
 from .managed_socket_owner import socket_owner
 from . import managed_capabilities,managed_context
-from .managed_workers import NAMES,advertisements
 
 def tools(ingress,scope):
     result=[];desk=ingress.manager.desk
@@ -31,10 +30,6 @@ def tools(ingress,scope):
             'required':['action','resource','summary'],'additionalProperties':False},
         'annotations':{'readOnlyHint':False,'destructiveHint':True,'idempotentHint':False,'openWorldHint':True}})
     result.append(managed_capabilities.advertisement())
-    selected=advertisements()
-    if not getattr(getattr(ingress.manager,'package',None),'runtime',{}).get('managed_workers'):
-        selected=selected[:1]
-    result.extend(selected)
     return result
 
 
@@ -148,19 +143,12 @@ class Peer:
             self.result({'content':[{'type':'text','text':canonical(value).decode()}],
                          'structuredContent':value,'isError':False})
             self.metadata_done=True;return None
-        require(type(name) is str and name in (*NAMES,'orkestr_desk_login','orkestr_root_request_submit'),'managed_mcp_tool')
+        require(type(name) is str and name in ('orkestr_desk_login','orkestr_root_request_submit'),'managed_mcp_tool')
         # The native's RPC correlation, not a model-selected key, is stable
         # across an exact transport retry. Core additionally binds the live run.
         request_key='mcp:'+hashlib.sha256(canonical([self.call,name])).hexdigest()
-        operation=NAMES.get(name,'desk_login' if name=='orkestr_desk_login' else 'root_request_submit')
-        try:
-            return packet(canonical({'version':1,'request_key':request_key,'operation':operation,'arguments':arguments}))
-        except Refused:
-            if name not in NAMES:raise
-            result={'kind':'native_worker_refusal','reason':'invalid_task_data','created':False}
-            self.result({'content':[{'type':'text','text':canonical(result).decode()}],
-                'structuredContent':result,'isError':True})
-            self.metadata_done=True;return None
+        operation='desk_login' if name=='orkestr_desk_login' else 'root_request_submit'
+        return packet(canonical({'version':1,'request_key':request_key,'operation':operation,'arguments':arguments}))
 
     def send_http(self,status,body):
         self.authenticate()  # No cached identity across a helper/owner wait.
@@ -179,11 +167,6 @@ class Peer:
         failed=value['state']!='completed' or (type(value['result']) is dict and value['result'].get('kind')=='desk_helper'
                                               and value['result'].get('state')!='helper_completed')
         result={'content':[{'type':'text','text':text}],'isError':failed}
-        if type(value['result']) is dict and value['result'].get('kind') in ('native_worker_task','native_worker_capability'):
-            result['structuredContent']=value['result']
-            if value['result'].get('kind')=='native_worker_capability':
-                result['isError']=value['state']!='completed' or (self.tool=='orkestr_worker_submit'
-                    and value['result'].get('state')!='ready')
         self.result(result)
 
     def refuse(self,state,answer):

@@ -7,7 +7,6 @@ are deliberately outside this incremental manifest's coverage.
 from .contract import identifier, require
 from .managed_budget import DEFAULTS
 from .managed_ingress import MAX_CONNECTIONS
-from .managed_workers import NAMES
 
 NAME = 'orkestr_capabilities'
 
@@ -34,7 +33,7 @@ def manifest(scope, registered, limits=None):
     provider = scope['provider']
     require(provider in ('codex', 'claude'), 'managed_capability_provider')
     names = [tool['name'] for tool in registered]
-    known = {NAME, 'orkestr_desk_login', 'orkestr_root_request_submit', *NAMES}
+    known = {NAME, 'orkestr_desk_login', 'orkestr_root_request_submit'}
     require(len(names) == len(set(names)) and set(names) <= known
             and NAME in names, 'managed_capability_registry')
     capabilities = []
@@ -68,4 +67,4 @@ def manifest(scope, registered, limits=None):
                    'requires_live_original_native': True,
                    'requires_service_uptime': True},
         'uncovered': ['native_timers', 'delivery', 'managed_browser',
-                      'files_workspace_git', 'provider_availability', 'delegated_workers']}
+                      'files_workspace_git', 'provider_availability']}

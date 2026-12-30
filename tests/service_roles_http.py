@@ -105,30 +105,8 @@ def run(case):
     assert len(initial) == 2 and {row["role"] for row in initial} == {"fast", "deep"}
     assert len({row["session_id"] for row in initial}) == len({row["native_session_id"] for row in initial}) == 2
     assert len({row["context_id"] for row in initial}) == len({row["message_id"] for row in initial}) == 1
-    tasks = path(first) + "/worker-tasks?parent_run_id=" + deep["run_id"]
-    wait_for(lambda: expect(case, tasks)["can_create"], "owned Worker task scheduler")
-    exact = ready(case, first, "deep", "running", run=deep["run_id"])
-    # Observe the original live native before allowing its immediate proposal
-    # retirement. Namespace trace rows are locators, never replacement witnesses.
-    case.fixture.write_private(case.workspaces["worker-0"] / "mode", b"hold")
-    task = expect(case, path(first) + "/worker-tasks", 200, "POST",
-                  {"parent_run_id": deep["run_id"], "expected_control_revision": exact["control_revision"],
-                   "request_key": "synthetic:worker", "title": "Synthetic Worker task",
-                   "instructions": "synthetic ordinary HTTP input 41", "lifetime_ms": 30000})
-    def task_row():
-        found = [row for row in expect(case, tasks)["tasks"] if row["task"]["task_id"] == task["task_id"]]
-        assert len(found) == 1
-        return found[0]
-    live_worker = wait_for(lambda: (row if (row := task_row())["phase"] == "running" else None),
-                           "live original Worker", 20)
-    ready(case, first, "deep", "running", run=live_worker["run_id"])
-    (case.workspaces["worker-0"] / "release-41").touch()
-    worker = wait_for(lambda: (row if (row := task_row())["phase"] == "awaiting_acceptance" else None),
-                      "real Worker proposal", 20)
-    worker_status = ready(case, first, "deep", run=worker["run_id"])
-    assert worker_status["run_id"] not in (deep["run_id"], fast["run_id"])
-    worker_receipt = accept(case, first, worker_status, "accept:worker")
-    assert status(case, first, phase="running")["run_id"] == deep["run_id"]
+    # The launch file still names four Worker places; their address is gone.
+    assert case.request(path(first) + "/worker-tasks?parent_run_id=" + deep["run_id"])[0] == 410
     # Concurrency: the second conversation opens its own window while the
     # first conversation's Deep turn is still running in its own window.
     bkey = "second:1"
@@ -219,7 +197,7 @@ def run(case):
     accept(case, third, cfast, "accept:third-fast")
     # Both remaining windows are idle; later fresh windows reclaim them inline.
     runs = case.rows("SELECT id,role,conversation_id,state,session_id,native_session_id,context_id,incarnation_id FROM production_runs ORDER BY rowid")
-    assert len(runs) == 11 and all(row["state"] == "succeeded" for row in runs)
+    assert len(runs) == 10 and all(row["state"] == "succeeded" for row in runs)
     for role in ("deep", "fast"):
         rows = [row for row in runs if row["role"] == role and row["conversation_id"] == first]
         assert len(rows) == 3
@@ -236,7 +214,8 @@ def run(case):
             assert other["native_session_id"] != rows[0]["native_session_id"]
             assert other["context_id"] not in {row["context_id"] for row in rows}
     trace = case.trace()
-    assert len([row for row in trace if row["kind"] == "turn"]) == 11
+    assert len([row for row in trace if row["kind"] == "turn"]) == 10
+    assert {row["role"] for row in trace} == {"deep", "fast"}, "a Worker place was started"
     for role in ("deep", "fast"):
         setups = 4 if role == "fast" else 3
         assert [row["resumed"] for row in trace if row["kind"] == "ready" and row["role"] == role] == [False] * setups
@@ -249,17 +228,14 @@ def run(case):
     # has its own turns and gets only Deep's answer accepted since.
     update = [row["digest_text"] for row in digests if row["run_id"] == afast["run_id"]]
     assert len(update) == 1 and update[0].startswith("Conversation update since your previous turn"), update
-    assert case.rows("SELECT count(*) AS n FROM production_acceptances") == [{"n": 11}]
-    from service_roles_retention import run as retained_workers
-    retention = retained_workers(case)
+    assert case.rows("SELECT count(*) AS n FROM production_acceptances") == [{"n": 10}]
     case.stop()
     final = windows(case)
-    assert len(final) == 5 and all(row["state"] == "closed" for row in final)
+    assert len(final) == 3 and all(row["state"] == "closed" for row in final)
     manager = case.rows("SELECT conversation,generation,state FROM windows ORDER BY rowid", manager=True)
-    assert len(manager) == 5 and all(row["state"] == "retired" for row in manager)
+    assert len(manager) == 3 and all(row["state"] == "retired" for row in manager)
     return {"windows": final, "manager": manager, "runs": runs, "trace": trace,
-            "first_acceptances": [worker_receipt, fast_receipt, deep_receipt],
-            "retained_worker_cases": retention}
+            "first_acceptances": [fast_receipt, deep_receipt]}
 
 
 if __name__ == "__main__":

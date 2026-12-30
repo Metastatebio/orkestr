@@ -553,7 +553,7 @@ class Manager:
                     # control request or acquires its durable writer fence.
                     deadline = accepted + MANAGED_REPLY_SECONDS
                 elif request["operation"] in ("managed_pending", "managed_run_open", "managed_consume",
-                                               "managed_poll", "managed_renew", "managed_result", "managed_worker_reply", "managed_worker_bind"):
+                                               "managed_poll", "managed_renew", "managed_result"):
                     # A consumed capability can commit before a delayed ACK.
                     # Share Core's bounded control allowance; capability expiry,
                     # receive budget, run leases and cleanup bounds stay fixed.

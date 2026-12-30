@@ -101,12 +101,12 @@ class Rehearsal:
                         '-DORKESTR_TEST_AUTHORITY_CORE='+json.dumps(str(self.package.data/'core.sqlite3')),
                         *(['-DORKESTR_TEST_ATTACHMENT=1','-DORKESTR_TEST_OTHER_ATTACHMENT='+
                            json.dumps(str(self.other_export/'fixture.txt'))] if attachment_export else []),
-                        str(ROOT/('tests/service_roles_native.c' if provider=='workers' else
+                        str(ROOT/('tests/service_roles_native.c' if provider=='roles' else
                                   'tests/selected_codex_roles_native.c')),'-o',str(self.package.root/'native')],
                        check=True,capture_output=True,env={'PATH':'/usr/bin:/bin'})
         os.chown(self.package.root/'native',0,GID);(self.package.root/'native').chmod(0o550)
         if provider=='claude':self.configure_claude()
-        if provider=='workers':self.configure_roles()
+        if provider=='roles':self.configure_roles()
         self.refresh_manifest()
 
     def configure_roles(self):
@@ -132,45 +132,8 @@ class Rehearsal:
             roles[role]={'launcher':str(launcher),'launcher_sha256':digest(launcher),'workspace':paths['workspace']}
             for path in (profile,launcher):manifest['files'][path.name]=digest(path)
         beta['roles']={'fast':roles['fast'],'workers':[roles['worker-'+str(i)] for i in range(4)]}
-        beta['legacy_companions']=True  # Historical companion/Worker fixture.
+        beta['legacy_companions']=True  # Historical companion fixture.
         beta_path.write_text(json.dumps(beta));manifest_path.write_text(json.dumps(manifest))
-        (self.fixture.workspace/'mode').write_text('hold')
-
-    def exercise_worker_reuse(self,path):
-        def launches():
-            return [value for p in (self.package.ledger_directory/'launches').glob('*.json')
-                    if (value:=json.loads(p.read_text()))['role']=='worker-0']
-        def running():
-            code,value=self.request(path+'/execution')
-            return value if code==200 and value['phase']=='running' else None
-        parent=wait(running,'live parent Deep for workers')
-        tasks=path+'/worker-tasks?parent_run_id='+parent['run_id']
-        wait(lambda:self.request(tasks)[1]['can_create'],'Core worker scheduler')
-        completed=[]
-        for number in (41,42):
-            parent=wait(running,'exact parent control revision')
-            code,task=self.request(path+'/worker-tasks','POST',{'parent_run_id':parent['run_id'],
-                'expected_control_revision':parent['control_revision'],'request_key':'split-worker:'+str(number),
-                'title':'Synthetic split Worker','instructions':'synthetic ordinary HTTP input '+str(number),
-                'lifetime_ms':30000})
-            assert code==200,(code,task)
-            def done():
-                assert not self.pump_errors,self.pump_errors
-                code,value=self.request(tasks);assert code==200,(code,value)
-                row=next(row for row in value['tasks'] if row['task']['task_id']==task['task_id'])
-                return row if row['phase']=='completed' else None
-            completed.append(wait(done,'accepted fresh worker slot reuse',seconds=30))
-            def reaped():
-                rows=launches()
-                return rows if len(rows)==number-40 and all(row['state']=='exited' and
-                    not exists({'pid':row['proxy_pid'],'start':row['proxy_start'],'uid':self.package.authority_uid})
-                    for row in rows) else None
-            wait(reaped,'exact worker-0 proxy and real tree reap',seconds=15)
-        rows=launches()
-        assert len({row['setup']['session_id'] for row in rows})==2
-        self.worker_setups=[row['setup'] for row in rows]
-        (self.fixture.workspace/'release-1').touch()
-        return completed
 
     def configure_claude(self):
         """Fixed synthetic Claude with executor NNP and real Core-read denial."""
@@ -366,7 +329,6 @@ while True:time.sleep(1)
             {})
         assert status==201,(status,window)
         if self.fault_orphan:return self.fault_result()
-        workers=self.exercise_worker_reuse(path) if self.provider=='workers' else []
         core=self.package.data/'core.sqlite3'
         def accepted():
             assert not self.pump_errors,self.pump_errors
@@ -409,7 +371,6 @@ while True:time.sleep(1)
                     server_sha256=self.server_sha256,core_run_id=row[0],core_run_state=row[1],native_session_id=row[2],
                     authority_uid=self.package.authority_uid,executor_uid=UID,managed_children=children,
                     synthetic_native_turns=sum(r['kind']=='turn' for r in records),
-                    worker_reuse_count=len(workers),worker_setups=getattr(self,'worker_setups',[]),
                     scoped_attachment_read_only=self.attachment_export,
                     claude_preferences_and_read_only_fast=self.provider=='claude',
                     provider=self.provider,actual_provider=False,live_activation=False,production_startup_gate_bypassed_only_in_test=True)
@@ -463,7 +424,7 @@ while True:time.sleep(1)
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary');parser.add_argument('--report',required=True)
-    parser.add_argument('--provider',choices=('codex','claude','workers'),default='codex')
+    parser.add_argument('--provider',choices=('codex','claude','roles'),default='codex')
     parser.add_argument('--attachment-export',action='store_true')
     parser.add_argument('--fault-orphan',action='store_true')
     args=parser.parse_args();assert os.geteuid()==0,'root-only synthetic test'

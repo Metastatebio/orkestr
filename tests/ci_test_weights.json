@@ -14,16 +14,13 @@
  "tests": {
   "production_runtime::execution_window::role_tests::stranded::failures::property::every_stranded_shape_becomes_terminal_after_the_grace": 230,
   "production_runtime::execution_window::role_tests::stranded::failures::property::every_stranded_shape_becomes_terminal_within_the_grace_once_the_owner_accepts": 230,
-  "owner_worker_budgets_preserve_deadlines_and_stop": 153,
   "ordinary_durable_timer_binary_logout_restart_crash_and_revocation": 72,
   "same_owned_process_survives_natural_lease_and_original_control_still_stops": 69,
   "steering_is_scoped_durable_and_never_replayed_after_uncertainty": 60,
   "production_runtime::process_tests::actual_process_crashes_preserve_atomic_ack_and_never_reissue_dispatch": 55,
   "containment::tests::durable_races::natural_store_deadline_expiry_fences_owned_child_without_clock_override": 54,
-  "worker_original_reap_proofs_survive_parent_lifecycle": 47,
   "ordinary_fast_presentation_continuation_stop_restart_and_revocation": 43,
   "ordinary_http_dispatch_progress_acceptance_and_revocation": 43,
-  "worker_original_proofs_allow_only_fresh_stopped_continuation": 38,
   "claude_stop_requires_terminal_reap_and_preserves_held_inputs": 34,
   "owner_tasks_have_distinct_native_bindings_bounded_dispatch_and_durable_control": 30,
   "ordinary_fast_stopped_restart_and_unproven_restart_refusals": 29,
@@ -38,11 +35,8 @@
   "database_aliases_are_refused_without_mutation": 11,
   "idle_broker_loss_reaps_without_fabricating_durable_authority": 10,
   "recovering_timer_authority_cannot_fire_alongside_a_successor": 8,
-  "parent_proposal_cleans_workers_without_acceptance_or_new_dispatch": 7,
-  "two_live_parent_worker_tasks_preserve_scope_and_independent_control": 6,
   "authenticated_execution_projection": 5,
   "expired_timer_authority_recovers_in_the_same_server": 5,
-  "mounted_worker_discovery_requires_current_cookie_and_exact_scope": 3,
   "resource_health_http": 3
  }
 }

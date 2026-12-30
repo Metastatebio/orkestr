@@ -1,8 +1,8 @@
 """Default single-agent fresh/resumed windows with actual Core and Root custody.
 
 Disposable synthetic providers only. Retains old launcher inventory and Claude's
-old Fast setting, but never opts into legacy composition. Codex also exercises
-two explicit Worker tasks through their original scoped lifecycle.
+old Fast setting, but never opts into legacy composition. The Codex launch file
+still names the four Worker places of an earlier release; nothing starts them.
 """
 import argparse
 import hashlib
@@ -16,14 +16,12 @@ from identity_split_host_http import HostRehearsal
 
 class SingleAgentRehearsal(ResumeRehearsal):
     def __init__(self, binary, provider, managed_host=False):
-        # The Worker fixture configures the full historical role inventory.
-        # Its parent Deep owns explicit Worker tasks; they are not companions.
-        super().__init__(binary, 'workers' if provider == 'codex' and not managed_host else provider)
+        # The roles fixture configures the full historical role inventory.
+        super().__init__(binary, 'roles' if provider == 'codex' and not managed_host else provider)
         self.selected_provider = provider
         self.managed_host_case = managed_host
         if managed_host:
-            # The same configured Worker inventory is retained. This case
-            # exercises host-native lifecycle, not the bounded Worker sandbox.
+            # The same historical role inventory with the host-native lifecycle.
             self.configure_roles()
             (self.fixture.workspace / 'mode').write_text('complete')
         path = self.package.root / 'beta.json'
@@ -33,41 +31,30 @@ class SingleAgentRehearsal(ResumeRehearsal):
         self.refresh_manifest()
         assert 'legacy_companions' not in self.package.beta
 
-    def exercise_worker_reuse(self, path):
-        completed = super().exercise_worker_reuse(path)
-        # Only the first owner turn is held while its two Workers finish.
-        # Later resumed turns must use the ordinary completion protocol;
-        # release-1 cannot release the native's per-input holds for 2 and 3.
-        (self.fixture.workspace / 'mode').write_text('complete')
-        return completed
-
     def run(self):
         report = super().run()
         runs = self.rows('SELECT id,role,state,native_session_id FROM production_runs')
         claims = self.claims()
         assert runs and all(row['state'] == 'succeeded' for row in runs), runs
-        assert not any(row['role'] == 'fast' for row in runs), runs
-        assert not any(row['role'] == 'fast' for row in claims), claims
+        assert {row['role'] for row in runs} == {'deep'}, runs
+        assert not any(row['role'] == 'fast' or row['role'].startswith('worker') for row in claims), claims
         deep = [row for row in runs if row['role'] == 'deep']
         assert len(deep) == 3 and len({row['native_session_id'] for row in deep}) == 1
         accepted = self.rows('SELECT a.run_id FROM production_acceptances a '
                              'JOIN production_runs r ON r.id=a.run_id WHERE r.role=\'deep\'')
         assert {row['run_id'] for row in accepted} == {row['id'] for row in deep}
         assert all(row['state'] == 'exited' for row in claims), claims
-        if self.selected_provider == 'codex' and not self.managed_host_case:
-            assert report['worker_reuse_count'] == 2, report
-            assert len([row for row in runs if row['role'] == 'worker']) == 2
-        elif self.selected_provider == 'claude':
+        if self.selected_provider == 'claude':
             trace = self.fixture.root / 'claude-workspace/claude-peer.jsonl'
             events = [json.loads(line) for line in trace.read_text().splitlines()]
             assert not any(row.get('read_only') for row in events if row['kind'] == 'spawn')
         code, capabilities = self.request('/api/v2/conversations/' + self.conversation + '/intelligence')
         assert code == 200 and not capabilities['fast']['configured'], (code, capabilities)
-        assert capabilities['worker']['configured'] == (self.selected_provider == 'codex')
+        assert not capabilities['worker']['configured'], capabilities
         report.update(provider=self.selected_provider, single_agent_default=True,
                       fast_core_runs=0, fast_root_launches=0, accepted_owner_turns=3,
                       original_native_history_preserved=True, original_inputs_replayed=False,
-                      bounded_workers_exercised=not self.managed_host_case and self.selected_provider == 'codex',
+                      worker_core_runs=0, worker_root_launches=0,
                       actual_provider=False, live_activation=False)
         return report
 
@@ -81,7 +68,7 @@ def main():
     parser.add_argument('binary')
     parser.add_argument('--provider', choices=('codex', 'claude'), required=True)
     parser.add_argument('--managed-host', action='store_true',
-                        help='Codex host-native lifecycle only; no bounded Worker acceptance claim')
+                        help='Codex host-native lifecycle only')
     parser.add_argument('--report', required=True)
     args = parser.parse_args()
     assert os.geteuid() == 0, 'explicit disposable Root fixture only'

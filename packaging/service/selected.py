@@ -25,7 +25,6 @@ from release import final_bindings, wrapper
 import selected_roles
 import selected_managed
 import selected_resources
-import selected_native_workers
 
 
 def encoded(value):
@@ -88,7 +87,7 @@ def pair_bytes(plan):
     return pair
 
 
-OPTIONAL = {'resource_namespace', 'agent_timer_grants', 'qualification_record', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'managed_host', 'operator_recovery', 'desk_login', 'managed_operations', 'managed_limits', 'managed_workers', 'managed_worker_execution_budget_ms', 'attachment_export_dir', 'password_rotation_ready', 'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home', 'roles', 'preserve_state', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access',
+OPTIONAL = {'resource_namespace', 'agent_timer_grants', 'qualification_record', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'managed_host', 'operator_recovery', 'desk_login', 'managed_operations', 'managed_limits', 'attachment_export_dir', 'password_rotation_ready', 'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home', 'roles', 'preserve_state', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access',
             'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing',
             'codex_default_model', 'code_mode_host', 'code_mode_host_sha256', 'claude', 'claude_quota_projection', 'codex_quota_projection', 'live_map', 'desktop_broker', 'provider_quota', 'timer_config', 'whatsapp_chats', 'v1_chat_icons_dir', 'metrics_port', 'trusted_loopback_proxy'}
 CLAUDE_PATHS = ('executable', 'account', 'workspace', 'home', 'temporary')
@@ -248,7 +247,6 @@ def prepare(plan):
     require(set(plan) - OPTIONAL == fields and
             plan['format']=='orkestr-v2-selected-service-plan-v1','closed plan required')
     optional(plan)
-    worker_runtime=selected_native_workers.runtime(plan)
     if 'managed_operations' in plan:
         require('authority_uid' in plan and plan['managed_operations'] is True,'closed split managed operations required')
     require('managed_limits' not in plan or plan.get('managed_operations') is True,
@@ -469,7 +467,6 @@ def prepare(plan):
                 runtime['managed_operations']=True
             if 'managed_limits' in plan:
                 runtime['managed_limits']=plan['managed_limits']
-            runtime.update(worker_runtime)
             if 'timer_config' in plan:
                 runtime['timer_config']=plan['timer_config']
             if 'metrics_port' in plan:

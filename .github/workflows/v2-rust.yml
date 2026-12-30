@@ -214,7 +214,6 @@ jobs:
           python3 -I -S -B -m unittest discover -s provider-broker -p test_protocol.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_model_observation.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_steer.py -v
-          python3 -I -S -B -m unittest discover -s provider-broker -p test_worker_entry.py -v
           python3 -I -S -B -m unittest discover -s provider-broker -p test_codex_quota.py -v
       - name: Claude broker codec, full-access and owned-cleanup regressions
         run: |
@@ -358,7 +357,7 @@ jobs:
       - name: Persistent Root maintenance over actual HTTP and restart
         run: |
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B tests/maintenance_restart_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source-commit "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-maintenance-restart.json"
-      - name: Shared Fast, Deep and Worker windows over real HTTP
+      - name: Shared Fast and Deep windows over real HTTP
         run: |
           sudo /usr/bin/python3 -B tests/service_roles_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-service-roles.json"
       - name: Abandoned Fast preserves the original Root-managed Deep
@@ -370,10 +369,7 @@ jobs:
         run: |
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider codex --report "$RUNNER_TEMP/v2-single-agent-codex.json"
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider claude --report "$RUNNER_TEMP/v2-single-agent-claude.json"
-      - name: Native Worker MCP across fresh and resumed primary agents
-        run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/identity_split_native_workers_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --expected-source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-native-worker-mcp.json"
-      - name: Owner auto-accept of Deep, Worker and Fast without a browser session over real HTTP
+      - name: Owner auto-accept of Deep and Fast without a browser session over real HTTP
         run: |
           sudo /usr/bin/python3 -B tests/service_auto_accept_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-auto-accept.json"
       - name: Claude Deep in execution windows over real HTTP (synthetic native)
@@ -401,7 +397,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/v2-fast-abandonment.json" ]; then
             sudo chown --no-dereference -- "$(id -u):$(id -g)" "$RUNNER_TEMP/v2-fast-abandonment.json"
           fi
-          for report in "$RUNNER_TEMP/v2-native-worker-mcp.json" "$RUNNER_TEMP/v2-single-agent-codex.json" "$RUNNER_TEMP/v2-single-agent-claude.json"; do
+          for report in "$RUNNER_TEMP/v2-single-agent-codex.json" "$RUNNER_TEMP/v2-single-agent-claude.json"; do
             if [ -f "$report" ]; then
               sudo chown --no-dereference -- "$(id -u):$(id -g)" "$report"
             fi
@@ -417,7 +413,6 @@ jobs:
             ${{ runner.temp }}/v2-password-recovery.json
             ${{ runner.temp }}/v2-maintenance-restart.json
             ${{ runner.temp }}/v2-fast-abandonment.json
-            ${{ runner.temp }}/v2-native-worker-mcp.json
             ${{ runner.temp }}/v2-single-agent-codex.json
             ${{ runner.temp }}/v2-single-agent-claude.json
           if-no-files-found: ignore
@@ -500,16 +495,7 @@ jobs:
           python3 tests/ci_test_shards.py run
           --plan "$RUNNER_TEMP/v2-evidence/shards/plan-${{ matrix.shard }}.json"
           -- cargo +1.99.1 test --locked --workspace
-      - name: Stage synthetic worker lifecycle evidence
-        if: ${{ always() }}
-        run: |
-          # Explicit report files only: never upload the candidate home or databases.
-          mkdir -p "$RUNNER_TEMP/v2-evidence/orkestr-v2-intake"
-          if [ -d "$ORKESTR_V2_HOME" ]; then
-            find "$ORKESTR_V2_HOME" -maxdepth 1 -type f \( -name 'worker-retirement-*.json' -o -name 'worker-continuation-*.json' \) \
-              -exec cp -- {} "$RUNNER_TEMP/v2-evidence/orkestr-v2-intake/" \;
-          fi
-      - name: Retain shard plan and worker lifecycle evidence
+      - name: Retain shard plan
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -567,11 +553,11 @@ jobs:
           pattern: v2-evidence-*-${{ github.run_id }}-*
           path: ${{ runner.temp }}/v2-evidence
           merge-multiple: true
-      - name: Retain synthetic worker lifecycle evidence
+      - name: Retain synthetic test evidence
         if: ${{ !cancelled() && needs.changes.outputs.documents-only != 'true' && needs.changes.outputs.queue-tested != 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: v2-worker-lifecycle-${{ github.run_id }}-${{ github.run_attempt }}
+          name: v2-test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/v2-evidence
           if-no-files-found: ignore
           retention-days: 7
