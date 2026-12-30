@@ -62,6 +62,12 @@ pub struct RecoveryEvidence {
     pub waited_until_ms: Option<i64>,
 }
 
+// A restarted observer reads this evidence for every message since the switch.
+// Each statement below therefore starts at the one message or run it asks for.
+// Joining a UNION view (`production_terminal_evidence`,
+// `production_retirement_provenance`) makes SQLite build it over every run
+// first; a plain subquery on the view's key does not. CROSS JOIN fixes the
+// join order.
 const ATTEMPT: &str = "
     SELECT m.id, e.id AS event_id, m.sequence, m.request_key, m.text,
            CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) AS admitted_ms,
@@ -72,7 +78,9 @@ const ATTEMPT: &str = "
            reconciled.window_id IS NOT NULL AS window_reconciled,
            min(w.work_deadline_ms,
                coalesce(failed.reconciled_at_ms, reconciled.reconciled_at_ms,
-                        retired.retired_at_ms, w.work_deadline_ms)) AS window_ended_ms,
+                        (SELECT p.retired_at_ms FROM production_retirement_provenance p
+                          WHERE p.prior_run_id=w.terminal_run_id),
+                        w.work_deadline_ms)) AS window_ended_ms,
            link.retry_of, fence.source_run_id, fence.source_provider,
            fence.expected_provider_generation
       FROM messages m
@@ -93,7 +101,6 @@ const ATTEMPT: &str = "
               AND direct.input_event_id=e.id ORDER BY generation DESC LIMIT 1))
       LEFT JOIN execution_window_open_failures failed ON failed.window_id=w.id
       LEFT JOIN execution_window_reconciliations reconciled ON reconciled.window_id=w.id
-      LEFT JOIN production_retirement_provenance retired ON retired.prior_run_id=w.terminal_run_id
       LEFT JOIN message_retries link ON link.message_id=m.id
       LEFT JOIN source_admission_fences fence ON fence.message_id=m.id
      WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?";
@@ -107,7 +114,7 @@ const SUCCESSORS: &str = "
         AND l.message_id IS NULL
     UNION
     SELECT m.id FROM production_runs r
-      JOIN messages m ON m.owner_id=?1 AND m.conversation_id=?2 AND m.request_key=?4||r.id
+      CROSS JOIN messages m ON m.owner_id=?1 AND m.conversation_id=?2 AND m.request_key=?4||r.id
       JOIN source_admission_fences f ON f.message_id=m.id AND f.source_run_id=r.id
       WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.message_id=?3";
 
@@ -162,7 +169,7 @@ const JOINING: &str = "
     SELECT CASE WHEN substr(m.request_key,1,length(?4))=?4
              THEN substr(m.request_key,length(?4)+1,36) ELSE m.id END
       FROM production_runs r
-      JOIN reasoning_inbox i ON i.conversation_id=r.conversation_id
+      CROSS JOIN reasoning_inbox i ON i.conversation_id=r.conversation_id
        AND i.sequence>r.scope_sequence AND i.state='consumed' AND i.admitted_run_id=r.id
        AND NOT EXISTS(SELECT 1 FROM production_steering s
                        WHERE s.event_id=i.event_id AND s.state='delivery_unknown' AND s.written_bytes=0)
@@ -173,8 +180,9 @@ const JOINING: &str = "
 const TERMINAL_MS: &str = "coalesce(
     (SELECT a.abandoned_at_ms FROM production_run_abandonments a WHERE a.run_id=r.id),
     (SELECT round(unixepoch(e.occurred_at,'subsec')*1000)
-       FROM production_terminal_evidence t JOIN events e ON e.id=t.event_id
-      WHERE t.run_id=r.id ORDER BY e.sequence DESC LIMIT 1),
+       FROM events e
+      WHERE e.id IN (SELECT t.event_id FROM production_terminal_evidence t WHERE t.run_id=r.id)
+      ORDER BY e.sequence DESC LIMIT 1),
     (SELECT round(unixepoch(e.occurred_at,'subsec')*1000)
        FROM production_observations o JOIN events e ON e.id=o.event_id
       WHERE o.run_id=r.id AND o.kind IN ('stopped','failed','lost')
@@ -182,6 +190,14 @@ const TERMINAL_MS: &str = "coalesce(
     (SELECT round(unixepoch(e.occurred_at,'subsec')*1000)
        FROM production_cancellations c JOIN events e ON e.id=c.event_id
       WHERE c.run_id=r.id AND c.receipt_state='cancelled'))";
+
+fn own_runs() -> String {
+    format!(
+        "SELECT r.id AS run_id, CAST({TERMINAL_MS} AS INTEGER) AS terminal_ms
+           FROM production_runs r WHERE r.owner_id=? AND r.conversation_id=?
+            AND r.scope_sequence=? AND r.event_id=? AND r.role='deep' ORDER BY r.id"
+    )
+}
 
 impl Store {
     /// Read the exact ingress root and its admitted lineage in one snapshot.
@@ -245,18 +261,14 @@ impl Store {
             attempts.push(next);
         }
         let latest = attempts.last().expect("ingress root");
-        let runs: Vec<RecoveryRun> = sqlx::query_as(&format!(
-            "SELECT r.id AS run_id, CAST({TERMINAL_MS} AS INTEGER) AS terminal_ms
-               FROM production_runs r WHERE r.owner_id=? AND r.conversation_id=?
-                AND r.scope_sequence=? AND r.event_id=? AND r.role='deep' ORDER BY r.id"
-        ))
-        .bind(owner)
-        .bind(conversation)
-        .bind(latest.sequence)
-        .bind(&latest.event_id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(db)?;
+        let runs: Vec<RecoveryRun> = sqlx::query_as(&own_runs())
+            .bind(owner)
+            .bind(conversation)
+            .bind(latest.sequence)
+            .bind(&latest.event_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db)?;
         let unconfirmed_for: Option<i64> = sqlx::query_scalar(UNCONFIRMED_FOR)
             .bind(&latest.event_id)
             .fetch_optional(&mut *tx)
@@ -419,3 +431,29 @@ async fn preceding_turns(
 /// Until 2026-12-25 a message that waited 30 minutes was retired with this
 /// reason; one that is still without its notice gets it.
 pub const EXPIRED_RETIREMENT: &str = "whatsapp_input_expired";
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use crate::query_plan_tests::assert_indexed;
+
+    /// Read once per old message at every start of Core: one of them that
+    /// walks every run kept all chats closed for four minutes.
+    #[tokio::test]
+    async fn the_evidence_of_one_message_never_walks_every_run() {
+        assert_indexed(ATTEMPT, 3, &[]).await;
+        assert_indexed(
+            SUCCESSORS,
+            4,
+            &["SEARCH r USING INDEX capability_read_runs_message (message_id=?)"],
+        )
+        .await;
+        assert_indexed(&own_runs(), 4, &[]).await;
+        assert_indexed(
+            JOINING,
+            4,
+            &["SEARCH r USING INDEX capability_read_runs_event (event_id=?)"],
+        )
+        .await;
+    }
+}

@@ -160,6 +160,12 @@ pub(super) struct Producer {
     /// Test only: the binding whose next pass panics.
     #[cfg(test)]
     panic_next: Option<String>,
+    /// Test only: every pass over a binding takes this long.
+    #[cfg(test)]
+    pace: Duration,
+    /// Test only: the bindings driven so far, in order.
+    #[cfg(test)]
+    driven: Vec<String>,
 }
 
 #[cfg(test)]
@@ -167,6 +173,14 @@ impl Producer {
     /// Make `binding`'s next pass panic.
     pub(super) fn panic_next(&mut self, binding: &str) {
         self.panic_next = Some(binding.to_owned());
+    }
+
+    pub(super) fn set_pace(&mut self, pace: Duration) {
+        self.pace = pace;
+    }
+
+    pub(super) fn driven(&self) -> &[String] {
+        &self.driven
     }
 
     /// Make every tracked binding and back-off due now.
@@ -210,6 +224,10 @@ impl Producer {
             started: Instant::now(),
             #[cfg(test)]
             panic_next: None,
+            #[cfg(test)]
+            pace: Duration::ZERO,
+            #[cfg(test)]
+            driven: Vec::new(),
         }
     }
 
@@ -246,6 +264,26 @@ impl Producer {
                 .values()
                 .any(|tracked| tracked.due.is_some_and(|due| due <= now))
             || self.backoff.values().any(|(until, _)| *until <= now)
+    }
+
+    /// The order of one pass: chats this producer already knows (cheap, and
+    /// only driven with news), then the others, those being worked on first
+    /// and the ones worked on last before the rest.
+    fn order<'a, T>(
+        &self,
+        bindings: &'a BTreeMap<String, T>,
+        work: &BTreeMap<String, EgressWork>,
+    ) -> Vec<&'a String> {
+        let mut order: Vec<&String> = bindings.keys().collect();
+        order.sort_by_key(|binding| {
+            let row = work.get(*binding);
+            std::cmp::Reverse((
+                self.tracked.contains_key(*binding),
+                row.is_some_and(|row| row.live),
+                row.and_then(|row| row.runs.last_deadline_ms),
+            ))
+        });
+        order
     }
 
     /// One tick; returns what each driven binding queued. An idle tick
@@ -298,7 +336,8 @@ impl Producer {
         let monotonic_ms = self.started.elapsed().as_millis() as i64;
         let mut pass_footer: Option<PassFooter> = None;
         let mut complete = true;
-        for binding_id in bindings.keys() {
+        let mut opened = false;
+        for binding_id in self.order(&bindings, &work) {
             if self.stop.as_ref().is_some_and(|stop| *stop.borrow()) {
                 complete = false;
                 break;
@@ -333,6 +372,19 @@ impl Producer {
             };
             if !drive {
                 continue;
+            }
+            if !self.tracked.contains_key(binding_id) {
+                // The first pass over every chat reads each one's history. News
+                // since the work read (an answer got ready) goes ahead of the
+                // rest: the next tick reads the work again and goes on here.
+                if opened
+                    && now.elapsed() >= LIVE_PASS
+                    && self.store.changes().revision() != revision
+                {
+                    complete = false;
+                    break;
+                }
+                opened = true;
             }
             if pass_footer.is_none() {
                 pass_footer = Some(PassFooter {
@@ -452,6 +504,11 @@ impl Producer {
         if !self.tracked.contains_key(binding_id) {
             let tracked = self.track(binding_id).await?;
             self.tracked.insert(binding_id.to_owned(), tracked);
+        }
+        #[cfg(test)]
+        {
+            self.driven.push(binding_id.to_owned());
+            tokio::time::sleep(self.pace).await;
         }
         #[cfg(test)]
         if self.panic_next.as_deref() == Some(binding_id) {

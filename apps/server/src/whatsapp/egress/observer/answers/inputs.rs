@@ -149,13 +149,26 @@ pub async fn drive_one<V: CoreView>(
             }
         }
     }
-    let (events, _caught_up) = accepted::page(view, watch.cursor).await?;
-    accepted::note_runs(
-        &events,
-        (&watch.message_id, &watch.event_id),
-        &mut watch.runs,
-        &mut watch.cursor,
-    )?;
+    // Core knows the runs of an answer it accepted. A restarted observer meets
+    // every old input here: without this it read the chat's journal for each.
+    let answered = if watch.cursor < watch.sequence {
+        let state = view.answer_state(&watch.message_id).await?;
+        state.filter(|state| state.accepted)
+    } else {
+        None
+    };
+    if let Some(state) = answered {
+        watch.runs = state.runs;
+        watch.cursor = watch.sequence;
+    } else {
+        let (events, _caught_up) = accepted::page(view, watch.cursor).await?;
+        accepted::note_runs(
+            &events,
+            (&watch.message_id, &watch.event_id),
+            &mut watch.runs,
+            &mut watch.cursor,
+        )?;
+    }
     // `own_statuses`: the first run in ID order Core reports as Deep, a
     // cancelled one only when there is no other.
     let mut deep = None;
