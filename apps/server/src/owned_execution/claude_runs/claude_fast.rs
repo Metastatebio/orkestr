@@ -56,6 +56,7 @@ impl ConfiguredExecution {
             directory: directory::window_fast(home, &config.conversation_id)?,
             control,
             children: self.children.clone(),
+            workspace_exec: None,
             initial_grant: None,
             desk_setup: std::sync::Mutex::new(None),
             managed_setup: std::sync::Mutex::new(None),

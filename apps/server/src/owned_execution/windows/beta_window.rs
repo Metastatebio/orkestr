@@ -38,20 +38,28 @@ impl ConfiguredExecution {
             metadata: grant,
             workspace: workspace_grant,
         } = setup;
-        match config.workspace_profile().filter(|_| claude.is_none()) {
+        let workspace_exec = match config.workspace_profile().filter(|_| claude.is_none()) {
             Some(profile) => {
                 let workspace = workspace_grant.as_ref().ok_or("workspace grant missing")?;
-                store
+                let authority = store
                     .install_workspace_exec(&token, workspace)
                     .await
                     .map_err(|_| "workspace execution installation refused")?;
                 let jobs = home.join(format!("workspace-jobs-{}", profile.project_id));
                 if config.identity_split.is_some() {
-                    let trusted = profile.trusted.as_ref();
-                    crate::workspace_exec::check_managed(
-                        trusted.ok_or("managed command profile missing")?,
-                        &jobs,
-                    )?;
+                    Some(Arc::new(
+                        crate::workspace_exec::WorkspaceExecDispatcher::configured_managed(
+                            store.clone(),
+                            token.clone(),
+                            Arc::new(authority),
+                            profile
+                                .trusted
+                                .as_ref()
+                                .ok_or("managed command profile missing")?,
+                            context.clone(),
+                            &jobs,
+                        )?,
+                    ))
                 } else {
                     let trusted = profile.trusted_profile(
                         home,
@@ -63,17 +71,23 @@ impl ConfiguredExecution {
                         ),
                         config.host_full_access.as_ref(),
                     )?;
-                    crate::workspace_exec::check(
-                        &profile.cgroup_root,
-                        &profile.toolchain_root,
-                        trusted,
-                        &jobs,
-                    )?;
+                    // Private per-project job records beside the server's own state.
+                    Some(Arc::new(
+                        crate::workspace_exec::WorkspaceExecDispatcher::configured(
+                            store.clone(),
+                            token.clone(),
+                            Arc::new(authority),
+                            &profile.cgroup_root,
+                            &profile.toolchain_root,
+                            trusted.map(|trusted| (trusted, jobs.as_path())),
+                        )?
+                        .with_worker_run_ms(profile.trusted.as_ref().map(|t| t.worker_run_ms())),
+                    ))
                 }
             }
-            None if workspace_grant.is_none() => {}
+            None if workspace_grant.is_none() => None,
             None => return Err("workspace profile scope changed"),
-        }
+        };
         let directory = directory::window_deep(home, &config.conversation_id)?;
         let owner = config.owner_id.clone();
         let mut factory = Self {
@@ -113,6 +127,7 @@ impl ConfiguredExecution {
             ),
             owner,
             children: crate::owned_children::ChildSet::default(),
+            workspace_exec,
             initial_grant: Some(grant),
             desk_setup: std::sync::Mutex::new(None),
             managed_setup: std::sync::Mutex::new(None),
