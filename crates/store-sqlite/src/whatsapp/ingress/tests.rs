@@ -764,9 +764,15 @@ mod review_regressions {
                     .await
                     .unwrap();
             let reply: orkestr_v2_contracts::ReplyTo = serde_json::from_str(&reply).unwrap();
-            assert_eq!(reply.unavailable, line.contains("unavailable"), "{quoted}");
-            let own = line.contains("Orkestr message");
-            assert_eq!(reply.is_own_reply, own, "{quoted}");
+            // The shown text of an unknown message is not stored: every reader finds the same as before.
+            assert_eq!(
+                reply.unavailable,
+                !line.contains("Orkestr message"),
+                "{quoted}"
+            );
+            assert_eq!(reply.is_own_reply, !reply.unavailable, "{quoted}");
+            assert_eq!(reply.unavailable, reply.text.is_empty(), "{quoted}");
+            assert_eq!(reply.author.is_some(), reply.is_own_reply, "{quoted}");
             assert_eq!(
                 reply.message_id, None,
                 "a quote of an own message names no request"

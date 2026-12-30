@@ -274,6 +274,39 @@ async fn task_registration_unquoted_undo_uses_all_deep_reply_parts_even_after_fa
         .execute(&lab.store().pool)
         .await
         .unwrap();
+    // A quoted message Core does not know names no task, whatever text WhatsApp shows of it, so
+    // the latest task stays.
+    for (key, shown) in [
+        ("unknown-task", reply.as_str()),
+        ("unknown-note", "(Chat rules v1) Read"),
+    ] {
+        let text = format!(
+            "[WhatsApp: Sample]\n\n[Replying to an earlier message, as WhatsApp quotes it: \"{shown}\"]\n\nNot a task"
+        );
+        let unknown = ReplyTo {
+            message_id: None,
+            author: None,
+            sent_at: None,
+            text: String::new(),
+            is_own_reply: false,
+            unavailable: true,
+        };
+        post(
+            &lab,
+            lab.case.adapter(),
+            key,
+            &text,
+            InputAuthor::Owner,
+            None,
+            Some(unknown),
+        )
+        .await;
+        assert_eq!(
+            lab.detail(task.id).await.task.lifecycle,
+            TaskLifecycle::Active,
+            "{key}"
+        );
+    }
     lab.case
         .message(
             &lab.c,

@@ -19,8 +19,6 @@ use sqlx::SqliteConnection;
 const MESSAGE_BYTES: usize = 32 * 1024;
 /// Characters of the quoted message shown to the agent: enough to recognise a request.
 const QUOTE_CHARS: usize = 300;
-/// Names a quoted message Core does not know. Its text comes from the reply, so nothing vouches for it.
-const QUOTED_BY_WHATSAPP: &str = "an earlier message, as WhatsApp quotes it";
 
 mod membership;
 mod python_word;
@@ -85,6 +83,7 @@ pub(super) async fn commit_input(
         });
     }
     let reply = resolve_quote(tx, binding_id, quote.as_ref()).await?;
+    let shown = shown_quote(quote.as_ref());
     let labelled = author == InputAuthor::Member
         || rules.labels_owner(binding_id)?
         || sqlx::query_scalar::<_, bool>(
@@ -128,7 +127,15 @@ pub(super) async fn commit_input(
     let notes = format!("{lost}{files}");
     let compose = |text: &str| {
         let label = &item.author_label;
-        let rendered = render(label, author, labelled, text, reply.as_ref(), &notes);
+        let rendered = render(
+            label,
+            author,
+            labelled,
+            text,
+            reply.as_ref(),
+            shown.as_deref(),
+            &notes,
+        );
         // Only Core names the rules of a chat, never the words of a message.
         chat_rules::prefix(line.as_deref(), without_core_marks(&rendered))
     };
@@ -356,6 +363,25 @@ pub(super) async fn drop_known_text(
     Ok(())
 }
 
+/// What the reply itself shows of a message Core does not know, such as one from before Core sent
+/// to this chat. Nothing vouches for this text. It is only written into the line the chat reads:
+/// the stored quote stays `unavailable`, so no "yes", "stop" or undo can refer to it.
+fn shown_quote(quote: Option<&Quote>) -> Option<String> {
+    let Some(Quote::Resolved { text, .. }) = quote else {
+        return None;
+    };
+    let excerpt = ReplyTo {
+        message_id: None,
+        author: None,
+        sent_at: None,
+        text: text.replace(char::is_control, " "),
+        is_own_reply: false,
+        unavailable: true,
+    }
+    .excerpt(QUOTE_CHARS);
+    (!excerpt.is_empty()).then_some(excerpt)
+}
+
 async fn resolve_quote(
     tx: &mut SqliteConnection,
     binding_id: &str,
@@ -364,7 +390,7 @@ async fn resolve_quote(
     let Some(quote) = quote else { return Ok(None) };
     if let Quote::Resolved {
         provider_message_id,
-        text: shown,
+        ..
     } = quote
     {
         let found: Option<(String, String, String)> = sqlx::query_as(
@@ -416,18 +442,6 @@ async fn resolve_quote(
                 unavailable: false,
             }));
         }
-        // Such as a message from before Core sent to this chat itself.
-        let shown = shown.replace(char::is_control, " ");
-        if !shown.trim().is_empty() {
-            return Ok(Some(ReplyTo {
-                message_id: None,
-                author: Some(QUOTED_BY_WHATSAPP.into()),
-                sent_at: None,
-                text: shown.trim().chars().take(ReplyTo::TEXT_MAX).collect(),
-                is_own_reply: false,
-                unavailable: false,
-            }));
-        }
     }
     Ok(Some(ReplyTo {
         message_id: None,
@@ -445,6 +459,7 @@ fn render(
     labelled: bool,
     text: &str,
     reply: Option<&ReplyTo>,
+    shown: Option<&str>,
     files: &str,
 ) -> String {
     let mut rendered = header(label);
@@ -452,7 +467,11 @@ fn render(
         rendered.push_str(&author_prefix(label));
     }
     if let Some(reply) = reply {
-        if reply.unavailable {
+        if let Some(shown) = shown.filter(|_| reply.unavailable) {
+            rendered.push_str(&format!(
+                "[Replying to an earlier message, as WhatsApp quotes it: \"{shown}\"]"
+            ));
+        } else if reply.unavailable {
             rendered.push_str("[Replying to an unavailable message]");
         } else {
             let from = match (reply.is_own_reply, reply.author.as_deref()) {
