@@ -15,9 +15,6 @@ impl std::error::Error for UnsafePath {}
 fn refused() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, UnsafePath)
 }
-pub(crate) fn is_refused(error: &io::Error) -> bool {
-    error.get_ref().is_some_and(|e| e.is::<UnsafePath>())
-}
 
 #[cfg(unix)]
 mod platform {
@@ -86,10 +83,6 @@ mod platform {
     }
 
     impl Scope {
-        pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
-            let meta = self.directory.metadata()?;
-            Ok((meta.dev(), meta.ino()))
-        }
         pub(crate) fn new(path: &Path) -> io::Result<Self> {
             if !path.is_absolute() {
                 return Err(refused());
@@ -146,9 +139,6 @@ pub(crate) use platform::Scope;
 pub(crate) struct Scope;
 #[cfg(not(unix))]
 impl Scope {
-    pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
-        Err(refused())
-    }
     pub(crate) fn new(_: &Path) -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,

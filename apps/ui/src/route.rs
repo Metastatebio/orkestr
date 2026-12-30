@@ -34,7 +34,6 @@ pub enum Tab {
     History,
     Projects,
     Timers,
-    Tracker,
     LiveMap,
     VirtualDesks,
     Host,
@@ -47,7 +46,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 17] = [
+    pub const ALL: [Tab; 16] = [
         Tab::Chat,
         Tab::CurrentWork,
         Tab::Work,
@@ -55,7 +54,6 @@ impl Tab {
         Tab::History,
         Tab::Projects,
         Tab::Timers,
-        Tab::Tracker,
         Tab::LiveMap,
         Tab::VirtualDesks,
         Tab::Host,
@@ -69,13 +67,12 @@ impl Tab {
     /// Always visible in a conversation's heading.
     pub const PRIMARY: [Tab; 2] = [Tab::Chat, Tab::Files];
     /// A conversation's other destinations, listed under "More".
-    pub const MORE: [Tab; 8] = [
+    pub const MORE: [Tab; 7] = [
         Tab::CurrentWork,
         Tab::Timers,
         Tab::Work,
         Tab::History,
         Tab::Projects,
-        Tab::Tracker,
         Tab::LiveMap,
         Tab::Settings,
     ];
@@ -112,7 +109,6 @@ impl Tab {
             Tab::History => "History",
             Tab::Projects => "Projects",
             Tab::Timers => "Schedules",
-            Tab::Tracker => "Job tracker",
             Tab::LiveMap => "Live map",
             Tab::VirtualDesks => "Virtual desks",
             Tab::Host => "Host resources",
@@ -133,7 +129,6 @@ impl Tab {
             Tab::History => "history",
             Tab::Projects => "projects",
             Tab::Timers => "timers",
-            Tab::Tracker => "tracker",
             Tab::LiveMap => "live-map",
             Tab::VirtualDesks => "virtual-desks",
             Tab::Host => "host",
@@ -150,7 +145,7 @@ impl Tab {
     }
     fn from_slug(slug: &str) -> Option<Tab> {
         // A bookmark of a page that no longer exists opens its chat.
-        if slug == "memory" {
+        if matches!(slug, "memory" | "tracker") {
             return Some(Tab::Chat);
         }
         Tab::ALL

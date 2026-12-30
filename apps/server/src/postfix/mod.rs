@@ -7,31 +7,13 @@ pub use service::PostfixService;
 
 use self::reader::RustInbox;
 use axum::body::Bytes;
-use orkestr_v2_mail_reader::{mime, MailFolder};
+use orkestr_v2_mail_reader::mime;
 use orkestr_v2_store_sqlite::postfix_mail::{Consumer, Delivery, Reservation};
 use orkestr_v2_store_sqlite::Store;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-pub(crate) fn tracker_folders(
-    owner: uuid::Uuid,
-    conversation: uuid::Uuid,
-) -> Vec<(PathBuf, MailFolder, MailFolder)> {
-    service::tracker_mailboxes()
-        .into_iter()
-        .filter(|box_| match box_.conversation_id {
-            Some(id) => id == conversation,
-            None => box_.owner_id == owner.to_string(),
-        })
-        .filter(|box_| box_.verify().is_ok())
-        .map(|box_| {
-            let sent = MailFolder::Mbox(box_.sent());
-            (box_.profile, MailFolder::Maildir(box_.inbox), sent)
-        })
-        .collect()
-}
 
 const MIN_FREE_BYTES: u64 = 8_000_000_000;
 const MAX_MESSAGE_BYTES: usize = 100 * 1024 * 1024;

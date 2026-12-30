@@ -315,6 +315,111 @@ async fn due_occurrence_that_cannot_be_admitted_backs_off_without_rescanning() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Databases of older releases can hold a due mail scan of the former job
+/// tracker. It never runs, and the timers after it still do.
+#[tokio::test]
+async fn a_stored_mail_scan_stays_held_and_does_not_block_other_timers() {
+    let (store, bound, owner, _, conversation, dir) = fixture().await;
+    // First in the page, before the ordinary timer.
+    let scan = Uuid::from_u128(1);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    store
+        .import_dormant_timer(
+            BROWSER,
+            &owner,
+            &TimerImportRequest {
+                namespace: scan,
+                source_namespace: "synthetic-source".into(),
+                source_timer_id: "synthetic-mail-scan".into(),
+                source_enabled: false,
+                schedule: TimerSchedule::Interval {
+                    every_ms: 7 * 86_400_000,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .enable_timer_input(
+            BROWSER,
+            &owner,
+            &TimerEnableRequest {
+                namespace: scan,
+                expected_revision: 1,
+                request_key: "enable-scan".into(),
+                conversation_id: conversation,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let digest = "ab".repeat(32);
+    let status = std::process::Command::new("python3")
+        .arg("-c")
+        .arg("import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2]); c.close()")
+        .arg(dir.join("core.sqlite3"))
+        .arg(format!(
+            "INSERT INTO tracker_scan_authorities(owner_id,namespace,generation,conversation_id,authority_id,request_key,expected_revision,source_revision,source_digest,classifier_id,recipe_id,classifier_digest,stop_sequence,created_ms)
+             SELECT owner_id,namespace,generation,conversation_id,'synthetic-authority','enable-scan',1,1,'{digest}','synthetic-rules','synthetic-recipe','{digest}',stop_sequence,1
+             FROM dormant_timer_input_guards WHERE namespace='{scan}';
+             UPDATE dormant_timers SET next_due_ms=next_due_ms-30*86400000;"
+        ))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let before = store
+        .dormant_timer_receipt(MACHINE, &owner, scan)
+        .await
+        .unwrap();
+
+    let issuer = bound.authorize_timer_scheduler(scan).await.unwrap();
+    assert_eq!(
+        bound.timer_work_kind(&issuer, scan).await.unwrap(),
+        TimerWorkKind::TrackerScan
+    );
+    assert!(bound
+        .admit_authorized_timer_turn(&issuer, scan, false)
+        .await
+        .is_err());
+    let mut controller = DurableTimerController::new(bound.clone());
+    assert_eq!(
+        controller.tick().await.unwrap(),
+        DurableTick {
+            scanned: 2,
+            admitted: 1,
+            deferred: 1,
+            ..Default::default()
+        }
+    );
+    // Held in backoff, and held again by the next process.
+    for (mut controller, scanned) in [
+        (controller, 0),
+        (DurableTimerController::new(bound.clone()), 1),
+    ] {
+        assert_eq!(
+            controller.tick().await.unwrap(),
+            DurableTick {
+                scanned,
+                deferred: 1,
+                ..Default::default()
+            }
+        );
+    }
+    let after = store
+        .dormant_timer_receipt(MACHINE, &owner, scan)
+        .await
+        .unwrap();
+    assert_eq!(
+        (after.state, after.generation, after.next_due_ms),
+        (before.state, before.generation, before.next_due_ms)
+    );
+    store.close().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[tokio::test]
 async fn deploy_drain_defers_a_due_fire_until_resume() {
     let (store, bound, owner, _, conversation, dir) = fixture().await;

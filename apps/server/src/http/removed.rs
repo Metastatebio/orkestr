@@ -20,7 +20,10 @@ fn removed(path: &str) -> bool {
         return false;
     };
     let parts: Vec<&str> = path.split('/').collect();
-    matches!(parts.as_slice(), ["memory", ..])
+    matches!(
+        parts.as_slice(),
+        ["memory", ..] | ["conversations", _, "tracker", ..]
+    )
 }
 
 #[cfg(test)]
@@ -29,13 +32,18 @@ mod tests {
 
     #[test]
     fn only_paths_of_removed_functions_say_so() {
-        for path in ["/api/v2/memory/settings"] {
+        for path in [
+            "/api/v2/memory/settings",
+            "/api/v2/conversations/a/tracker",
+            "/api/v2/conversations/a/tracker/automation",
+        ] {
             assert_eq!(unknown_endpoint(path).0, StatusCode::GONE, "{path}");
         }
         for path in [
             "/api/v2/missing",
             "/api/v2/memoryless",
             "/api/v2/conversations/a/files",
+            "/api/v2/conversations/a/trackers",
             "/memory",
         ] {
             assert_eq!(unknown_endpoint(path).0, StatusCode::NOT_FOUND, "{path}");

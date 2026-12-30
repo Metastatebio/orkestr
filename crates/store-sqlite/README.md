@@ -13,7 +13,7 @@ The authoritative SQLite adapter for Core state: conversations, posts, attachmen
 |---|---|
 | `src/conversation/`, `src/message/` | Conversations, sidebar, messages and attachments |
 | `src/source/` | Durable source intake, receipts and continuations |
-| `src/ledger/`, `src/tracker/` | Work ledger and tracker persistence |
+| `src/ledger/` | Work ledger persistence |
 | `src/runtime/`, `src/production_runtime/`, `src/runtime_support/` | Execution state, production authority and rollback |
 | `src/access/` | Owner and service credentials, restricted approvals and vault |
 | `src/notification/`, `src/whatsapp/` | Alerts, push subscriptions and WhatsApp conversation identity |

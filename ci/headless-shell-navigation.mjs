@@ -23,9 +23,9 @@ let browser, page, stage = 'startup';
 const failing = new Set();
 let historyUnavailable = false;
 
-const MORE = ['Current work', 'Schedules', 'Execution details', 'History', 'Projects', 'Job tracker', 'Live map', 'Chat settings'];
+const MORE = ['Current work', 'Schedules', 'Execution details', 'History', 'Projects', 'Live map', 'Chat settings'];
 const SLUGS = { Chat: '', 'Current work': '/current-work', 'Execution details': '/work', Files: '/files', History: '/history', Projects: '/projects', Schedules: '/timers',
-  'Job tracker': '/tracker', 'Live map': '/live-map', 'Chat settings': '/settings' };
+  'Live map': '/live-map', 'Chat settings': '/settings' };
 // Account and server-wide panels: only in Orkestr settings, never under a chat (ORK-789).
 const OWNER_PANELS = '.owner-password, .credentials-entry, .provider-sign-in, [aria-label="Account settings"], [aria-label="About Orkestr"]';
 const VIEWPORTS = [

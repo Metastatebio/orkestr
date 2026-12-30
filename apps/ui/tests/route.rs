@@ -220,7 +220,6 @@ fn every_destination_has_exactly_one_place_in_the_navigation() {
             "Execution details",
             "History",
             "Projects",
-            "Job tracker",
             "Live map",
             "Chat settings"
         ]
@@ -231,13 +230,16 @@ fn every_destination_has_exactly_one_place_in_the_navigation() {
 
 #[test]
 fn a_bookmark_of_a_removed_page_opens_its_chat() {
-    assert_eq!(
-        Route::parse(&format!("#conversation/{ID}/memory")),
-        Some(Route::Conversation {
-            id: ID.into(),
-            tab: Tab::Chat
-        })
-    );
+    for page in ["memory", "tracker"] {
+        assert_eq!(
+            Route::parse(&format!("#conversation/{ID}/{page}")),
+            Some(Route::Conversation {
+                id: ID.into(),
+                tab: Tab::Chat
+            }),
+            "{page}"
+        );
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
-//! Historical fixtures may remove only empty scan-action data.
+//! Down-steps of later migrations for historical database fixtures.
 use crate::Store;
 
-#[path = "ledger_migration_fixture.rs"]
+#[path = "ledger_downgrade_fixture.rs"]
 mod ledger;
 pub(crate) use ledger::{downgrade_browser_devices, downgrade_task_ledger};
 
@@ -35,7 +35,7 @@ pub(crate) async fn downgrade_desk_reservations(store: &Store) {
         reservations, 0,
         "historical fixture must not erase desk reservations"
     );
-    let retirement = include_str!("../../../migrations/0070_owner_input_retirement.sql");
+    let retirement = include_str!("../../migrations/0070_owner_input_retirement.sql");
     let mut tx = store.pool.begin().await.unwrap();
     sqlx::raw_sql(&format!(
         "DROP VIEW ordinary_input_holds;
@@ -73,10 +73,10 @@ pub(crate) async fn downgrade_server_actor(store: &Store) {
         server, 0,
         "historical fixture must not rewrite a server decision"
     );
-    let v103 = include_str!("../../../migrations/0103_server_reconciliation_actor.sql");
-    let v52 = include_str!("../../../migrations/0052_stranded_window_failures.sql");
-    let v54 = include_str!("../../../migrations/0054_lapsed_runs.sql");
-    let v55 = include_str!("../../../migrations/0055_generalized_settlement.sql");
+    let v103 = include_str!("../../migrations/0103_server_reconciliation_actor.sql");
+    let v52 = include_str!("../../migrations/0052_stranded_window_failures.sql");
+    let v54 = include_str!("../../migrations/0054_lapsed_runs.sql");
+    let v55 = include_str!("../../migrations/0055_generalized_settlement.sql");
     let down = v103
         .replace(
             statement(v103, "CREATE TABLE execution_window_reconciliations ("),
@@ -117,7 +117,7 @@ pub(crate) async fn downgrade_payload_bound(store: &Store) {
     .await
     .unwrap();
     assert_eq!(long, 0, "historical fixture must not cut a stored reply");
-    let original = include_str!("../../../migrations/0014_production_payloads.sql");
+    let original = include_str!("../../migrations/0014_production_payloads.sql");
     let start = original.find("CREATE TABLE production_payloads (").unwrap();
     let end = start + original[start..].find(";\n").unwrap() + 1;
     sqlx::raw_sql(&format!(

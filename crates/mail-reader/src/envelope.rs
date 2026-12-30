@@ -1,6 +1,5 @@
 //! The normalised envelope every mail ingress yields: hashed message reference, date,
-//! sender, subject, bounded plain text, links and the receiving server's
-//! authentication verdicts. No raw body is kept.
+//! sender, subject, bounded plain text and links. No raw body is kept.
 use crate::mime;
 use sha2::{Digest, Sha256};
 
@@ -8,16 +7,6 @@ use sha2::{Digest, Sha256};
 pub const TEXT_MAX: usize = 50_000;
 /// Links kept per message.
 pub const LINKS_MAX: usize = 50;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthVerdict {
-    /// `dkim`, `spf` or `dmarc`.
-    pub method: String,
-    /// `pass`, `fail`, `none`, ...
-    pub result: String,
-    /// The domain the verdict is about (`header.i`, `header.d`, `smtp.mailfrom`, `header.from`).
-    pub domain: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Envelope {
@@ -30,22 +19,14 @@ pub struct Envelope {
     pub subject: String,
     pub text: String,
     pub links: Vec<String>,
-    /// Server id of the topmost `Authentication-Results` header (the
-    /// receiving provider's own verdict, e.g. `mx.google.com`).
-    pub authserv: Option<String>,
-    pub auth: Vec<AuthVerdict>,
     pub list_unsubscribe: bool,
     /// Bulk or marketing mail: `List-Unsubscribe`, `List-Id`, `Precedence:
     /// bulk|list|junk` or a mass-mailer campaign header.
     pub bulk: bool,
-    /// Thunderbird marked it expunged (mbox `X-Mozilla-Status` 0x0008).
-    pub expunged: bool,
     /// Recipients (`To`, then `Cc`): (display name, lower-case address).
     pub to: Vec<(String, String)>,
     /// Hashed `In-Reply-To` and `References` ids (same hash as `message_ref`).
     pub reply_refs: Vec<String>,
-    /// Read from a Sent folder: the user's own outgoing mail.
-    pub outgoing: bool,
 }
 
 /// `<a@x> <b@y>` -> each bracketed id.
@@ -147,15 +128,6 @@ pub fn parse(raw: &[u8]) -> Envelope {
             links.push(link);
         }
     }
-    let (authserv, auth) = headers
-        .all("Authentication-Results")
-        .next()
-        .map(parse_auth_results)
-        .unwrap_or_default();
-    let expunged = headers
-        .get("X-Mozilla-Status")
-        .and_then(|v| u32::from_str_radix(v.trim(), 16).ok())
-        .is_some_and(|flags| flags & 0x0008 != 0);
     let precedence = headers
         .get("Precedence")
         .unwrap_or_default()
@@ -200,14 +172,10 @@ pub fn parse(raw: &[u8]) -> Envelope {
         subject,
         text,
         links,
-        authserv,
-        auth,
         list_unsubscribe: headers.get("List-Unsubscribe").is_some(),
         bulk,
-        expunged,
         to,
         reply_refs,
-        outgoing: false,
     }
 }
 
@@ -256,89 +224,6 @@ fn text_links(text: &str) -> Vec<String> {
         }
     }
     out
-}
-
-/// `authserv-id; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=...`
-pub fn parse_auth_results(value: &str) -> (Option<String>, Vec<AuthVerdict>) {
-    let mut parts = value.split(';');
-    let authserv = parts
-        .next()
-        .and_then(|p| p.split_whitespace().next())
-        .map(|p| p.to_ascii_lowercase());
-    let mut verdicts = Vec::new();
-    for part in parts {
-        let mut words = part.split_whitespace();
-        let Some((method, result)) = words.next().and_then(|w| w.split_once('=')) else {
-            continue;
-        };
-        let method = method.to_ascii_lowercase();
-        if !matches!(method.as_str(), "dkim" | "spf" | "dmarc") {
-            continue;
-        }
-        let domain = words
-            .filter_map(|w| w.split_once('='))
-            .find(|(k, _)| {
-                matches!(
-                    k.to_ascii_lowercase().as_str(),
-                    "header.i" | "header.d" | "smtp.mailfrom" | "header.from"
-                )
-            })
-            .map(|(_, v)| {
-                let v = v.trim_matches(|c| c == '"' || c == '(' || c == ')');
-                v.rsplit('@').next().unwrap_or(v).to_ascii_lowercase()
-            })
-            .unwrap_or_default();
-        verdicts.push(AuthVerdict {
-            method,
-            result: result.to_ascii_lowercase(),
-            domain,
-        });
-        if verdicts.len() >= 16 {
-            break;
-        }
-    }
-    (authserv, verdicts)
-}
-
-/// Organisational domain approximation (no public suffix list): the last two
-/// labels, or three under a two-letter country code with a generic second
-/// level (`example.co.uk`).
-pub fn org_domain(domain: &str) -> String {
-    let labels: Vec<&str> = domain.trim_end_matches('.').split('.').collect();
-    let n = labels.len();
-    let keep = if n >= 3
-        && labels[n - 1].len() == 2
-        && matches!(
-            labels[n - 2],
-            "co" | "com" | "org" | "net" | "gov" | "ac" | "edu"
-        ) {
-        3
-    } else {
-        2
-    };
-    labels[n.saturating_sub(keep)..].join(".")
-}
-
-impl Envelope {
-    /// DKIM passed for the sender or a parent/child signing domain, as recorded
-    /// by an explicitly trusted receiving server. Sibling domains are refused:
-    /// the display-name approximation in `org_domain` is not a public suffix list.
-    pub fn dkim_aligned(&self, trusted_authserv: &[String]) -> bool {
-        let trusted = self
-            .authserv
-            .as_deref()
-            .is_some_and(|s| trusted_authserv.iter().any(|t| t == s));
-        trusted
-            && !self.sender_domain.is_empty()
-            && self.auth.iter().any(|v| {
-                v.method == "dkim"
-                    && v.result == "pass"
-                    && !v.domain.is_empty()
-                    && (v.domain == self.sender_domain
-                        || self.sender_domain.ends_with(&format!(".{}", v.domain))
-                        || v.domain.ends_with(&format!(".{}", self.sender_domain)))
-            })
-    }
 }
 
 #[cfg(test)]
