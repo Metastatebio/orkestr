@@ -129,14 +129,14 @@ class ProjectRehearsal(host.HostRehearsal):
 
     def save(self, path):
         value = {name: getattr(self, name) for name in STATE}
-        value.update(mapped=str(self.mapped), paths={name: str(getattr(self.fixture, name)) for name in PATHS})
+        value.update(mapped=str(self.mapped), grants=self.grants(), paths={name: str(getattr(self.fixture, name)) for name in PATHS})
         path.write_text(json.dumps(value)); path.chmod(0o600)
 
     @classmethod
     def take_over(cls, path, binary):
         value = json.loads(Path(path).read_text()); case = cls.__new__(cls)
         for name in STATE: setattr(case, name, value[name])
-        case.mapped = Path(value['mapped'])
+        case.mapped = Path(value['mapped']); case.expected_grants = value['grants']
         case.fixture = SimpleNamespace(**{name: Path(item) for name, item in value['paths'].items()},
                                        close=lambda: None)
         case.uid, case.gid, case.digest = UID, GID, digest
@@ -207,6 +207,11 @@ class ProjectRehearsal(host.HostRehearsal):
         wait(ended, 'window closed and its processes gone', seconds=20)
         drain.unlink()
 
+    def grants(self):
+        """The project and its opt-in. No release may change them: a new
+        generation or a missing opt-in closes the chat on the release before."""
+        return [self.rows('SELECT * FROM workspace_projects'), self.rows('SELECT * FROM workspace_exec_profiles')]
+
     def project_row(self):
         """The row an earlier release checks before it continues the session."""
         rows = self.rows('SELECT p.project_id,p.generation,p.context_id,p.incarnation_id,r.context_id AS at,'
@@ -226,6 +231,8 @@ def phase(state, binary, turns, report):
         case.start_rehearsal()
         result['sessions'] = [case.turn(number) for number in turns]
         case.end_windows(); case.project_row()
+        assert case.grants() == case.expected_grants, case.grants()
+        assert [len(rows) for rows in case.expected_grants] == [1, 1]
         result['commits'] = len(git(case.mapped, 'rev-list', 'HEAD').split()) - before
         assert result['commits'] >= 1, 'the native committed nothing in the folder'
         assert git(case.mapped, 'status', '--porcelain') == ''
