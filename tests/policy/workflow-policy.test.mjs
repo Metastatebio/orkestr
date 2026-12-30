@@ -234,6 +234,7 @@ test("proposed landing contract preserves scans and requires durable evidence ga
   assert.notEqual(dependencyGate["continue-on-error"], true);
   const scan = dependencyGate.steps.find(step => step.name?.startsWith("Exact lockfile"));
   assert.match(scan.run, /process\.exitCode = blocking \? 2 : 0/);
+  assert.match(scan.run, /'ls-tree', '-r', '--name-only', target/, "the scan finds every npm lock file itself");
   assert.notEqual(scan["continue-on-error"], true);
   const dependencyEvidence = dependencyGate.steps.at(-1);
   assert.equal(dependencyEvidence.if, undefined);
@@ -250,7 +251,7 @@ test("proposed landing contract preserves scans and requires durable evidence ga
     assert.equal(publisher.if, "${{ always() }}");
     assert.equal(publisher.with["if-no-files-found"], "error");
   }
-  for (const file of ["ci/browser-dependencies/package.json", "ci/browser-dependencies/package-lock.json", "Cargo.lock", ".github/workflows/**", "scripts/security/**"])
+  for (const file of ["ci/browser-dependencies/package.json", "ci/browser-dependencies/package-lock.json", "transports/whatsapp-web/package.json", "transports/whatsapp-web/package-lock.json", "Cargo.lock", ".github/workflows/**", "scripts/security/**"])
     assert.ok(contract.protectedPolicyPaths.includes(file));
 });
 
