@@ -44,31 +44,21 @@ async fn mounted_route_reads_the_original_retired_run() {
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let id = f.conversation.to_string();
     let selected = run.to_string();
-    let responses = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<String>> {
-        let mut responses = Vec::new();
-        for suffix in [format!("execution?run_id={selected}")] {
+    let response = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
             let mut stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
             stream.set_read_timeout(Some(Duration::from_secs(5)))?;
             stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-            write!(stream, "GET /api/v2/conversations/{id}/{suffix} HTTP/1.1\r\nHost: {AUTHORITY}\r\nCookie: orkestr_v2_session={COOKIE}\r\nConnection: close\r\n\r\n")?;
+            write!(stream, "GET /api/v2/conversations/{id}/execution?run_id={selected} HTTP/1.1\r\nHost: {AUTHORITY}\r\nCookie: orkestr_v2_session={COOKIE}\r\nConnection: close\r\n\r\n")?;
             let mut response = String::new();
             stream.read_to_string(&mut response)?;
-            responses.push(response);
-        }
-        Ok(responses)
+        Ok(response)
     }).await;
     server.abort();
     let _ = server.await;
-    let responses = responses.unwrap().unwrap();
-    let values: Vec<serde_json::Value> = responses
-        .iter()
-        .map(|response| {
-            let (head, body) = response.split_once("\r\n\r\n").unwrap();
-            assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
-            serde_json::from_str(body).unwrap()
-        })
-        .collect();
-    let status: ExecutionStatus = serde_json::from_value(values[0].clone()).unwrap();
+    let response = response.unwrap().unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    let status: ExecutionStatus = serde_json::from_str(body).unwrap();
     assert_eq!(status.run_id, Some(run.clone()));
     assert_eq!(status.phase, ExecutionPhase::Cancelled);
     assert!(!status.capabilities.stop && !status.capabilities.steer);

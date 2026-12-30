@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 fn scratch() -> PathBuf {
     let home = PathBuf::from(std::env::var_os("ORKESTR_V2_HOME").expect("isolated home"));
@@ -39,22 +40,15 @@ fn restart_marks_unowned_running_records_lost_and_keeps_finished_ones() {
         )
         .unwrap();
     }
-    let jobs = Jobs::for_directory(&directory).unwrap();
-    assert!(Arc::ptr_eq(
-        &jobs,
-        &Jobs::for_directory(&directory).unwrap()
-    ));
-    let lost = jobs.snapshot(running).unwrap();
+    settle(&directory).unwrap();
+    let lost = read(&directory, running).unwrap();
     assert_eq!(lost.state, JobState::Lost);
     assert!(lost.finished_at_ms.is_some());
-    let kept = jobs.snapshot(finished).unwrap();
+    let kept = read(&directory, finished).unwrap();
     assert_eq!((kept.state, kept.exit_code), (JobState::Exited, Some(0)));
-    assert!(jobs.snapshot(Uuid::new_v4()).is_none());
-    assert!(
-        !jobs.cancel(running),
-        "a lost job has no live owner to signal"
-    );
-    assert_eq!(jobs.running(), 0);
+    settle(&directory).unwrap();
+    let again = read(&directory, running).unwrap();
+    assert_eq!(again.finished_at_ms, lost.finished_at_ms);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -65,10 +59,10 @@ fn job_directory_must_be_private_and_records_are_closed() {
     std::fs::create_dir(&open).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(Jobs::for_directory(&open).is_err());
-    assert!(Jobs::for_directory(Path::new("relative-jobs")).is_err());
+    assert!(settle(&open).is_err());
+    assert!(settle(Path::new("relative-jobs")).is_err());
     let created = root.join("created");
-    let jobs = Jobs::for_directory(&created).unwrap();
+    settle(&created).unwrap();
     assert_eq!(
         std::fs::metadata(&created).unwrap().permissions().mode() & 0o777,
         0o700
@@ -81,6 +75,6 @@ fn job_directory_must_be_private_and_records_are_closed() {
         serde_json::to_vec(&value).unwrap(),
     )
     .unwrap();
-    assert!(jobs.snapshot(id).is_none());
+    assert!(read(&created, id).is_none());
     std::fs::remove_dir_all(root).unwrap();
 }
