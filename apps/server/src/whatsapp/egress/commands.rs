@@ -142,8 +142,6 @@ const SWITCH_DENIED: &str =
     "Only the verified WhatsApp owner of this chat can use model commands. Nothing was changed.";
 const STATUS_DENIED: &str = "Only the verified WhatsApp owner can request this thread's status.";
 const STATUS_FAILED: &str = "I couldn't verify this thread\u{2019}s status. No work was started.";
-/// Core route (under `/api/v2/conversations/{id}`) whose `text` answers `/status`.
-pub const STATUS_ROUTE: &str = "/ledger/whatsapp-status";
 const STATUS_MAX_CHARS: usize = 2400;
 
 /// Whether a stored switch-family text is `/status` (answered from Core).
@@ -152,7 +150,7 @@ pub fn is_status(text: &str) -> bool {
 }
 
 /// The reply (footer included) to a switch-family command; `None` for
-/// `/status`, which reads [`STATUS_ROUTE`] for the owner, then [`status_reply`].
+/// `/status`, which reads the owner's status from Core, then [`status_reply`].
 pub fn switch_reply(text: &str, author: Author) -> Option<String> {
     if is_status(text) {
         return None;
@@ -1397,7 +1395,10 @@ mod tests {
         let text = match command.kind {
             Kind::Switch => switch_reply(&command.text, author).unwrap_or_else(|| {
                 let response = (author == Author::Owner)
-                    .then(|| core.request("GET", STATUS_ROUTE, None, &[200]).ok())
+                    .then(|| {
+                        core.request("GET", "/ledger/whatsapp-status", None, &[200])
+                            .ok()
+                    })
                     .flatten();
                 status_reply(author, response.as_ref().map(|(_, value)| value))
             }),
