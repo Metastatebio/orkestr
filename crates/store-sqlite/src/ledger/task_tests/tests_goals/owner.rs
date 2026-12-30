@@ -355,13 +355,8 @@ async fn a_fourth_open_goal_is_refused_and_a_chat_with_more_keeps_them() {
 }
 
 #[test]
-fn goal_set_rejects_coordinator_and_whatsapp_callers() {
+fn goal_set_rejects_whatsapp_callers() {
     let owner = OwnerId(Uuid::new_v4());
-    let result = crate::ledger::goals::authorize_set(&Caller::Coordinator {
-        owner: owner.clone(),
-        conversation: ConversationId(Uuid::new_v4()),
-    });
-    assert!(matches!(result, Err(ResourceError::Unauthorized)));
     let result = crate::ledger::goals::authorize_set(&Caller::Owner {
         owner,
         channel: LedgerChannel::Whatsapp,

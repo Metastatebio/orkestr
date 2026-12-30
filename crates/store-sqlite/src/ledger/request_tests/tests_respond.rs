@@ -529,3 +529,36 @@ async fn a_handed_off_continuation_is_never_reused() {
     );
     lab.finish().await;
 }
+
+/// Nothing asks such a question any more; one that is still stored keeps its
+/// rules: the agent cannot take it over or withdraw it, and an answer starts
+/// no turn.
+#[tokio::test]
+async fn a_stored_coordinator_question_stays_out_of_the_agents_reach() {
+    let lab = Lab::new().await;
+    let asked = lab.open("ask", ask("place", None)).await;
+    sqlx::query("UPDATE ledger_requests SET asked_by_coordinator=1")
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        lab.agent("again", LedgerCommand::RequestOpen(ask("place", None)))
+            .await,
+        Err(ResourceError::Conflict("ledger_request_origin_conflict"))
+    );
+    let cancel = LedgerCommand::RequestCancel(RequestCancel {
+        request_id: asked.id,
+        reason: None,
+        expected_request_revision: None,
+    });
+    assert_eq!(
+        lab.agent("cancel", cancel).await,
+        Err(ResourceError::NotFound)
+    );
+    let answered = lab
+        .owner("answer", respond(asked.id, 1, text("Main street 1")))
+        .await
+        .unwrap();
+    assert!(answered.applied && answered.continuation.is_none());
+    lab.finish().await;
+}

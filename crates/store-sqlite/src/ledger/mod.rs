@@ -44,7 +44,6 @@ pub use disposition_rollback::*;
 #[path = "work_flow/continue_web.rs"]
 mod continue_web;
 mod control;
-mod coordinator;
 #[path = "work_flow/current_work.rs"]
 pub(crate) mod current_work;
 pub(crate) mod cut_pass;
@@ -336,15 +335,9 @@ impl Log<'_> {
         revision: i64,
         event: &str,
     ) -> Result<()> {
-        let coordinator = (self.actor == LedgerActor::Coordinator).then_some(true);
-        let (actor, channel) = if coordinator.is_some() {
-            (LedgerActor::System, LedgerChannel::System)
-        } else {
-            (self.actor, self.channel)
-        };
-        sqlx::query("INSERT INTO ledger_events(owner_id,conversation_id,entity,entity_id,entity_revision,event,actor,channel,command_id,occurred_ms,coordinator_actor) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        sqlx::query("INSERT INTO ledger_events(owner_id,conversation_id,entity,entity_id,entity_revision,event,actor,channel,command_id,occurred_ms) VALUES(?,?,?,?,?,?,?,?,?,?)")
             .bind(self.owner).bind(conversation).bind(entity).bind(id).bind(revision).bind(event)
-            .bind(actor.as_str()).bind(channel.as_str()).bind(self.command_id).bind(self.now).bind(coordinator)
+            .bind(self.actor.as_str()).bind(self.channel.as_str()).bind(self.command_id).bind(self.now)
             .execute(c).await.map_err(unavailable)?;
         Ok(())
     }
