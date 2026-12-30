@@ -13,7 +13,6 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 use tower::ServiceExt;
-use uuid::Uuid;
 
 async fn connection(case: &Case) -> SqliteConnection {
     SqliteConnection::connect_with(
