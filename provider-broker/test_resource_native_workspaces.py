@@ -103,6 +103,9 @@ class NativeWorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused,'workspace_unselected_acl_writer'):
             with Activation(f.selected,f.ctx):pass
         subprocess.run(['/usr/bin/setfacl','-x','u:62005',str(self.other_home)],check=True,capture_output=True)
+        subprocess.run(['/usr/bin/setfacl','-m',f'u:{OLD}:rwx',str(self.other_home)],check=True,capture_output=True)
+        with Activation(f.selected,f.ctx):verify(f.selected,f.ctx)
+        subprocess.run(['/usr/bin/setfacl','-x',f'u:{OLD}',str(self.other_home)],check=True,capture_output=True)
         with Activation(f.selected,f.ctx) as active:
             fd=next(home for home in active.homes if home['path']==str(f.old))['fd']
             os.rename('native-repository','native-repository-old',src_dir_fd=fd,dst_dir_fd=fd)

@@ -49,8 +49,9 @@ def git(folder, *arguments):
 class ProjectRehearsal(host.HostRehearsal):
     """The fixture is built once; every later phase takes over the same state."""
 
-    def __init__(self, binary):
-        super().__init__(binary)
+    def __init__(self, binary, provider='codex'):
+        super().__init__(binary, provider)
+        if provider == 'claude': self.configure_claude_project()
         self.configure_roles()
         path = self.package.root / 'beta.json'; beta = json.loads(path.read_text())
         beta.pop('legacy_companions', None); path.write_text(json.dumps(beta))
@@ -61,6 +62,37 @@ class ProjectRehearsal(host.HostRehearsal):
     def configure_host_native(self):
         self.mapped = self.fixture.workspace  # no folder of its own to start in
         super().configure_host_native()
+        self.create_project()
+        # In every turn the native reads the folder with Git, changes a file and commits it.
+        source = self.fixture.root / 'synthetic-managed-host.c'; text = source.read_text()
+        mark = '            char mode[32]; read_fixed("mode", mode, sizeof(mode));'
+        assert text.count(mark) == 1
+        text = text.replace(mark, '            if (system(' + json.dumps(self.work()) + ')) return 77;\n' + mark)
+        source.write_text(text)
+        subprocess.run(['/usr/bin/cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+            '-DORKESTR_TEST_AUTHORITY_CORE=' + json.dumps(str(self.package.data / 'core.sqlite3')),
+            str(source), '-o', str(self.package.root / 'native')], check=True, capture_output=True,
+            env={'PATH': '/usr/bin:/bin'})
+        os.chown(self.package.root / 'native', 0, GID); (self.package.root / 'native').chmod(0o550)
+        self.settings(self.package.conversation)
+
+    def configure_claude_project(self):
+        executable = self.fixture.root / 'synthetic-claude'; text = executable.read_text()
+        there = 'assert os.getcwd() == ' + repr(str(self.mapped)) + '\n'
+        self.mapped = self.fixture.workspace  # no folder of its own to start in
+        self.create_project()
+        mark = 'record("turn", number=turns'
+        assert text.count(there) == text.count(mark) == 1
+        text = text.replace(there, '').replace(mark, 'assert os.system(' + repr(self.work()) + ') == 0\n' + mark)
+        executable.write_text(text)
+        self.settings(self.package.conversation)
+
+    def work(self):
+        return ('exec </dev/null >/dev/null 2>&1; cd ' + str(self.project) + ' && test "$(git status --porcelain)" = "" && '
+                'git log -1 && echo more >> notes.txt && git add notes.txt && '
+                'git -c user.name=Synthetic -c user.email=fixture@example.invalid commit -qm native')
+
+    def create_project(self):
         self.project = folder = self.fixture.directory('projects') / 'conversation'; folder.mkdir()
         subprocess.run(['/usr/bin/git', 'init', '-q', str(folder)], check=True, capture_output=True)
         (folder / 'notes.txt').write_text('first\n')
@@ -75,35 +107,24 @@ class ProjectRehearsal(host.HostRehearsal):
                         ['-Rdm', f'u::rwx,u:{UID}:rwx,g::---,o::---', str(folder)],
                         ['-m', f'u:{UID}:--x,g::---,o::---', str(folder.parent)]):
             subprocess.run(['/usr/bin/setfacl', *command], check=True, capture_output=True)
-        # In every turn the native reads the folder with Git, changes a file and commits it.
-        source = self.fixture.root / 'synthetic-managed-host.c'; text = source.read_text()
-        work = ('exec </dev/null >/dev/null 2>&1; cd ' + str(folder) + ' && test \\"$(git status --porcelain)\\" = \\"\\" && '
-                'git log -1 && echo more >> notes.txt && git add notes.txt && '
-                'git -c user.name=Synthetic -c user.email=fixture@example.invalid commit -qm native')
-        mark = '            char mode[32]; read_fixed("mode", mode, sizeof(mode));'
-        assert text.count(mark) == 1
-        text = text.replace(mark, '            if (system("' + work + '")) return 77;\n' + mark)
-        source.write_text(text)
-        subprocess.run(['/usr/bin/cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-            '-DORKESTR_TEST_AUTHORITY_CORE=' + json.dumps(str(self.package.data / 'core.sqlite3')),
-            str(source), '-o', str(self.package.root / 'native')], check=True, capture_output=True,
-            env={'PATH': '/usr/bin:/bin'})
-        os.chown(self.package.root / 'native', 0, GID); (self.package.root / 'native').chmod(0o550)
-        self.settings(self.package.conversation)
 
     def settings(self, conversation):
         """What a package of this tree's release carries for the folder and the worker places."""
         root = self.fixture.package; path = root / 'beta.json'; beta = json.loads(path.read_text())
-        folder = str(self.project); environment = beta['managed_host']['environment']
+        folder = str(self.project); private = root / 'claude-private.json'
+        claude = json.loads(private.read_text()) if self.provider == 'claude' else None
+        environments = [value['managed_host']['environment'] for value in (beta, claude) if value]
         beta.pop('conversation_workspaces', None); beta.pop('workspace_exec', None)
-        for name in [name for name in environment if name.startswith('GIT_CONFIG_')]: del environment[name]
-        # Release staging adds the folder here once; it stays on the way back.
-        own = Path(environment['HOME']) / '.gitconfig'
-        own.write_text('[safe]\n\tdirectory = ' + folder + '\n'); own.chmod(0o600); os.chown(own, UID, GID)
+        for environment in environments:
+            for name in [name for name in environment if name.startswith('GIT_CONFIG_')]: del environment[name]
+            # Release staging adds the folder here once; it stays on the way back.
+            own = Path(environment['HOME']) / '.gitconfig'
+            own.write_text('[safe]\n\tdirectory = ' + folder + '\n'); own.chmod(0o600); os.chown(own, UID, GID)
         if 'roles' in beta:
             self.worker_places(root, beta)
-            if EARLIER: self.name_folder(beta, conversation, folder, environment)
+            if EARLIER: self.name_folder(beta, conversation, folder, environments)
         path.write_text(json.dumps(beta))
+        if claude: private.write_text(json.dumps(claude))
 
     def worker_places(self, root, beta):
         listed = root / 'manifest.json'; manifest = json.loads(listed.read_text())
@@ -122,10 +143,11 @@ class ProjectRehearsal(host.HostRehearsal):
         if places: beta['roles']['workers'] = places
         listed.write_text(json.dumps(manifest))
 
-    def name_folder(self, beta, conversation, folder, environment):
+    def name_folder(self, beta, conversation, folder, environments):
         # In a real package the manager's private file view adds this from the
         # settings below; the fixture has no such view.
-        environment.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0=folder)
+        for environment in environments:
+            environment.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0=folder)
         roots = [self.fixture.root / ('project-' + name) for name in ('protected', 'cgroups', 'image')]
         for root in roots: root.mkdir(exist_ok=True); root.chmod(0o755)
         beta['workspace_exec'] = {'conversation_id': conversation, 'project_id': PROJECT,
@@ -256,6 +278,11 @@ def phase(state, binary, turns, report):
     try:
         before = len(git(case.project, 'rev-list', 'HEAD').split())
         case.start_rehearsal()
+        if case.provider == 'claude' and turns[0] == 1:
+            code, chosen = case.request('/api/v2/conversations/' + case.conversation + '/settings', 'PUT',
+                {'expected_revision': 0, 'provider': 'claude', 'model': 'synthetic-claude-model', 'reasoning_effort': 'low',
+                 'honor_no_reply': True, 'review_before_accepting': False})
+            assert code == 200 and chosen['provider'] == 'claude', (code, chosen)
         result['sessions'] = [case.turn(number) for number in turns]
         case.end_windows(); case.project_row()
         assert case.grants() == case.expected_grants, case.grants()
@@ -285,12 +312,12 @@ def run(tree, *arguments):
         timeout=240, env={'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1', 'ORKESTR_PROJECT_TREE': str(tree)})
 
 
-def rehearse(order, folder):
+def rehearse(order, folder, provider):
     """Every phase is one release: (name, source tree, Core)."""
     state = folder / 'state.json'; results = []; number = 0
     _name, tree, binary = order[0]
     try:
-        run(tree, binary, '--create', state)
+        run(tree, binary, '--create', state, '--provider', provider)
         for name, tree, binary in order:
             report = folder / 'phase.json'
             try: run(tree, binary, '--state', state, '--turns', number + 1, number + 2, '--report', report)
@@ -311,13 +338,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary')
     parser.add_argument('--previous', nargs=2, metavar=('TREE', 'SERVER'))
+    parser.add_argument('--provider', choices=('codex', 'claude'), default='codex')
     parser.add_argument('--create'); parser.add_argument('--state')
     parser.add_argument('--turns', type=int, nargs='*', default=[]); parser.add_argument('--report')
     args = parser.parse_args()
     assert os.geteuid() == 0, 'explicit disposable Root fixture only'
     os.umask(0o077)
     if args.create:
-        case = ProjectRehearsal(args.binary)
+        case = ProjectRehearsal(args.binary, args.provider)
         try: case.initialize_core(); case.save(Path(args.create))
         except BaseException: case.close(); raise
         return
@@ -328,16 +356,16 @@ def main():
     if args.previous:
         before = ('the release before', Path(args.previous[0]).resolve(), Path(args.previous[1]).resolve())
         orders = [[before, here, here, before, before], [here, here, before, here, before]]
-    report = {'passed': False, 'orders': []}
+    report = {'passed': False, 'provider': args.provider, 'orders': []}
     try:
         for order in orders:
             with tempfile.TemporaryDirectory(prefix='project-folder-', dir='/') as folder:
-                report['orders'].append(rehearse(order, Path(folder)))
+                report['orders'].append(rehearse(order, Path(folder), args.provider))
         report['passed'] = True
     finally:
         if args.report:
             Path(args.report).write_text(json.dumps(report, indent=2) + '\n'); Path(args.report).chmod(0o600)
-    print(json.dumps({'passed': True, 'orders': [[row['on'] for row in order] for order in report['orders']]}))
+    print(json.dumps({'passed': True, 'provider': args.provider, 'orders': [[row['on'] for row in order] for order in report['orders']]}))
 
 
 if __name__ == '__main__':

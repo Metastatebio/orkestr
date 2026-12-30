@@ -78,7 +78,7 @@ def main(root):
                 (config.host_full_access is not None and not package.identity_split), "claude_host_profile_required")
         if package.identity_split:
             from .managed_host import selected_workspace
-            config = dataclasses.replace(config, workspace=Path(selected_workspace(package, config.workspace, "claude")))
+            config = dataclasses.replace(config, workspace=Path(selected_workspace(package, config.workspace)))
             from .resource_projects import git_environment
             config = dataclasses.replace(config,managed_host=git_environment(package,config.managed_host))
             config.validate()
