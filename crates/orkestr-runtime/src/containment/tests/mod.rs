@@ -127,6 +127,8 @@ impl ConsumedTurn for SyntheticConsumed {
     }
 }
 
+mod delivery_fixture;
+mod delivery_reader;
 mod durable_races;
 mod scope_cases;
 mod transport_cases;
@@ -135,5 +137,7 @@ mod retirement_cases;
 
 mod steering_delivery;
 mod steering_fixture;
+mod workspace_delivery;
+mod workspace_fixture;
 
 mod spawn_parent;

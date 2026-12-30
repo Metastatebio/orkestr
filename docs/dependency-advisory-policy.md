@@ -55,6 +55,8 @@ disable credential persistence; workflow permissions are read-only.
   same rules with a maximum of 30 days. They wait for an upstream release or a
   port, and a weekly date only renewed the same decision. A new advisory has no
   entry and still blocks at once.
+  The 30 days are only for crates that are not in the build; for a crate that is
+  in use, choose at most 7 days by hand in `expiresAt`.
 - Scan on every PR, merge group, main push, manual run and daily at 05:17 UTC.
   Maintainers monitor failed scheduled runs and GitHub security notifications;
   a missed daily run or unavailable analysis for 24 hours requires investigation.
