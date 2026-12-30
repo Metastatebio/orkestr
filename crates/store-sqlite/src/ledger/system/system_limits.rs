@@ -188,6 +188,11 @@ pub(crate) async fn open_direction(
     .await
 }
 
+/// Core asked this because an automatic continuation stopped. The chat decides it, not the owner.
+pub(crate) fn chat_decides(request_key: &str) -> bool {
+    request_key.starts_with("system-hop:") || request_key.starts_with("system-cut:")
+}
+
 /// The next step a system continuation of `cause` was for, in a question.
 pub(super) fn next_step(cause: SystemCause) -> &'static str {
     match cause {

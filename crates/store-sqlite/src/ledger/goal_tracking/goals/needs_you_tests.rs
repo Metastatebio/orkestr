@@ -112,10 +112,41 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
     assert_eq!(draft(evening(0) + 60_000).await, None, "once a day");
     assert_eq!(draft(evening(1)).await, None, "nothing new");
 
-    // The question takes the place of the blocker, and leaves with its answer.
+    // A question does not hide the other waits of its chat. A blocker that names it is said once.
     let open = lab.open("ask", ask("form", None)).await;
+    let text = draft(evening(1)).await.unwrap().1;
+    assert!(text.contains(": Which value for form?\n") && text.contains(": Sign the form\n"));
+    let named = |n: &str| {
+        let blockers = json!([{"text": format!("Sign the form ({n})"), "owner": "owner"}]);
+        goal(json!({"blockers": blockers}))
+    };
+    lab.agent("other", named(&format!("{}0", open.short_ref)))
+        .await
+        .unwrap();
+    assert!(draft(evening(1)).await.unwrap().1.contains("Sign the form"));
+    lab.agent("named", named(&open.short_ref)).await.unwrap();
+
+    // The earliest deadline is first. What Core asked about a stopped continuation is not listed.
+    let end = evening(3) + 24 * 60 * 60 * 1000;
+    for (key, expires_ms) in [
+        ("late", Some(end)),
+        ("soon", Some(end - 1)),
+        ("system-hop:x", None),
+    ] {
+        let ask = RequestOpen {
+            expires_ms,
+            ..ask(key, None)
+        };
+        lab.open(key, ask).await;
+    }
     let text = write(evening(1)).await;
-    assert!(text.contains(": Which value for form?\n") && !text.contains("Sign the form"));
+    let line = |key: &str| text.find(&format!(": Which value for {key}?\n"));
+    assert!(line("soon").unwrap() < line("late").unwrap());
+    assert!(line("late").unwrap() < line("form").unwrap());
+    assert_eq!(line("system-hop:x"), None);
+    assert!(!text.contains("Sign the form"));
+
+    // The blocker is back when its question is answered.
     lab.owner(
         "answer",
         respond(
@@ -138,8 +169,8 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
         .unwrap();
     let mut c = lab.store().pool.acquire().await.unwrap();
     let owner = lab.case.owner().to_string();
-    assert_eq!(open_items(&mut c, &owner, 0).await, 0);
-    assert_eq!(open_items(&mut c, &owner, 1).await, 1);
+    assert_eq!(open_items(&mut c, &owner, 0).await, 2);
+    assert_eq!(open_items(&mut c, &owner, 1).await, 3);
     drop(c);
     lab.finish().await;
 }

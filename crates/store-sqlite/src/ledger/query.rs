@@ -16,6 +16,9 @@ const NEEDS_YOU: &str = "WHERE r.owner_id=?1 AND r.state IN ('open','response_re
   WHERE a.owner_id=r.owner_id AND a.request_id=r.id AND a.request_revision=r.revision
    AND a.dormant_ms IS NOT NULL))";
 pub(super) const OLDEST_FIRST: &str = "r.created_ms, r.number";
+/// The deadline of the question or of its task, then the oldest.
+pub(super) const DEADLINE_FIRST: &str =
+    "min(coalesce(r.expires_ms,9e15),coalesce(t.deadline_ms,9e15)), r.created_ms, r.number";
 const PRIORITY_FIRST: &str =
     "coalesce(t.priority,1) DESC, t.deadline_ms IS NULL, t.deadline_ms, r.created_ms, r.number";
 const GOAL_REVIEW_JOIN: &str = "LEFT JOIN ledger_goal_proposals gplan ON gplan.request_id=r.id
