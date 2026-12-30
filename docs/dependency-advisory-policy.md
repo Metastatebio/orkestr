@@ -1,6 +1,6 @@
 # Continuous dependency advisory coverage
 
-ORK-511 / SCM-002 covers the exact npm v3 lockfile, including development,
+ORK-511 / SCM-002 covers every npm v3 lockfile in the repository, including development,
 optional, platform-specific and transitive packages. This is advisory detection,
 not proof that a package is non-malicious. No application dependency versions
 are changed by this control, and it never invokes `npm audit fix`.

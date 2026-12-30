@@ -12,6 +12,8 @@
     ".github/dependency-required-checks.json",
     "ci/browser-dependencies/package.json",
     "ci/browser-dependencies/package-lock.json",
+    "transports/whatsapp-web/package.json",
+    "transports/whatsapp-web/package-lock.json",
     "Cargo.lock",
     "scripts/security/**"
   ],

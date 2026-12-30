@@ -98,26 +98,36 @@ jobs:
             execFileSync('git', ['-C', root, ...args], {encoding: 'utf8'});
           assert.equal(git('candidate', 'rev-parse', 'HEAD').trim(), target);
           assert.equal(git('policy', 'rev-parse', 'HEAD').trim(), policyCommit);
-          const readManifest = async name => {
-            const file = 'ci/browser-dependencies/' + name;
+          const readTracked = async file => {
             assert.match(git('candidate', 'ls-tree', target, '--', file), /^100644 blob /);
             assert.equal(await fs.realpath('candidate/' + file), path.resolve('candidate', file));
             git('candidate', 'diff', '--no-ext-diff', '--no-textconv', '--exit-code', target, '--', file);
             return fs.readFile('candidate/' + file);
           };
-          const manifest = JSON.parse(await readManifest('package.json'));
-          const lock = await readManifest('package-lock.json');
           const policyRaw = await fs.readFile('policy/scripts/security/dependency-policy.json');
           const policy = JSON.parse(policyRaw);
-          // The browser toolchain has no root lifecycle scripts or local patch.
+          // No npm package here has root lifecycle scripts or a local patch.
           policy.root = {scripts: {}};
-          const {entries, packages} = inspectLockfile(JSON.parse(lock), manifest, policy);
-          const findings = await queryAdvisories(packages, policy);
-          const blocking = findings.filter(blocksRelease).length;
-          const evidence = {schemaVersion: 1, scanner: 'orkestr-osv-lockfile-v1',
-            commit: target, policyCommit, lockSha256: sha256(lock), policySha256: sha256(policyRaw),
-            status: blocking ? 'blocked' : 'passed', findings,
-            counts: {lockedEntries: entries.length, uniquePackages: packages.length, blocking}};
+          // Every npm lock file in the repository, so a new one cannot be missed.
+          const files = git('candidate', 'ls-tree', '-r', '--name-only', target).split('\n')
+            .filter(file => path.basename(file) === 'package-lock.json');
+          assert.ok(files.length);
+          let blocking = 0;
+          const locks = [];
+          for (const file of files) {
+            const manifest = JSON.parse(await readTracked(path.join(path.dirname(file), 'package.json')));
+            const lock = await readTracked(file);
+            const {entries, packages} = inspectLockfile(JSON.parse(lock), manifest, policy);
+            const findings = await queryAdvisories(packages, policy);
+            const blocked = findings.filter(blocksRelease);
+            blocking += blocked.length;
+            locks.push({file, lockSha256: sha256(lock), findings,
+              counts: {lockedEntries: entries.length, uniquePackages: packages.length, blocking: blocked.length}});
+            console.log(file, entries.length, 'entries', blocked.map(row => `${row.package}@${row.version} ${row.advisoryId}`));
+          }
+          const evidence = {schemaVersion: 2, scanner: 'orkestr-osv-lockfile-v1',
+            commit: target, policyCommit, policySha256: sha256(policyRaw),
+            status: blocking ? 'blocked' : 'passed', locks};
           await fs.writeFile(path.join(process.env.RUNNER_TEMP, 'dependency-evidence.json'),
             JSON.stringify(evidence) + '\n', {flag: 'wx', mode: 0o600});
           process.exitCode = blocking ? 2 : 0;
