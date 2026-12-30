@@ -172,7 +172,7 @@ class ProjectRehearsal(host.HostRehearsal):
     def turn(self, number):
         path = '/api/v2/conversations/' + self.conversation
         code, window = self.request(path + '/window')
-        assert code in (200, 404), (code, window)
+        assert code in (200, 204), (code, window)
         window = window if code == 200 and window and window.get('window_id') else None
         key = 'synthetic-project-' + str(number)
         code, message = self.request(path + '/messages', 'POST', {'client_message_id': key,
