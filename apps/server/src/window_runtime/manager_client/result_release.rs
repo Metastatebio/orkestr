@@ -127,19 +127,6 @@ impl ManagerClient {
         result: &CompletedManagedOperation,
         deadline: Instant,
     ) -> Result<std::result::Result<(), ResultRefused>> {
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let workspace = match tokio::time::timeout_at(
-            deadline.into(),
-            store.preflight_workspace(&self.owner, &self.conversation),
-        )
-        .await
-        {
-            Err(_) => return Err(ManagerError::Deadline),
-            Ok(Err(_)) => return Ok(Err(ResultRefused::Core)),
-            Ok(Ok(workspace)) => workspace,
-        };
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let store = &*workspace;
         let mut request = self.request(
             "managed_result",
             &format!("managed-result:{}", result.id()),

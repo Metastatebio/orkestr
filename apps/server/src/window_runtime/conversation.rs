@@ -472,7 +472,6 @@ impl ConversationController {
             .await
             .map_err(|_| "conversation native provider unavailable")?;
         let provider = self.config.window_provider(&launch, native)?;
-        let claude = provider == ProviderKind::Claude;
         let authority = self
             .initial
             .take()
