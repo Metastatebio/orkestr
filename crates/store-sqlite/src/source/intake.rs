@@ -435,10 +435,6 @@ pub(crate) fn message_origin(request_key: &str) -> &'static str {
         ("thread-ask-reply:", "thread_ask"),
         // A task ledger system continuation (ORK-896): never the owner's.
         (crate::ledger::system_admit::SYSTEM_INPUT_KEY, "ledger"),
-        (
-            crate::capability_registry::ALERT_INPUT_PREFIX,
-            "capability_alert",
-        ),
     ];
     if let Some((_, origin)) = SYSTEM
         .iter()

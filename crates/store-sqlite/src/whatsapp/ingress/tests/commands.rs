@@ -89,7 +89,7 @@ async fn queued(store: &Store, message: &orkestr_v2_contracts::MessageId) -> (bo
 
 #[tokio::test]
 async fn captured_commands_never_reach_the_model_and_survive_restart() {
-    let dir = crate::capability_registry::tests::Scratch::new();
+    let dir = crate::test_template::Scratch::new();
     let path = dir.db();
     let (store, owner, conversation, session) = setup(&path).await;
     let rules = path.with_file_name("rules.md");
@@ -225,7 +225,7 @@ fn capture_follows_the_adapter_rule() {
 
 #[tokio::test]
 async fn whatsapp_capture_distinguishes_identically_rendered_owner_commands() {
-    let dir = crate::capability_registry::tests::Scratch::new();
+    let dir = crate::test_template::Scratch::new();
     let path = dir.db();
     let (store, owner, _, session) = setup(&path).await;
     sqlx::query(

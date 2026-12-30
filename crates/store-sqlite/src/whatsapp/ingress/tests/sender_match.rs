@@ -76,7 +76,7 @@ async fn enrolled(path: &std::path::Path) -> (Store, OwnerId) {
 
 #[tokio::test]
 async fn a_private_id_joins_the_member_with_its_number_and_survives_a_restart() {
-    let scratch = crate::capability_registry::tests::Scratch::new();
+    let scratch = crate::test_template::Scratch::new();
     let path = scratch.db();
     let (store, _) = enrolled(&path).await;
     let first = session(&store).await;
@@ -130,7 +130,7 @@ async fn a_private_id_joins_the_member_with_its_number_and_survives_a_restart() 
 
 #[tokio::test]
 async fn a_match_adds_no_participant_and_restores_no_revoked_sender() {
-    let scratch = crate::capability_registry::tests::Scratch::new();
+    let scratch = crate::test_template::Scratch::new();
     let (store, owner) = enrolled(&scratch.db()).await;
     let session = session(&store).await;
     // A revoked private ID stays revoked.

@@ -291,12 +291,6 @@ mod workspace_exec;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use workspace_exec::*;
 #[cfg(test)]
-#[path = "capability/capability_registry/invocation_tests.rs"]
-mod capability_registry_invocation_tests;
-#[cfg(test)]
-#[path = "capability/capability_registry/view_tests.rs"]
-mod capability_registry_view_tests;
-#[cfg(test)]
 #[path = "production_runtime/stopping/native_attach_stop_tests.rs"]
 mod native_attach_stop_tests;
 #[cfg(test)]
@@ -416,7 +410,6 @@ impl Store {
             goal_completion_pilot: self.goal_completion_pilot.clone(),
             coordinator_config: None,
             changes: self.changes.clone(),
-            capability_registry: self.capability_registry.clone(),
             whatsapp_chat_rules: self.whatsapp_chat_rules.clone(),
             pool: self.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
@@ -447,7 +440,6 @@ impl Store {
             goal_completion_pilot: store.goal_completion_pilot.clone(),
             coordinator_config: None,
             changes: store.changes.clone(),
-            capability_registry: store.capability_registry.clone(),
             whatsapp_chat_rules: store.whatsapp_chat_rules.clone(),
             pool: store.pool.clone(),
             #[cfg(all(target_os = "linux", target_pointer_width = "64"))]

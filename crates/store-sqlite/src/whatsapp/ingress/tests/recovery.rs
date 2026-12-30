@@ -8,7 +8,7 @@ use orkestr_v2_contracts::{
 
 #[tokio::test]
 async fn retry_links_and_incomplete_readmission_are_visible_after_reopen() {
-    let dir = crate::capability_registry::tests::Scratch::new();
+    let dir = crate::test_template::Scratch::new();
     let path = dir.db();
     let store = Store::open(&path).await.unwrap();
     let conversation = store.setup("fixture", "fixture-hash").await.unwrap();

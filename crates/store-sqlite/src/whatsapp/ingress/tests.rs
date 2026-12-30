@@ -65,7 +65,7 @@ async fn grant(store: &Store, owner: &OwnerId, conversation: &ConversationId) {
 
 #[tokio::test]
 async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_restart() {
-    let dir = crate::capability_registry::tests::Scratch::new();
+    let dir = crate::test_template::Scratch::new();
     let path = dir.db();
     let store = Store::open(&path).await.unwrap();
     let conversation = store.setup("fixture", "fixture-hash").await.unwrap();
@@ -203,7 +203,7 @@ async fn whatsapp_ingress_reservation_dedupes_with_verified_author_and_survives_
 #[tokio::test]
 async fn whatsapp_ingress_0142_forward_and_inverse_preserve_retained_input() {
     assert_eq!(format!("{:x}\n", Sha384::digest(FORWARD)), PIN);
-    let dir = crate::capability_registry::tests::Scratch::new();
+    let dir = crate::test_template::Scratch::new();
     let path = dir.db();
     let store = Store::open(&path).await.unwrap();
     let conversation = store.setup("fixture", "fixture-hash").await.unwrap();
@@ -273,12 +273,12 @@ fn wire(value: &str) -> orkestr_v2_contracts::whatsapp_transport::WireId {
 async fn whatsapp_ingress_fifo_preserves_members_quotes_and_owner_edits_after_restart() {
     use orkestr_v2_contracts::whatsapp_transport::ingress::{IngressDisposition, RefusalReason};
     use orkestr_v2_contracts::whatsapp_transport::{InboundChange, Quote};
-    let dir = crate::capability_registry::tests::Scratch::new();
+    let dir = crate::test_template::Scratch::new();
     let path = dir.db();
     let store = Store::open(&path).await.unwrap();
     let conversation = store.setup("owner-a", "fixture-hash").await.unwrap();
     let (owner, _) = store.credentials("owner-a").await.unwrap().unwrap();
-    let other_dir = crate::capability_registry::tests::Scratch::new();
+    let other_dir = crate::test_template::Scratch::new();
     let other = Store::open(&other_dir.db()).await.unwrap();
     other.setup("owner-b", "fixture-hash").await.unwrap();
     let (other_owner, _) = other.credentials("owner-b").await.unwrap().unwrap();
@@ -686,7 +686,7 @@ mod review_regressions {
 
     #[tokio::test]
     async fn a_quote_of_a_message_core_sent_shows_its_text_and_no_other_chats() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let (store, owner, _, session) = setup(&dir.db()).await;
         let request = format!(
             "*Hosting*\n\nR-7: may I \"update\" [the site]?\n\n{}",
@@ -792,7 +792,7 @@ mod review_regressions {
 
     #[tokio::test]
     async fn configured_rules_freeze_with_the_admitted_message() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let path = dir.db();
         let (store, owner, conversation, session) = setup(&path).await;
         let rules = path.with_file_name("rules.md");
@@ -844,7 +844,7 @@ mod review_regressions {
     /// when the stored text has rules, a label and a quote around the words.
     #[tokio::test]
     async fn an_edit_that_changes_nothing_starts_no_turn() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let path = dir.db();
         let (store, owner, conversation, session) = setup(&path).await;
         let rules = path.with_file_name("rules.md");
@@ -929,7 +929,7 @@ mod review_regressions {
 
     #[tokio::test]
     async fn invalid_media_settles_with_its_caption_and_replays_across_restart() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let path = dir.db();
         let (store, _, _, session) = setup(&path).await;
         let mut media = fixture_input("media-head", "provider-media", "owner", EventKind::Message);
@@ -991,7 +991,7 @@ mod review_regressions {
 
     #[tokio::test]
     async fn transient_media_limit_survives_caption_and_restart() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let path = dir.db();
         let (store, _, _, session) = setup(&path).await;
         let mut media = fixture_input("media-head", "provider-media", "owner", EventKind::Message);
@@ -1075,7 +1075,7 @@ mod review_regressions {
 
     #[tokio::test]
     async fn oversized_completion_settles_fifo_after_identity_check() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let (store, _, _, session) = setup(&dir.db()).await;
         let head = fixture_input(
             "oversized-head",
@@ -1125,7 +1125,7 @@ mod review_regressions {
 
     #[tokio::test]
     async fn unframeable_completion_failure_refuses_incomplete_media() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let (store, _, _, session) = setup(&dir.db()).await;
         let mut input = fixture_input("media-head", "provider-media", "owner", EventKind::Message);
         input.expects_media = true;
@@ -1156,7 +1156,7 @@ mod review_regressions {
     #[tokio::test]
     async fn chats_list_accepted_messages_and_show_work_only_while_it_is_alive() {
         use sqlx::Connection;
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let (store, owner, conversation, session) = setup(&dir.db()).await;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1281,7 +1281,7 @@ mod review_regressions {
 
     #[tokio::test]
     async fn full_queue_holds_edit_body_and_drains_once_after_restart() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let path = dir.db();
         let (store, owner, _, session) = setup(&path).await;
         for index in 0..MAX_QUEUED_WINDOW_REQUESTS {
@@ -1359,7 +1359,7 @@ mod review_regressions {
     /// waiting messages as soon as there is room.
     #[tokio::test]
     async fn messages_that_waited_for_rules_also_outlast_a_full_queue() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let path = dir.db();
         let (store, owner, conversation, session) = setup(&path).await;
         sqlx::query(

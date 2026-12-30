@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn rule_prefix_keeps_the_adapter_text() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let folder = dir.db();
         fs::create_dir(&folder).unwrap();
         let rules = folder.join("Règles du chat.md");
@@ -329,7 +329,7 @@ mod tests {
 
     #[tokio::test]
     async fn core_provision_reads_the_generated_file_by_conversation() {
-        let dir = crate::capability_registry::tests::Scratch::new();
+        let dir = crate::test_template::Scratch::new();
         let path = dir.db();
         let store = Store::open(&path).await.unwrap();
         let conversation = store

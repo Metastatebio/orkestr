@@ -311,7 +311,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_binding_enrolls_only_while_core_owns_the_account() {
-        let scratch = crate::capability_registry::tests::Scratch::new();
+        let scratch = crate::test_template::Scratch::new();
         let store = Store::open(&scratch.db()).await.unwrap();
         let home = store
             .setup("synthetic-owner", "synthetic-hash")
@@ -510,7 +510,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_chat_created_after_the_cut_joins_it_under_the_default_policy_or_not_at_all() {
-        let scratch = crate::capability_registry::tests::Scratch::new();
+        let scratch = crate::test_template::Scratch::new();
         let store = Store::open(&scratch.db()).await.unwrap();
         let home = store
             .setup("synthetic-owner", "synthetic-hash")
@@ -589,7 +589,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_restart_of_a_core_owned_account_without_a_cut_opens_the_handover_cut() {
-        let scratch = crate::capability_registry::tests::Scratch::new();
+        let scratch = crate::test_template::Scratch::new();
         let store = Store::open(&scratch.db()).await.unwrap();
         let home = store
             .setup("synthetic-owner", "synthetic-hash")

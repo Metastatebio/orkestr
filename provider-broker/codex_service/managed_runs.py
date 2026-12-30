@@ -40,11 +40,9 @@ class Runs:
 
     def open(self,request):
         value=request['run'];required={'run_id','source_message_id','source_event_id','setup'}
-        require(type(value) is dict and required<=set(value)<=required|{'dispatch_fence'},
+        require(type(value) is dict and set(value)==required,
                                      'managed_run_fields')
         for field in ('run_id','source_message_id','source_event_id'):identifier(value[field])
-        if 'dispatch_fence' in value:
-            fence=value['dispatch_fence'];require(type(fence) is int and 0<fence<2**63,'managed_run_fields')
         manager=self.ingress.manager;source=value['setup'];matches=[]
         require(type(source) is dict and set(source)=={'owner_id','conversation_id','session_id','generation',
                 'role','provider','incarnation','native_session_id','resume_setup_id'},'managed_run_setup_fields')
@@ -69,8 +67,6 @@ class Runs:
     def attach(self,peer):
         value=self.contexts.get(key(peer.source));require(value,'managed_no_consumed_run')
         peer.source={**peer.source,'run_id':value['run_id']}
-        if 'dispatch_fence' in value:
-            peer.source['dispatch_fence']=value['dispatch_fence']
 
     def close(self,window,generation,run):
         identifier(run);path=self.directory/(run+'.json');value=metadata(protected(path),32768)

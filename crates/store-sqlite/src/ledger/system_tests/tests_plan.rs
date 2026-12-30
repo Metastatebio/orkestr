@@ -126,7 +126,7 @@ async fn populated_plan_migration_round_trips_with_the_sqlx_checksum() {
         .begin_with("BEGIN IMMEDIATE")
         .await
         .unwrap();
-    crate::capability_registry::rollback_fixture::downgrade_unused(&mut tx).await;
+    crate::capability_tables_rollback::downgrade_unused(&mut tx).await;
     crate::model_rejection_rollback::downgrade(&mut tx).await;
     super::rollback::downgrade_whatsapp_goals(&mut tx).await;
     let used: i64 = sqlx::query_scalar(ROLLBACK_0128_CHECK)

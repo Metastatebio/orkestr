@@ -38,7 +38,6 @@
   "routes": [
     {"method": "GET", "path": ""},
     {"method": "GET", "path": "/accepted-results"},
-    {"method": "GET", "path": "/capabilities/caps"},
     {"method": "GET", "path": "/events"},
     {"method": "GET", "path": "/execution"},
     {"method": "GET", "path": "/fast/execution"},

@@ -215,3 +215,24 @@ pub(crate) async fn open(path: &Path) -> Store {
     std::fs::copy(template(), path).unwrap();
     Store::connect_validated(path, false, true).await.unwrap()
 }
+
+/// A fresh folder for one test's database, removed with the value.
+pub(crate) struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    pub(crate) fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("store-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    pub(crate) fn db(&self) -> std::path::PathBuf {
+        self.0.join("core.sqlite3")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
