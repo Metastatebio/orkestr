@@ -81,15 +81,3 @@ pub struct WorkDependencies {
     pub traversal_truncated: bool,
     pub cycle_detected: bool,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkDetail {
-    pub subject: WorkSubject,
-    pub revision: i64,
-    pub fields: WorkFields,
-    pub evidence: Vec<EvidenceRef>,
-    pub evidence_total: u64,
-    pub last_reported_progress: Option<ProgressMark>,
-    pub last_verified_progress: Option<ProgressMark>,
-    pub dependencies: WorkDependencies,
-}

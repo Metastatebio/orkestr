@@ -76,7 +76,7 @@ use task::{
     worker_discovery,
 };
 pub use task::{worker_execution, worker_tasks};
-use timer::{agent_timers_http, timer_capabilities_http, timer_lifecycle};
+use timer::{agent_timers_http, timer_lifecycle};
 pub use timer::{timer_bootstrap, timer_http};
 pub use tracker::tracker_scan_pool;
 use tracker::{
@@ -923,7 +923,6 @@ pub fn router(state: AppState) -> Router {
         .merge(task_center_http::router())
         .merge(task_center_enrollment_http::router())
         .merge(agent_attachments_http::router())
-        .merge(timer_capabilities_http::router())
         .merge(v1_links::router())
         .merge(whatsapp_chats_http::router())
         .merge(whatsapp::device_link::router())

@@ -20,21 +20,30 @@ mod review;
 #[path = "tests_runtime.rs"]
 mod runtime;
 
+/// Every signal of the owner, or of one conversation.
+async fn read(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+    conversation: Option<&str>,
+    cuts: &str,
+) -> Vec<NeglectSignal> {
+    let only = conversation.map(|id| BTreeSet::from([id]));
+    let scope = conversation_scope(c, owner, only.as_ref()).await.unwrap();
+    let mut rows = Vec::new();
+    scan(c, owner, now, scope, None, cuts, |signal| {
+        rows.push(signal);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    rows
+}
+
 async fn at(lab: &Lab, now: i64, cuts: &[String]) -> Vec<NeglectSignal> {
     let mut tx = lab.store().pool.begin().await.unwrap();
-    list(
-        &mut tx,
-        &lab.case.owner().to_string(),
-        now,
-        &SignalListQuery {
-            conversation: Some(lab.c.clone()),
-            ..Default::default()
-        },
-        &cut_json(cuts).unwrap(),
-    )
-    .await
-    .unwrap()
-    .rows
+    let (owner, only) = (lab.case.owner().to_string(), lab.c.to_string());
+    read(&mut tx, &owner, now, Some(&only), &cut_json(cuts).unwrap()).await
 }
 
 async fn fields(lab: &Lab, task: LedgerTaskId, revision: i64, changes: serde_json::Value) {
@@ -365,32 +374,12 @@ async fn open_objective_gap_is_once_per_approval_and_needs_enrollment() {
         .ledger_enroll(lab.case.browser(), lab.case.owner(), &lab.c, false)
         .await
         .unwrap());
-    let store = lab.store();
-    let browser = lab.case.browser();
-    let owner = lab.case.owner();
-    let filtered = SignalListQuery {
-        conversation: Some(lab.c.clone()),
-        ..Default::default()
-    };
-    assert_eq!(
-        store
-            .task_center_signals(browser, owner, &filtered, &[])
-            .await,
-        Err(ResourceError::NotFound)
-    );
-    assert_eq!(
-        store
-            .task_center_signals(browser, owner, &SignalListQuery::default(), &[])
-            .await
-            .unwrap()
-            .total,
-        0
-    );
+    assert!(at(&lab, now, &[]).await.is_empty());
     lab.finish().await;
 }
 
 #[tokio::test]
-async fn unverifiable_links_recover_on_exact_receipt_and_require_owner_session() {
+async fn unverifiable_links_recover_on_exact_receipt_and_show_only_the_owners() {
     let lab = Lab::new().await;
     let task = lab.task("unmatched").await;
     let wrong = Uuid::new_v4().to_string();
@@ -405,8 +394,7 @@ async fn unverifiable_links_recover_on_exact_receipt_and_require_owner_session()
     let page = at(&lab, lab_now(), &[]).await;
     assert_eq!(page[0].kind, StateUnverifiable);
     assert_eq!(page[0].state, Raised);
-    let query = SignalListQuery::default();
-    let invalid_owner = OwnerId(Uuid::new_v4());
+    let other_owner = OwnerId(Uuid::new_v4());
     let foreign_conversation = Uuid::new_v4().to_string();
     let mut tx = lab.store().pool.begin().await.unwrap();
     sqlx::query("PRAGMA ignore_check_constraints=ON")
@@ -414,19 +402,19 @@ async fn unverifiable_links_recover_on_exact_receipt_and_require_owner_session()
         .await
         .unwrap();
     sqlx::query("INSERT INTO owners(id,username,password_hash,singleton) VALUES(?,'synthetic-other','synthetic',2)")
-        .bind(invalid_owner.to_string()).execute(&mut *tx).await.unwrap();
+        .bind(other_owner.to_string()).execute(&mut *tx).await.unwrap();
     sqlx::query("PRAGMA ignore_check_constraints=OFF")
         .execute(&mut *tx)
         .await
         .unwrap();
     sqlx::query("INSERT INTO conversations(id,owner_id) VALUES(?,?)")
         .bind(&foreign_conversation)
-        .bind(invalid_owner.to_string())
+        .bind(other_owner.to_string())
         .execute(&mut *tx)
         .await
         .unwrap();
     sqlx::query("INSERT INTO ledger_enrollments VALUES(?,?,1)")
-        .bind(invalid_owner.to_string())
+        .bind(other_owner.to_string())
         .bind(&foreign_conversation)
         .execute(&mut *tx)
         .await
@@ -436,30 +424,17 @@ async fn unverifiable_links_recover_on_exact_receipt_and_require_owner_session()
         VALUES(?,?,?,json_object('status','active','objective','Other owner objective'),1,'owner')",
     )
     .bind(Uuid::new_v4().to_string())
-    .bind(invalid_owner.to_string())
+    .bind(other_owner.to_string())
     .bind(foreign_conversation)
     .execute(&mut *tx)
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    let scoped = lab
-        .store()
-        .task_center_signals(lab.case.browser(), lab.case.owner(), &query, &[])
-        .await
-        .unwrap();
-    assert_eq!(scoped.rows, page);
-    assert_eq!(
-        lab.store()
-            .task_center_signals(lab.case.browser(), &invalid_owner, &query, &[])
-            .await,
-        Err(ResourceError::Unauthorized)
-    );
-    assert_eq!(
-        lab.store()
-            .task_center_signals(lab.case.adapter(), lab.case.owner(), &query, &[])
-            .await,
-        Err(ResourceError::Unauthorized)
-    );
+    let owner = lab.case.owner().to_string();
+    let mut tx = lab.store().pool.begin().await.unwrap();
+    let scoped = read(&mut tx, &owner, lab_now(), None, "[]").await;
+    tx.commit().await.unwrap();
+    assert_eq!(scoped, page);
     sqlx::query("DELETE FROM ledger_task_runs WHERE run_id=?")
         .bind(wrong)
         .execute(&lab.store().pool)

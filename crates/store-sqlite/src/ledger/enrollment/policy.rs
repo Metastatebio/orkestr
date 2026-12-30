@@ -145,7 +145,7 @@ pub(in crate::ledger) async fn enrollment_time(
     .map_err(unavailable)
 }
 
-/// The owner's choice for one chat; both enrollment routes write it here.
+/// The owner's choice for one chat.
 pub(in crate::ledger) async fn change(
     c: &mut Conn,
     owner: &str,

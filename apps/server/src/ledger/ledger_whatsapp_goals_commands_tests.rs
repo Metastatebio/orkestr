@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn whatsapp_goals_commands_resolve_current_positions_and_freeze_receipts() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let (_, _, session) = adapter(&case, &case.cookie).await;
     let (add_body, a) = write(
@@ -236,7 +236,7 @@ async fn whatsapp_goals_commands_resolve_current_positions_and_freeze_receipts()
 
 #[tokio::test]
 async fn whatsapp_goals_accepts_adapter_shape_with_verified_source_and_done_condition() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let (_, _, session) = adapter(&case, &case.cookie).await;
     let (_, _, other_adapter) = adapter(&case, &case.cookie).await;

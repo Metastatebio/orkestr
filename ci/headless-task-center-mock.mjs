@@ -33,9 +33,6 @@ function projectedGoals(state, thread) {
   });
 }
 
-const goalRank = goal => goal.pending_decision?.state === 'open' ? 0
-  : ({ active: 1, paused: 2, failed: 2, done: 3 }[goal.status] ?? 4);
-
 async function goalWrite(state, req, res, url, json, body) {
   const match = /^\/api\/v2\/task-center\/goals\/([^/]+)$/.exec(url.pathname);
   const create = req.method === 'POST' && url.pathname === '/api/v2/task-center/goals';
@@ -186,15 +183,6 @@ export async function taskCenterApi(state, req, res, url, json, body) {
         (!q.has('status') || row.state === q.get('status')) &&
         (!q.has('conversation') || row.conversation.id === q.get('conversation'))), q, pageSize));
       return true;
-    case '/api/v2/task-center/goals/all': {
-      const goals = threads.flatMap(thread => projectedGoals(state, thread)
-        .map(goal => ({ conversation: thread.conversation, enrolled: thread.enrolled, goal: {
-          ...goal, next_recommendation: goal.pending_decision?.recommended ?? goal.next_recommendation,
-        } })));
-      goals.sort((a, b) => goalRank(a.goal) - goalRank(b.goal) || a.goal.id.localeCompare(b.goal.id));
-      json(res, 200, cursorPage(goals, q, state.taskCenter?.goalPageSize ?? 50));
-      return true;
-    }
     case '/api/v2/task-center/goals': {
       const thread = threads.find(thread => thread.conversation.id === q.get('conversation'));
       const goals = thread ? projectedGoals(state, thread) : [];

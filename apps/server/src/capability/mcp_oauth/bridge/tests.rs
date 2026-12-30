@@ -27,6 +27,13 @@ pub(super) async fn fixture() -> (TempDir, AppState, Grant, String, Conversation
 /// One conversation of the V1 thread `thread-fixture`: linked by lineage or,
 /// like a WhatsApp chat created on V1, by its provision only.
 async fn linked_fixture(provisioned: bool) -> (TempDir, AppState, Grant, String, ConversationId) {
+    archive_fixture(provisioned, None).await
+}
+
+async fn archive_fixture(
+    provisioned: bool,
+    archive: Option<Vec<orkestr_v2_contracts::ArchivedMessage>>,
+) -> (TempDir, AppState, Grant, String, ConversationId) {
     let dir =
         TempDir(std::env::temp_dir().join(format!("mcp-bridge-fixture-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir(dir.path()).unwrap();
@@ -101,7 +108,7 @@ async fn linked_fixture(provisioned: bool) -> (TempDir, AppState, Grant, String,
                 source_instance: source_instance.into(),
                 source_thread_id: thread.into(),
                 snapshot_id: "fixture-snapshot".into(),
-                messages,
+                messages: archive.unwrap_or(messages),
             },
         )
         .await
@@ -463,182 +470,47 @@ async fn both_protocol_eras_guide_clients_toward_incremental_polling() {
 }
 
 #[tokio::test]
-async fn pinned_read_thread_visibility_and_old_archive_refresh() {
-    use orkestr_v2_contracts::{ArchivedImportRequest, ArchivedMessage, OwnerId};
-    let (dir, state, grant, token, conversation) = fixture().await;
+async fn pinned_read_thread_visibility() {
+    use orkestr_v2_contracts::{ArchivedMessage, OwnerId};
     let data: Value = serde_json::from_str(include_str!("visibility.json")).unwrap();
-    let owner = OwnerId(uuid::Uuid::parse_str(&grant.owner_id).unwrap());
-    let credential = "ab".repeat(32);
-    let messages: Vec<ArchivedMessage> = serde_json::from_value(data["archived"].clone()).unwrap();
-
+    let rows =
+        |value: &Value| -> Vec<ArchivedMessage> { serde_json::from_value(value.clone()).unwrap() };
     // Older archives retained the source but did not prove visibility.
-    let mut unclassified = messages[1].clone();
-    unclassified.source_position = 3;
+    let mut first = rows(&data["archived"]);
+    let mut unclassified = first[1].clone();
+    unclassified.source_message_id = "unclassified".into();
+    unclassified.source_position = first.len() as i64 + 1;
     unclassified.source_kind = Some("webui".into());
-    let import = |source: &str, messages| ArchivedImportRequest {
-        source_instance: source.into(),
-        source_thread_id: "thread-fixture".into(),
-        snapshot_id: "fixture-visibility-snapshot".into(),
-        messages,
-    };
-    let mut ambiguous = messages[0].clone();
-    ambiguous.source_kind = Some("v1:0:thread_bridge_message:".into());
-    assert!(matches!(
-        state
-            .store
-            .import_archived_history(
-                &credential,
-                &owner,
-                &conversation,
-                &import(
-                    "mcp-visibility-v1:staged/fixture-visibility-snapshot",
-                    vec![ambiguous]
-                ),
-            )
-            .await,
-        Err(orkestr_v2_store_sqlite::timers::access::HistoryError::Invalid)
-    ));
-    state
-        .store
-        .import_archived_history(
-            &credential,
-            &owner,
-            &conversation,
-            &import("fixture-v1", vec![unclassified]),
-        )
-        .await
-        .unwrap();
-    let app = crate::router(state.clone().with_mcp_oauth(dir.path()));
-    let tool = "read_thread";
-    let (_, wire) = request(
-        &app,
-        &token,
-        &modern("tools/call", tool),
-        &modern_body("tools/call", tool, json!({"thread_id":"thread-fixture"})),
-    )
-    .await;
-    assert!(!wire.contains("Internal user"));
-
-    state
-        .store
-        .import_archived_history(
-            &credential,
-            &owner,
-            &conversation,
-            &import("mcp-visibility-v1:fixture-snapshot", messages.clone()),
-        )
-        .await
-        .unwrap();
-    let owner_page = state
-        .store
-        .archived_history_page(&credential, &owner, &conversation, 0, 100)
-        .await
-        .unwrap();
-    assert_eq!(owner_page.entries.len(), 3);
-    for case in data["cases"].as_array().unwrap() {
-        let (_, wire) = request(
-            &app,
-            &token,
-            &modern("tools/call", tool),
-            &modern_body("tools/call", tool, case["input"].clone()),
-        )
-        .await;
-        let result = &serde_json::from_str::<Value>(&wire).unwrap()["result"];
-        assert_eq!(result["isError"] == true, case["isError"] == true);
-        let actual: Value =
-            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(actual, case["expected"], "{}", case["input"]);
+    first.push(unclassified);
+    let mut archives = vec![(first, &data["cases"])];
+    for archive in data["archives"].as_object().unwrap().values() {
+        archives.push((rows(&archive["rows"]), &archive["cases"]));
     }
-    // Insert the hidden snapshot first. The legacy archive digest is
-    // identical, so an import receipt alone cannot establish MCP visibility.
-    let rows = |name| serde_json::from_value(data["refresh_rows"][name].clone()).unwrap();
-    for (name, rows) in [
-        ("hidden", rows("hidden")),
-        ("visible", messages),
-        ("attributed", rows("attributed")),
-        ("reattributed", rows("reattributed")),
-        ("actors", rows("actors")),
-        ("delegated", rows("delegated")),
-        ("sources", rows("sources")),
-    ] {
-        state
+    let tool = "read_thread";
+    for (rows, cases) in archives {
+        let stored = rows.len();
+        let (dir, state, grant, token, conversation) = archive_fixture(false, Some(rows)).await;
+        let owner = OwnerId(uuid::Uuid::parse_str(&grant.owner_id).unwrap());
+        let owner_page = state
             .store
-            .import_archived_history(
-                &credential,
-                &owner,
-                &conversation,
-                &ArchivedImportRequest {
-                    source_instance: format!("mcp-visibility-v1:staged/{name}"),
-                    source_thread_id: "thread-fixture".into(),
-                    snapshot_id: name.into(),
-                    messages: rows,
-                },
-            )
+            .archived_history_page(&"ab".repeat(32), &owner, &conversation, 0, 100)
             .await
             .unwrap();
-    }
-    let publish = |name: &str, checks: &Value| {
-        let mut body = checks.clone();
-        body["source_thread_id"] = "thread-fixture".into();
-        body["snapshot_id"] = name.into();
-        app.clone().oneshot(
-            Request::put(format!(
-                "/api/v2/conversations/{conversation}/archived-history/mcp-visibility"
-            ))
-            .header("host", "localhost")
-            .header(header::AUTHORIZATION, format!("Bearer {credential}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap(),
-        )
-    };
-    for case in data["refreshes"].as_array().unwrap() {
-        let name = case["snapshot"].as_str().unwrap();
-        let expected = &data["refresh_checks"][name];
-        if name == "visible" {
-            assert_eq!(
-                publish("hidden", expected).await.unwrap().status(),
-                StatusCode::CONFLICT,
-            );
-        }
-        let same_content = match name {
-            "reattributed" => Some("attributed"),
-            "delegated" => Some("actors"),
-            _ => None,
-        };
-        if let Some(original) = same_content {
-            let original = &data["refresh_checks"][original];
-            assert_eq!(original["checksum"], expected["checksum"]);
-            assert_ne!(original["visible_checksum"], expected["visible_checksum"]);
-            assert_eq!(
-                publish(name, original).await.unwrap().status(),
-                StatusCode::CONFLICT,
-            );
-        }
-        let response = publish(name, expected).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let receipt: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 16_384).await.unwrap()).unwrap();
-        assert_eq!(receipt["source"]["last_snapshot_id"], name);
-        assert_eq!(receipt["visible_count"], expected["visible_count"]);
-        assert_eq!(receipt["visible_checksum"], expected["visible_checksum"]);
-        for expected in case["cases"].as_array().unwrap() {
+        assert_eq!(owner_page.entries.len(), stored);
+        let app = crate::router(state.with_mcp_oauth(dir.path()));
+        for case in cases.as_array().unwrap() {
             let (_, wire) = request(
                 &app,
                 &token,
                 &modern("tools/call", tool),
-                &modern_body("tools/call", tool, expected["input"].clone()),
+                &modern_body("tools/call", tool, case["input"].clone()),
             )
             .await;
             let result = &serde_json::from_str::<Value>(&wire).unwrap()["result"];
+            assert_eq!(result["isError"] == true, case["isError"] == true);
             let actual: Value =
                 serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-            assert_eq!(
-                actual, expected["expected"],
-                "{name}, {}",
-                expected["input"]
-            );
-            assert_eq!(result["isError"] == true, expected["isError"] == true);
+            assert_eq!(actual, case["expected"], "{}", case["input"]);
         }
     }
 }

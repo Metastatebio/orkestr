@@ -1,21 +1,10 @@
 use super::*;
 
-const PRIORITY: &str = "coalesce(json_extract(g.state,'$.priority'),2147483647)";
 pub(in crate::ledger) const ORDER: &str =
     "coalesce(json_extract(g.state,'$.priority'),2147483647),g.id";
 
-/// The same dense position as the per-thread projection, even for old rows.
-pub(super) fn read_position() -> String {
-    let peer = PRIORITY.replace("g.state", "peer.state");
-    format!(
-        "1 + (SELECT count(*) FROM ledger_goals peer
-           WHERE peer.owner_id=g.owner_id AND peer.conversation_id=g.conversation_id
-             AND ({peer}, peer.id) < ({PRIORITY}, g.id))"
-    )
-}
-
-/// Materialize positions for older goals before editing. Both read models already
-/// project exactly these positions, so normalization does not change a read.
+/// Materialize positions for older goals before editing. The read already
+/// projects exactly these positions, so normalization does not change a read.
 pub(super) async fn normalize(
     c: &mut Conn,
     owner: &str,

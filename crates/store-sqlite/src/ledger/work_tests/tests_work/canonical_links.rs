@@ -182,17 +182,8 @@ fn proof(request: LedgerRequestId, sequence: i64) -> EvidenceInput {
     }
 }
 
-async fn contains_request(lab: &Lab, goal: LedgerGoalId, request: LedgerRequestId) -> bool {
-    inspect(lab, WorkSubject::Goal { id: goal })
-        .await
-        .dependencies
-        .rows
-        .iter()
-        .any(|row| matches!(row.source, WorkDependencySource::Request { id, .. } if id == request))
-}
-
 #[tokio::test]
-async fn goal_blockers_and_verified_resolution_follow_current_owner_membership() {
+async fn verified_resolution_follows_current_owner_membership() {
     let lab = Lab::new().await;
     let old = goal(&lab).await;
     let new = another_goal(&lab, "new-goal-choice").await;
@@ -223,11 +214,7 @@ async fn goal_blockers_and_verified_resolution_follow_current_owner_membership()
     let other = lab
         .open("another-value", ask("another-value", Some(task)))
         .await;
-    assert!(contains_request(&lab, old, request.id).await);
-    assert!(!contains_request(&lab, new, request.id).await);
     owner_assign(&lab, "owner-moves-task", task, Some(new)).await;
-    assert!(!contains_request(&lab, old, request.id).await);
-    assert!(contains_request(&lab, new, request.id).await);
     assert_eq!(
         inspect(&lab, task_subject(task)).await.fields.goal,
         GoalLink::Linked { goal_id: new }
@@ -305,8 +292,6 @@ async fn goal_blockers_and_verified_resolution_follow_current_owner_membership()
     assert_eq!(verified.subject, new_subject);
     assert_eq!(verified.evidence.evidence, exact);
     owner_assign(&lab, "owner-removes-task", task, None).await;
-    assert!(!contains_request(&lab, old, request.id).await);
-    assert!(!contains_request(&lab, new, request.id).await);
     for (key, subject) in [("unlinked-old", old_subject), ("unlinked-new", new_subject)] {
         assert_eq!(
             lab.owner(
@@ -355,7 +340,6 @@ async fn direct_goal_proposal_resolution_keeps_its_explicit_goal_scope() {
         .unwrap()
         .request
         .unwrap();
-    assert!(contains_request(&lab, id, request.id).await);
     lab.owner(
         "approve-proposal",
         respond(

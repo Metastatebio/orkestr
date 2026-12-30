@@ -1,7 +1,7 @@
 //! Core routes every conversation route the WhatsApp adapter may call. The
 //! adapter tests keep the same contract equal to the adapter's allowlist.
 use crate::conversation_resources_http::tests::{case, send};
-use crate::timer_capabilities_http::tests::fixture;
+use crate::timer::running_turn_fixture as fixture;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
 use serde_json::Value;
@@ -72,7 +72,7 @@ fn sample_route(route: &Value, prefix: &str, sample: &str) -> String {
 
 #[tokio::test]
 async fn core_routes_every_adapter_conversation_route() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let contract: Value = serde_json::from_str(CONTRACT).unwrap();
     let prefix = contract["prefix"]
         .as_str()

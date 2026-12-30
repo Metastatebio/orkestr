@@ -5,7 +5,7 @@ use serde_json::json;
 #[path = "tests_work/canonical_links.rs"]
 mod canonical_links;
 #[path = "tests_work/dependencies.rs"]
-mod dependencies;
+mod dependency_reads;
 #[path = "tests_work/evidence_review.rs"]
 mod evidence_review;
 #[path = "tests_work/fields_review.rs"]
@@ -19,11 +19,54 @@ fn task_subject(id: LedgerTaskId) -> WorkSubject {
     WorkSubject::Task { id }
 }
 
-async fn inspect(lab: &Lab, subject: WorkSubject) -> WorkDetail {
+/// What the commands left behind for one subject.
+struct Recorded {
+    revision: i64,
+    fields: WorkFields,
+    evidence_total: i64,
+    last_reported_progress: Option<ProgressMark>,
+    last_verified_progress: Option<ProgressMark>,
+}
+
+async fn inspect(lab: &Lab, subject: WorkSubject) -> Recorded {
+    let owner = lab.case.owner().to_string();
+    let c = &mut *lab.store().pool.acquire().await.unwrap();
+    let evidence_total = sqlx::query_scalar(
+        "SELECT count(*) FROM ledger_evidence_refs WHERE owner_id=?1 AND ?2 IN (task_id,goal_id)",
+    )
+    .bind(&owner)
+    .bind(subject.id().to_string())
+    .fetch_one(&mut *c)
+    .await
+    .unwrap();
+    Recorded {
+        revision: work::target(c, &owner, subject).await.unwrap().revision,
+        fields: work::load_fields(c, &owner, subject).await.unwrap(),
+        evidence_total,
+        last_reported_progress: work::progress_on_subject(c, &owner, subject, false)
+            .await
+            .unwrap(),
+        last_verified_progress: work::progress_on_subject(c, &owner, subject, true)
+            .await
+            .unwrap(),
+    }
+}
+
+/// The dependencies the owner sees on the thread.
+async fn dependencies(lab: &Lab) -> WorkDependencies {
     lab.store()
-        .task_center_work(lab.case.browser(), lab.case.owner(), subject)
+        .task_center_threads(
+            lab.case.browser(),
+            lab.case.owner(),
+            &ThreadListQuery::default(),
+        )
         .await
         .unwrap()
+        .rows
+        .into_iter()
+        .find(|row| row.conversation.id == lab.c)
+        .unwrap()
+        .dependencies
 }
 
 fn fields(subject: WorkSubject, rev: i64, changes: serde_json::Value) -> LedgerCommand {
@@ -92,7 +135,6 @@ async fn metadata_is_optional_and_versioned_and_never_admits_work() {
     let n = inspect(&lab, subject).await;
     assert_eq!(n.revision, 2);
     assert_eq!(n.fields.goal, GoalLink::Linked { goal_id });
-    assert_eq!(n.dependencies.blockers, BlockerKnowledge::NoBlocker);
     let tasks = lab
         .store()
         .task_center_tasks(
@@ -230,13 +272,6 @@ async fn evidence_scope_and_verification_are_enforced() {
         )
         .await,
         Err(ResourceError::NotFound)
-    );
-    let other_owner = OwnerId(Uuid::new_v4());
-    assert_eq!(
-        lab.store()
-            .task_center_work(lab.case.browser(), &other_owner, subject)
-            .await,
-        Err(ResourceError::Unauthorized)
     );
     let mut proof = evidence(WorkEvidenceKind::Run, lab.run);
     proof.verification = Verification::Verified {

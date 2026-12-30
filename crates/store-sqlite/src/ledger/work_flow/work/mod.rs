@@ -256,43 +256,6 @@ pub(super) fn subject_column(subject: WorkSubject) -> &'static str {
     }
 }
 
-pub(super) use reads::evidence_page;
-
 pub(super) use dependencies::hash_ask_receipts;
 pub(super) use dependencies::{thread as thread_dependencies, ReadScope as DependencyReadScope};
 pub(super) use thread::summary as thread_summary;
-
-impl Store {
-    pub async fn task_center_work(
-        &self,
-        credential: &str,
-        owner: &OwnerId,
-        subject: WorkSubject,
-    ) -> Result<WorkDetail> {
-        if subject.id().is_nil() {
-            return Err(ResourceError::Invalid);
-        }
-        let mut tx = self
-            .ledger_session_scope(credential, owner, false, true)
-            .await?;
-        let owner = owner.to_string();
-        let target = target(&mut tx, &owner, subject).await?;
-        let conversation =
-            ConversationId(Uuid::parse_str(&target.conversation_id).map_err(unavailable)?);
-        task_center::visible_conversation(&mut tx, &owner, &conversation).await?;
-        let fields = reads::effective_fields(&mut tx, &owner, subject).await?;
-        let (evidence, evidence_total) = evidence_page(&mut tx, &owner, subject).await?;
-        let value = WorkDetail {
-            subject,
-            revision: target.revision,
-            fields,
-            evidence,
-            evidence_total,
-            last_reported_progress: progress_on_subject(&mut tx, &owner, subject, false).await?,
-            last_verified_progress: progress_on_subject(&mut tx, &owner, subject, true).await?,
-            dependencies: dependencies::detail(&mut tx, &owner, subject, now_ms()).await?,
-        };
-        tx.commit().await.map_err(unavailable)?;
-        Ok(value)
-    }
-}

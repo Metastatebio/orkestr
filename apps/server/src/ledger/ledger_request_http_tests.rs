@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn request_source_navigation_reads_only_the_owned_original_thread() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let grant = grant_header(&case).await;
     let command = json!({"command_id":"publish-thread-question","command":{

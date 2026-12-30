@@ -266,30 +266,6 @@ pub struct ThreadListPage {
     pub truncated: bool,
 }
 
-/// Query for `GET /api/v2/task-center/goals/all`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GoalListQuery {
-    pub cursor: Option<String>,
-    pub limit: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GoalRow {
-    pub conversation: TaskCenterConversation,
-    pub enrolled: bool,
-    pub goal: LedgerGoal,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GoalListPage {
-    pub rows: Vec<GoalRow>,
-    pub next_cursor: Option<String>,
-    /// All goals in visible threads, including history from opted-out threads.
-    pub total: u64,
-    pub truncated: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoalHistoryEntry {
     pub sequence: i64,

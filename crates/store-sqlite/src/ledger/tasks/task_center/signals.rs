@@ -1,9 +1,8 @@
 //! Owner-only advisory projection. All evidence is read within one SQLite snapshot.
-use super::{page::Page, sql, unavailable, Conn, ResourceError, Result};
+use super::{sql, unavailable, Conn, Result};
 use crate::production_runtime::cut_release::{occurred_ms, release_stop, CUT_RELEASE_SLACK_MS};
 use orkestr_v2_contracts::task_center::{
-    NeglectSignal, SignalEvidence, SignalKind, SignalListPage, SignalListQuery, SignalPreview,
-    SignalScope, SignalState,
+    NeglectSignal, SignalEvidence, SignalKind, SignalPreview, SignalScope, SignalState,
 };
 use sha2::{Digest, Sha256};
 use sqlx::FromRow;
@@ -331,78 +330,6 @@ async fn raised_digest(c: &mut Conn, owner: &str, now: i64, cuts: &str) -> Resul
     })
     .await?;
     Ok(hash.finalize().into())
-}
-
-pub(super) async fn list(
-    c: &mut Conn,
-    owner: &str,
-    now: i64,
-    filter: &SignalListQuery,
-    cuts: &str,
-) -> Result<SignalListPage> {
-    let conversation = filter.conversation.as_ref();
-    if let Some(id) = conversation {
-        if id.0.is_nil() {
-            return Err(ResourceError::Invalid);
-        }
-    }
-    let conversation = conversation.map(ToString::to_string);
-    let selected = conversation.as_deref().map(|id| BTreeSet::from([id]));
-    let scope = conversation_scope(c, owner, selected.as_ref()).await?;
-    if selected.is_some() && scope.eligible.is_empty() {
-        return Err(ResourceError::NotFound);
-    }
-    let mut page = Page::<String>::new(
-        filter.limit,
-        filter.cursor.as_deref(),
-        owner,
-        &format!("signals:v1:{conversation:?}"),
-    )?;
-    let prior = page.after.as_deref().map(parse_cursor).transpose()?;
-    let offset = prior.map_or(0, |(offset, _)| offset);
-    let expected = prior.map(|(_, revision)| revision.to_owned());
-    let mut revision = Sha256::new();
-    let mut total = 0;
-    let mut rows = Vec::new();
-    let mut full = false;
-    scan(c, owner, now, scope, None, cuts, |signal| {
-        total += 1;
-        revision.update(serde_json::to_vec(&signal).map_err(unavailable)?);
-        if total > offset && !full {
-            full = !page.fits(rows.len(), &signal)?;
-            if !full {
-                rows.push(signal);
-            }
-        }
-        Ok(())
-    })
-    .await?;
-    // Use 128 bits so the cursor fits the neighbouring 160-byte limit.
-    let revision = format!("{:x}", revision.finalize());
-    let revision = &revision[..32];
-    if expected
-        .as_deref()
-        .is_some_and(|expected| expected != revision)
-        || offset > total
-    {
-        return Err(super::page::STALE);
-    }
-    let next_cursor = full.then(|| page.next(format!("{}:{revision}", offset + rows.len() as u64)));
-    Ok(SignalListPage {
-        rows,
-        total,
-        next_cursor,
-        truncated: full,
-    })
-}
-
-fn parse_cursor(cursor: &str) -> Result<(u64, &str)> {
-    let (offset, revision) = cursor.split_once(':').ok_or(super::page::STALE)?;
-    let offset = offset.parse().map_err(|_| super::page::STALE)?;
-    if offset == 0 || revision.len() != 32 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(super::page::STALE);
-    }
-    Ok((offset, revision))
 }
 
 pub(super) fn cut_json(cuts: &[String]) -> Result<String> {

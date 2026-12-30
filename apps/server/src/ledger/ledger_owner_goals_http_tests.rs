@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn owner_goal_authoring_is_scoped_bounded_idempotent_and_authoritative() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let headers = browser(&case);
     let owner: Vec<_> = headers.iter().map(String::as_str).collect();
     let grant = grant_header(&case).await;
@@ -288,7 +288,7 @@ async fn owner_goal_authoring_is_scoped_bounded_idempotent_and_authoritative() {
 
 #[tokio::test]
 async fn sidebar_includes_goal_previews_only_when_requested_by_browser() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     enroll(&case).await;
     let headers = browser(&case);
     let owner: Vec<_> = headers.iter().map(String::as_str).collect();

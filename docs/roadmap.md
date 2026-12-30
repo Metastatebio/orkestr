@@ -18,7 +18,7 @@ chats, with no trial phase. Tracking: ORK-1058.
 
 | Part | Exists | Missing |
 | --- | --- | --- |
-| List | [Tasks, goals, requests and answers](v2/task-ledger-architecture.md), the Today page with open requests, the [Inbox](v2/operator-alerts.md), signals for stuck work at `GET /api/v2/task-center/signals` | Stuck and running work on Today, answers on Today, warnings that close when the matter is settled, every chat in the ledger |
+| List | [Tasks, goals, requests and answers](v2/task-ledger-architecture.md), the Today page with open requests, the [Inbox](v2/operator-alerts.md), signals for stuck work | Stuck and running work on Today, answers on Today, warnings that close when the matter is settled, every chat in the ledger |
 | Goals | Goals per chat with progress and evidence, [`/goal` in WhatsApp](whatsapp-goals-tasks.md), links from tasks to goals | Target and date, the limit of three, the weekly overview |
 | Events | [Event starts for timers](v2/calendar-timers.md#event-triggers): stored first, admitted once, bursts joined | A sender of mail events, a filter for which mail, the option in the agent's timer tool, events kept during a pause |
 | Deadlines | Tasks can hold a deadline; timed waits start a follow-up run | A deadline creates its own wait |

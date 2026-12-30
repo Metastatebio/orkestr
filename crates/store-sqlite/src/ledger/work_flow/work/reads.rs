@@ -27,15 +27,6 @@ pub(in crate::ledger) async fn summary_fields(
     reconcile_gates(c, owner, subject, fields).await
 }
 
-pub(in crate::ledger) async fn effective_fields(
-    c: &mut Conn,
-    owner: &str,
-    subject: WorkSubject,
-) -> Result<WorkFields> {
-    let fields = load_fields(c, owner, subject).await?;
-    reconcile_gates(c, owner, subject, fields).await
-}
-
 async fn reconcile_gates(
     c: &mut Conn,
     owner: &str,
@@ -179,29 +170,6 @@ async fn evidence_row(
     .fetch_optional(c)
     .await
     .map_err(unavailable)
-}
-
-pub(in crate::ledger) async fn evidence_page(
-    c: &mut Conn,
-    owner: &str,
-    subject: WorkSubject,
-) -> Result<(Vec<EvidenceRef>, u64)> {
-    let column = subject_column(subject);
-    let id = subject.id().to_string();
-    let total: i64 = sqlx::query_scalar(&format!(
-        "SELECT count(*) FROM ledger_evidence_refs WHERE owner_id=? AND {column}=?"
-    ))
-    .bind(owner)
-    .bind(&id)
-    .fetch_one(&mut *c)
-    .await
-    .map_err(unavailable)?;
-    let rows = sqlx::query(&format!("SELECT * FROM ledger_evidence_refs WHERE owner_id=? AND {column}=? ORDER BY sequence DESC LIMIT 50"))
-        .bind(owner).bind(&id).fetch_all(c).await.map_err(unavailable)?;
-    Ok((
-        rows.iter().map(evidence_ref).collect::<Result<_>>()?,
-        total as u64,
-    ))
 }
 
 fn evidence_ref(row: &sqlx::sqlite::SqliteRow) -> Result<EvidenceRef> {

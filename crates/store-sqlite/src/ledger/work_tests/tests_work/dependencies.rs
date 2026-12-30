@@ -1,21 +1,10 @@
 use super::*;
 
 #[tokio::test]
-async fn detail_reads_m2_and_request_provenance_without_side_effects() {
+async fn the_thread_reads_open_waits_and_requests_without_side_effects() {
     let lab = Lab::new().await;
     let task = lab.task("notes").await;
     let upstream = lab.task("data").await;
-    let id = goal(&lab).await;
-    lab.owner(
-        "link",
-        fields(
-            task_subject(task),
-            1,
-            json!({"goal":{"kind":"linked","goal_id":id}}),
-        ),
-    )
-    .await
-    .unwrap();
     lab.agent("outcome", record(task, "data", Some(upstream)))
         .await
         .unwrap();
@@ -33,49 +22,19 @@ async fn detail_reads_m2_and_request_provenance_without_side_effects() {
         .await;
     let writes = lab.count("SELECT count(*) FROM ledger_events").await;
 
-    let detail = inspect(&lab, WorkSubject::Goal { id }).await.dependencies;
-    assert_eq!(detail.total, 4);
+    let detail = dependencies(&lab).await;
+    assert_eq!(detail.total, 3, "the satisfied one is over");
     assert_eq!(detail.blockers, BlockerKnowledge::Waiting);
     assert!(detail.rows.iter().any(|row| matches!(row.source,
         WorkDependencySource::Request { id, blocking: true, .. } if id == request.id)));
     assert!(detail.rows.iter().any(|row| matches!(&row.source,
         WorkDependencySource::M2 { dependency } if dependency.kind == DependencyKind::ScheduledTime)));
     assert!(detail.rows.iter().any(|row| matches!(&row.source,
-        WorkDependencySource::M2 { dependency } if dependency.state == DependencyState::Satisfied
-            && dependency.satisfied_run_id == Some(lab.run) && !dependency.evidence.is_empty())));
+        WorkDependencySource::M2 { dependency } if dependency.upstream_task_id == Some(upstream))));
     assert_eq!(
         lab.count("SELECT count(*) FROM ledger_events").await,
         writes
     );
-    lab.finish().await;
-}
-
-#[tokio::test]
-async fn task_outcome_cycles_terminate_and_keep_exact_discovered_totals() {
-    let lab = Lab::new().await;
-    let a = lab.task("a").await;
-    let b = lab.task("b").await;
-    lab.agent("first-edge", record(a, "b", Some(b)))
-        .await
-        .unwrap();
-    // Simulate older/corrupt or imported data by bypassing M2's write-time cycle check.
-    sqlx::query(
-        "INSERT INTO ledger_dependencies(id,owner_id,conversation_id,task_id,
-        dependency_key,kind,description,upstream_task_id,state,created_ms,updated_ms)
-        VALUES(?,?,?,?,'a','task_outcome','Wait for A',?,'waiting',1,1)",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(lab.case.owner().to_string())
-    .bind(lab.c.to_string())
-    .bind(b.to_string())
-    .bind(a.to_string())
-    .execute(&lab.store().pool)
-    .await
-    .unwrap();
-    let detail = inspect(&lab, task_subject(a)).await.dependencies;
-    assert!(detail.cycle_detected);
-    assert!(!detail.traversal_truncated);
-    assert_eq!(detail.total, 2);
     lab.finish().await;
 }
 
@@ -98,16 +57,16 @@ async fn thread_asks_need_an_exact_receipt_and_remain_inferred() {
             evidence: evidence(WorkEvidenceKind::ThreadAsk, reference),
         })
     };
-    let before = inspect(&lab, subject).await;
-    assert_eq!(before.dependencies.total, 0);
-    assert_eq!(before.dependencies.blockers, BlockerKnowledge::Unknown);
+    let before = dependencies(&lab).await;
+    assert_eq!(before.total, 0);
+    assert_eq!(before.blockers, BlockerKnowledge::Unknown);
     assert_eq!(
         lab.agent("wrong-ask", record(Uuid::new_v4().to_string()))
             .await,
         Err(ResourceError::NotFound)
     );
     let attach = lab.agent("exact-ask", record(id.clone())).await.unwrap();
-    let row = inspect(&lab, subject).await.dependencies;
+    let row = dependencies(&lab).await;
     assert_eq!(row.total, 1);
     assert_eq!(row.blockers, BlockerKnowledge::Unknown);
     assert!(row.rows[0].inferred);
@@ -134,29 +93,15 @@ async fn thread_dependency_totals_include_rows_past_the_preview_cap() {
         let key = format!("condition-{idx}");
         lab.agent(&key, record(task, &key, None)).await.unwrap();
     }
-    let page = lab
-        .store()
-        .task_center_threads(
-            lab.case.browser(),
-            lab.case.owner(),
-            &ThreadListQuery::default(),
-        )
-        .await
-        .unwrap();
-    let row = page
-        .rows
-        .iter()
-        .find(|row| row.conversation.id == lab.c)
-        .unwrap();
-    assert_eq!(row.counters.total, 1);
-    assert_eq!(row.dependencies.total, 7);
-    assert_eq!(row.dependencies.rows.len(), 4);
-    assert!(row.dependencies.rows_truncated);
+    let shown = dependencies(&lab).await;
+    assert_eq!(shown.total, 7);
+    assert_eq!(shown.rows.len(), 4);
+    assert!(shown.rows_truncated);
     lab.finish().await;
 }
 
 #[tokio::test]
-async fn scoped_reads_and_evidence_refuse_existing_foreign_rows() {
+async fn dependencies_and_evidence_refuse_existing_foreign_rows() {
     let lab = Lab::new().await;
     let task = lab.task("notes").await;
     let owner = Uuid::new_v4().to_string();
@@ -200,12 +145,6 @@ async fn scoped_reads_and_evidence_refuse_existing_foreign_rows() {
     tx.commit().await.unwrap();
 
     let id = LedgerTaskId(Uuid::parse_str(&other_task).unwrap());
-    assert_eq!(
-        lab.store()
-            .task_center_work(lab.case.browser(), lab.case.owner(), task_subject(id))
-            .await,
-        Err(ResourceError::NotFound)
-    );
     let entry = LedgerCommand::WorkEvidenceRecord(WorkEvidenceRecord {
         subject: task_subject(task),
         expected_revision: 1,
@@ -220,70 +159,5 @@ async fn scoped_reads_and_evidence_refuse_existing_foreign_rows() {
             .await,
         Err(ResourceError::NotFound)
     );
-    lab.finish().await;
-}
-
-#[tokio::test]
-async fn a_large_dependency_graph_returns_a_bounded_lower_bound() {
-    let lab = Lab::new().await;
-    super::super::tests_task_center::seed_tasks(&lab.case, &lab.c, 1, 140).await;
-    sqlx::query(
-        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<139)
-         INSERT INTO ledger_dependencies(id,owner_id,conversation_id,task_id,dependency_key,
-             kind,description,upstream_task_id,state,created_ms,updated_ms)
-         SELECT printf('20000000-0000-4000-8000-%012d',i),?1,?2,
-             printf('10000000-0000-4000-8000-%012d',i),'next','task_outcome','Next result',
-             printf('10000000-0000-4000-8000-%012d',i+1),'waiting',1,1 FROM n",
-    )
-    .bind(lab.case.owner().to_string())
-    .bind(lab.c.to_string())
-    .execute(&lab.store().pool)
-    .await
-    .unwrap();
-    let first = LedgerTaskId(Uuid::parse_str("10000000-0000-4000-8000-000000000001").unwrap());
-    let projection = inspect(&lab, task_subject(first)).await.dependencies;
-    assert!(projection.traversal_truncated);
-    assert!(projection.rows_truncated);
-    assert!(!projection.cycle_detected);
-    assert_eq!(projection.total, 128);
-    assert_eq!(projection.rows.len(), 50);
-    lab.finish().await;
-}
-
-#[tokio::test]
-async fn bounded_traversal_visits_branches_in_task_id_order() {
-    let lab = Lab::new().await;
-    super::super::tests_task_center::seed_tasks(&lab.case, &lab.c, 1, 129).await;
-    sqlx::query(
-        "WITH RECURSIVE n(i) AS (VALUES(129) UNION ALL SELECT i-1 FROM n WHERE i>2)
-         INSERT INTO ledger_dependencies(id,owner_id,conversation_id,task_id,dependency_key,
-             kind,description,upstream_task_id,state,created_ms,updated_ms)
-         SELECT printf('20000000-0000-4000-8000-%012d',i),?1,?2,
-             printf('10000000-0000-4000-8000-%012d',min(i-1,126)),printf('branch-%03d',129-i),
-             'task_outcome','Next result',printf('10000000-0000-4000-8000-%012d',i),
-             'waiting',1,1 FROM n",
-    )
-    .bind(lab.case.owner().to_string())
-    .bind(lab.c.to_string())
-    .execute(&lab.store().pool)
-    .await
-    .unwrap();
-    let task =
-        |i| LedgerTaskId(Uuid::parse_str(&format!("10000000-0000-4000-8000-{i:012}")).unwrap());
-    lab.agent("included", record(task(127), "included", None))
-        .await
-        .unwrap();
-    lab.agent("excluded-first", record(task(129), "excluded-first", None))
-        .await
-        .unwrap();
-    lab.agent(
-        "excluded-second",
-        record(task(129), "excluded-second", None),
-    )
-    .await
-    .unwrap();
-    let detail = inspect(&lab, task_subject(task(1))).await.dependencies;
-    assert!(detail.traversal_truncated);
-    assert_eq!(detail.total, 129);
     lab.finish().await;
 }

@@ -19,7 +19,7 @@ mod work;
 mod enrollment;
 
 use crate::conversation_resources_http::tests::{send, Case};
-use crate::timer_capabilities_http::tests::fixture;
+use crate::timer::running_turn_fixture as fixture;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -87,26 +87,19 @@ async fn grant_header(case: &Case) -> String {
     )
 }
 
-async fn put_enrollment(case: &Case, enrolled: bool) -> (u16, Value) {
-    let headers = browser(case);
-    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
-    send(
-        &case.state,
-        "PUT",
-        &case.path("/ledger/enrollment"),
-        &headers,
-        &json!({ "enrolled": enrolled }).to_string(),
-    )
-    .await
-}
-
 async fn enroll(case: &Case) {
-    let (status, value) = put_enrollment(case, true).await;
-    assert_eq!(
-        (status, value["enrolled"].as_bool()),
-        (200, Some(true)),
-        "{value}"
-    );
+    let owner = case.state.store.credentials("synthetic-owner").await;
+    let browser_session = format!("browser:{}", case.cookie);
+    case.state
+        .store
+        .ledger_enroll(
+            &browser_session,
+            &owner.unwrap().unwrap().0,
+            &case.conversation,
+            true,
+        )
+        .await
+        .unwrap();
     // The footer is off until the owner chooses it.
     let headers = browser(case);
     let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
@@ -127,7 +120,7 @@ async fn enroll(case: &Case) {
 async fn needs_you_limits_oldest_cards_and_preserves_exact_owner_counts() {
     use orkestr_v2_contracts::ledger::LEDGER_PAGE_MAX;
 
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let grant = grant_header(&case).await;
     let path = "/api/v2/ledger/needs-you";
     for headers in [vec![], vec![grant.as_str()]] {
@@ -225,7 +218,7 @@ async fn needs_you_limits_oldest_cards_and_preserves_exact_owner_counts() {
 
 #[tokio::test]
 async fn an_agent_request_is_answered_once_by_the_owner_and_replays_its_receipt() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let grant = grant_header(&case).await;
     let agent = case.path("/ledger/commands");
     // Not enrolled yet: the agent's write is refused with a stable code.
@@ -329,7 +322,7 @@ async fn an_agent_request_is_answered_once_by_the_owner_and_replays_its_receipt(
 
 #[tokio::test]
 async fn agent_routes_take_the_grant_alone_and_owner_routes_never_take_it() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let grant = grant_header(&case).await;
     enroll(&case).await;
     let auth = case.auth();
@@ -360,7 +353,7 @@ async fn agent_routes_take_the_grant_alone_and_owner_routes_never_take_it() {
 
 #[tokio::test]
 async fn malformed_commands_and_listings_are_invalid() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let auth = case.auth();
     for body in [
         "{}",
@@ -389,52 +382,10 @@ async fn malformed_commands_and_listings_are_invalid() {
 }
 
 #[tokio::test]
-async fn enrollment_answers_the_resulting_state_and_whether_it_changed() {
-    let case = fixture::running(false).await;
-    let read = |case: &Case| {
-        let path = case.path("/ledger/enrollment");
-        let auth = case.auth();
-        let state = case.state.clone();
-        async move { send(&state, "GET", &path, &[&auth], "").await }
-    };
-    assert_eq!(read(&case).await.1["enrolled"], Value::Bool(false));
-    for (enrolled, changed) in [(true, true), (true, false), (false, true), (false, false)] {
-        let (status, value) = put_enrollment(&case, enrolled).await;
-        assert_eq!(status, 200, "{value}");
-        assert_eq!(value["enrolled"], Value::Bool(enrolled), "{value}");
-        assert_eq!(value["changed"], Value::Bool(changed), "{value}");
-        assert_eq!(read(&case).await.1["enrolled"], Value::Bool(enrolled));
-    }
-    // A machine bearer reads but never changes enrollment; ids are canonical.
-    let (status, _) = send(
-        &case.state,
-        "PUT",
-        &case.path("/ledger/enrollment"),
-        &[&case.auth()],
-        r#"{"enrolled":true}"#,
-    )
-    .await;
-    assert_eq!(status, 401);
-    let upper = case.conversation.to_string().to_uppercase();
-    let (status, value) = send(
-        &case.state,
-        "GET",
-        &format!("/api/v2/conversations/{upper}/ledger/enrollment"),
-        &[&case.auth()],
-        "",
-    )
-    .await;
-    assert_eq!(
-        (status, value["code"].as_str()),
-        (400, Some("ledger_invalid"))
-    );
-}
-
-#[tokio::test]
 async fn system_limits_are_the_defaults_until_the_owner_overrides_them() {
     // ORK-896, owner decision of 8 December 2026: 6 per hour, 24 per day and
     // direction after 3 hops by default; only the owner's browser overrides.
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let path = case.path("/ledger/system-limits");
     let (status, value) = send(&case.state, "GET", &path, &[&case.auth()], "").await;
     assert_eq!(status, 200, "{value}");
@@ -478,7 +429,7 @@ async fn system_limits_are_the_defaults_until_the_owner_overrides_them() {
 
 #[tokio::test]
 async fn whatsapp_footer_requires_adapter_credentials_and_enrollment() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let path = case.path("/ledger/whatsapp-footer");
     let body = r#"{"text":"The draft is ready."}"#;
     assert_eq!(owner_post(&case, &path, body).await.0, 403);
@@ -543,7 +494,7 @@ async fn whatsapp_footer_requires_adapter_credentials_and_enrollment() {
 
 #[tokio::test]
 async fn whatsapp_status_reads_only_enrolled_adapter_conversation() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let path = case.path("/ledger/whatsapp-status");
     let read = || async { send(&case.state, "GET", &path, &[&case.auth()], "").await };
     assert_eq!(read().await, (200, json!({"text":null})));
@@ -556,7 +507,7 @@ async fn whatsapp_status_reads_only_enrolled_adapter_conversation() {
 
 #[tokio::test]
 async fn whatsapp_activity_requires_adapter_and_enrollment() {
-    let case = fixture::running(false).await;
+    let case = fixture::running().await;
     let path = case.path("/ledger/whatsapp-activity");
     let read = || async { send(&case.state, "GET", &path, &[&case.auth()], "").await };
     assert_eq!(

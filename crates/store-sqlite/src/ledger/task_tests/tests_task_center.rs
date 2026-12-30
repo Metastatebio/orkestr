@@ -222,8 +222,6 @@ async fn task_center_uses_sidebar_visibility_and_lists_unenrolled_threads() {
         goals::seed(&case, &conversation).await;
     }
 
-    goals::verify_visibility(&case, &visible, [&hidden, &archived, &descendant]).await;
-
     let sidebar = store.sidebar_conversations(browser, owner).await.unwrap();
     let tasks = store
         .task_center_tasks(browser, owner, &TaskListQuery::default())
