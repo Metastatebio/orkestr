@@ -234,7 +234,7 @@ test("proposed landing contract preserves scans and requires durable evidence ga
   assert.notEqual(dependencyGate["continue-on-error"], true);
   const scan = dependencyGate.steps.find(step => step.name?.startsWith("Exact lockfile"));
   assert.match(scan.run, /process\.exitCode = blocking \? 2 : 0/);
-  assert.match(scan.run, /'ls-tree', '-r', '--name-only', target/, "the scan finds every npm lock file itself");
+  assert.match(scan.run, /'ls-tree', '-rz', '--name-only', target/, "the scan finds every npm lock file itself");
   assert.notEqual(scan["continue-on-error"], true);
   const dependencyEvidence = dependencyGate.steps.at(-1);
   assert.equal(dependencyEvidence.if, undefined);

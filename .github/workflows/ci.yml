@@ -109,8 +109,8 @@ jobs:
           // No npm package here has root lifecycle scripts or a local patch.
           policy.root = {scripts: {}};
           // Every npm lock file in the repository, so a new one cannot be missed.
-          const files = git('candidate', 'ls-tree', '-r', '--name-only', target).split('\n')
-            .filter(file => path.basename(file) === 'package-lock.json');
+          const files = git('candidate', 'ls-tree', '-rz', '--name-only', target).split('\0')
+            .filter(file => ['package-lock.json', 'npm-shrinkwrap.json'].includes(path.basename(file)));
           assert.ok(files.length);
           let blocking = 0;
           const locks = [];
