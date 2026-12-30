@@ -62,7 +62,7 @@ impl ConfiguredExecution {
                         self.retire_terminal(&run, proof).await?;
                         return Ok(());
                     }
-                    grant = self.stopped_grant(&run, proof).await?;
+                    grant = self.stopped_grant(&run).await?;
                 }
             }
         }
@@ -71,7 +71,6 @@ impl ConfiguredExecution {
     async fn stopped_grant(
         &self,
         run: &orkestr_v2_contracts::RunId,
-        proof: ReapedBroker,
     ) -> Result<BoundSessionMetadata, &'static str> {
         self.current().await?;
         let binding = self

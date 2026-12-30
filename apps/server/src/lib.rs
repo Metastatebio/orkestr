@@ -55,7 +55,7 @@ use message::{
 };
 pub use message::{attachment_keys_http, encrypted_upload_ingest, message_attachments};
 pub use native::{claude_execution, owned_children};
-use native::{delegated_process, native_attach, native_attach_http, workspace_exec};
+use native::{native_attach, native_attach_http, workspace_exec};
 pub use provider::provider_quota_http;
 use provider::{fast_role_settings_http, provider_payload, provider_policy, provider_sign_in_http};
 pub use push::{push_http, push_notify, push_send, push_vapid};
