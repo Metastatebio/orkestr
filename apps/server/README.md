@@ -16,7 +16,7 @@ Core: the local HTTP API (machine Bearer and browser cookie authentication), own
 | `src/conversation/`, `src/message/` | Conversation resources, sidebar, history, messages and attachments |
 | `src/runtime/`, `src/native/` | Run admission, steering, source receipts and native execution |
 | `src/owned_execution/`, `src/window_runtime/` | Owned process and execution window lifecycle |
-| `src/ledger/`, `src/task/` | Ledger routes, task center, thread asks and worker tasks |
+| `src/ledger/`, `src/task/` | Ledger routes, task center and worker tasks |
 | `src/desktop/`, `src/provider/` | Browser and desktop sessions, provider routing and quota |
 | `src/capability/` | Capability reads, registration, catalogs, local file access and Google connect (start, callback, vault grant) |
 | `src/timer/` | Agent timers and scheduler lifecycle |

@@ -25,7 +25,6 @@ The [setup guide](docs/v2/local-docker-account-setup.md) has the details.
 | Web app | [apps/ui](apps/ui) | Browser interface, served by Core. |
 | Provider broker | [provider-broker](provider-broker) | Python service. Starts Codex and Claude in isolation. |
 | WhatsApp | [transports](transports) | Node service. Connects WhatsApp to Core. |
-| Capabilities | [capabilities](capabilities) | Tools and watchers that agents and operators use. |
 | Packaging | [packaging](packaging) | Docker image and native bundles. |
 | Checks | [checks](checks) | Checks that CI runs across several parts, and their sample data. |
 
