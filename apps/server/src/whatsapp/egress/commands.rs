@@ -8,8 +8,7 @@
 //! [`Kind::scrub_text`], and the goal footer on routine-footer chats). The
 //! `egress/commands.json` contract fixture pins every case.
 //!
-//! No model switch tool exists: `/model` and `/switch` check what was written
-//! and answer that switching is not configured.
+//! `/model` and `/switch` answer that the model cannot be changed here.
 //!
 //! A row found `started` after a restart is answered again; goal and task
 //! changes keep their Core idempotency key.
@@ -125,107 +124,31 @@ impl From<whatsapp_ingress::CapturedCommand> for Command {
     }
 }
 
-/// The rest of `text` after `word` (lowercase ASCII letters), matched like
-/// Python's `re.I` on a Unicode pattern.
-fn py_ci_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
-    let mut chars = text.chars();
-    for letter in word.bytes() {
-        if !py_ci_eq(chars.next()?, letter) {
-            return None;
-        }
-    }
-    Some(chars.as_str())
-}
-
-/// Python `re.I` equality with one lowercase ASCII letter, including the
-/// non-ASCII case equivalents CPython's `sre` folds onto ASCII letters.
-fn py_ci_eq(c: char, letter: u8) -> bool {
-    if c.is_ascii() {
-        return c.to_ascii_lowercase() as u32 == u32::from(letter);
-    }
-    matches!(
-        (letter, c as u32),
-        (b'i', 0x130 | 0x131) | (b'k', 0x212a) | (b's', 0x17f)
-    )
-}
-
 // ------------------------------------------------------------------ /help, /status, /model, /switch
 
 /// Footer of every switch-family reply.
 pub const SWITCH_FOOTER: &str = "\n\n\u{2699}\u{fe0f} WhatsApp command \u{b7} no model turn";
-/// The model switch forms (`/switch`, `/switch help`, and after an error).
-pub const HELP: &str = "Model switch (owner only, handled without a model turn)\n\
-/model \u{b7} show this chat's agent model and effort\n\
-/model <name> [effort] \u{b7} set this chat's agent model and optional effort\n\
-/switch status \u{b7} this chat's agent model, plus all chats\n\
-/switch <model> [effort] \u{b7} set this chat's agent model and optional effort\n\
-/switch deep <model> [effort] \u{b7} alias for /switch <model> [effort]\n  \
-add `all` for every Codex chat, `from <old>` to change only chats on <old>\n  \
-`default` as model clears the model override\n\
-/switch claude | /switch codex \u{b7} switch to that provider's default model (asks /switch yes)\n\
-/switch <codex model> for claude \u{b7} move the Claude chats to Codex (asks /switch yes)\n\
-/switch back \u{b7} undo the latest switch of this chat\n\
-/switch back all \u{b7} undo the latest fallback switch\n\
-/switch yes \u{b7} confirm a provider switch within 2 minutes\n\
-/switch help \u{b7} show these forms\n\
-Try /switch gpt-6.1-sol high";
-const WHATSAPP_HELP_HEAD: &str = "*Orkestr help*\n\n\
+/// The `/help` text.
+pub const WHATSAPP_HELP: &str = "*Orkestr help*\n\n\
 Send an ordinary message to talk to this chat.\n\n\
-/status \u{b7} current thread result, wait and next step (owner only)\n\n";
-const WHATSAPP_HELP_TAIL: &str = "\n\n*Reply footer*\n\
+/status \u{b7} current thread result, wait and next step (owner only)\n\n\
+*Reply footer*\n\
 Agent reply footers show the model and reasoning effort when reported, plus \
 provider quotas, reset times, queue length and host load.";
-const RETIRED_FAST: &str = "That option is no longer available. Use /switch <model> or /switch codex|claude for this chat.";
+/// The owner's answer to every `/model` and `/switch`.
+pub const MODEL_REPLY: &str =
+    "The model can't be changed from WhatsApp. Ask in this chat if you want another one.";
 const SWITCH_DENIED: &str =
     "Only the verified WhatsApp owner of this chat can use model commands. Nothing was changed.";
 const STATUS_DENIED: &str = "Only the verified WhatsApp owner can request this thread's status.";
 const STATUS_FAILED: &str = "I couldn't verify this thread\u{2019}s status. No work was started.";
-const NO_PENDING: &str = "No provider switch is waiting for confirmation (it expires after 2 minutes). Send the /switch command again.";
-const NOT_CONFIGURED: &str = "\u{274c} Could not read the model settings: model switching is not configured on this host (ORKESTR_V2_ADAPTER_MODEL_SWITCH)";
 /// Core route (under `/api/v2/conversations/{id}`) whose `text` answers `/status`.
 pub const STATUS_ROUTE: &str = "/ledger/whatsapp-status";
 const STATUS_MAX_CHARS: usize = 2400;
-const EFFORTS: [&str; 8] = [
-    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-];
-const KEYWORDS: [&str; 16] = [
-    "deep",
-    "fast",
-    "model",
-    "provider",
-    "all",
-    "for",
-    "from",
-    "status",
-    "back",
-    "yes",
-    "help",
-    "claude",
-    "codex",
-    "openai",
-    "azure",
-    "openrouter",
-];
-
-/// The full `/help` text.
-pub fn whatsapp_help() -> String {
-    format!("{WHATSAPP_HELP_HEAD}{HELP}{WHATSAPP_HELP_TAIL}")
-}
 
 /// Whether a stored switch-family text is `/status` (answered from Core).
 pub fn is_status(text: &str) -> bool {
     text.to_lowercase() == "/status"
-}
-
-/// A parsed `/model` or `/switch` command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchOp {
-    /// `/switch` or `/switch help`.
-    Help,
-    /// `/switch yes`.
-    Yes,
-    /// A well-formed read or change of the model settings.
-    Settings,
 }
 
 /// The reply (footer included) to a switch-family command; `None` for
@@ -236,18 +159,13 @@ pub fn switch_reply(text: &str, author: Author) -> Option<String> {
     }
     let reply =
         if matches!(author, Author::Owner | Author::Member) && text.to_lowercase() == "/help" {
-            whatsapp_help()
+            WHATSAPP_HELP
         } else if author != Author::Owner {
-            SWITCH_DENIED.to_owned()
+            SWITCH_DENIED
         } else {
-            match parse_switch(text) {
-                Err(error) => format!("{error}\n\n{HELP}"),
-                Ok(SwitchOp::Help) => HELP.to_owned(),
-                Ok(SwitchOp::Yes) => NO_PENDING.to_owned(),
-                Ok(SwitchOp::Settings) => NOT_CONFIGURED.to_owned(),
-            }
+            MODEL_REPLY
         };
-    Some(reply + SWITCH_FOOTER)
+    Some(format!("{reply}{SWITCH_FOOTER}"))
 }
 
 /// The `/status` reply from Core's `{"text": ...}` (`None`: the read failed).
@@ -264,130 +182,6 @@ pub fn status_reply(author: Author, response: Option<&Value>) -> String {
         }
     };
     format!("{text}{SWITCH_FOOTER}")
-}
-
-/// Parse one `/model` or `/switch` text; `Err` is the usage error.
-pub fn parse_switch(text: &str) -> Result<SwitchOp, String> {
-    let parts = py_split(text);
-    let mut words: &[&str] = parts.get(1..).unwrap_or(&[]);
-    let chat_only = parts.first().is_some_and(|p| p.to_lowercase() == "/model");
-    if chat_only && words.is_empty() {
-        return Ok(SwitchOp::Settings);
-    }
-    if words.iter().any(|w| denied(w)) {
-        return Err("Fable models are not allowed.".into());
-    }
-    let mut low: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
-    if !chat_only {
-        if words.is_empty() || low == ["help"] {
-            return Ok(SwitchOp::Help);
-        }
-        if low == ["yes"] {
-            return Ok(SwitchOp::Yes);
-        }
-        if low == ["status"] || low == ["back"] || low == ["back", "all"] {
-            return Ok(SwitchOp::Settings);
-        }
-        if low[0] == "fast" {
-            return Err(RETIRED_FAST.into());
-        }
-        // Deep and model are compatibility aliases for the primary agent.
-        if matches!(low[0].as_str(), "deep" | "model" | "provider") {
-            let provider_form = low[0] == "provider";
-            words = &words[1..];
-            low.remove(0);
-            if provider_form && low != ["codex"] && low != ["claude"] {
-                return Err("Use /switch provider codex|claude.".into());
-            }
-        }
-        if low == ["claude"] || low == ["codex"] {
-            return Ok(SwitchOp::Settings);
-        }
-    }
-    if words.is_empty() {
-        return Err("Give a model name.".into());
-    }
-    if EFFORTS.contains(&low[0].as_str()) {
-        return Err(format!(
-            "Ignored effort {} because a model name is required first. Nothing changed.",
-            py_repr_str(words[0])
-        ));
-    }
-    let model = words[0];
-    if !model_ok(model) {
-        let (name, effort) = model.split_once('/').unwrap_or((model, ""));
-        if model_ok(name)
-            && !EFFORTS.contains(&name.to_lowercase().as_str())
-            && EFFORTS.contains(&effort.to_lowercase().as_str())
-        {
-            let prefix = parts[..parts.len() - words.len()].join(" ");
-            return Err(format!("Did you mean `{prefix} {name} {effort}`?"));
-        }
-        return Err(format!("Invalid model name {}.", py_repr_str(model)));
-    }
-    let has_effort = low
-        .get(1)
-        .is_some_and(|e| EFFORTS.contains(&e.as_str()) || e == "default");
-    let mut i = if has_effort { 2 } else { 1 };
-    if chat_only && i < words.len() {
-        return Err(format!(
-            "I did not understand {} for /model.",
-            py_repr_str(words[i])
-        ));
-    }
-    let (mut scoped, mut for_claude, mut from) = (false, false, false);
-    while i < words.len() {
-        let w = low[i].as_str();
-        if w == "all" && !scoped {
-            scoped = true;
-        } else if w == "for" && i + 1 < words.len() && low[i + 1] == "claude" && !scoped {
-            scoped = true;
-            for_claude = true;
-            i += 1;
-        } else if w == "from" && i + 1 < words.len() && !from && model_ok(words[i + 1]) {
-            from = true;
-            i += 1;
-        } else {
-            return Err(format!("I did not understand {}.", py_repr_str(words[i])));
-        }
-        i += 1;
-    }
-    if for_claude && claude_hint(model) {
-        return Err(format!(
-            "`for claude` moves Claude chats to a Codex model; {model} is a Claude model."
-        ));
-    }
-    Ok(SwitchOp::Settings)
-}
-
-/// Never a Fable model, in any spelling or position (owner policy).
-fn denied(value: &str) -> bool {
-    value.to_lowercase().contains("fable")
-}
-
-/// `switch_command.model_ok`: `default` or a plain model name.
-fn model_ok(value: &str) -> bool {
-    if value == "default" {
-        return true;
-    }
-    // `^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$`; `$` also matches before a final newline.
-    let shape = value.strip_suffix('\n').unwrap_or(value).as_bytes();
-    let shaped = !shape.is_empty()
-        && shape.len() <= 120
-        && shape[0].is_ascii_alphanumeric()
-        && shape[1..]
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(b));
-    shaped
-        && !value.bytes().all(|b| b.is_ascii_digit())
-        && !KEYWORDS.contains(&value.to_lowercase().as_str())
-}
-
-/// `^(claude|opus|sonnet|haiku)`, case-insensitive.
-fn claude_hint(value: &str) -> bool {
-    ["claude", "opus", "sonnet", "haiku"]
-        .iter()
-        .any(|word| py_ci_prefix(value, word).is_some())
 }
 
 // ------------------------------------------------------------------ /goal, /task, /tasks
@@ -1285,44 +1079,6 @@ impl Num {
             Num::Float(f) => f,
         }
     }
-}
-
-/// Python's `repr(str)`.
-fn py_repr_str(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::new();
-    out.push(quote);
-    for c in text.chars() {
-        let code = c as u32;
-        match c {
-            _ if c == quote || c == '\\' => {
-                out.push('\\');
-                out.push(c);
-            }
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            _ if code < 0x20 || code == 0x7f => {
-                let _ = write!(out, "\\x{code:02x}");
-            }
-            _ if code < 0x7f || is_printable(c) => out.push(c),
-            _ if code <= 0xff => {
-                let _ = write!(out, "\\x{code:02x}");
-            }
-            _ if code <= 0xffff => {
-                let _ = write!(out, "\\u{code:04x}");
-            }
-            _ => {
-                let _ = write!(out, "\\U{code:08x}");
-            }
-        }
-    }
-    out.push(quote);
-    out
 }
 
 // ------------------------------------------------------------------ Python text semantics
