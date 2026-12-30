@@ -19,31 +19,23 @@ pub(crate) enum Caller {
         run_id: Uuid,
         input: Uuid,
     },
-    Coordinator {
-        owner: OwnerId,
-        conversation: ConversationId,
-    },
 }
 impl Caller {
     pub(crate) fn owner(&self) -> &OwnerId {
         match self {
-            Self::Owner { owner, .. }
-            | Self::Agent { owner, .. }
-            | Self::Coordinator { owner, .. } => owner,
+            Self::Owner { owner, .. } | Self::Agent { owner, .. } => owner,
         }
     }
     pub(super) fn actor(&self) -> LedgerActor {
         match self {
             Self::Owner { .. } => LedgerActor::Owner,
             Self::Agent { .. } => LedgerActor::Agent,
-            Self::Coordinator { .. } => LedgerActor::Coordinator,
         }
     }
     pub(super) fn channel(&self) -> LedgerChannel {
         match self {
             Self::Owner { channel, .. } => *channel,
             Self::Agent { .. } => LedgerChannel::Agent,
-            Self::Coordinator { .. } => LedgerChannel::Coordinator,
         }
     }
     pub(super) fn scope(&self) -> String {
@@ -54,13 +46,12 @@ impl Caller {
             } => format!("message:{message}"),
             Self::Owner { .. } => "owner".into(),
             Self::Agent { conversation, .. } => format!("agent:{conversation}"),
-            Self::Coordinator { conversation, .. } => format!("coordinator:{conversation}"),
         }
     }
     pub(super) fn run(&self) -> Option<Uuid> {
         match self {
             Self::Agent { run_id, .. } => Some(*run_id),
-            Self::Owner { .. } | Self::Coordinator { .. } => None,
+            Self::Owner { .. } => None,
         }
     }
     pub(super) fn is_owner(&self) -> bool {

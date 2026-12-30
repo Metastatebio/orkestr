@@ -19,7 +19,7 @@ pub(super) fn agent(ctx: &Ctx<'_>) -> Result<(String, Uuid, Uuid)> {
             input,
             ..
         } => Ok((conversation.to_string(), *run_id, *input)),
-        Caller::Owner { .. } | Caller::Coordinator { .. } => Err(ResourceError::Invalid),
+        Caller::Owner { .. } => Err(ResourceError::Invalid),
     }
 }
 
