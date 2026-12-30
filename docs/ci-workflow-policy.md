@@ -106,13 +106,9 @@ jobs" on **both** `v2-image.yml` and `ci.yml`: the import requires the CI checks
 to have succeeded in the push run, not to be skipped. Merge nothing until both
 re-runs are done, because a re-run shares the concurrency group of pushes to
 `integration`: the next push cancels it, and it cancels a push run still in
-progress. `packaging/release/produce_product_debs.py` accepts a native source
-(with or without enrolled capability packages) only from a push run unless it
-is a rollback, so for those the re-run is the only way; the queue import is no
-substitute.
+progress.
 
-Locked releases also accept only push runs that really built their files. Before
-such a release, or one with a new native source, set the repository variable
+To make a push build its own files, set the repository variable
 `ORKESTR_PUSH_RUNS_EVERYTHING` to `on` before the commit is merged: every push
 to `integration` then builds the images and runs the browser and general checks;
 the Rust parts keep their own rule. Remove it afterwards, as a step of the same
@@ -122,10 +118,9 @@ it is set.
 ## Ephemeral AWS runners
 
 The workflow policy allows the two exact runner selections in
-`awsRunnerSelections` for general CI, hygiene, release Debian production,
-Rust, native images and browser tests. Each eligible job holds read-only
-permissions. Publishing, cache pruning and external reachability use
-GitHub-hosted runners.
+`awsRunnerSelections` for general CI, hygiene, Rust, native images and browser
+tests. Each eligible job holds read-only permissions. Publishing, cache pruning
+and external reachability use GitHub-hosted runners.
 
 With `ORKESTR_AWS_RUNNERS=on`, the workflow expressions select AWS for
 `Metastatebio/orkestr` pushes and merge groups for `integration`, `prod` or
