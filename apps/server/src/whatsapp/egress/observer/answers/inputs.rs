@@ -138,7 +138,7 @@ async fn own_run<V: CoreView>(
     view: &V,
     watch: &mut InputWatch,
 ) -> Result<Option<Value>, ObserverError> {
-    let answered = if watch.cursor < watch.sequence {
+    let answered = if watch.cursor + 1 < watch.sequence {
         let state = view.answer_state(&watch.message_id).await?;
         state.filter(|state| state.accepted)
     } else {

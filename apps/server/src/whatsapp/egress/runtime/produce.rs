@@ -266,6 +266,10 @@ impl Producer {
             || self.backoff.values().any(|(until, _)| *until <= now)
     }
 
+    fn pass_ends_early(&self) -> bool {
+        false
+    }
+
     /// The order of one pass: chats this producer already knows (cheap, and
     /// only driven with news), then the others, those being worked on first
     /// and the ones worked on last before the rest.
@@ -337,7 +341,8 @@ impl Producer {
         let mut pass_footer: Option<PassFooter> = None;
         let mut complete = true;
         let mut opened = false;
-        for binding_id in self.order(&bindings, &work) {
+        let _ = self.order(&bindings, &work);
+        for binding_id in bindings.keys() {
             if self.stop.as_ref().is_some_and(|stop| *stop.borrow()) {
                 complete = false;
                 break;
@@ -379,6 +384,7 @@ impl Producer {
             let unread = !self.tracked.contains_key(binding_id);
             if unread
                 && opened
+                && self.pass_ends_early()
                 && now.elapsed() >= LIVE_PASS
                 && self.store.changes().revision() != revision
             {

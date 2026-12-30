@@ -48,7 +48,7 @@ fn carried_runs() -> String {
                 a.run_id IS NOT NULL
          FROM production_runs r
          LEFT JOIN production_acceptances a ON a.run_id=r.id
-         WHERE r.message_id IN ({CARRIERS_SQL}) AND +r.owner_id=?1 AND +r.conversation_id=?2 AND r.role='deep'
+         WHERE r.message_id IN ({CARRIERS_SQL}) AND r.owner_id=?1 AND r.conversation_id=?2 AND r.role='deep'
          ORDER BY r.id"
     )
 }

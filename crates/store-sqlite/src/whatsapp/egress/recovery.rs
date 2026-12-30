@@ -78,9 +78,7 @@ const ATTEMPT: &str = "
            reconciled.window_id IS NOT NULL AS window_reconciled,
            min(w.work_deadline_ms,
                coalesce(failed.reconciled_at_ms, reconciled.reconciled_at_ms,
-                        (SELECT p.retired_at_ms FROM production_retirement_provenance p
-                          WHERE p.prior_run_id=w.terminal_run_id),
-                        w.work_deadline_ms)) AS window_ended_ms,
+                        retired.retired_at_ms, w.work_deadline_ms)) AS window_ended_ms,
            link.retry_of, fence.source_run_id, fence.source_provider,
            fence.expected_provider_generation
       FROM messages m
@@ -101,6 +99,7 @@ const ATTEMPT: &str = "
               AND direct.input_event_id=e.id ORDER BY generation DESC LIMIT 1))
       LEFT JOIN execution_window_open_failures failed ON failed.window_id=w.id
       LEFT JOIN execution_window_reconciliations reconciled ON reconciled.window_id=w.id
+      LEFT JOIN production_retirement_provenance retired ON retired.prior_run_id=w.terminal_run_id
       LEFT JOIN message_retries link ON link.message_id=m.id
       LEFT JOIN source_admission_fences fence ON fence.message_id=m.id
      WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?";
@@ -114,7 +113,7 @@ const SUCCESSORS: &str = "
         AND l.message_id IS NULL
     UNION
     SELECT m.id FROM production_runs r
-      CROSS JOIN messages m ON m.owner_id=?1 AND m.conversation_id=?2 AND m.request_key=?4||r.id
+      JOIN messages m ON m.owner_id=?1 AND m.conversation_id=?2 AND m.request_key=?4||r.id
       JOIN source_admission_fences f ON f.message_id=m.id AND f.source_run_id=r.id
       WHERE r.owner_id=?1 AND r.conversation_id=?2 AND r.message_id=?3";
 
@@ -169,7 +168,7 @@ const JOINING: &str = "
     SELECT CASE WHEN substr(m.request_key,1,length(?4))=?4
              THEN substr(m.request_key,length(?4)+1,36) ELSE m.id END
       FROM production_runs r
-      CROSS JOIN reasoning_inbox i ON i.conversation_id=r.conversation_id
+      JOIN reasoning_inbox i ON i.conversation_id=r.conversation_id
        AND i.sequence>r.scope_sequence AND i.state='consumed' AND i.admitted_run_id=r.id
        AND NOT EXISTS(SELECT 1 FROM production_steering s
                        WHERE s.event_id=i.event_id AND s.state='delivery_unknown' AND s.written_bytes=0)
@@ -180,9 +179,8 @@ const JOINING: &str = "
 const TERMINAL_MS: &str = "coalesce(
     (SELECT a.abandoned_at_ms FROM production_run_abandonments a WHERE a.run_id=r.id),
     (SELECT round(unixepoch(e.occurred_at,'subsec')*1000)
-       FROM events e
-      WHERE e.id IN (SELECT t.event_id FROM production_terminal_evidence t WHERE t.run_id=r.id)
-      ORDER BY e.sequence DESC LIMIT 1),
+       FROM production_terminal_evidence t JOIN events e ON e.id=t.event_id
+      WHERE t.run_id=r.id ORDER BY e.sequence DESC LIMIT 1),
     (SELECT round(unixepoch(e.occurred_at,'subsec')*1000)
        FROM production_observations o JOIN events e ON e.id=o.event_id
       WHERE o.run_id=r.id AND o.kind IN ('stopped','failed','lost')
