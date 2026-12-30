@@ -3,7 +3,6 @@
 //! Host transcript locations are never part of this contract.
 use crate::{
     runtime::RunState, ConversationId, ExecutionPhase, ExecutionWindowState, RunId, SessionId,
-    WorkerRecoveryDisposition,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -103,6 +102,15 @@ pub struct LiveRole {
     pub observed_at_ms: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerRecoveryDisposition {
+    CurrentIncarnation,
+    ReconciliationRequired,
+}
+
+/// Kept for pages that still read it. Orkestr starts no Workers, so a live map
+/// lists none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LiveWorker {

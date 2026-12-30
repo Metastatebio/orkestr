@@ -129,7 +129,7 @@ async fn mounted_capabilities_keep_configuration_separate_from_live_role_authori
     assert!(
         capabilities.deep.configured
             && !capabilities.fast.configured
-            && capabilities.worker.configured
+            && !capabilities.worker.configured
     );
     assert!(
         !capabilities.deep.available
@@ -142,10 +142,10 @@ async fn mounted_capabilities_keep_configuration_separate_from_live_role_authori
             capabilities.fast.max_parallel,
             capabilities.worker.max_parallel
         ),
-        (1, 0, 4)
+        (1, 0, 0)
     );
     assert!(
-        capabilities.worker.accept
+        !capabilities.worker.accept
             && !capabilities.fast.accept
             && !capabilities.worker.steer
             && !capabilities.fast.steer

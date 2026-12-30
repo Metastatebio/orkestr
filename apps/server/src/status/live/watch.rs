@@ -28,13 +28,11 @@ const VOLATILE: [&str; 3] = ["observed_at_ms", "queue_age_ms", "generated_at_ms"
 const BADGE_SAMPLES: [&str; 1] = ["resources"];
 
 /// Read-only routes under `/api/v2/conversations/{id}` a channel may watch.
-const CONVERSATION_ROUTES: [&str; 13] = [
+const CONVERSATION_ROUTES: [&str; 11] = [
     "",
     "/execution",
     "/fast/execution",
     "/intelligence",
-    "/worker-tasks",
-    "/workers",
     "/held-inputs",
     "/posts",
     "/message-times",
@@ -229,7 +227,6 @@ mod tests {
             format!("/api/v2/conversations/{id}?after=7&limit=1"),
             format!("/api/v2/conversations/{id}/execution"),
             format!("/api/v2/conversations/{id}/execution?run_id={id}"),
-            format!("/api/v2/conversations/{id}/worker-tasks?parent_run_id={id}"),
             format!("/api/v2/conversations/{id}/posts?limit=50"),
             format!("/api/v2/timers/{id}"),
             "/api/v2/host-metrics".to_owned(),
@@ -240,6 +237,8 @@ mod tests {
             "/api/v2/live".to_owned(),
             "/api/v2/live/events".to_owned(),
             format!("/api/v2/conversations/{id}/events"),
+            format!("/api/v2/conversations/{id}/workers"),
+            format!("/api/v2/conversations/{id}/worker-tasks?parent_run_id={id}"),
             format!("/api/v2/conversations/{id}/payloads/{id}"),
             format!("/api/v2/conversations/{id}/stop"),
             "/api/v2/conversations/not-a-uuid/execution".to_owned(),

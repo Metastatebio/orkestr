@@ -67,10 +67,7 @@ use runtime::{
 };
 pub use status::{host_metrics, live_map, observability};
 use status::{live, resource_health};
-use task::{
-    accepted_results_http, task_center_enrollment_http, task_center_http, worker_discovery,
-};
-pub use task::{worker_execution, worker_tasks};
+use task::{accepted_results_http, task_center_enrollment_http, task_center_http};
 use timer::{agent_timers_http, timer_lifecycle};
 pub use timer::{timer_bootstrap, timer_http};
 pub use whatsapp::ingress_peer::{
@@ -227,7 +224,7 @@ impl AppState {
             orkestr_runtime::capacity_fallback::install(fallback.policy()?);
         }
         if let Some(model) = &config.codex_default_model {
-            // Validated by loading; before any Deep or Worker dispatch.
+            // Validated by loading; before any Deep dispatch.
             orkestr_v2_store_sqlite::configure_codex_default_model(model)?;
         }
         let stat = std::fs::read_to_string("/proc/self/stat")
@@ -832,10 +829,6 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v2/conversations/{id}/provider-handoffs/{key}",get(window_http::handoff_receipt))
         .route("/api/v2/conversations/{id}/execution",get(execution::status))
         .route("/api/v2/conversations/{id}/fast/execution",get(execution::fast_status))
-        .route("/api/v2/conversations/{id}/workers",get(worker_discovery::list))
-        .route("/api/v2/conversations/{id}/worker-tasks",get(worker_tasks::list).post(worker_tasks::create))
-        .route("/api/v2/conversations/{id}/worker-tasks/{task}/hold",post(worker_tasks::hold))
-        .route("/api/v2/conversations/{id}/worker-tasks/{task}/payload",delete(worker_tasks::remove))
         .route("/api/v2/conversations/{id}/stop",post(execution::stop))
         .route("/api/v2/conversations/{id}/parallel/stop",post(execution::parallel_stop))
         .route("/api/v2/conversations/{id}/fast/stop",post(execution::fast_stop))

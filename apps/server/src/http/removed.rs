@@ -27,7 +27,13 @@ fn removed(path: &str) -> bool {
             | [
                 "conversations",
                 _,
-                "thread-ask-grant" | "thread-asks" | "thread-ask-inputs" | "restricted" | "tracker",
+                "thread-ask-grant"
+                    | "thread-asks"
+                    | "thread-ask-inputs"
+                    | "restricted"
+                    | "tracker"
+                    | "workers"
+                    | "worker-tasks",
                 ..
             ]
             | ["conversations", _, "messages", _, "revisions"]
@@ -48,6 +54,10 @@ mod tests {
             "/api/v2/thread-ask-grants",
             "/api/v2/conversations/a/tracker",
             "/api/v2/conversations/a/tracker/automation",
+            "/api/v2/conversations/a/workers",
+            "/api/v2/conversations/a/worker-tasks",
+            "/api/v2/conversations/a/worker-tasks/b/hold",
+            "/api/v2/conversations/a/worker-tasks/b/payload",
         ] {
             assert_eq!(unknown_endpoint(path).0, StatusCode::GONE, "{path}");
         }

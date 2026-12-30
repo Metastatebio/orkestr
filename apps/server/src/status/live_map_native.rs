@@ -1,8 +1,8 @@
 //! Native live-map fields. Core supplies a single owner snapshot; configured
-//! Fast and Worker scopes supply their own authenticated runtime state.
+//! Fast scopes supply their own authenticated runtime state.
 use super::*;
 use orkestr_v2_application::runtime::RuntimeStoreError;
-use orkestr_v2_contracts::{ExecutionWindowStatus, LiveRole, LiveWindow, LiveWorker};
+use orkestr_v2_contracts::{ExecutionWindowStatus, LiveRole, LiveWindow};
 
 pub(super) async fn read(
     state: &AppState,
@@ -89,37 +89,14 @@ pub(crate) async fn conversation(
         },
         None => None,
     };
-    let workers = match state.registered_execution_scope(owner, &id) {
-        Some(scope) => match scope
-            .store
-            .worker_executions_authenticated(credential, &id, None, 100)
-            .await
-        {
-            Ok(page) if page.is_valid() && page.conversation_id == id => page
-                .workers
-                .into_iter()
-                .map(|w| LiveWorker {
-                    run_id: w.run_id,
-                    session_id: w.session_id,
-                    parent_run_id: w.parent_run_id,
-                    state: w.state,
-                    recovery: w.recovery,
-                })
-                .collect(),
-            _ => {
-                partial = true;
-                Vec::new()
-            }
-        },
-        None => Vec::new(),
-    };
     LiveConversation {
         conversation_id: id,
         name: summary.name,
         window,
         fast,
         deep,
-        workers,
+        // Orkestr starts no Workers. The field stays for pages that read it.
+        workers: Vec::new(),
         partial,
     }
 }
