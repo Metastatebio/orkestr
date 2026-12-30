@@ -449,7 +449,7 @@ mod tests {
             output.parts[0],
             format!(
                 "assistant: {}{SWITCH_FOOTER}\n\n{}",
-                commands::whatsapp_help(),
+                commands::WHATSAPP_HELP,
                 footer.block(None)
             )
         );
@@ -467,7 +467,7 @@ mod tests {
             bare.parts,
             vec![format!(
                 "assistant: {}{SWITCH_FOOTER}",
-                commands::whatsapp_help()
+                commands::WHATSAPP_HELP
             )]
         );
     }

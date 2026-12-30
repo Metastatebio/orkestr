@@ -246,7 +246,11 @@ async fn captured_commands_get_one_reply_and_no_queue_intent() {
         vec![
             (
                 effect("cmd_help", "/help", &help),
-                format!("fixture: {}{}", commands::whatsapp_help(), commands::SWITCH_FOOTER)
+                format!(
+                    "fixture: {}{}",
+                    commands::WHATSAPP_HELP,
+                    commands::SWITCH_FOOTER
+                )
             ),
             (
                 effect("cmd_caps", "/caps", &caps),
@@ -271,7 +275,8 @@ async fn captured_commands_get_one_reply_and_no_queue_intent() {
             (
                 effect("cmd_model", "/model", &model),
                 format!(
-                    "fixture: \u{274c} Could not read the model settings: model switching is not configured on this host (ORKESTR_V2_ADAPTER_MODEL_SWITCH){}",
+                    "fixture: {}{}",
+                    commands::MODEL_REPLY,
                     commands::SWITCH_FOOTER
                 )
             ),
@@ -363,8 +368,8 @@ async fn a_command_started_before_a_restart_is_still_answered() {
         texts,
         vec![
             format!(
-                "fixture: No provider switch is waiting for confirmation (it expires after 2 minutes). \
-                 Send the /switch command again.{}",
+                "fixture: {}{}",
+                commands::MODEL_REPLY,
                 commands::SWITCH_FOOTER
             ),
             format!(
