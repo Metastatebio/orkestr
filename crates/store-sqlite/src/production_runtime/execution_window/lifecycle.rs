@@ -8,7 +8,7 @@ impl Store {
         boot: &str,
         target: &str,
     ) -> Result<ExecutionWindowStatus> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         if target == "reconciliation_required" {
@@ -64,7 +64,7 @@ impl Store {
         work_deadline_ms: i64,
         max_lifetime_ms: i64,
     ) -> Result<ExecutionWindowStatus> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         if !(EXECUTION_WINDOW_BASE_LIFETIME_MS..=EXECUTION_WINDOW_MAX_LIFETIME_MS)
             .contains(&max_lifetime_ms)
         {
@@ -149,7 +149,7 @@ impl Store {
         boot: &str,
         prior_run: &RunId,
     ) -> Result<(Store, ExecutionWindowRetirement)> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.authenticate(&mut tx).await?;

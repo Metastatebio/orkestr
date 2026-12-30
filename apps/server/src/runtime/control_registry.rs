@@ -228,7 +228,6 @@ impl RunControl {
         Ok(crate::steering_registry::RunSteering(slot))
     }
     /// Serialize one bounded pump step against HTTP commit plus receipt handoff.
-    /// Parent composition acquires Deep then Worker, never the reverse order.
     pub async fn serialize(&self) -> tokio::sync::OwnedMutexGuard<()> {
         self.entry.scheduling.clone().lock_owned().await
     }

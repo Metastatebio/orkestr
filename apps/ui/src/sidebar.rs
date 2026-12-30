@@ -180,35 +180,19 @@ pub fn rows(entries: &[SidebarEntry], expanded: &BTreeSet<String>, selected: &st
 
 /// Only the native sidebar reports coordinator work through the activity flags.
 pub fn entry_activity(entry: &SidebarEntry) -> Option<String> {
-    if entry.coordinator
-        && entry.activity.deep
-        && !entry.activity.fast
-        && entry.activity.workers == 0
-    {
+    if entry.coordinator && entry.activity.deep && !entry.activity.fast {
         Some("Coordinator working…".into())
     } else {
         activity_label(&entry.activity)
     }
 }
 
-/// `typing…` while a Fast reply is produced, `thinking…` for Deep or Worker work.
+/// `typing…` while a Fast reply is produced, `thinking…` for Deep work.
 pub fn activity_label(activity: &SidebarActivity) -> Option<String> {
     if activity.fast {
         Some("typing…".into())
-    } else if activity.deep && activity.workers > 0 {
-        Some(format!(
-            "thinking… · {} worker{}",
-            activity.workers,
-            if activity.workers == 1 { "" } else { "s" }
-        ))
     } else if activity.deep {
         Some("thinking…".into())
-    } else if activity.workers > 0 {
-        Some(format!(
-            "{} worker{} thinking…",
-            activity.workers,
-            if activity.workers == 1 { "" } else { "s" }
-        ))
     } else {
         None
     }

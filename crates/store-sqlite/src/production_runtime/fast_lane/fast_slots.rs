@@ -13,7 +13,7 @@ impl Store {
     /// dispatch or acceptance: metadata still comes from the bounded issuer.
     /// `Busy` when every slot is live.
     pub async fn allocate_bounded_fast_slot(&self, credential: &str) -> Result<(Binding, u8)> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         if c.provider != ProviderKind::Codex {
             return Err(RuntimeStoreError::Fenced);
@@ -69,7 +69,7 @@ impl Store {
         credential: &str,
         session: &orkestr_v2_contracts::SessionId,
     ) -> Result<Binding> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.pool.begin().await.map_err(db)?;
         c.validate(&mut tx).await?;
@@ -90,7 +90,7 @@ impl Store {
     /// and its original child reaped (the caller still holds the witness).
     /// Retires only that used session; it never creates a replacement.
     pub async fn retire_bounded_fast_slot(&self, credential: &str, run: &RunId) -> Result<()> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;

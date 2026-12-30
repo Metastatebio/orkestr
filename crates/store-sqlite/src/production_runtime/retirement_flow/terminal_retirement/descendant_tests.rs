@@ -1,22 +1,18 @@
 use super::*;
 use crate::production_runtime::{
     observation_tests::input,
-    tests::{config, setup, snapshot, Case},
-    worker::tests::running,
+    tests::{config, running, setup, snapshot, Case},
 };
 use orkestr_v2_contracts::ExecutionAcceptanceRequest;
 
 pub(super) async fn child(f: &Case) -> (ProviderAdmission, Box<ConsumedProviderDispatch>) {
-    let (parent, i) = running(f).await;
-    let WorkerDelegationResult::Fresh(d) = f
-        .handle
-        .delegate_worker(&f.token, &parent.run.run_id, &i)
+    let parent = running(f).await;
+    let worker = stored_workers::confirmed(&f.handle, &parent.run.run_id, "worker")
         .await
-        .unwrap()
-    else {
-        panic!()
-    };
-    let run = f.handle.admit_worker(&f.token, d).await.unwrap();
+        .unwrap();
+    let run = stored_workers::admitted(&f.handle, &parent.run.run_id, &worker, "worker")
+        .await
+        .unwrap();
     let DispatchClaimResult::Reserved(r) = f
         .handle
         .claim_provider_dispatch(&run, "worker-dispatch")
@@ -133,23 +129,7 @@ async fn accepted_or_stopped_worker_and_held_tasks_allow_parent_restart_without_
     for stopped in [false, true] {
         let f = setup().await;
         let (parent, cap) = child(&f).await;
-        let revision: i64 =
-            sqlx::query_scalar("SELECT revision FROM production_control_revisions WHERE run_id=?")
-                .bind(parent.run.run_id.to_string())
-                .fetch_one(&f.store.pool)
-                .await
-                .unwrap();
-        let task = orkestr_v2_contracts::WorkerTaskCreateRequest {
-            parent_run_id: parent.run.run_id.clone(),
-            expected_control_revision: revision,
-            request_key: "pending-owner-task".into(),
-            title: "Synthetic task".into(),
-            instructions: "Do not execute this held task".into(),
-            lifetime_ms: 30_000,
-            execution_budget_ms: None,
-        };
-        f.handle
-            .create_worker_task_authenticated(&f.token, &f.conversation, &task)
+        stored_workers::queued_task(&f.handle, &parent.run.run_id, "pending-owner-task")
             .await
             .unwrap();
         if stopped {
@@ -241,11 +221,12 @@ async fn failed_unknown_unaccepted_or_unfinished_cancel_worker_never_qualifies()
 async fn confirmed_setup_and_unadmitted_worker_do_not_prove_cleanup() {
     for delegated in [false, true] {
         let f = setup().await;
-        let (parent, i) = running(&f).await;
+        let parent = running(&f).await;
+        let worker = stored_workers::confirmed(&f.handle, &parent.run.run_id, "worker")
+            .await
+            .unwrap();
         if delegated {
-            let _ = f
-                .handle
-                .delegate_worker(&f.token, &parent.run.run_id, &i)
+            stored_workers::delegated(&f.handle, &parent.run.run_id, &worker, "worker")
                 .await
                 .unwrap();
         }

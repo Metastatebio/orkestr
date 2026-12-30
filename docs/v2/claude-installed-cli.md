@@ -109,9 +109,7 @@ cause, for example `Failed: provider usage limit reached`.
 
 - Beta execution windows run Claude Deep, and optionally a Claude Fast
   companion, per conversation setting (see `claude-windows.md`). The isolated
-  execution-config factory stays Deep-only for Claude. Claude Workers (typed
-  Worker tasks under a Claude parent) are not implemented: Worker tasks in a
-  Claude conversation are refused rather than run on Codex.
+  execution-config factory stays Deep-only for Claude.
 - Steer is unavailable; a follow-up stays queued until acceptance.
 - A text block (or `result`) over 32 KiB is cut on a character boundary and
   ends with a note that the rest was not delivered; the turn still completes.

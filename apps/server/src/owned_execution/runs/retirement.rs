@@ -5,6 +5,13 @@ use orkestr_v2_contracts::RunId;
 use std::time::Instant;
 
 impl ConfiguredExecution {
+    /// Best effort; a refusal leaves the current deadline in force.
+    pub(super) async fn extend_window_while_working(&self) {
+        if let Some(window) = &self.window {
+            window.extend_while_working(&self.store, &self.token).await;
+        }
+    }
+
     pub(super) async fn reaped(
         &self,
         mut retiring: RetiringBroker,
@@ -32,11 +39,7 @@ impl ConfiguredExecution {
             return Err("execution retirement scope mismatch");
         }
         drop(retiring);
-        // Workers retain their transports until the caller drains them after
-        // genuine parent Stop. Preserve this original parent witness meanwhile;
-        // final retirement checks the global resource barrier with all proofs.
-        if self.config.worker.is_none()
-            && self.companion.is_none()
+        if self.companion.is_none()
             && self.deep_slots.is_none()
             && !self.children.wait_empty(Duration::from_secs(2)).await
         {
@@ -68,11 +71,8 @@ impl ConfiguredExecution {
         let slot_proofs = self.drain_deep_slots().await?;
         self.begin_role_retirement().await?;
         let fast_proof = self.companion_reap().await?;
-        // Freezing consumes the original parent witness and every retained
-        // Worker witness. A missing or poisoned launch refuses replacement.
-        let proofs = self.finish_worker_reaps(proof)?;
         // Descendant drain has completed before final-context freeze. ChildSet
-        // is only a resource barrier; the bundle above supplies native proof.
+        // is only a resource barrier; the parent and slot witnesses supply native proof.
         if !self.children.wait_empty(Duration::from_secs(2)).await {
             return Err("execution retained child resources remain active");
         }
@@ -85,7 +85,7 @@ impl ConfiguredExecution {
             window.close(&self.store, &self.token, run).await?;
         }
         // Retain the original native-tree witness through Core AND manager close.
-        drop(proofs);
+        drop(proof);
         drop(fast_proof);
         drop(slot_proofs);
         Ok(())

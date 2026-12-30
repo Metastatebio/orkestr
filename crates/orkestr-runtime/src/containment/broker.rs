@@ -46,9 +46,7 @@ fn supports_plan_snapshots(executable: &Path) -> bool {
         return false;
     };
     let projection = match executable.file_name().and_then(|name| name.to_str()) {
-        Some("server.py" | "claude_server.py" | "worker_server.py") => {
-            directory.join("plan_projection.py")
-        }
+        Some("server.py" | "claude_server.py") => directory.join("plan_projection.py"),
         _ => directory.join("broker/plan_projection.py"),
     };
     // The closed package inventory introduced this module together with the

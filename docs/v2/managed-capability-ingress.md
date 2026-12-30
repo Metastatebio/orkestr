@@ -135,12 +135,6 @@ policy are unchanged. In particular NNP alone cannot prevent delegation to an
 accessible same-UID privileged operator daemon. Such IPC access remains a
 separate production qualification blocker, even when direct sudo is denied.
 
-The separately gated Native Worker bridge
-adds source-bound task create/status and bounded observation over the existing
-Core Worker scheduler. It does not use the Desk/Root one-use operation table or
-change their wire contracts. Current Core capability observation is required;
-registration alone does not establish Worker readiness.
-
 ## Admission limits
 
 Root admits a new claim only within three window bounds and paces each

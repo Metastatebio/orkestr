@@ -55,8 +55,6 @@ pub(super) struct Config {
     #[serde(default)]
     pub execution_budget: super::budget::ExecutionBudget,
     #[serde(default)]
-    pub worker: Option<crate::worker_execution::WorkerPolicy>,
-    #[serde(default)]
     pub provider_routing: Option<crate::beta_config::provider_routing::ProviderRouting>,
 }
 
@@ -118,8 +116,14 @@ impl Config {
                 return Err("isolated execution requires a private data home");
             }
         }
-        let config: Self = serde_json::from_slice(&private_file(path, home, 16 * 1024)?)
-            .map_err(|_| "invalid execution configuration")?;
+        let invalid = |_| "invalid execution configuration";
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&private_file(path, home, 16 * 1024)?).map_err(invalid)?;
+        // A policy for the removed workers may still be there; it has no effect.
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("worker");
+        }
+        let config: Self = serde_json::from_value(value).map_err(invalid)?;
         let key = |value: &str| {
             !value.is_empty()
                 && value.len() <= 128
@@ -135,27 +139,17 @@ impl Config {
         {
             return Err("unsupported execution configuration");
         }
-        if let Some(policy) = &config.worker {
-            policy.validate()?;
-        }
         if let Some(policy) = &config.provider_routing {
             policy.validate()?;
         }
         config.execution_budget.validate()?;
         if config.workspace_authority.is_some()
-            && (config.provider != Provider::Codex
-                || config.role != ExecutionRole::Deep
-                || config.worker.is_some())
+            && (config.provider != Provider::Codex || config.role != ExecutionRole::Deep)
         {
             return Err("descriptor workspace currently requires a dedicated Deep Codex factory");
         }
-        if config.role == ExecutionRole::Fast
-            && (config.provider != Provider::Codex || config.worker.is_some())
-        {
-            return Err("Fast presentation requires its own Codex factory without Workers");
-        }
-        if config.provider == Provider::Claude && config.worker.is_some() {
-            return Err("Claude Worker execution is not available");
+        if config.role == ExecutionRole::Fast && config.provider != Provider::Codex {
+            return Err("Fast presentation requires its own Codex factory");
         }
         canonical(&config.workspace)?;
         if !config.workspace.is_dir()

@@ -300,10 +300,11 @@ fn conversation_workspace_replaces_only_that_conversations_deep_and_fast_directo
         roles.fast.workspace,
         std::path::PathBuf::from("/srv/v1/workspaces/thread")
     );
-    // Workers keep the configured instance workspace.
+    // The stored Worker places keep the configured instance workspace.
     assert!(roles
         .workers
         .iter()
+        .flatten()
         .all(|w| w.workspace == std::path::Path::new("/srv/synthetic/workspace")));
     let unmapped = selected_config(&base, &other).unwrap();
     assert_eq!(unmapped.workspace, base.workspace);

@@ -14,8 +14,6 @@ mod close;
 mod pace;
 #[path = "managed_result.rs"]
 mod result_release;
-#[path = "managed_workers.rs"]
-mod workers;
 
 #[derive(Clone, Copy, Debug)]
 enum ManagedRpc {
@@ -52,7 +50,6 @@ pub(super) struct ManagedTools {
     context: std::sync::Arc<crate::window_runtime::context::Context>,
     operation: Option<ConsumedManagedOperation>,
     run_closed: bool,
-    workers: workers::NativeWorkers,
     /// Spacing of `managed_pending` checks while no managed call waits.
     pending_pace: pace::PendingPace,
     /// Grace for idle checks and result polls the shared Root queue did not
@@ -114,22 +111,6 @@ impl ConfiguredExecution {
         .await;
         observed_rpc(ManagedRpc::RunOpen, started, result)
             .map_err(|_| "managed run observation uncertain")?;
-        let selected_budget = std::env::var("ORKESTR_V2_MANAGED_WORKER_EXECUTION_BUDGET_MS")
-            .ok()
-            .map(|value| {
-                value
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|ms| (30_000..=3_600_000).contains(ms))
-                    .ok_or("native Worker budget refused")
-            })
-            .transpose()?;
-        let worker_budget = selected_budget.and_then(|ms| {
-            self.config
-                .worker
-                .as_ref()
-                .and_then(|policy| policy.native_execution_budget(ms))
-        });
         Ok(Some(ManagedTools {
             store: self.store.clone(),
             credential: self.token.clone(),
@@ -139,16 +120,6 @@ impl ConfiguredExecution {
             run_closed: false,
             pending_pace: pace::PendingPace::new(Instant::now()),
             root_outage: pace::PendingOutage::default(),
-            workers: workers::NativeWorkers::new(
-                self.tasks.clone(),
-                consumed.provider().run.clone(),
-                self.config
-                    .worker
-                    .as_ref()
-                    .is_some_and(|policy| policy.owner_tasks())
-                    && std::env::var("ORKESTR_V2_MANAGED_WORKERS_ENABLED").as_deref() == Ok("1"),
-                worker_budget,
-            ),
         }))
     }
 }
@@ -197,9 +168,6 @@ impl ManagedTools {
             .map_err(|_| "managed parent lease transfer refused")
     }
     pub(super) async fn poll(&mut self) -> Result<(), &'static str> {
-        if self.workers.pending() {
-            self.poll_native_worker().await?;
-        }
         if self.operation.is_none() {
             // Root serves every window's control requests one at a time; an
             // idle Deep window checks at most once a second (`managed_pace`).
@@ -243,10 +211,6 @@ impl ManagedTools {
                 return Ok(());
             };
             self.pending_pace.found(Instant::now());
-            if request.request.is_native_worker() {
-                self.begin_native_worker(request).await?;
-                return self.poll_native_worker().await;
-            }
             let consumed = self
                 .store
                 .consume_managed_operation(

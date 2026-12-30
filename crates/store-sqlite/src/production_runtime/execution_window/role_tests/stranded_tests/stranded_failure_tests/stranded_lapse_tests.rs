@@ -234,83 +234,19 @@ async fn lapsed_deep_and_lost_fast_close_the_window_failed_and_resume_it() {
     );
 }
 
-/// The Deep proposed while its Worker was still in native
-/// setup. No delegation can be admitted under a proposed parent, so the task
-/// never runs. It must end visibly as failed, and its confirmed (unused)
-/// setup must not leave the window unretirable.
+/// An earlier release left a task whose Worker was set up but never ran, because
+/// the Deep proposed first: held, with its failure recorded and its session
+/// lost. The window still retires, and the task stays as it was written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn worker_in_setup_when_parent_proposes_fails_visibly_without_stranding() {
-    use orkestr_v2_contracts::{WorkerTaskCreateRequest, WorkerTaskFailureCause, WorkerTaskPhase};
+async fn a_stored_failed_worker_setup_does_not_strand_the_window() {
     let p = pending_parent().await;
     let w = &p.w;
-    let revision: i64 =
-        sqlx::query_scalar("SELECT revision FROM production_control_revisions WHERE run_id=?")
-            .bind(p.deep.run.run_id.to_string())
-            .fetch_one(&w.f.store.pool)
-            .await
-            .unwrap();
-    w.bound
-        .create_worker_task_authenticated(
-            &w.browser_credential,
-            &w.f.conversation,
-            &WorkerTaskCreateRequest {
-                parent_run_id: p.deep.run.run_id.clone(),
-                expected_control_revision: revision,
-                request_key: "setup-race".into(),
-                title: "Synthetic setup race".into(),
-                instructions: "Summarize synthetic input".into(),
-                lifetime_ms: 30_000,
-                execution_budget_ms: Some(120_000),
-            },
-        )
+    let task = stored_workers::queued_task(&w.bound, &p.deep.run.run_id, "setup-race")
         .await
         .unwrap();
-    let claim = w
-        .bound
-        .claim_worker_task(w.credential.credential(), &p.deep.run.run_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let task = claim.task_id().clone();
-    // Native setup confirms readiness for the Worker's own binding.
-    let binding = w
-        .bound
-        .create_worker_binding(
-            &w.f.owner,
-            &w.f.conversation,
-            Some(&p.deep.binding.session_id),
-            "worker-task:setup-race",
-        )
+    let binding = stored_workers::confirmed(&w.bound, &p.deep.run.run_id, "setup-race")
         .await
         .unwrap();
-    let metadata = w
-        .bound
-        .authorize_worker_metadata(w.credential.credential(), &p.deep.run.run_id, &binding)
-        .await
-        .unwrap();
-    let binding = w
-        .bound
-        .confirm_metadata_session(
-            metadata,
-            NativeSessionConfirmation {
-                session_id: binding.session_id.clone(),
-                expected_generation: binding.generation,
-                native_session_id: "synthetic-setup-race-worker".into(),
-                protocol_version: "codex-rpc-1".into(),
-                source_event_key: "setup-race-ready".into(),
-            },
-        )
-        .await
-        .unwrap()
-        .binding()
-        .clone();
-    // While the parent runs, setup may continue: nothing is failed.
-    assert!(w
-        .bound
-        .fail_worker_task_setup(w.credential.credential(), &task, Some(&binding.session_id))
-        .await
-        .is_err());
-    // The Deep proposes first; delegation is closed for good.
     let deep_done = w
         .bound
         .append_provider_event(
@@ -325,50 +261,17 @@ async fn worker_in_setup_when_parent_proposes_fails_visibly_without_stranding() 
         .await
         .unwrap()
         .event_id;
-    assert!(w
-        .bound
-        .delegate_worker_task(w.credential.credential(), claim, &binding)
-        .await
-        .is_err());
-    w.bound
-        .fail_worker_task_setup(w.credential.credential(), &task, Some(&binding.session_id))
+    sqlx::query("UPDATE session_bindings SET state='lost' WHERE id=?")
+        .bind(binding.session_id.to_string())
+        .execute(&w.f.store.pool)
         .await
         .unwrap();
-    // Replays; a different setup conflicts.
-    w.bound
-        .fail_worker_task_setup(w.credential.credential(), &task, Some(&binding.session_id))
+    sqlx::query("INSERT INTO worker_task_failures(task_id,cause,setup_session_id,failed_at_ms) VALUES(?,'parent_left_running_during_setup',?,1)")
+        .bind(&task)
+        .bind(binding.session_id.to_string())
+        .execute(&w.f.store.pool)
         .await
         .unwrap();
-    assert!(w
-        .bound
-        .fail_worker_task_setup(w.credential.credential(), &task, None)
-        .await
-        .is_err());
-    let list =
-        w.f.store
-            .worker_task_history_authenticated(
-                &w.browser_credential,
-                &w.f.owner,
-                &w.f.conversation,
-                &p.deep.run.run_id,
-            )
-            .await
-            .unwrap();
-    assert_eq!(list.tasks.len(), 1);
-    assert_eq!(list.tasks[0].phase, WorkerTaskPhase::Failed);
-    assert_eq!(
-        list.tasks[0].failure_cause,
-        Some(WorkerTaskFailureCause::ParentLeftRunningDuringSetup)
-    );
-    assert_eq!(
-        scalar(
-            &w.f.store,
-            "SELECT state FROM session_bindings WHERE id=?",
-            &binding.session_id.to_string()
-        )
-        .await,
-        "lost"
-    );
     // The window retires normally once the owner accepts the proposals.
     let fresh = restart_window(w, w.status.window_id, 1).await;
     accept(&fresh, w, &p.fast, &p.fast_done).await;
@@ -379,6 +282,15 @@ async fn worker_in_setup_when_parent_proposes_fails_visibly_without_stranding() 
             .unwrap()
             .outcome,
         Outcome::Accepted
+    );
+    assert_eq!(
+        scalar(
+            &w.f.store,
+            "SELECT state FROM worker_tasks WHERE id=?",
+            &task
+        )
+        .await,
+        "held"
     );
 }
 
@@ -504,3 +416,6 @@ mod workspace_history;
 
 #[path = "stranded_lapse_tests/model_rejection_tests.rs"]
 mod model_rejection;
+
+#[path = "stranded_lapse_tests/stored_worker_tests.rs"]
+mod stored_workers_at_start;

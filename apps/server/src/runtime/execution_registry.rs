@@ -1,6 +1,6 @@
 //! Trusted startup scope selection. This registry never creates authority and
-//! never falls back to another conversation's Store, controls or task scheduler.
-use crate::{control_registry::ControlRegistry, worker_tasks::WorkerTaskAccess, AppState, Error};
+//! never falls back to another conversation's Store, or controls.
+use crate::{control_registry::ControlRegistry, AppState, Error};
 use axum::http::StatusCode;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::{ConversationId, OwnerId};
@@ -13,7 +13,6 @@ pub(crate) const MAX_EXECUTION_SCOPES: usize = 16;
 pub(crate) struct ExecutionScope {
     pub store: Store,
     pub control: Option<ControlRegistry>,
-    pub tasks: Option<WorkerTaskAccess>,
 }
 
 #[derive(Clone, Default)]
@@ -35,10 +34,6 @@ impl ExecutionRegistry {
             .control
             .as_ref()
             .is_some_and(|control| !control.matches_scope(&owner, &conversation))
-            || scope
-                .tasks
-                .as_ref()
-                .is_some_and(|tasks| !tasks.matches_scope(&owner, &conversation))
         {
             return Err("execution registry handle scope mismatch");
         }
@@ -72,7 +67,6 @@ impl AppState {
             ExecutionScope {
                 store,
                 control: None,
-                tasks: None,
             },
         )?;
         Ok(self)
@@ -143,9 +137,6 @@ impl AppState {
         conversation: ConversationId,
         scope: ExecutionScope,
     ) -> Result<Self, &'static str> {
-        if scope.tasks.is_some() {
-            return Err("Fast scope cannot own Worker task authority");
-        }
         self.fast_executions.insert(owner, conversation, scope)?;
         Ok(self)
     }

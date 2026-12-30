@@ -54,13 +54,6 @@ fn db(error: impl std::any::Any) -> RuntimeStoreError {
 fn id(value: String) -> Result<Uuid> {
     Uuid::parse_str(&value).map_err(db)
 }
-fn key(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
-}
 pub(crate) async fn scope(
     conn: &mut SqliteConnection,
     owner: &OwnerId,
@@ -123,15 +116,6 @@ impl RuntimeStore for Store {
         conversation: &ConversationId,
     ) -> Result<RoleBindings> {
         bindings::ensure(self, owner, conversation).await
-    }
-    async fn create_worker_binding(
-        &self,
-        owner: &OwnerId,
-        conversation: &ConversationId,
-        parent: Option<&SessionId>,
-        request_key: &str,
-    ) -> Result<Binding> {
-        bindings::worker(self, owner, conversation, parent, request_key).await
     }
     async fn claim_next(
         &self,

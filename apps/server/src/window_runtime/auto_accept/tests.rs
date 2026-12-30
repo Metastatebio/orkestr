@@ -188,7 +188,6 @@ impl Fixture {
                         self.owner.clone(),
                         self.home.clone(),
                     )),
-                    tasks: None,
                 },
             )
             .unwrap();

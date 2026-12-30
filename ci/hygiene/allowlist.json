@@ -126,7 +126,6 @@
   ["web-placement", "apps/ui/src/title_marks.mjs"],
   ["web-placement", "apps/ui/src/ui_build_probe.mjs"],
   ["web-placement", "apps/ui/src/vault_reveal.js"],
-  ["web-placement", "apps/ui/src/worker_task_request.js"],
   ["web-placement", "packaging/oss/setup/setup.js"],
   ["web-placement", "scripts/oss-boundary-check.mjs"],
   ["web-placement", "scripts/resource-lifecycle-watchdog.mjs"],

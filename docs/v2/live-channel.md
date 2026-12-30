@@ -43,7 +43,7 @@ poll. Accepted routes (everything else is answered with `refused`):
   `/api/v2/host-metrics` and its `consumers`, `disks` and `history` reads;
 - `/api/v2/timers/{id}`;
 - `/api/v2/conversations/{id}` (snapshot pages) and its `execution`,
-  `fast/execution`, `intelligence`, `worker-tasks`, `workers`,
+  `fast/execution`, `intelligence`,
   `held-inputs`, `posts`, `message-times`, `window`, `window/queue`,
   `updates` and `accepted-results` reads.
 

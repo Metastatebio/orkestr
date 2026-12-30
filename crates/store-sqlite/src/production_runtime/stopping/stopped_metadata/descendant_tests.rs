@@ -1,7 +1,7 @@
 use super::*;
 use crate::production_runtime::{
     observation_tests::input,
-    tests::{claim, ready, setup},
+    tests::{claim, ready, running, setup},
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -40,26 +40,7 @@ async fn stopped_resume_checks_pending_descendants_at_issue_fence_and_confirm() 
         )
         .await
         .unwrap();
-    let revision: i64 =
-        sqlx::query_scalar("SELECT revision FROM production_control_revisions WHERE run_id=?")
-            .bind(parent.run.run_id.to_string())
-            .fetch_one(&f.store.pool)
-            .await
-            .unwrap();
-    f.handle
-        .create_worker_task_authenticated(
-            &f.token,
-            &f.conversation,
-            &orkestr_v2_contracts::WorkerTaskCreateRequest {
-                parent_run_id: parent.run.run_id.clone(),
-                expected_control_revision: revision,
-                request_key: "pending-stop-task".into(),
-                title: "Synthetic".into(),
-                instructions: "Retain held input".into(),
-                lifetime_ms: 30_000,
-                execution_budget_ms: None,
-            },
-        )
+    stored_workers::queued_task(&f.handle, &parent.run.run_id, "pending-stop-task")
         .await
         .unwrap();
     let cancel = f
@@ -153,9 +134,12 @@ async fn stopped_resume_checks_pending_descendants_at_issue_fence_and_confirm() 
 #[tokio::test]
 async fn stopped_parent_with_confirmed_unresolved_worker_setup_cannot_resume() {
     let f = setup().await;
-    // This helper confirms an actual distinct Worker metadata binding but does
-    // not admit its run. A stopped parent is insufficient to settle that setup.
-    let (parent, _) = crate::production_runtime::worker::tests::running(&f).await;
+    // A stored worker session that was confirmed but never got a run. A stopped
+    // parent is insufficient to settle that setup.
+    let parent = running(&f).await;
+    stored_workers::confirmed(&f.handle, &parent.run.run_id, "unresolved")
+        .await
+        .unwrap();
     let cancel = f
         .handle
         .request_cancel(&f.owner, &parent.run.run_id, "stop-with-setup")
@@ -188,4 +172,87 @@ async fn stopped_parent_with_confirmed_unresolved_worker_setup_cannot_resume() {
         crate::production_runtime::tests::snapshot(&f.store).await,
         before
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_and_resume_go_on_beside_settled_stored_worker_rows() {
+    let f = setup().await;
+    let parent = running(&f).await;
+    let run = &parent.run.run_id;
+    let worker = stored_workers::confirmed(&f.handle, run, "finished")
+        .await
+        .unwrap();
+    let child = stored_workers::admitted(&f.handle, run, &worker, "finished")
+        .await
+        .unwrap();
+    let DispatchClaimResult::Reserved(reserved) = f
+        .handle
+        .claim_provider_dispatch(&child, "finished-reserve")
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let ExecutionConsumption::Dispatch(cap) = f.handle.consume_execution(&reserved).await.unwrap()
+    else {
+        panic!()
+    };
+    let child = cap.provider().clone();
+    f.handle
+        .append_provider_event(&f.owner, &child, &input(&child, 1, ProviderEvent::Started))
+        .await
+        .unwrap();
+    stored_workers::starting(&f.handle, run, "starting")
+        .await
+        .unwrap();
+    stored_workers::queued_task(&f.handle, run, "waiting")
+        .await
+        .unwrap();
+    // The stored open run stops first, then its parent, each by its own Stop.
+    for (target, key) in [(&child, "child-stop"), (&parent, "parent-stop")] {
+        let cancel = f
+            .handle
+            .request_cancel(&f.owner, &target.run.run_id, key)
+            .await
+            .unwrap();
+        let mut control = target.clone();
+        control.run = cancel.new_fenced_admission;
+        f.handle
+            .append_provider_event(
+                &f.owner,
+                &control,
+                &input(&control, 2, ProviderEvent::Stopped),
+            )
+            .await
+            .unwrap();
+    }
+    let task: String = sqlx::query_scalar("SELECT state FROM worker_tasks")
+        .fetch_one(&f.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(task, "held");
+    let deep = f
+        .handle
+        .ensure_role_bindings(&f.owner, &f.conversation)
+        .await
+        .unwrap()
+        .deep;
+    let grant = f
+        .handle
+        .authorize_stopped_session_metadata(&f.token, run, &deep)
+        .await
+        .unwrap();
+    f.handle
+        .confirm_metadata_session(
+            grant,
+            NativeSessionConfirmation {
+                session_id: deep.session_id,
+                expected_generation: deep.generation,
+                native_session_id: deep.native_session_id.unwrap(),
+                protocol_version: "codex-rpc-1".into(),
+                source_event_key: "resume-beside-stored-workers".into(),
+            },
+        )
+        .await
+        .unwrap();
 }

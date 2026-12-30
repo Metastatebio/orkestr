@@ -28,8 +28,7 @@ It retires the old local authority; no new inference frame or process is created
 Core checks current machine authorization and supervisor/run state again within
 the transaction. Failed or uncertain consuming transfers require reconciliation.
 
-This policy currently applies to Deep runs. Worker tasks retain their separately
-bounded delegation lifetime; renewing a parent does not extend a child. Completed
+This policy currently applies to Deep runs. Completed
 proposals await explicit owner acceptance. Long budgets do not authorize tools,
 new provider accounts, new filesystem access or network capabilities.
 

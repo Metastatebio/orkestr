@@ -1,5 +1,9 @@
 # Trusted owner workspace commands
 
+No agent can start these commands now: they ran only in workers, and Orkestr no
+longer starts workers. Core still reads and checks the `workspace_exec` setting.
+The rest of this page describes how the commands worked.
+
 ## Managed executor candidate
 
 Split Core/executor workspace commands require an explicit managed profile;

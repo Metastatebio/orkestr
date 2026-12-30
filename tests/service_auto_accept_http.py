@@ -1,9 +1,9 @@
-"""Real-HTTP owner auto-accept: Deep, its Worker and Fast accepted by the server.
+"""Real-HTTP owner auto-accept: Deep and Fast accepted by the server.
 
-One window turn whose Deep delegates a Worker. Every proposal is held until
+One window turn. Every proposal is held until
 the owner's browser session has been revoked; from then on the fixture sends
 no request at all and reads Core read-only. The server's system principal
-must accept the Worker, Fast and Deep proposals itself (no manual accept, no
+must accept the Fast and Deep proposals itself (no manual accept, no
 browser or adapter session), audited with actor `auto_accept`.
 
 A restart before the proposals complete is not part of this scenario: a
@@ -25,24 +25,12 @@ from service_roles_http import expect, intake, path, ready, window_request
 def run(case):
     first = case.conversation
     # Auto-accept is the default: no settings are written.
-    for role in ("deep", "fast", "worker-0"):
+    for role in ("deep", "fast"):
         case.fixture.write_private(case.workspaces[role] / "mode", b"hold")
     key = "auto:1"
     expect(case, path(first) + "/window", 201, "POST", window_request(intake(case, first, key, 1), key))
-    deep = ready(case, first, "deep", "running")
-    tasks = path(first) + "/worker-tasks?parent_run_id=" + deep["run_id"]
-    wait_for(lambda: expect(case, tasks)["can_create"], "owned Worker task scheduler")
-    exact = ready(case, first, "deep", "running", run=deep["run_id"])
-    task = expect(case, path(first) + "/worker-tasks", 200, "POST",
-                  {"parent_run_id": deep["run_id"], "expected_control_revision": exact["control_revision"],
-                   "request_key": "auto:worker", "title": "Synthetic auto-accepted Worker",
-                   "instructions": "synthetic ordinary HTTP input 41", "lifetime_ms": 30000})
-
-    def task_row():
-        found = [row for row in expect(case, tasks)["tasks"] if row["task"]["task_id"] == task["task_id"]]
-        assert len(found) == 1
-        return found[0]
-    wait_for(lambda: task_row()["phase"] == "running", "live Worker", 20)
+    ready(case, first, "deep", "running")
+    ready(case, first, "fast", "running")
     assert case.rows("SELECT count(*) AS n FROM production_runs WHERE state='awaiting_acceptance'") == [{"n": 0}]
 
     # Revoke the only browser session. No HTTP request follows.
@@ -50,24 +38,22 @@ def run(case):
     code, _, _ = case.request(path(first) + "/execution")
     assert code in (401, 403), code
     case.cookie = case.csrf = None
-    for role, release in (("worker-0", "release-41"), ("fast", "release-1"), ("deep", "release-1")):
+    for role, release in (("fast", "release-1"), ("deep", "release-1")):
         (case.workspaces[role] / release).touch()
 
     def settled():
         runs = case.rows("SELECT id,role,state FROM production_runs ORDER BY rowid")
-        return runs if len(runs) == 3 and all(row["state"] == "succeeded" for row in runs) else None
-    runs = wait_for(settled, "server auto-accepted Worker, Fast and Deep", 60)
-    assert sorted(row["role"] for row in runs) == ["deep", "fast", "worker"], runs
+        return runs if len(runs) == 2 and all(row["state"] == "succeeded" for row in runs) else None
+    runs = wait_for(settled, "server auto-accepted Fast and Deep", 60)
+    assert sorted(row["role"] for row in runs) == ["deep", "fast"], runs
     accepted = case.rows(
         "SELECT a.run_id,a.request_key,r.role,e.sequence,auto.actor,auto.window_id FROM production_acceptances a "
         "JOIN production_runs r ON r.id=a.run_id JOIN events e ON e.id=a.event_id "
         "LEFT JOIN production_auto_acceptances auto ON auto.run_id=a.run_id ORDER BY e.sequence")
-    assert len(accepted) == 3, accepted
+    assert len(accepted) == 2, accepted
     for row in accepted:
         assert row["actor"] == "auto_accept" and row["window_id"], row
         assert row["request_key"] == "auto-accept:" + row["run_id"], row
-    order = [row["role"] for row in accepted]
-    assert order.index("worker") < order.index("deep"), order
     windows = case.rows("SELECT id,conversation_id,state FROM execution_windows")
     assert len(windows) == 1 and windows[0]["conversation_id"] == first
     assert {row["window_id"] for row in accepted} == {windows[0]["id"]}

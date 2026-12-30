@@ -19,17 +19,13 @@ mod managed_operations;
 mod result_release;
 pub(crate) use result_release::ResultRefused;
 mod sign_in;
-mod workers;
-pub(crate) use managed_operations::{ManagedProof, ObservedManagedRequest};
+pub(crate) use managed_operations::ManagedProof;
 pub(crate) use sign_in::SignInCommand;
 mod wire;
 mod workspace;
-#[allow(dead_code)] // Profile gate remains closed until dispatcher qualification.
-mod workspace_command;
 use wire::*;
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
 mod control_order_tests;
-pub(crate) use workspace_command::{RootCommand, RootCommandReceipt};
 
 const MAX_FRAME: usize = 8192;
 const INTEGER_LIMIT: u64 = 1 << 53;

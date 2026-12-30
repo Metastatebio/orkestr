@@ -83,15 +83,6 @@ impl RuntimeStore for Spy {
     async fn ensure_role_bindings(&self, _: &OwnerId, _: &ConversationId) -> Result<RoleBindings> {
         Err(RuntimeStoreError::Unavailable)
     }
-    async fn create_worker_binding(
-        &self,
-        _: &OwnerId,
-        _: &ConversationId,
-        _: Option<&SessionId>,
-        _: &str,
-    ) -> Result<Binding> {
-        Err(RuntimeStoreError::Unavailable)
-    }
     async fn admit_run(
         &self,
         _: &InboxClaim,

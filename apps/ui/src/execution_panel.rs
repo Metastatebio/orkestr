@@ -13,7 +13,6 @@ pub fn ExecutionPanel(
     execution: Signal<Execution>,
     #[props(default)] compact: bool,
     now_ms: u64,
-    parent_tasks: bool,
     csrf: String,
     session_scope: Signal<orkestr_v2_ui::session_scope::SessionScope>,
     onexpired: EventHandler<()>,
@@ -68,17 +67,6 @@ pub fn ExecutionPanel(
             }
             if !compact || view.accept {
                 crate::acceptance_button::AcceptanceButton { execution, csrf: csrf.clone(), session_scope, onexpired, now_ms, onaccepted }
-            }
-            if parent_tasks {
-                if let Some(status) = status.as_ref() {
-                    if let Some(parent) = &status.run_id {
-                        crate::worker_tasks_panel::WorkerTasksPanel {
-                            key: "{status.conversation_id}/{parent}/{session_scope.read().generation()}",
-                            conversation: status.conversation_id.clone(), parent: parent.clone(),
-                            csrf: csrf.clone(), session_scope, onexpired
-                        }
-                    }
-                }
             }
             if let Some(status) = status.as_ref().filter(|_| allow_steer && view.steer) {
                 details { key: "{status.conversation_id}/{status.run_id:?}/{session_scope.read().generation()}/{model.selection_generation()}", class: "steer-drawer",

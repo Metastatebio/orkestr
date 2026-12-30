@@ -50,18 +50,15 @@ impl Store {
         }
         let context = store.context()?;
         let message_id: String = row.get("message_id");
-        let text = match store.worker_task_input_in(&mut tx, &row).await? {
-            Some(instructions) => instructions,
-            None => sqlx::query_scalar(
-                "SELECT text FROM messages WHERE id=? AND owner_id=? AND conversation_id=?",
-            )
-            .bind(&message_id)
-            .bind(context.owner.to_string())
-            .bind(claim.provider.run.conversation_id.to_string())
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db)?,
-        };
+        let text = sqlx::query_scalar(
+            "SELECT text FROM messages WHERE id=? AND owner_id=? AND conversation_id=?",
+        )
+        .bind(&message_id)
+        .bind(context.owner.to_string())
+        .bind(claim.provider.run.conversation_id.to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
         let answers = if claim.provider.run.role == Role::Worker {
             Vec::new()
         } else {
@@ -155,16 +152,6 @@ impl Store {
             .as_deref()
             .filter(|line| !text.lines().any(|existing| existing == *line));
         let text = crate::whatsapp::chat_rules::prefix(rules, text);
-        let parent_run = match row.get::<Option<String>, _>("worker_delegation_id") {
-            Some(delegation) => {
-                let parent: String = sqlx::query_scalar(
-                    "SELECT parent_run_id FROM worker_provider_delegations WHERE id=? AND admitted_run_id=?",
-                ).bind(delegation).bind(claim.provider.run.run_id.to_string())
-                 .fetch_one(&mut *tx).await.map_err(db)?;
-                Some(orkestr_v2_contracts::RunId(parent.parse().map_err(db)?))
-            }
-            None => None,
-        };
         let launch = match claim.provider.run.role {
             orkestr_v2_contracts::runtime::Role::Fast => {
                 crate::conversation_resources::fast_settings::turn_launch(
@@ -273,7 +260,6 @@ impl Store {
             goals_enabled,
             goal_notice: false,
             work_context,
-            parent_run,
             provider: claim.provider.clone(),
             message_id: orkestr_v2_contracts::MessageId(source),
             source_event_id: orkestr_v2_contracts::EventId(

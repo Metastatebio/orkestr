@@ -1,5 +1,5 @@
 //! Owner live map. Merges an operator-configured external view map (read-only,
-//! size-capped, validated) with native conversation, window and Worker state.
+//! size-capped, validated) with native conversation and window state.
 //! External transcript paths are parsed away and never reach the browser.
 use crate::*;
 use orkestr_v2_contracts::{

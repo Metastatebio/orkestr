@@ -1,4 +1,8 @@
-# Worker workspace commands
+# Workspace commands
+
+No agent can start these commands now: they ran only in workers, and Orkestr no
+longer starts workers. Core still reads and checks the `workspace_exec` setting.
+The rest of this page describes how the commands worked.
 
 This optional beta.3 profile lets explicitly configured Workers edit a project
 and run shell commands through `orkestr_workspace_exec`. It uses the existing

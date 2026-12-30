@@ -68,7 +68,7 @@ impl Context {
     pub(crate) fn cleanup_deadline(&self) -> tokio::time::Instant {
         self.clock.cleanup_deadline()
     }
-    /// While a Deep or Worker run of this window is still working, keep at
+    /// While a Deep run of this window is still working, keep at
     /// least EXTEND_BELOW_MS of work time by extending in steps, up to the
     /// window's lifetime ceiling. The manager records it first (a longer
     /// manager deadline is safe), then Core, then the local clock. Any refusal

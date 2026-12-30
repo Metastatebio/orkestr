@@ -1,30 +1,11 @@
 use super::descendant_tests::{accept, child, refusal};
-use crate::production_runtime::tests::setup;
+use crate::production_runtime::{stored_workers, tests::setup};
 
 #[tokio::test]
 async fn residual_pending_task_or_live_grant_refuses_without_rewriting_history() {
     let f = setup().await;
     let (parent, cap) = child(&f).await;
-    let control: i64 =
-        sqlx::query_scalar("SELECT revision FROM production_control_revisions WHERE run_id=?")
-            .bind(parent.run.run_id.to_string())
-            .fetch_one(&f.store.pool)
-            .await
-            .unwrap();
-    f.handle
-        .create_worker_task_authenticated(
-            &f.token,
-            &f.conversation,
-            &orkestr_v2_contracts::WorkerTaskCreateRequest {
-                parent_run_id: parent.run.run_id.clone(),
-                expected_control_revision: control,
-                request_key: "held-task".into(),
-                title: "Synthetic".into(),
-                instructions: "Retain inertly".into(),
-                lifetime_ms: 30_000,
-                execution_budget_ms: None,
-            },
-        )
+    stored_workers::queued_task(&f.handle, &parent.run.run_id, "held-task")
         .await
         .unwrap();
     accept(&f, cap.provider()).await;

@@ -62,7 +62,7 @@ impl ConfiguredExecution {
                         self.retire_terminal(&run, proof).await?;
                         return Ok(());
                     }
-                    grant = self.stopped_grant(&run, proof).await?;
+                    grant = self.stopped_grant(&run).await?;
                 }
             }
         }
@@ -71,11 +71,7 @@ impl ConfiguredExecution {
     async fn stopped_grant(
         &self,
         run: &orkestr_v2_contracts::RunId,
-        proof: ReapedBroker,
     ) -> Result<BoundSessionMetadata, &'static str> {
-        if self.config.worker.is_some() {
-            return self.worker_stopped_grant(run, proof).await;
-        }
         self.current().await?;
         let binding = self
             .store
@@ -112,7 +108,6 @@ impl ConfiguredExecution {
             .authorize_codex_steering(&capability)
             .await
             .map_err(|_| "execution steering issuer refused")?;
-        let mut worker = self.prepare_worker(&capability)?;
         let mut desk = self.prepare_desk(&capability).await?;
         let mut managed = self.prepare_managed(&capability).await?;
         let (mut authority, mut pump) = ready
@@ -126,8 +121,7 @@ impl ConfiguredExecution {
         let mut budget = self.config.execution_budget.start(Instant::now());
         let model_rejected = loop {
             self.maintain(heartbeat).await?;
-            // Parent Stop serializes against both its own pump and a bounded
-            // Worker step. Lock order is always Deep then Worker.
+            // Stop serializes against this run's own pump.
             let schedule = run_control.serialize().await;
             let status = self.owned_run_status(&run).await?;
             if status.run_id.as_ref() != Some(&run) {
@@ -145,11 +139,9 @@ impl ConfiguredExecution {
                 if let Some(desk) = desk.as_mut() {
                     desk.cancel().await?;
                 }
-                Self::quiesce_worker(&mut worker);
                 let proof = self
                     .stop_owned(&mut controls, authority, pump, &run, heartbeat)
                     .await?;
-                self.drain_worker(&mut worker, heartbeat).await?;
                 return Ok(SessionExit::Stopped { run, proof });
             }
             if status.phase == ExecutionPhase::Completed {
@@ -159,9 +151,6 @@ impl ConfiguredExecution {
                 steering.settle(&self.store, &mut pump).await;
                 steering.retire();
                 drop(schedule);
-                // The previous parent's scheduler cannot survive into a new
-                // Deep grant, including while the next inbox input is awaited.
-                self.drain_worker(&mut worker, heartbeat).await?;
                 if self.window.as_ref().is_some_and(|window| window.work_due()) {
                     let retiring = pump
                         .retire_broker()
@@ -202,7 +191,6 @@ impl ConfiguredExecution {
                     .authorize_codex_steering(&capability)
                     .await
                     .map_err(|_| "execution steering issuer refused")?;
-                worker = self.prepare_worker(&capability)?;
                 desk = self.prepare_desk(&capability).await?;
                 managed = self.prepare_managed(&capability).await?;
                 let (next_authority, next_pump) = pump
@@ -229,19 +217,8 @@ impl ConfiguredExecution {
                 steering.retire();
                 pump.check_broker_liveness()
                     .map_err(|_| "execution proposal broker exited; reconciliation required")?;
-                // Close new descendant admission while driving existing child
-                // turns and their original cleanup through the owner decision.
-                Self::poll_worker(&mut worker).await;
                 drop(schedule);
-                if worker
-                    .as_ref()
-                    .is_some_and(crate::worker_execution::WorkerSchedule::is_working)
-                {
-                    // A Worker of this proposal is still working: keep the window.
-                    self.extend_window_while_working().await;
-                }
                 if self.window.as_ref().is_some_and(|window| window.work_due()) {
-                    self.drain_worker(&mut worker, heartbeat).await?;
                     let retiring = pump
                         .retire_broker()
                         .map_err(|_| "window proposal cleanup refused")?;
@@ -321,14 +298,11 @@ impl ConfiguredExecution {
                 if let Some(desk) = desk.as_mut() {
                     desk.cancel().await?;
                 }
-                Self::quiesce_worker(&mut worker);
                 let proof = self
                     .stop_owned(&mut controls, authority, pump, &run, heartbeat)
                     .await?;
-                self.drain_worker(&mut worker, heartbeat).await?;
                 return Ok(SessionExit::Stopped { run, proof });
             }
-            Self::poll_worker(&mut worker).await;
             if let Some(managed) = managed.as_mut() {
                 Box::pin(managed.poll()).await?;
             }
@@ -406,7 +380,6 @@ impl ConfiguredExecution {
                 _ = shutdown.changed() => {},
             }
         };
-        self.drain_worker(&mut worker, heartbeat).await?;
         let _ = authority.revoke();
         drop(pump);
         if model_rejected && self.window.is_some() {

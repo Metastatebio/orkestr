@@ -53,57 +53,19 @@ pub(super) async fn issued(label: &str) -> Fixture {
         .unwrap();
     let parent = core.started_parent().await;
     let run = &parent.provider().run;
-    let binding = handle
-        .create_worker_binding(
-            &core.owner,
-            &core.conversation,
-            Some(&run.session_id),
-            "worker",
-        )
+    let binding = stored_workers::starting(handle, &run.run_id, "worker")
         .await
         .unwrap();
     handle
         .bind_workspace_session(token, &workspace, &binding)
         .await
         .unwrap();
-    let metadata = handle
-        .authorize_worker_metadata(token, &run.run_id, &binding)
+    let binding = stored_workers::ready(handle, &binding, "synthetic-worker-native")
         .await
         .unwrap();
-    let binding = handle
-        .confirm_metadata_session(
-            metadata,
-            NativeSessionConfirmation {
-                session_id: binding.session_id,
-                expected_generation: binding.generation,
-                native_session_id: "synthetic-worker-native".into(),
-                protocol_version: "codex-rpc-1".into(),
-                source_event_key: "worker-ready".into(),
-            },
-        )
+    let admitted = stored_workers::admitted(handle, &run.run_id, &binding, "worker")
         .await
-        .unwrap()
-        .binding()
-        .clone();
-    let WorkerDelegationResult::Fresh(delegation) = handle
-        .delegate_worker(
-            token,
-            &run.run_id,
-            &WorkerAdmissionInput {
-                worker_binding_id: binding.session_id,
-                expected_binding_generation: binding.generation,
-                source_message_id: parent.message_id().clone(),
-                source_event_id: parent.source_event_id().clone(),
-                request_key: "worker".into(),
-                lifetime_ms: 30_000,
-            },
-        )
-        .await
-        .unwrap()
-    else {
-        panic!("worker delegation")
-    };
-    let admitted = handle.admit_worker(token, delegation).await.unwrap();
+        .unwrap();
     let worker = core.dispatched(&admitted, "worker-dispatch").await;
     let issuer = handle
         .authorize_workspace_exec_parent(token, &worker, &profile)

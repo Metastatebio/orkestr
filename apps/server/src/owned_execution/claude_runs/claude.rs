@@ -453,7 +453,6 @@ impl ConfiguredExecution {
                         crate::execution_registry::ExecutionScope {
                             store: self.store.clone(),
                             control: Some(self.control.clone()),
-                            tasks: None,
                         },
                         self.companion_scope(),
                     )

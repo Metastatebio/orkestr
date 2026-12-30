@@ -40,7 +40,6 @@ async fn execution() -> (ConfiguredExecution, PathBuf) {
         provider: config::Provider::Codex,
         role: config::ExecutionRole::Fast,
         execution_budget: Default::default(),
-        worker: None,
         provider_routing: None,
     };
     let execution = ConfiguredExecution::from_config(&store, &root, config, false)

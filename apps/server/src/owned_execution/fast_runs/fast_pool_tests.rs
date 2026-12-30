@@ -51,7 +51,6 @@ impl Burst {
                 OwnerId(uuid::Uuid::new_v4()),
                 ConversationId(uuid::Uuid::new_v4()),
             )),
-            tasks: None,
         });
         Arc::new(Self {
             companion,

@@ -65,7 +65,7 @@ pub use group::{ConfiguredExecutions, ExecutionTasks};
 mod claude_fast;
 #[path = "owned_execution/supervision/liveness.rs"]
 mod liveness;
-#[path = "owned_execution/workers/retirement.rs"]
+#[path = "owned_execution/runs/retirement.rs"]
 mod retirement;
 #[path = "owned_execution/runs/run_status.rs"]
 mod run_status;
@@ -89,12 +89,6 @@ mod turn_fixture;
 mod window_roles;
 #[path = "owned_execution/windows/window_task.rs"]
 mod window_task;
-#[path = "owned_execution/workers/worker.rs"]
-mod worker;
-#[path = "owned_execution/workers/worker_continuation.rs"]
-mod worker_continuation;
-#[path = "owned_execution/workers/worker_retirement.rs"]
-mod worker_retirement;
 #[path = "owned_execution/setup/workspace.rs"]
 mod workspace;
 use config::Config;
@@ -109,7 +103,7 @@ use std::{
 use tokio::{sync::watch, task::JoinHandle};
 
 /// Run budget of a window's Fast companion. Fast answers quickly; a long
-/// command belongs to Deep or a Worker, and a Fast left running only holds
+/// command belongs to Deep, and a Fast left running only holds
 /// the window.
 /// Static diagnostic for a refused observation: the store error variant or
 /// provider blocker class only, never provider content or identifiers.
@@ -128,16 +122,12 @@ pub struct ConfiguredExecution {
     token: String,
     directory: PathBuf,
     control: crate::control_registry::ControlRegistry,
-    tasks: crate::worker_tasks::WorkerTaskAccess,
     children: crate::owned_children::ChildSet,
-    worker_reaps: crate::worker_execution::WorkerReaps,
-    workspace_exec: Option<std::sync::Arc<crate::workspace_exec::WorkspaceExecDispatcher>>,
     initial_grant: Option<BoundSessionMetadata>,
     desk_setup: std::sync::Mutex<Option<orkestr_v2_store_sqlite::DeskLoginSetup>>,
     managed_setup: std::sync::Mutex<Option<orkestr_v2_store_sqlite::ManagedOperationSetup>>,
     workspace_grant: Option<std::sync::Arc<orkestr_v2_store_sqlite::WorkspaceGrant>>,
     window: Option<std::sync::Arc<crate::window_runtime::context::Context>>,
-    window_workers: Option<crate::worker_execution::WindowWorkers>,
     companion: Option<std::sync::Arc<window_roles::Companion>>,
     /// Claude windows activate on their first native setup only.
     window_activated: std::sync::atomic::AtomicBool,
@@ -264,15 +254,6 @@ impl ConfiguredExecution {
             owner.clone(),
             config.conversation_id.clone(),
         );
-        let tasks = crate::worker_tasks::WorkerTaskAccess::new(
-            owner.clone(),
-            config.conversation_id.clone(),
-        );
-        let worker_reaps = crate::worker_execution::WorkerReaps::new(
-            owner.clone(),
-            config.conversation_id.clone(),
-            config.namespace.clone(),
-        );
         Ok(Self {
             config,
             store: bound,
@@ -280,16 +261,12 @@ impl ConfiguredExecution {
             token,
             directory,
             control,
-            tasks,
             children: crate::owned_children::ChildSet::default(),
-            workspace_exec: None,
-            worker_reaps,
             initial_grant,
             desk_setup: std::sync::Mutex::new(None),
             managed_setup: std::sync::Mutex::new(None),
             workspace_grant,
             window: None,
-            window_workers: None,
             companion: None,
             window_activated: std::sync::atomic::AtomicBool::new(false),
             supervisor_lease: Default::default(),
@@ -310,7 +287,6 @@ impl ConfiguredExecution {
                 crate::execution_registry::ExecutionScope {
                     store: self.store.clone(),
                     control: Some(self.control.clone()),
-                    tasks: None,
                 },
             );
         }
@@ -320,7 +296,6 @@ impl ConfiguredExecution {
             crate::execution_registry::ExecutionScope {
                 store: self.store.clone(),
                 control: Some(self.control.clone()),
-                tasks: Some(self.tasks.clone()),
             },
         )
     }

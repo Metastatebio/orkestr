@@ -48,12 +48,12 @@ class QualificationLayoutTests(unittest.TestCase):
         path.chmod(0o400)
         return digest
 
-    def record(self, layout, consumers, phase='qualified_runtime'):
+    def record(self, layout, consumers, phase='qualified_runtime', code=CODE_WORKFLOWS):
         package = self.gate.package
         subject = instance_subject(package)
         if layout is not None:
             subject['whatsapp_layout'] = layout
-        specs = [('code', code_subject(package), CODE_WORKFLOWS), ('boundary', subject, BOUNDARY)]
+        specs = [('code', code_subject(package), code), ('boundary', subject, BOUNDARY)]
         if phase == 'qualified_runtime':
             specs += [('instance', subject, INSTANCE), ('consumers', subject, consumers)]
         evidence = {}
@@ -86,6 +86,20 @@ class QualificationLayoutTests(unittest.TestCase):
                 else:
                     self.assertEqual(self.gate.load(), (record, digest))
                     self.assertEqual(self.path.read_bytes(), encoded(record))
+
+    def test_exact_code_proofs_without_the_workspace_commands(self):
+        self.assertEqual(CODE_WORKFLOWS, {'native_fresh_resume', 'native_tools_stop', 'attachment_export',
+                                          'provider_routing', 'source_continuation', 'fast_sampler'})
+        for code in [CODE_WORKFLOWS, CODE_WORKFLOWS | {'workspace_commands'},
+                     *(CODE_WORKFLOWS - {name} for name in sorted(CODE_WORKFLOWS))]:
+            with self.subTest(code=sorted(code)):
+                record = self.record('switched', CONSUMERS - {'wa-adapter'}, code=code)
+                digest = self.store(self.path, record)
+                if code == CODE_WORKFLOWS:
+                    self.assertEqual(self.gate.load(), (record, digest))
+                else:
+                    with self.assertRaisesRegex(Refused, 'qualification_evidence_binding'):
+                        self.gate.load()
 
     def test_bootstrap_layout_cannot_be_removed_or_downgraded(self):
         record = self.record('switched', (), 'core_held_bootstrap')

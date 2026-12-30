@@ -90,29 +90,12 @@ impl Store {
         expected_generation: u64,
         running_only: bool,
     ) -> Result<RunAdmission> {
-        self.renew_exact_budget(admission, expected_generation, running_only, None)
+        let mut stage = RenewalStage::Scope;
+        self.renew_exact_tracked(admission, expected_generation, running_only, &mut stage)
             .await
     }
 
-    pub(super) async fn renew_exact_budget(
-        &self,
-        admission: &RunAdmission,
-        expected_generation: u64,
-        running_only: bool,
-        worker_budget: Option<i64>,
-    ) -> Result<RunAdmission> {
-        let mut stage = RenewalStage::Scope;
-        self.renew_exact_tracked(
-            admission,
-            expected_generation,
-            running_only,
-            worker_budget,
-            &mut stage,
-        )
-        .await
-    }
-
-    /// `renew_exact_budget`, recording in `stage` how far it got. Nothing is
+    /// `renew_exact`, recording in `stage` how far it got. Nothing is
     /// written unless it fails at `RenewalStage::Commit`: every earlier step
     /// runs before the transaction commits, and a dropped transaction rolls back.
     pub(super) async fn renew_exact_tracked(
@@ -120,7 +103,6 @@ impl Store {
         admission: &RunAdmission,
         expected_generation: u64,
         running_only: bool,
-        worker_budget: Option<i64>,
         stage: &mut RenewalStage,
     ) -> Result<RunAdmission> {
         *stage = RenewalStage::Scope;
@@ -162,7 +144,9 @@ impl Store {
         {
             return Err(RuntimeStoreError::StaleLease);
         }
-        if provider.run.dispatch_fence != admission.dispatch_fence {
+        if provider.run.role == Role::Worker
+            || provider.run.dispatch_fence != admission.dispatch_fence
+        {
             return Err(RuntimeStoreError::Fenced);
         }
         if provider.run != *admission {
@@ -182,39 +166,13 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-        let mut extended = now(&mut tx)
+        let extended = now(&mut tx)
             .await?
             .checked_add(60_000)
             .ok_or(RuntimeStoreError::Unavailable)?
             .min(supervisor_deadline);
-        let mut retained = None;
-        if provider.run.role == Role::Worker {
-            let limit:i64=sqlx::query_scalar("SELECT expires_at_ms FROM worker_provider_delegations WHERE admitted_run_id=? AND state='admitted'")
-                .bind(admission.run_id.to_string()).fetch_one(&mut *tx).await.map_err(db)?;
-            extended = if let Some(budget) = worker_budget {
-                let (deadline, parent) = store
-                    .worker_budget_deadline_in(&mut tx, &row, budget, supervisor_deadline)
-                    .await?;
-                retained = parent;
-                deadline
-            } else {
-                extended.min(limit)
-            };
-        }
         if extended <= admission.lease_deadline_ms {
             return Err(RuntimeStoreError::Busy);
-        }
-        if let Some(parent) = &retained {
-            store
-                .extend_retained_parent_in(&mut tx, parent, extended)
-                .await?;
-        }
-        if worker_budget.is_some() {
-            if provider.run.role != Role::Worker {
-                return Err(RuntimeStoreError::Fenced);
-            }
-            sqlx::query("UPDATE worker_provider_delegations SET expires_at_ms=? WHERE admitted_run_id=? AND state='admitted'")
-                .bind(extended).bind(admission.run_id.to_string()).execute(&mut *tx).await.map_err(db)?;
         }
         let next = expected_generation
             .checked_add(1)

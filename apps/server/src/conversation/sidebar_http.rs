@@ -117,8 +117,8 @@ fn running(phase: ExecutionPhase) -> bool {
     )
 }
 
-/// Live state from durable rows: the window, the Fast and Deep roles and the
-/// Worker runs. Closed or absent windows are idle without further reads.
+/// Live state from durable rows: the window and its Fast and Deep roles.
+/// The Worker count stays on the wire and is 0. Closed or absent windows are idle without further reads.
 pub(crate) fn activity(live: &LiveConversation) -> SidebarActivity {
     let window = live.window.as_ref().map(|w| w.state);
     SidebarActivity {
@@ -308,7 +308,7 @@ async fn open_windows(
         .unwrap_or_default()
 }
 
-/// Live state of a conversation with an open window (roles and Workers).
+/// Live state of a conversation with an open window (its roles).
 async fn native_activity(
     state: &AppState,
     owner: &OwnerId,

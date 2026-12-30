@@ -79,7 +79,7 @@ impl Store {
         conversation: &ConversationId,
         after_sequence: i64,
     ) -> Result<Option<FastSource>> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         if conversation.0.is_nil() || after_sequence < 0 {
             return Err(RuntimeStoreError::InvalidInput);
         }

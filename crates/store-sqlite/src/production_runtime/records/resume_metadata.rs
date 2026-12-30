@@ -26,7 +26,7 @@ impl Store {
         prior_run: &RunId,
         binding: &Binding,
     ) -> Result<BoundSessionMetadata> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         let workspace = self.check_binding_before_writer(binding).await?;
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
@@ -67,7 +67,6 @@ impl Store {
         let grant = BoundSessionMetadata {
             context: c.clone(),
             binding: binding.clone(),
-            parent_run: None,
             resume: Some(ResumeLink {
                 id: Uuid::new_v4().to_string(),
                 prior_run: prior_run.clone(),
@@ -139,7 +138,6 @@ impl Store {
             || c.owner != grant.context.owner
             || c.namespace != grant.context.namespace
             || c.provider != grant.context.provider
-            || grant.parent_run.is_some()
             || !matches!(grant.binding.role, Role::Deep | Role::Fast)
             || grant.binding.state != SessionState::Ready
             || grant.binding.provider_kind != c.provider

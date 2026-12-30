@@ -164,7 +164,6 @@ impl PendingControl {
     }
 
     /// Deep recovery only, with the reviewed descendant-aware broker package.
-    /// Worker callers retain `dispatch` and its immediate terminal cleanup.
     pub fn dispatch_retiring(
         self,
         authority: Authority,
@@ -203,7 +202,7 @@ impl PendingControl {
     }
 }
 
-/// Shared Deep/Worker lifecycle; ACK alone never reports Stopped. The same
+/// Shared Stop lifecycle; ACK alone never reports Stopped. The same
 /// object survives transient persistence failure. The two-second deadline is
 /// checked between bounded steps, not a hard deadline inside a Store operation.
 /// Expiry requires reconciliation and never reports successful termination.

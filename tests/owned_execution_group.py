@@ -118,11 +118,8 @@ def independent_controls(case):
     unknown = f"/api/v2/conversations/{uuid.uuid4()}"
     assert case.request(unconfigured + "/execution")[0] == 204
     for path, expected in [(unconfigured, 503), (unknown, 404)]:
-        assert case.request(path + "/workers")[0] == expected
         # Durable reads still reject a run from another conversation.
-        for suffix in ["/worker-tasks?parent_run_id=" + statuses[0]["run_id"],
-                       "/execution?run_id=" + statuses[0]["run_id"]]:
-            assert case.request(path + suffix)[0] == 404, suffix
+        assert case.request(path + "/execution?run_id=" + statuses[0]["run_id"])[0] == 404
         assert case.request(path + "/stop", "POST", stop_request(statuses[0], "no-fallback"))[0] == expected
     # Owner evidence is durable even where no execution factory is configured.
     # Live authority routes above still refuse; another scope stays unknown.
@@ -146,7 +143,6 @@ def independent_controls(case):
         assert case.request(path + "/execution?run_id=" + own["run_id"])[0] == 200
         assert case.request(path + "/execution?run_id=" + foreign["run_id"])[0] == 404
         assert case.request(path + "/stop", "POST", stop_request(foreign, "cross-scope"))[0] == 503
-        assert case.request(path + "/workers")[0] == 200
         assert case.request(path + "/held-inputs")[0] == 200
         assert case.request(path + "/messages", "POST", {
             "client_message_id": "synthetic:2", "text": "synthetic ordinary HTTP input 2"})[0] == 202

@@ -49,7 +49,7 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       assert.equal(await page.$eval('.conversation-row img.avatar-icon', i => i.getAttribute('src')), `/api/v2/thread-icons/${GROUP}`);
       const lefts = await page.$$eval('.conversation-row[data-depth="0"] .avatar', n => [...new Set(n.map(a => Math.round(a.getBoundingClientRect().left)))]);
       assert.equal(lefts.length, 1, `top-level avatars misaligned: ${lefts}`);
-      assert.equal(await rowText('Research notes', '.work-state'), 'thinking… · 1 worker');
+      assert.equal(await rowText('Research notes', '.work-state'), 'thinking…');
       assert.equal(await rowText('Research notes', '.choice-preview'), 'You: Synthetic research question', 'the preview stays beside the work state');
       // Unread replies until viewed; the open conversation (from Projects) is read.
       assert.equal(await rowText('Synthetic group', '.unread-badge'), '1');
@@ -64,7 +64,7 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       await screenshot(label, 'sidebar');
       // The header shows live activity of the open conversation.
       await choose('Research notes');
-      await page.waitForFunction(() => document.querySelector('.heading-activity')?.textContent === 'thinking… · 1 worker');
+      await page.waitForFunction(() => document.querySelector('.heading-activity')?.textContent === 'thinking…');
       // The header shows the chat's icon too.
       await openDrawer(label);
       await choose('Synthetic group');

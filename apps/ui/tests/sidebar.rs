@@ -100,10 +100,8 @@ fn labels_for_time_activity_and_unread() {
     assert_eq!(relative_time(now, Some(now + 60_000)), "now");
     let mut activity = SidebarActivity::default();
     assert_eq!(activity_label(&activity), None);
-    activity.workers = 2;
-    assert_eq!(activity_label(&activity).unwrap(), "2 workers thinking…");
     activity.deep = true;
-    assert_eq!(activity_label(&activity).unwrap(), "thinking… · 2 workers");
+    assert_eq!(activity_label(&activity).unwrap(), "thinking…");
     activity.fast = true;
     assert_eq!(activity_label(&activity).unwrap(), "typing…");
     assert_eq!(unread_label(0), None);
@@ -162,12 +160,11 @@ fn a_row_shows_at_most_one_work_state_and_the_owner_need_comes_first() {
     assert_eq!(work_state(&idle, None), None, "idle rows show nothing");
     let mut busy = row(entry(A, None, Some(1), 0));
     busy.entry.activity.deep = true;
-    busy.entry.activity.workers = 1;
     // Live activity says more than the run phase it duplicates.
     assert_eq!(
         work_state(&busy, Some(&status("Working", Tone::Working))),
         Some(WorkState {
-            label: "thinking… · 1 worker".into(),
+            label: "thinking…".into(),
             tone: Tone::Working
         })
     );

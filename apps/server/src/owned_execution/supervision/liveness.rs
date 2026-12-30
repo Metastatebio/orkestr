@@ -22,7 +22,7 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(20);
 const REFUSED: &str = "execution liveness transfer refused; reconciliation required";
 
 /// Refresh on the usual interval, but early enough that the lease still keeps
-/// the margin when the refresh falls due (as Worker leases schedule theirs).
+/// the margin when the refresh falls due.
 /// An unreadable clock refreshes at once.
 fn refresh_after(lease_deadline_ms: i64, wall_now_ms: Option<i64>) -> Duration {
     let Some(wall) = wall_now_ms else {

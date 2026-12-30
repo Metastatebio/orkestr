@@ -21,7 +21,7 @@ impl ExecutionWindowBootstrap {
 impl Store {
     pub(super) fn window_issuance_credential(&self, credential: &str) -> Result<()> {
         if !self.context()?.window_bootstrap_only {
-            return self.worker_credential(credential);
+            return self.supervisor_credential(credential);
         }
         let secret = credential
             .strip_prefix("window-bootstrap:")

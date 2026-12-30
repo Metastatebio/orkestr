@@ -5,8 +5,8 @@
 // Principal: the server itself, acting for the owner; authority is the window task's own Core
 // handle plus the conversation's `review_before_accepting` setting being off (the owner's
 // explicit, persisted delegation). Core checks both again inside each acceptance transaction,
-// with every owner-path rule, and audits each acceptance with actor `auto_accept`. Workers are
-// accepted before Fast and Deep, so a decided Worker never holds its Deep parent. Provider
+// with every owner-path rule, and audits each acceptance with actor `auto_accept`. A stored
+// Worker proposal is accepted before Fast and Deep, so it never holds its Deep parent. Provider
 // output can never reach this path. Logs carry static text and IDs only.
 
 use super::controller::Controller;

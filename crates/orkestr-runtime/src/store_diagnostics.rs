@@ -5,7 +5,6 @@ use std::io::Write;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Operation {
-    WorkerTaskClaim,
     ManagedRunFence,
     MetadataSetupFence,
 }
@@ -77,11 +76,7 @@ mod tests {
     fn broken_sink_preserves_every_store_error() {
         let parent: RunId =
             serde_json::from_str(r#""00000000-0000-0000-0000-000000000001""#).unwrap();
-        for operation in [
-            Operation::WorkerTaskClaim,
-            Operation::ManagedRunFence,
-            Operation::MetadataSetupFence,
-        ] {
+        for operation in [Operation::ManagedRunFence, Operation::MetadataSetupFence] {
             for error in [
                 RuntimeStoreError::InvalidInput,
                 RuntimeStoreError::NotFound,

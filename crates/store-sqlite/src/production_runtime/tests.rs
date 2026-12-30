@@ -91,6 +91,38 @@ pub(super) async fn claim(f: &Case, b: &Binding) -> InboxClaim {
         .unwrap()
         .unwrap()
 }
+/// A Deep run its provider has started, with the binding it runs on.
+pub(super) async fn running(f: &Case) -> ProviderAdmission {
+    let b = ready(f).await;
+    let c = claim(f, &b).await;
+    let run = f
+        .handle
+        .admit_run(&c, &b.session_id, b.generation, "parent")
+        .await
+        .unwrap();
+    let DispatchClaimResult::Reserved(reserved) = f
+        .handle
+        .claim_provider_dispatch(&run, "dispatch")
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let ExecutionConsumption::Dispatch(cap) = f.handle.consume_execution(&reserved).await.unwrap()
+    else {
+        panic!()
+    };
+    let p = cap.provider().clone();
+    f.handle
+        .append_provider_event(
+            &f.owner,
+            &p,
+            &super::observation_tests::input(&p, 1, ProviderEvent::Started),
+        )
+        .await
+        .unwrap();
+    p
+}
 pub(super) async fn snapshot(store: &Store) -> Vec<String> {
     let mut tx = store.pool.begin().await.unwrap();
     let mut result = Vec::new();

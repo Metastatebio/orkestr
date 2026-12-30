@@ -35,7 +35,7 @@ impl Store {
             &WorkspaceGrant,
         >,
     ) -> Result<BoundSessionMetadata> {
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         let checked_workspace = match workspace {
             Some(workspace) => workspace.check_before_writer(self).await?,
@@ -67,7 +67,6 @@ impl Store {
             let grant = BoundSessionMetadata {
                 context: c.clone(),
                 binding: binding.clone(),
-                parent_run: None,
                 resume: None,
                 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
                 setup_workspace: Default::default(),

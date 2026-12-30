@@ -151,7 +151,6 @@ pub(crate) async fn retired() -> Case {
             ExecutionScope {
                 store: bound.clone(),
                 control: Some(ControlRegistry::new(owner.clone(), conversation.clone())),
-                tasks: None,
             },
         )
         .unwrap();

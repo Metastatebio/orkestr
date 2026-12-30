@@ -13,7 +13,7 @@ impl Store {
         if route.is_nil() || !text(account_scope, 512) || expected_generation < 0 {
             return Err(RuntimeStoreError::InvalidInput);
         }
-        self.worker_credential(credential)?;
+        self.supervisor_credential(credential)?;
         let c = self.context()?;
         let mut tx = self.begin_writer().await?;
         c.validate(&mut tx).await?;

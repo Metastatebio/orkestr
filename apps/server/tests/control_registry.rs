@@ -52,7 +52,7 @@ impl Case {
                 conversation_id: self.conversation.clone(),
                 run_id: run.clone(),
                 session_id: SessionId(Uuid::new_v4()),
-                role: Role::Worker,
+                role: Role::Deep,
                 native_session_id: Some("synthetic-registry-metadata".into()),
                 lease_generation: 2,
                 dispatch_fence: 2,
@@ -223,31 +223,31 @@ async fn cleanup_while_request_waits_denies_fresh_publication() {
 #[tokio::test]
 async fn different_runs_have_independent_step_locks_and_mailboxes() {
     let f = Case::new().await;
-    let parent = RunId(Uuid::new_v4());
-    let child = RunId(Uuid::new_v4());
-    let (deep, mut deep_receiver) = f.registry.register(f.store.clone(), &parent).unwrap();
-    let (worker, mut worker_receiver) = f.registry.register(f.store.clone(), &child).unwrap();
+    let first = RunId(Uuid::new_v4());
+    let second = RunId(Uuid::new_v4());
+    let (deep, mut deep_receiver) = f.registry.register(f.store.clone(), &first).unwrap();
+    let (slot, mut slot_receiver) = f.registry.register(f.store.clone(), &second).unwrap();
     deep.set_available(true);
-    worker.set_available(true);
+    slot.set_available(true);
     let deep_step = deep.serialize().await;
     let request = f
         .registry
-        .request(&f.owner, &f.conversation, &input(&child))
+        .request(&f.owner, &f.conversation, &input(&second))
         .unwrap();
-    let worker_step = tokio::time::timeout(Duration::from_millis(100), request.serialize())
+    let slot_step = tokio::time::timeout(Duration::from_millis(100), request.serialize())
         .await
         .unwrap();
-    request.publish(f.receipt(&child)).unwrap();
-    assert!(worker_receiver.take().unwrap().is_some());
+    request.publish(f.receipt(&second)).unwrap();
+    assert!(slot_receiver.take().unwrap().is_some());
     assert!(deep_receiver.take().unwrap().is_none());
-    assert!(f.registry.available(&f.owner, &f.conversation, &parent));
+    assert!(f.registry.available(&f.owner, &f.conversation, &first));
     drop((
         deep_step,
-        worker_step,
+        slot_step,
         deep,
-        worker,
+        slot,
         deep_receiver,
-        worker_receiver,
+        slot_receiver,
     ));
     f.close().await;
 }

@@ -83,7 +83,6 @@ async fn idle_close_waits_for_a_fast_slot_still_in_setup() {
             OwnerId(uuid::Uuid::new_v4()),
             ConversationId(uuid::Uuid::new_v4()),
         )),
-        tasks: None,
     });
     assert!(companion.claim_ready());
     assert!(companion.claim_start());

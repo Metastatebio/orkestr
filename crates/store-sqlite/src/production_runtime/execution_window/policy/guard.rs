@@ -84,9 +84,8 @@ impl Store {
             || w.get::<String, _>("conversation_id") != binding.conversation_id.to_string()
             || !matches!(w.get::<&str, _>("state"), "opening" | "active")
             || w.get::<i64, _>("work_deadline_ms") <= now(tx).await?
-            || (binding.role == Role::Worker
-                && (w.get::<&str, _>("state") != "active" || binding.parent_session_id.is_none()))
-            || (binding.role != Role::Worker && binding.parent_session_id.is_some())
+            || binding.role == Role::Worker
+            || binding.parent_session_id.is_some()
         {
             return Err(RuntimeStoreError::Fenced);
         }

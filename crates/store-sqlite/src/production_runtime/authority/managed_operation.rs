@@ -3,9 +3,6 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-#[path = "managed_operation/native_workers/mod.rs"]
-mod native_workers;
-pub use native_workers::{NativeWorkerAvailability, NativeWorkerCall, NativeWorkerObservation};
 
 /// Backstop on the managed operations one execution window may keep. It
 /// equals the Root manager's default `window_requests_max` backstop

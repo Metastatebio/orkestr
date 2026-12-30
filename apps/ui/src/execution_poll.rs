@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 pub fn ExecutionPoll(
     id: String,
     #[props(default)] run: String,
-    #[props(default = true)] worker_tasks: bool,
     #[props(default)] headless: bool,
     #[props(default)] clock: Option<Signal<u64>>,
     csrf: String,
@@ -17,7 +16,6 @@ pub fn ExecutionPoll(
     #[props(default)] onaccepted: Option<EventHandler<i64>>,
     #[props(default = true)] allow_steer: bool,
 ) -> Element {
-    let parent_tasks = worker_tasks && run.is_empty();
     let generation = session_scope.read().generation();
     let selected = id.clone();
     let selected_run = run.clone();
@@ -98,6 +96,6 @@ pub fn ExecutionPoll(
     if headless {
         rsx! {}
     } else {
-        rsx! { crate::execution_panel::ExecutionPanel { execution, now_ms: now(), csrf, session_scope, onexpired, parent_tasks, onaccepted, allow_steer } }
+        rsx! { crate::execution_panel::ExecutionPanel { execution, now_ms: now(), csrf, session_scope, onexpired, onaccepted, allow_steer } }
     }
 }

@@ -42,10 +42,10 @@ selection in conversation settings (`with_claude_turns`).
 - With `"fast": true` in `beta.claude`, each input is also presented on a
   Claude Fast companion: a distinct Fast native binding and session, lowest
   effort, its own Stop (`…/fast/stop`) and owner acceptance, resumed per
-  presentation exactly like Deep. Workers and the descriptor workspace profile
-  stay Codex-only for Claude conversations.
+  presentation exactly like Deep. The descriptor workspace profile
+  stays Codex-only for Claude conversations.
 - A lost or failed Fast companion (Codex or Claude) fails alone: it is logged,
-  marked failed and stops presenting; Deep and Workers keep the window and keep
+  marked failed and stops presenting; Deep keeps the window and keeps
   serving turns. A Fast that is neither ready nor presenting 15 s after Deep
   starts waiting for it (for example one that never gets its input) is marked
   failed the same way, and Deep activates the window without a Fast scope.

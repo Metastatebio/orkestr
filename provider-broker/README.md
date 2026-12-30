@@ -205,21 +205,13 @@ releases a package runs as root: `ORKESTR_PINNED_CLAUDE=<path>
 ORKESTR_BROKER_PACKAGE=<package> PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B
 provider-broker/test_codex_service_managed_voice_ask.py`. Its API is a local fake.
 
-### Worker role transport metadata
+### Session roles
 
 The Codex OpenOwnedSession role whitelist is exactly `fast`, `deep`, `worker`.
-The broker preserves the issued identity; it never substitutes Deep for Worker.
-A Worker channel uses a newly owned process/native session and independent opaque
-handle. Same-owner parent and Worker channels cannot exchange handles or native
-thread identities. No parent/task claims are accepted as extra JSON fields.
-
-This additive transport support is not Worker admission. Only the trusted Runtime
-composition may open it using the eventual Core-issued typed parent/task grant,
-consume execution once, and perform actual provider writes under its exact
-current lineage fence. Parent revoke/Stop requires that Core-issued fence; role
-JSON cannot authorize cancellation, bypass readiness or create a grant. Typed
-Worker orchestration and activation remain separate gates. Claude role admission
-is unchanged pending its separate typed composition.
+Core no longer opens a `worker` session. The broker preserves the issued
+identity and never substitutes one role for another. Channels of the same owner
+cannot exchange handles or native thread identities, and no parent claims are
+accepted as extra JSON fields.
 
 ### Execution window lifetime and follow-up joins (ORK-840)
 
