@@ -3,6 +3,12 @@ import { advisoryId, exactVersion } from "./dependency-policy.mjs";
 export const cratesIoSource = "registry+https://github.com/rust-lang/crates.io-index";
 export const crateName = value => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value);
 
+// An exception is a dated decision, not a permanent allowlist. A crate waits for an
+// upstream release or a port, which takes weeks: a weekly date only renewed the same
+// decision. Every pull request and merge is still scanned, and an advisory without an
+// entry blocks at once.
+export const cargoExceptionMaxDays = 30;
+
 export function validateCargoPolicy(policy, now = Date.now()) {
   if (policy?.schemaVersion !== 1 || !Array.isArray(policy.exceptions) || policy.exceptions.length > 100 || !Number.isFinite(now)) {
     throw new Error("invalid_cargo_policy");
@@ -11,11 +17,10 @@ export function validateCargoPolicy(policy, now = Date.now()) {
   for (const row of policy.exceptions) {
     const start = Date.parse(row.approvedAt), end = Date.parse(row.expiresAt);
     const key = JSON.stringify([row.package, row.version, row.advisoryId]);
-    // Same seven-day ceiling as the npm policy: an exception is a dated decision, not a permanent allowlist.
     if (!crateName(row.package) || !exactVersion(row.version) || !advisoryId(row.advisoryId) ||
         !/^[a-zA-Z0-9_-]{1,100}$/.test(row.approvedBy || "") || !/^[A-Z]+-\d+$/.test(row.reviewRef || "") ||
         typeof row.rationale !== "string" || !row.rationale.trim() || row.rationale.length > 600 ||
-        !Number.isFinite(start) || !Number.isFinite(end) || start > now || end <= now || end <= start || end - start > 7 * 86400000 ||
+        !Number.isFinite(start) || !Number.isFinite(end) || start > now || end <= now || end <= start || end - start > cargoExceptionMaxDays * 86400000 ||
         keys.has(key)) throw new Error("invalid_or_expired_cargo_exception");
     keys.add(key);
   }
