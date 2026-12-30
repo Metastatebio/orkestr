@@ -40,6 +40,19 @@ pub struct StatusState {
     pub waiting: Vec<String>,
 }
 
+/// The Deep runs of one message. The unary plus keeps the planner on the
+/// message's own runs instead of every run of the conversation.
+fn carried_runs() -> String {
+    format!(
+        "SELECT r.id, r.state IN ('starting','running','cancel_requested','awaiting_acceptance'),
+                a.run_id IS NOT NULL
+         FROM production_runs r
+         LEFT JOIN production_acceptances a ON a.run_id=r.id
+         WHERE r.message_id IN ({CARRIERS_SQL}) AND +r.owner_id=?1 AND +r.conversation_id=?2 AND r.role='deep'
+         ORDER BY r.id"
+    )
+}
+
 impl Store {
     pub async fn whatsapp_answer_state(
         &self,
@@ -58,20 +71,13 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-        let rows: Vec<(String, bool, bool)> = sqlx::query_as(&format!(
-            "SELECT r.id, r.state IN ('starting','running','cancel_requested','awaiting_acceptance'),
-                    a.run_id IS NOT NULL
-             FROM production_runs r
-             LEFT JOIN production_acceptances a ON a.run_id=r.id
-             WHERE r.message_id IN ({CARRIERS_SQL}) AND r.owner_id=?1 AND r.conversation_id=?2 AND r.role='deep'
-             ORDER BY r.id"
-        ))
-        .bind(owner)
-        .bind(conversation)
-        .bind(message)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(db)?;
+        let rows: Vec<(String, bool, bool)> = sqlx::query_as(&carried_runs())
+            .bind(owner)
+            .bind(conversation)
+            .bind(message)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db)?;
         let live = rows.iter().any(|(_, live, _)| *live);
         let accepted = rows.iter().any(|(_, _, accepted)| *accepted);
         let runs: Vec<String> = rows.into_iter().map(|(run, _, _)| run).collect();
@@ -124,4 +130,15 @@ impl Store {
             waiting,
         })
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn the_runs_of_one_message_are_found_by_that_message() {
+    crate::query_plan_tests::assert_indexed(
+        &carried_runs(),
+        3,
+        &["SEARCH r USING INDEX capability_read_runs_message (message_id=?)"],
+    )
+    .await;
 }

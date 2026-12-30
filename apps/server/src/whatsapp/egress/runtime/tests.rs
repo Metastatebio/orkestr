@@ -26,6 +26,7 @@ mod presentation;
 mod queued;
 mod reply_files;
 mod session_renewal;
+mod start_order;
 mod weekly_overview;
 
 const ACCOUNT: &str = "fixture-sender";
