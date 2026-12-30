@@ -19,8 +19,6 @@ pub mod run_state;
 pub mod session_scope;
 pub mod sites;
 pub mod stop;
-pub mod tracker_setup;
-pub mod tracker_table;
 pub mod whatsapp_chat;
 pub mod workers;
 pub use reconcile::{newest_page, reconcile};
@@ -173,9 +171,6 @@ impl Projection {
         {
             return;
         }
-        if notice.change.kind == orkestr_v2_contracts::MessageRevisionKind::Delete {
-            state.can_revise = false;
-        }
         state.latest = Some(notice.change);
     }
 }
@@ -196,9 +191,6 @@ pub mod task_draft_lifetime;
 pub mod steering;
 
 pub mod worker_time_limit;
-
-pub mod memory_client;
-pub mod memory_state;
 
 pub mod beta_window;
 

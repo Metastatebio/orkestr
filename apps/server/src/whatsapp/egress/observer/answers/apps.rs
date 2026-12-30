@@ -43,8 +43,6 @@ pub(super) async fn show<V: CoreView>(
         runs: Vec::new(),
         excerpt: web_excerpt(&body),
         operator_note: None,
-        thread_ask: None,
-        thread_name: None,
         internal_context: false,
         host_result: false,
         connected_app: Some(app.clone()),

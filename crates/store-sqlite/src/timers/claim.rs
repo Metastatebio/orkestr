@@ -18,26 +18,6 @@ pub(super) async fn in_transaction(
     request: &TimerClaimRequest,
     now_ms: i64,
 ) -> Result<TimerClaimReceipt> {
-    claim_in_transaction(tx, owner, request, now_ms, false).await
-}
-
-/// Only a fully fenced scan-result transaction may advance an action timer.
-pub(super) async fn scan_in_transaction(
-    tx: &mut Transaction<'_, Sqlite>,
-    owner: &OwnerId,
-    request: &TimerClaimRequest,
-    now_ms: i64,
-) -> Result<TimerClaimReceipt> {
-    claim_in_transaction(tx, owner, request, now_ms, true).await
-}
-
-async fn claim_in_transaction(
-    tx: &mut Transaction<'_, Sqlite>,
-    owner: &OwnerId,
-    request: &TimerClaimRequest,
-    now_ms: i64,
-    scan_action: bool,
-) -> Result<TimerClaimReceipt> {
     if request.namespace.is_nil() || request.generation < 1 || !valid(&request.request_key, 128) {
         return Err(HistoryError::Invalid);
     }
@@ -53,7 +33,8 @@ async fn claim_in_transaction(
     let scan:i64=sqlx::query_scalar("SELECT count(*) FROM tracker_scan_authorities WHERE owner_id=? AND namespace=? AND generation=?")
         .bind(owner.to_string()).bind(request.namespace.to_string()).bind(request.generation)
         .fetch_one(&mut **tx).await.map_err(unavailable)?;
-    if (scan != 0) != scan_action {
+    // A stored mail scan is not a model instruction and never becomes one.
+    if scan != 0 {
         return Err(HistoryError::Conflict);
     }
     let conversation = ConversationId(
@@ -197,4 +178,37 @@ pub(super) async fn event_in_transaction(
         conversation_id: conversation,
         source_digest: result.source_digest,
     })
+}
+
+/// What a stored timer asks for. The scheduler reads this before it takes any
+/// occurrence and admits only instructions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimerWorkKind {
+    Instruction,
+    /// A mail scan of the former job tracker. Its rows can still be in a
+    /// database; nothing creates or runs one.
+    TrackerScan,
+}
+
+impl Store {
+    pub async fn timer_work_kind(
+        &self,
+        issuer: &crate::TimerSchedulerIssuer,
+        namespace: Uuid,
+    ) -> Result<TimerWorkKind> {
+        let (mut tx, owner) = self.timer_scheduler_transaction(issuer, namespace).await?;
+        let result = row(&mut tx, &owner, namespace).await?;
+        let generation: i64 = result.get("generation");
+        let instruction: i64 = sqlx::query_scalar("SELECT count(*) FROM durable_timer_authorities WHERE owner_id=? AND namespace=? AND generation=?")
+            .bind(owner.to_string()).bind(namespace.to_string()).bind(generation).fetch_one(&mut *tx).await.map_err(unavailable)?;
+        let scan: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker_scan_authorities WHERE owner_id=? AND namespace=? AND generation=?")
+            .bind(owner.to_string()).bind(namespace.to_string()).bind(generation).fetch_one(&mut *tx).await.map_err(unavailable)?;
+        let kind = match (instruction, scan) {
+            (1, 0) => TimerWorkKind::Instruction,
+            (0, 1) => TimerWorkKind::TrackerScan,
+            _ => return Err(HistoryError::Conflict),
+        };
+        tx.commit().await.map_err(unavailable)?;
+        Ok(kind)
+    }
 }

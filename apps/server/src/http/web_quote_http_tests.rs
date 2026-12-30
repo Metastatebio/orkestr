@@ -18,6 +18,36 @@ async fn browser_post(case: &Case, path: &str, body: Value) -> (u16, Value) {
     .await
 }
 
+/// Writes the row an owner's removal of `message` left behind. No route of the
+/// page writes one, but older conversations have them.
+async fn remove_message(case: &Case, messages: &str, message: &str) {
+    let (status, notice) = browser_post(
+        case,
+        messages,
+        json!({"client_message_id": "removal-notice", "text": "Synthetic removal notice"}),
+    )
+    .await;
+    assert_eq!(status, 202, "{notice}");
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(case.root.join("core.sqlite3")),
+    )
+    .await
+    .unwrap();
+    let written = sqlx::query(
+        "INSERT INTO message_revisions(id,owner_id,conversation_id,target_message_id,revision,kind,text,source,request_key,payload_digest,notice_message_id,part,agent_notified,agent_saw_earlier_text,credential_hash,session_kind,created_at_ms,receipt_json)
+         SELECT ?,t.owner_id,t.conversation_id,t.id,1,'delete',NULL,'web','delete-original','synthetic',n.id,0,0,0,'synthetic','browser',1,'{}'
+         FROM messages t JOIN messages n ON n.id=? WHERE t.id=?",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(notice["message_id"].as_str().unwrap())
+    .bind(message)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(written.rows_affected(), 1);
+    pool.close().await;
+}
+
 #[tokio::test]
 async fn web_quote_uses_canonical_agent_text_and_ignores_foreign_ids() {
     let case = case().await;
@@ -75,15 +105,7 @@ async fn web_quote_uses_canonical_agent_text_and_ignores_foreign_ids() {
     .await;
     assert_eq!(status, 202, "{ignored}");
 
-    let (status, _) = browser_post(
-        &case,
-        &format!("{messages}/{original}/revisions"),
-        json!({
-            "request_key": "delete-original", "kind": "delete", "expected_revision": 0
-        }),
-    )
-    .await;
-    assert_eq!(status, 201);
+    remove_message(&case, &messages, original).await;
     let (status, replay) = browser_post(&case, &messages, body).await;
     assert_eq!(status, 200, "{replay}");
     assert_eq!(replay["message_id"], reply["message_id"]);

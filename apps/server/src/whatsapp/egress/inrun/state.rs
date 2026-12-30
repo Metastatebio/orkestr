@@ -180,7 +180,7 @@ pub enum Route {
     Copy,
 }
 
-/// An awaited web, thread-ask or internal answer whose progress notes the
+/// An awaited web or internal answer whose progress notes the
 /// chat gets (`web_watch` row).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebWatchState {

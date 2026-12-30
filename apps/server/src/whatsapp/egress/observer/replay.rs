@@ -263,14 +263,6 @@ impl CoreView for ReplayView {
         self.ok(key("POST", "/timer-outcomes", &[], Some(&body)))
     }
 
-    async fn thread_ask_inputs(&self, after_sequence: i64, limit: u16) -> ViewResult<Value> {
-        let query = [
-            ("after_sequence", after_sequence.to_string()),
-            ("limit", limit.to_string()),
-        ];
-        self.ok(key("GET", "/thread-ask-inputs", &query, None))
-    }
-
     async fn snapshot(&self, after: Option<i64>, limit: u16) -> ViewResult<Value> {
         let query = match after {
             Some(after) => vec![("after", after.to_string()), ("limit", limit.to_string())],

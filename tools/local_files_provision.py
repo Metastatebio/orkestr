@@ -28,7 +28,7 @@ grant).
 
 A grant alone reaches nothing: the owner still has to connect a folder for
 this conversation in his browser, and every write needs his confirmation
-there. Use a grant directory separate from the thread-ask one.
+there. Use a grant directory of its own.
 CREDENTIALS is a private JSON file {"username": ..., "password": ...} of the
 owner; it is used for one machine login. Grants and credentials are never
 printed.
@@ -49,7 +49,7 @@ ProvisionError, private_json, valid_grant_file, install = (
     _TIMER.ProvisionError, _TIMER.private_json, _TIMER.valid_grant_file, _TIMER.install)
 
 
-class Api(_TIMER._BASE.Api):
+class Api(_TIMER.CoreApi):
     def grant(self, conversation):
         return self.call('GET', f'/api/v2/conversations/{conversation}/local-files-grant')
 

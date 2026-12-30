@@ -27,7 +27,7 @@
 // - Log: every request stays as a row; write content is cleared once it is
 //   finished (its size and SHA-256 stay).
 
-use super::thread_asks::{running_deep, unavailable_conversation};
+use super::turn_scope::{running_deep, unavailable_conversation};
 use super::*;
 use crate::conversation_resources::{now_ms, owned};
 use crate::ResourceError;

@@ -1,7 +1,7 @@
 //! Adapter export stage for outputs without a WhatsApp input of their own.
 //!
 //! Conversation posts, web-UI mirrors, their answers and
-//! progress notes, and returned thread-ask answers reach the group under a
+//! progress notes reach the group under a
 //! pseudo timer parent. This module reproduces the parent label, source ID,
 //! post author, export ID and export text the Python adapter lists for them
 //! (`ledger.py` `enqueue_post`, `enqueue_digest`, `_pseudo_timer`,
@@ -338,33 +338,15 @@ pub fn web_excerpt(text: &str) -> String {
     )
 }
 
-/// The awaited answer of a web message, a returned thread-ask answer or an
-/// internal task update (`web_watch` row).
+/// The awaited answer of a web message or an internal task update (`web_watch` row).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Watch {
     pub message_id: String,
     pub excerpt: String,
-    pub thread_name: Option<String>,
-    pub thread_ask: bool,
     pub internal_context: bool,
 }
 
 impl Watch {
-    /// `thread_ask_relay._adopt`.
-    pub fn thread_ask(message_id: &str, target_name: &str) -> Self {
-        let mut label = take_chars(&py_join_split(target_name), WEB_EXCERPT_CHARS);
-        if label.is_empty() {
-            label = "another thread".to_owned();
-        }
-        Self {
-            message_id: message_id.to_owned(),
-            excerpt: format!("thread answer from {label}"),
-            thread_name: Some(label),
-            thread_ask: true,
-            internal_context: false,
-        }
-    }
-
     /// `ledger.watch_label`.
     pub fn label(&self, progress: bool) -> String {
         if self.internal_context {
@@ -373,12 +355,6 @@ impl Watch {
             } else {
                 self.excerpt.clone()
             };
-        }
-        if let (true, Some(name)) = (self.thread_ask, self.thread_name.as_deref()) {
-            if !name.is_empty() {
-                let suffix = if progress { " (progress)" } else { "" };
-                return format!("\u{21a9} from {name}{suffix}");
-            }
         }
         if progress {
             format!("{WEB_LABEL} progress: {}", self.excerpt)

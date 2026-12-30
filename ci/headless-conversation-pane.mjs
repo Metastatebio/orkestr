@@ -174,7 +174,6 @@ export async function messageMenu({page, label, screenshot}) {
     assert.deepEqual([toggle.label, toggle.expanded, toggle.visible], ['Message actions', 'false', true], 'the menu button is labelled and shown without hover');
     if (label === 'phone') assert.ok(toggle.width >= 44 && toggle.height >= 44, `touch target ${toggle.width}x${toggle.height}`);
   }
-  assert.equal(await page.$$eval('.chat-messages .message-action', nodes => nodes.filter(n => n.textContent.trim() === 'Edit' || n.textContent.trim() === 'Delete').length), 0, 'no repeated inline edit/delete');
   const row = await page.evaluateHandle(() => [...document.querySelectorAll('.chat-messages > li')].find(li => li.textContent.includes('Native synthetic message')));
   await (await row.asElement().$('.message-menu-toggle')).focus();
   await page.keyboard.press('Enter');

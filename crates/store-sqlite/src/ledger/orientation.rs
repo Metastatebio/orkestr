@@ -140,14 +140,8 @@ async fn read(
     snapshot
         .requests
         .sort_by_key(|request| !request.task_id.is_some_and(|id| selected.contains(&id)));
-    let dependencies = super::work::thread_dependencies(
-        c,
-        owner,
-        &conversation.to_string(),
-        now,
-        super::work::DependencyReadScope::Agent,
-    )
-    .await?;
+    let dependencies =
+        super::work::thread_dependencies(c, owner, &conversation.to_string(), now).await?;
     Ok((snapshot, selected, work, dependencies))
 }
 

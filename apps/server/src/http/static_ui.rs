@@ -139,8 +139,7 @@ fn load(
 fn respond(method: Method, uri: Uri, request_headers: &HeaderMap, assets: &Assets) -> Response {
     let path = uri.path();
     if path == "/api" || path.starts_with("/api/") {
-        return crate::Error(StatusCode::NOT_FOUND, "not_found", "Endpoint not found")
-            .into_response();
+        return super::removed::unknown_endpoint(path).into_response();
     }
     if method != Method::GET && method != Method::HEAD {
         return (

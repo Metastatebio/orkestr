@@ -1,4 +1,5 @@
 use super::*;
+use crate::Store;
 use orkestr_v2_application::IntakeStore;
 use std::path::PathBuf;
 
@@ -86,7 +87,7 @@ impl Fixture {
         text: Option<&str>,
     ) -> std::result::Result<MessageRevisionReceipt, MessageRevisionError> {
         self.store
-            .revise_owner_message(
+            .seed_revision(
                 CREDENTIAL,
                 &self.owner,
                 &self.conversation,
@@ -160,14 +161,12 @@ async fn an_edit_before_the_agent_started_replaces_the_input_and_keeps_the_origi
     let row = f.snapshot_row(&message).await;
     assert_eq!(row.text, "synthetic original of first");
     let state = row.revisions.unwrap();
-    assert!(state.can_revise);
     let latest = state.latest.unwrap();
     assert_eq!(latest.kind, MessageRevisionKind::Edit);
     assert_eq!(latest.text.as_deref(), Some("corrected"));
     let notice = f.snapshot_row(&receipt.notice_message_id).await;
     assert_eq!(notice.origin.as_deref(), Some("revision"));
     let marker = notice.revisions.unwrap();
-    assert!(!marker.can_revise);
     let announced = marker.notice_for.unwrap();
     assert_eq!(announced.target_message_id, message);
     assert_eq!(announced.change.text.as_deref(), Some("corrected"));
@@ -220,7 +219,7 @@ async fn one_merged_part_tells_the_agent_but_leaves_the_merged_text() {
     };
     let edited = f
         .store
-        .revise_owner_message(
+        .seed_revision(
             CREDENTIAL,
             &f.owner,
             &f.conversation,
@@ -236,12 +235,11 @@ async fn one_merged_part_tells_the_agent_but_leaves_the_merged_text() {
         "{notice}"
     );
     assert!(notice.ends_with("Corrected text:\nfixed part"), "{notice}");
-    // The merged message itself is unchanged and stays editable.
+    // The merged message itself is unchanged.
     let row = f.snapshot_row(&message).await;
     assert_eq!(row.text, "synthetic original of burst");
     let state = row.revisions.unwrap();
     assert!(state.latest.is_none());
-    assert!(state.can_revise);
     assert!(state.part_revised);
     let marker = f
         .snapshot_row(&edited.notice_message_id)
@@ -257,7 +255,7 @@ async fn one_merged_part_tells_the_agent_but_leaves_the_merged_text() {
     // Deleting a part does not delete the whole message, and numbers stay unique.
     let removed = f
         .store
-        .revise_owner_message(
+        .seed_revision(
             CREDENTIAL,
             &f.owner,
             &f.conversation,
@@ -271,19 +269,14 @@ async fn one_merged_part_tells_the_agent_but_leaves_the_merged_text() {
         .revise(&message, "edit-whole", Some("whole"))
         .await
         .is_ok());
-    let history = f
-        .store
-        .message_revision_history(&f.owner, &f.conversation, &message)
-        .await
-        .unwrap();
-    assert_eq!(
-        history
-            .revisions
-            .iter()
-            .map(|entry| entry.part)
-            .collect::<Vec<_>>(),
-        [true, true, false]
-    );
+    let parts: Vec<bool> = sqlx::query_scalar(
+        "SELECT part FROM message_revisions WHERE target_message_id=? ORDER BY revision",
+    )
+    .bind(message.to_string())
+    .fetch_all(&f.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(parts, [true, true, false]);
 }
 
 #[tokio::test]
@@ -361,7 +354,6 @@ async fn removing_an_unstarted_message_costs_no_turn() {
     assert_eq!(f.inbox_state(&receipt.notice_message_id).await, "retired");
     assert_eq!(f.text(&message).await, "synthetic original of gone");
     let state = f.snapshot_row(&message).await.revisions.unwrap();
-    assert!(!state.can_revise);
     assert_eq!(state.latest.unwrap().kind, MessageRevisionKind::Delete);
 }
 
@@ -396,20 +388,9 @@ async fn a_second_correction_follows_the_first_in_order() {
         "{notice}"
     );
     assert!(notice.ends_with("Corrected text:\nthird"), "{notice}");
-    let history = f
-        .store
-        .message_revision_history(&f.owner, &f.conversation, &message)
-        .await
-        .unwrap();
-    assert_eq!(history.original_text, "synthetic original of twice");
-    assert_eq!(
-        history
-            .revisions
-            .iter()
-            .map(|entry| entry.text.as_deref().unwrap())
-            .collect::<Vec<_>>(),
-        ["second", "third"]
-    );
+    assert_eq!(f.text(&message).await, "synthetic original of twice");
+    let latest = f.snapshot_row(&message).await.revisions.unwrap().latest;
+    assert_eq!(latest.unwrap().text.as_deref(), Some("third"));
 }
 
 #[tokio::test]
@@ -496,10 +477,7 @@ async fn only_the_owners_own_messages_can_be_revised() {
             "{key}"
         );
         let row = f.snapshot_row(&message).await;
-        assert!(
-            !row.revisions.is_some_and(|state| state.can_revise),
-            "{key}"
-        );
+        assert!(row.revisions.is_none(), "{key}");
         assert_eq!(f.inbox_state(&message).await, "queued", "{key}");
     }
 }
@@ -525,7 +503,7 @@ async fn a_message_in_another_conversation_is_not_found() {
     let message = f.owner_message("first").await;
     let result = f
         .store
-        .revise_owner_message(
+        .seed_revision(
             CREDENTIAL,
             &f.owner,
             &ConversationId(Uuid::new_v4()),
@@ -588,7 +566,7 @@ async fn deleted_stale_and_unchanged_revisions_are_refused() {
         .unwrap();
     let stale = f
         .store
-        .revise_owner_message(
+        .seed_revision(
             CREDENTIAL,
             &f.owner,
             &f.conversation,

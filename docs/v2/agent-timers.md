@@ -8,15 +8,13 @@ calling the V1 timer API (`/api/threads/<id>/timers`, `api-client.js`,
 
 ## Authority
 
-The design is the thread-ask grant's (#341, migration 78), with its own grant:
+The design:
 
 - The owner issues a grant per conversation:
   `PUT /api/v2/conversations/{id}/agent-timer-grant`. The grant is shown once
   and only its hash is stored. A new issue rotates it, `DELETE` revokes it,
   and `GET /api/v2/agent-timer-grants` lists every conversation's grant state
   for provisioning (never a grant value).
-- A thread-ask grant is not a timer grant, and a timer grant is not a
-  thread-ask grant.
 - The agent sends the grant in `x-orkestr-agent-timer-grant`, with no cookie,
   bearer or Origin. The grant works only while its conversation has a
   dispatched Deep run (`starting` or `running`), and every step records that
@@ -31,8 +29,7 @@ The design is the thread-ask grant's (#341, migration 78), with its own grant:
   given the grant (never set `ORKESTR_V2_AGENT_TIMER_GRANT_DIR` for Fast), and
   a Fast run does not satisfy the running-Deep check.
 - Any Deep turn of the conversation may use it, including a turn serving a
-  group member. This differs from thread asks, which only the owner's own
-  message may command: a timer step can only affect this conversation, and the
+  group member. A timer step can only affect this conversation, and the
   caps below bound it.
 - **No self-perpetuating chains.** A turn that a timer started may list,
   cancel, pause, resume and skip timers (a check timer pauses itself after its
@@ -128,7 +125,7 @@ generation, operation, timer, request key, outcome, time). The audit and the
 
 ## Agent tool
 
-`tools/agent_timer.py` (same pattern as `thread_ask.py`). The grant comes
+`tools/agent_timer.py`. The grant comes
 from `ORKESTR_V2_AGENT_TIMER_GRANT`, a private `--grant-file`, or
 `ORKESTR_V2_AGENT_TIMER_GRANT_DIR/<conversation>.grant`:
 
@@ -190,10 +187,10 @@ file is 0600 and owned by the `--chown` user, which is the agent that reads it
 (`agent_timer.py` refuses a grant file owned by anyone else). An existing DIR of
 another user must not be group- or world-writable. Reruns change nothing; a missing file or
 `--rotate` rotates; restricted or archived conversations are revoked. Use a
-directory separate from the thread-ask grants and readable only by the Deep
+directory of its own, readable only by the Deep
 agents' user. Grants are owner-scoped, not thread-isolated: a process that can
 read DIR can use any conversation's grant (for that conversation only).
-Per-run broker injection is the follow-up, as for thread asks.
+Per-run broker injection is the follow-up.
 `--create-cap` also sets the selected conversations' daily create cap (for
 example `--create-cap owner_only` for chats only the owner is in).
 
@@ -305,8 +302,7 @@ refuses the newer schema at preflight like any migration (see below); the
 upsert route and the limits routes are new, so an older server answers 404
 to `agent_timer.py upsert`.
 
-Migration 79 adds three tables and nothing else. It needs migration 78 (#341,
-thread asks) first. #348 (parallel Fast) renumbers to 80 and ships after it.
+Migration 79 adds three tables and nothing else. It needs migration 78 first. #348 (parallel Fast) renumbers to 80 and ships after it.
 V2 migrations must be contiguous in deployment order. Preflight checks the
 applied `_sqlx_migrations` rows position by position against the source list.
 A database that applied 80 before 79 would therefore not open.

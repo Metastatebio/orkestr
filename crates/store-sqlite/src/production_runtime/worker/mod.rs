@@ -23,6 +23,3 @@ mod completed_tests;
 
 #[cfg(test)]
 mod completed_fence_tests;
-
-#[cfg(test)]
-mod migration_tests;

@@ -166,13 +166,6 @@ pub trait CoreView: Sync {
         text: &str,
     ) -> impl Future<Output = ViewResult<Value>> + Send;
 
-    /// `GET /thread-ask-inputs?after_sequence=&limit=`.
-    fn thread_ask_inputs(
-        &self,
-        after_sequence: i64,
-        limit: u16,
-    ) -> impl Future<Output = ViewResult<Value>> + Send;
-
     /// `GET ` (no cursor: the newest page with `last_sequence`) or
     /// `GET ?after=&limit=`: the conversation snapshot.
     fn snapshot(

@@ -156,49 +156,6 @@ async fn parallel(w: &Window, slot: &Binding) -> ConsumedProviderDispatch {
     w.consume(&admission).await
 }
 
-async fn propose(w: &Window, p: &ProviderAdmission, text: &str) -> EventId {
-    for (n, event) in [
-        (1, ProviderEvent::Started),
-        (2, ProviderEvent::Progress(text.into())),
-    ] {
-        w.bound
-            .append_provider_event(&w.f.owner, p, &observation(p, n, event))
-            .await
-            .unwrap();
-    }
-    w.bound
-        .append_provider_event(
-            &w.f.owner,
-            p,
-            &observation(p, 3, ProviderEvent::CompletedProposal { synthetic: false }),
-        )
-        .await
-        .unwrap()
-        .event_id
-}
-
-async fn decide(w: &Window, p: &ProviderAdmission, done: EventId) {
-    let revision: i64 =
-        sqlx::query_scalar("SELECT revision FROM execution_revisions WHERE conversation_id=?")
-            .bind(w.f.conversation.to_string())
-            .fetch_one(&w.f.store.pool)
-            .await
-            .unwrap();
-    w.f.store
-        .accept_execution_authenticated(
-            &w.browser_credential,
-            &w.f.conversation,
-            &ExecutionAcceptanceRequest {
-                run_id: p.run.run_id.clone(),
-                completion_event_id: done,
-                expected_revision: revision,
-                request_key: format!("accept:{}", p.run.run_id),
-            },
-        )
-        .await
-        .unwrap();
-}
-
 async fn accept(w: &Window, p: &ProviderAdmission, text: &str) {
     let done = propose(w, p, text).await;
     decide(w, p, done).await;

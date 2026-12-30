@@ -22,7 +22,7 @@ const CUT_RETRY_MS: i64 = 30_000;
 
 /// Facts the pass reads with runtime authority before the gate.
 pub(crate) struct Facts {
-    /// Restricted thread or archived chat (`thread_asks::unavailable_conversation`).
+    /// Restricted thread or archived chat (`turn_scope::unavailable_conversation`).
     pub unavailable: bool,
     /// The owner's execution-window queue has no room.
     pub queue_full: bool,

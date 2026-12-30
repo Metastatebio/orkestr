@@ -1,7 +1,7 @@
 //! Agent reply attachments (ORK-779): grant, running Deep turn, own
 //! conversation, idempotency, and owner-side provenance.
 use super::super::tests::{setup, Case};
-use super::super::thread_asks::tests::{asking_turn, conversation};
+use super::super::turn_fixture::{asking_turn, conversation};
 use super::*;
 use crate::attachment_store::AttachmentError;
 use orkestr_v2_contracts::{

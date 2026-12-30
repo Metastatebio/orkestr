@@ -43,33 +43,6 @@ async fn enroll(lab: &Lab, conversation: &ConversationId) {
 }
 
 #[tokio::test]
-async fn work_contract_rejects_delegated_source_without_writes() {
-    let parent = trusted_lab().await;
-    let c = parent.case.conversation("delegated-sample-thread").await;
-    enroll(&parent, &c).await;
-    parent.case.thread_ask(&parent.c, &c).await.unwrap();
-    let delivery = parent
-        .case
-        .provider_supervisor()
-        .advance_thread_asks(true, &mut Default::default())
-        .await
-        .unwrap();
-    assert_eq!(delivery.queued, 1);
-    let grant = parent.case.grant(&c).await;
-    parent.case.run_queued_turn(&c, "delegated-sample").await;
-    let (run, input) = parent.case.running_run(&c).await;
-    let lab = Lab {
-        case: parent.case,
-        c,
-        grant,
-        run,
-        input,
-    };
-    reject_current_source(&lab, "delegate-as-owner").await;
-    lab.finish().await;
-}
-
-#[tokio::test]
 async fn work_contract_rejects_worker_relay_source_without_writes() {
     let mut lab = Lab::new().await;
     let relay = lab
@@ -208,7 +181,7 @@ async fn work_contract_rejects_stale_source_without_writes() {
 async fn work_contract_rejects_edited_source_without_writes() {
     let lab = trusted_lab().await;
     lab.store()
-        .revise_owner_message(
+        .seed_revision(
             lab.case.browser(),
             lab.case.owner(),
             &lab.c,

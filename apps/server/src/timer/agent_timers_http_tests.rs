@@ -40,10 +40,10 @@ async fn grant_lifecycle_machine_only_and_refusal_codes() {
         .await;
         assert_eq!(status, 401);
     }
-    // A thread-ask style header or a wrong grant is not a timer grant.
+    // The grant under another header or a wrong grant is not a timer grant.
     let bad = format!("{AGENT_TIMER_GRANT_HEADER}: {}", "0".repeat(64));
-    let ask = format!("{THREAD_ASK_GRANT_HEADER}: {grant}");
-    for headers in [vec![bad.as_str()], vec![ask.as_str()], vec![]] {
+    let other = format!("x-orkestr-other-grant: {grant}");
+    for headers in [vec![bad.as_str()], vec![other.as_str()], vec![]] {
         let (status, _) = send(
             &case.state,
             "GET",

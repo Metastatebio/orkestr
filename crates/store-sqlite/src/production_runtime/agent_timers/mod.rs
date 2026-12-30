@@ -22,7 +22,7 @@
 // cancel is an ordinary disable the owner can undo. Every authenticated attempt is audited
 // (refusals throttled).
 
-use super::thread_asks::{name, running_deep, unavailable_conversation};
+use super::turn_scope::{name, running_deep, unavailable_conversation};
 use super::*;
 use crate::conversation_resources::{now_ms, owned};
 use crate::timers::{

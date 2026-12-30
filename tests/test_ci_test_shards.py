@@ -122,7 +122,6 @@ class CommandTests(unittest.TestCase):
             "ordinary_fast_presentation_continuation_stop_restart_and_revocation": 43,
             "ordinary_http_dispatch_progress_acceptance_and_revocation": 43,
             "claude_stop_requires_terminal_reap_and_preserves_held_inputs": 34,
-            "preflight::tests::schema36_edges::populated_prefixes_copy_first_edges_to_50_preserve_rows_and_rollback_source": 25,
             "http_and_crash_recovery": 24,
         }
         _, weights = shards.load_weights(Path(__file__).with_name("ci_test_weights.json"))

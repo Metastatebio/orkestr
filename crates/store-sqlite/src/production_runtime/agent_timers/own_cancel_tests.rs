@@ -3,7 +3,7 @@
 //! fenced the turn that made it, so the answer was lost. A cancel by the owner still stops the
 //! run at once, and one by another turn ends the occurrence that waits.
 use super::super::super::observation_tests::input;
-use super::super::super::thread_asks::tests::{finish, ready_in};
+use super::super::super::turn_fixture::{finish, ready_in};
 use super::*;
 use crate::timers::{TimerControl, TimerControlRequest};
 use orkestr_v2_contracts::{InputAuthor, MessageInput};

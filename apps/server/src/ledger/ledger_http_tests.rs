@@ -1,11 +1,11 @@
 #[path = "ledger_http_binding_tests.rs"]
 mod binding;
-#[path = "ledger_coordinator_http_tests.rs"]
-mod coordinator;
 #[path = "ledger_goals_http_tests.rs"]
 mod goals;
 #[path = "ledger_owner_goals_http_tests.rs"]
 mod owner_goals;
+#[path = "ledger_post_footer_http_tests.rs"]
+mod post_footer;
 #[path = "ledger_request_http_tests.rs"]
 mod request_sources;
 #[path = "ledger_task_http_tests.rs"]

@@ -39,53 +39,6 @@ async fn the_thread_reads_open_waits_and_requests_without_side_effects() {
 }
 
 #[tokio::test]
-async fn thread_asks_need_an_exact_receipt_and_remain_inferred() {
-    let lab = Lab::new().await;
-    let task = lab.task("notes").await;
-    let target = lab.case.conversation("Synthetic-target-thread").await;
-    lab.case.thread_ask(&lab.c, &target).await.unwrap();
-    let id: String = sqlx::query_scalar("SELECT id FROM thread_asks WHERE owner_id=?")
-        .bind(lab.case.owner().to_string())
-        .fetch_one(&lab.store().pool)
-        .await
-        .unwrap();
-    let subject = task_subject(task);
-    let record = |reference| {
-        LedgerCommand::WorkEvidenceRecord(WorkEvidenceRecord {
-            subject,
-            expected_revision: 1,
-            evidence: evidence(WorkEvidenceKind::ThreadAsk, reference),
-        })
-    };
-    let before = dependencies(&lab).await;
-    assert_eq!(before.total, 0);
-    assert_eq!(before.blockers, BlockerKnowledge::Unknown);
-    assert_eq!(
-        lab.agent("wrong-ask", record(Uuid::new_v4().to_string()))
-            .await,
-        Err(ResourceError::NotFound)
-    );
-    let attach = lab.agent("exact-ask", record(id.clone())).await.unwrap();
-    let row = dependencies(&lab).await;
-    assert_eq!(row.total, 1);
-    assert_eq!(row.blockers, BlockerKnowledge::Unknown);
-    assert!(row.rows[0].inferred);
-    assert_eq!(
-        row.rows[0].evidence[0].id,
-        attach.work.unwrap().evidence_id.unwrap()
-    );
-    assert!(
-        matches!(&row.rows[0].source, WorkDependencySource::ThreadAsk { id: ask_id, .. }
-        if ask_id.to_string() == id)
-    );
-    assert_eq!(
-        lab.count("SELECT count(*) FROM ledger_dependencies").await,
-        0
-    );
-    lab.finish().await;
-}
-
-#[tokio::test]
 async fn thread_dependency_totals_include_rows_past_the_preview_cap() {
     let lab = Lab::new().await;
     let task = lab.task("notes").await;

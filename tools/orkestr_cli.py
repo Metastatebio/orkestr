@@ -17,7 +17,6 @@
 `whereiam` and `post` require the final Core origin and refuse HTTP redirects.
   orkestr desk ...    desktop_lease.py (the chat's desktop grant)
   orkestr timer ...   agent_timer.py (the chat's agent-timer grant)
-  orkestr ask ...     thread_ask.py (the chat's thread-ask grant)
   orkestr routes      The command map below as JSON, for scripts and audits.
 
 Every other command name the older CLI accepted is refused with exit 64 and
@@ -46,14 +45,13 @@ DELEGATES = {
     'attach': 'native_attach.py',
     'desk': 'desktop_lease.py',
     'timer': 'agent_timer.py',
-    'ask': 'thread_ask.py',
 }
 
 # Older CLI command -> (V2 replacement, note). Aliases share one row.
 RETIRED = {
     ('desktop', 'desktops'): ('orkestr desk', 'the chat desktop grant replaces owner-wide desk commands'),
     ('timers',): ('orkestr timer', 'agent timers of the running chat; owner timers in the web app'),
-    ('send',): ('orkestr ask TARGET --text TEXT, or the web app composer', 'thread-to-thread asks use the thread-ask grant'),
+    ('send',): ('web app composer', 'no command sends into another conversation'),
     ('api-session', 'api'): ('orkestr post --conversation UUID', 'posts name the conversation; there is no cwd binding'),
     ('whatsapp', 'wa'): ('web app: New WhatsApp chat (POST /api/v2/whatsapp-chats)', 'chat creation and binding are Core requests'),
     ('create', 'thread', 'threads', 'worker', 'task-agent', 'task_agent'): ('web app conversations and workers', 'V2 conversations are created in Core'),
