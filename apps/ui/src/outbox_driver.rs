@@ -312,10 +312,9 @@ async fn native_step(item: &Item, id: &str, csrf: &str) -> Result<Outcome, Expir
         }
         Ok(reply) if reply.status == 401 => return Err(Expired),
         Ok(reply) if reply.status == 409 && reply.code == "restricted_conversation" => {
-            Outcome::Sent {
-                message_id,
-                notice: "Sent to the restricted thread.".into(),
-            }
+            Outcome::Refused(
+                "Saved, but nothing runs here. Restricted threads no longer exist.".into(),
+            )
         }
         Ok(reply) if reply.status == 409 => Outcome::WindowConflict,
         Ok(reply) if matches!(reply.status, 400 | 403 | 404 | 422) => Outcome::Refused(

@@ -1,9 +1,9 @@
 //! Test-only bridge for the task ledger tests (`crate::ledger`): an owner
 //! session, extra conversations, attributed messages and running Deep turns,
-//! built with the same fixtures the agent-timer and thread-ask tests use.
+//! built with the same fixtures the agent-timer tests use.
 use super::observation_tests::input;
 use super::tests::{setup, Case};
-use super::thread_asks::tests::{conversation, finish, finish_parts, grant, next_turn};
+use super::turn_fixture::{conversation, finish, finish_parts, next_turn};
 use crate::Store;
 use orkestr_v2_application::runtime::{
     InboxClaim, NativeSessionConfirmation, ProviderAdmission, ProviderEvent, RuntimeStore,
@@ -301,26 +301,6 @@ impl LedgerCase {
             )
             .await
             .unwrap();
-    }
-    /// A thread ask from the running turn of `c` to `target`, with a fresh
-    /// thread-ask grant of `c`.
-    pub(crate) async fn thread_ask(
-        &self,
-        c: &ConversationId,
-        target: &ConversationId,
-    ) -> Result<(), crate::ResourceError> {
-        let grant = grant(&self.case, c, None).await;
-        let request = orkestr_v2_contracts::ThreadAskRequest {
-            request_key: "ledger-ask".into(),
-            target_conversation_id: target.clone(),
-            text: "Synthetic question".into(),
-            handoff: None,
-        };
-        self.case
-            .store
-            .create_thread_ask(&grant, c, &request, true)
-            .await
-            .map(|_| ())
     }
     pub(crate) async fn finish(self) {
         self.case.store.close().await;

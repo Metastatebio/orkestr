@@ -47,8 +47,6 @@ pub struct Input {
 /// How an input was edited or removed. `Input::text` already shows the result.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct InputRevisions {
-    /// The server would accept an edit or removal of this message.
-    pub can_revise: bool,
     /// The revision the owner is looking at (0: the original).
     pub revision: i64,
     pub edited_from: Option<MessageRevisionSource>,
@@ -288,7 +286,6 @@ impl From<&Message> for Input {
             text,
             reply_to: value.reply_to.clone(),
             revisions: InputRevisions {
-                can_revise: state.is_some_and(|state| state.can_revise) && !deleted,
                 revision: latest.map_or(0, |latest| latest.revision),
                 edited_from: latest
                     .filter(|latest| latest.kind == MessageRevisionKind::Edit)

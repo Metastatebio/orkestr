@@ -31,7 +31,7 @@ async fn revise(lab: &Lab, message: Uuid, text: Option<&str>) -> Uuid {
     };
     let (adapter, owner) = (lab.case.adapter(), lab.case.owner());
     lab.store()
-        .revise_owner_message(adapter, owner, &lab.c, &MessageId(message), &request)
+        .seed_revision(adapter, owner, &lab.c, &MessageId(message), &request)
         .await
         .unwrap()
         .notice_message_id

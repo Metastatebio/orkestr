@@ -99,33 +99,6 @@ async fn whatsapp_goals_footer_counts_open_local_requests_and_goal_directions_on
         201
     );
 
-    let other = another_conversation(&case).await;
-    let secret = "1".repeat(64);
-    case.state
-        .store
-        .create_scoped_service_credential(
-            &format!("browser:{}", case.cookie),
-            "synthetic-hash",
-            "sample coordinator",
-            &secret,
-            Some(&other),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let other_card = json!({"command_id":"other","command":{
-        "kind":"request.open","request_key":"coord:other","request_kind":"information",
-        "question":"Which sample?","after_answer":"Use the sample."}});
-    let (status, reply) = send(
-        &case.state,
-        "POST",
-        &format!("/api/v2/conversations/{other}/ledger/coordinator-commands"),
-        &[&bearer(&secret)],
-        &other_card.to_string(),
-    )
-    .await;
-    assert_eq!(status, 201, "{reply}");
-
     let before = read(&case, &session).await;
     let proposal_ref = &proposal["request"]["short_ref"];
     let ordinary_ref = &ordinary["request"]["short_ref"];

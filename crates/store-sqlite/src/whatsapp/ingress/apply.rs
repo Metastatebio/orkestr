@@ -281,7 +281,6 @@ async fn apply_revision(
         conversation,
         &MessageId(crate::parse(target)?),
         &request,
-        None,
     )
     .await;
     match result {

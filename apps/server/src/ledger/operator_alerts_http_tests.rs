@@ -125,13 +125,6 @@ async fn operator_alerts_http_auth_matrix() {
         .0,
         401
     );
-    let coordinator_answers = case.path("/ledger/coordinator-answers");
-    assert_eq!(
-        send(&case.state, "GET", &coordinator_answers, &[&alerts], "")
-            .await
-            .0,
-        401
-    );
     assert_eq!(
         send(
             &case.state,

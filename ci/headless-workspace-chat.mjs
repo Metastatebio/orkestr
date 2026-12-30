@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { A } from './headless-workspace-mock.mjs';
-import { trackerScenario } from './headless-tracker.mjs';
 import { webQuote } from './headless-web-quote.mjs';
 
 export function chatScenarios({ page, state, text, waitText, clickText, openDrawer, screenshot, clickWithin, until, composerValue, noHorizontalScroll, transcript }) {
@@ -15,7 +14,6 @@ export function chatScenarios({ page, state, text, waitText, clickText, openDraw
       assert.equal(await page.$eval('.intelligence-tools', el => [...el.querySelectorAll('summary')]
         .some(s => s.textContent.includes('Fast'))), false);
     }],
-    ['tracker-guided', async label => trackerScenario({page,state,conversation:A,label,screenshot})],
     ['composer-tools', async label => {
       await page.waitForSelector('#composer');
       assert.equal(await page.$('.message-files'),null,'plain messages must not show attachment loading placeholders');
@@ -301,7 +299,7 @@ export function chatScenarios({ page, state, text, waitText, clickText, openDraw
       await page.waitForSelector('#composer');
     }],
     ['tabs', async () => {
-      for (const [tab, expected] of [['Execution details', 'Provider'], ['Projects', 'Create project'], ['Schedules', 'New timer'], ['Memory', 'Optional saved facts'], ['Chat', 'Message']]) {
+      for (const [tab, expected] of [['Execution details', 'Provider'], ['Projects', 'Create project'], ['Schedules', 'New timer'], ['Chat', 'Message']]) {
         await clickText(tab);
         await waitText(expected);
       }

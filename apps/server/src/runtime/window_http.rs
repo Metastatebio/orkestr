@@ -48,7 +48,7 @@ pub(crate) async fn admit(
     if !input.is_valid() {
         return Err(invalid());
     }
-    // A restricted thread's model runs only through the broker, never in a window.
+    // A conversation that was a restricted thread never starts ordinary work.
     if state
         .store
         .is_restricted_conversation(&conversation)
@@ -58,7 +58,7 @@ pub(crate) async fn admit(
         return Err(Error(
             StatusCode::CONFLICT,
             "restricted_conversation",
-            "Restricted threads do not use execution windows",
+            "Restricted threads no longer exist; nothing runs in this conversation",
         ));
     }
     // The task owns admission and startup across HTTP disconnect/cancellation.
@@ -308,7 +308,7 @@ pub(crate) async fn handoff_provider(
         return Err(Error(
             StatusCode::CONFLICT,
             "restricted_conversation",
-            "Restricted conversations cannot change native window providers",
+            "Restricted threads no longer exist; nothing runs in this conversation",
         ));
     }
     let controller = state.window_controller.clone().ok_or(Error(

@@ -25,7 +25,7 @@ async fn revise(lab: &Lab, message: Uuid, key: &str, text: Option<&str>) -> Uuid
     };
     let receipt = lab
         .store()
-        .revise_owner_message(
+        .seed_revision(
             lab.case.adapter(),
             lab.case.owner(),
             &lab.c,
@@ -118,7 +118,7 @@ async fn a_browser_edit_cannot_bind_by_claiming_to_be_a_whatsapp_edit() {
     ] {
         let receipt = lab
             .store()
-            .revise_owner_message(
+            .seed_revision(
                 lab.case.browser(),
                 lab.case.owner(),
                 &lab.c,

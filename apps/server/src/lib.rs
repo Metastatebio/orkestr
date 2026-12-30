@@ -17,7 +17,6 @@ mod runtime;
 mod status;
 mod task;
 mod timer;
-mod tracker;
 mod whatsapp;
 #[cfg(unix)]
 pub use whatsapp::automatic_reply_transport;
@@ -25,8 +24,8 @@ pub use whatsapp::automatic_reply_transport;
 pub use whatsapp::route as whatsapp_route;
 
 use capability::{
-    app_links_http, google_connect, intelligence_http, local_files_http, mcp_oauth, memory_service,
-    sites_http, workspace_files_http,
+    app_links_http, google_connect, intelligence_http, local_files_http, mcp_oauth, sites_http,
+    workspace_files_http,
 };
 pub use conversation::thread_icons;
 use conversation::{
@@ -44,7 +43,6 @@ use desktop::{
     desktop_open_http, desktop_owner_actions_http, desktop_page, desktop_proxy_http,
     desktop_reservation_http, desktop_sharing_http,
 };
-pub use http::restricted_http;
 use http::{
     auth, auth_limits, credentials_http, owner_password, response_shaping, routes,
     service_credentials, static_ui, vault_http,
@@ -53,8 +51,7 @@ use ledger::ledger_http;
 pub use ledger::{ledger_binding_task, ledger_observer};
 use legacy::v1_links;
 use message::{
-    agent_attachments_http, attachment_transfer, encrypted_upload_http, message_revisions_http,
-    message_times_http,
+    agent_attachments_http, attachment_transfer, encrypted_upload_http, message_times_http,
 };
 pub use message::{attachment_keys_http, encrypted_upload_ingest, message_attachments};
 pub use native::{claude_execution, owned_children};
@@ -71,17 +68,11 @@ use runtime::{
 pub use status::{host_metrics, live_map, observability};
 use status::{live, resource_health};
 use task::{
-    accepted_results_http, task_center_enrollment_http, task_center_http, thread_asks_http,
-    worker_discovery,
+    accepted_results_http, task_center_enrollment_http, task_center_http, worker_discovery,
 };
 pub use task::{worker_execution, worker_tasks};
 use timer::{agent_timers_http, timer_lifecycle};
 pub use timer::{timer_bootstrap, timer_http};
-pub use tracker::tracker_scan_pool;
-use tracker::{
-    tracker_actions_http, tracker_automation_http, tracker_http, tracker_mail_runtime,
-    tracker_mail_sources,
-};
 pub use whatsapp::ingress_peer::{
     serve_whatsapp_ingress_peer, serve_whatsapp_ingress_peer_reporting, RefusalReports,
 };
@@ -115,7 +106,6 @@ mod window_runtime;
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
-    tracker_mail: Arc<tracker_mail_runtime::TrackerMailRuntime>,
     executions: execution_registry::ExecutionRegistry,
     fast_executions: execution_registry::ExecutionRegistry,
     window_handles: Option<window_runtime::handles::Handles>,
@@ -146,8 +136,6 @@ pub struct AppState {
     whatsapp_leaf: Option<whatsapp::leaf_link::LeafHandle>,
     /// Whether this installation can run a conversation's turns on Claude.
     claude_turns: bool,
-    /// Restricted-thread broker task and its endpoints (private configuration).
-    restricted: Option<Arc<restricted_http::RestrictedRuntime>>,
     /// Operator deploy drain shared by window admission and timer fires.
     deploy_drain: Arc<deploy_drain::DeployDrain>,
     /// Root-recorded release interruptions (ORK-792); unconfigured by default.
@@ -211,9 +199,6 @@ impl AppState {
     /// The process-wide deploy drain (inert until bound to a home directory).
     pub fn deploy_drain(&self) -> Arc<deploy_drain::DeployDrain> {
         self.deploy_drain.clone()
-    }
-    pub async fn shutdown_tracker_reads(&self) -> Result<(), &'static str> {
-        self.tracker_mail.shutdown().await
     }
     pub async fn shutdown_beta_window(&self) -> Result<(), &'static str> {
         match &self.window_controller {
@@ -425,13 +410,12 @@ impl AppState {
         )
     }
     /// The controller of each timer supervisor lifecycle: the deploy drain's
-    /// pause, tracker mail, the release cuts this process accepted (ORK-902,
+    /// pause, the release cuts this process accepted (ORK-902,
     /// for the ledger pass) and window dispatch.
     pub(crate) fn durable_controller(
         &self,
     ) -> impl Fn(Store) -> timer_http::durable::DurableTimerController + Send + 'static {
         let drain = self.deploy_drain.clone();
-        let tracker_mail = self.tracker_mail.clone();
         let cut_releases = self.cut_releases.clone();
         let window = self.window_controller.as_ref().map(Arc::downgrade);
         let home = self.weekly_overview_home.clone();
@@ -441,7 +425,6 @@ impl AppState {
             // A deploy drain defers fires: due occurrences stay due in Core.
             let mut controller = timer_http::durable::DurableTimerController::new(supervisor)
                 .with_pause(Arc::new(move || drain.is_draining()))
-                .with_tracker_mail(tracker_mail.clone())
                 .with_weekly_overview(home.as_deref().map(|home| {
                     timer_http::weekly_overview::WeeklyOverviewCheck::at(home, &origin)
                 }))
@@ -482,7 +465,6 @@ impl AppState {
         let deploy_drain = Arc::<deploy_drain::DeployDrain>::default();
         Ok(Self {
             timers: timer_http::DurableOwnerController::new(store.clone()),
-            tracker_mail: Arc::new(tracker_mail_runtime::TrackerMailRuntime::new()?),
             store,
             executions: execution_registry::ExecutionRegistry::default(),
             fast_executions: execution_registry::ExecutionRegistry::default(),
@@ -515,7 +497,6 @@ impl AppState {
             weekly_overview_home: None,
             workspace_reader: None,
             claude_turns: false,
-            restricted: None,
             deploy_drain,
             release_interruptions: None,
             cut_releases: Arc::default(),
@@ -818,7 +799,7 @@ pub fn whatsapp_egress_blockers() -> Vec<&'static str> {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_revisions_v1","message_retries_v1","thread_asks","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity(),"cut_turns":state.cut_turns()})) }))
+        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_retries_v1","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity(),"cut_turns":state.cut_turns()})) }))
         .route("/api/v2/setup",get(auth::setup_status).post(auth::setup))
         .route("/api/v2/session",post(auth::session))
         .route("/api/v2/machine/session",post(auth::session))
@@ -871,11 +852,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v2/conversations/{id}/inputs/{input}/retire",post(retired_inputs::retire))
         .route("/api/v2/conversations/{id}/inputs/{input}/settle-stale",post(retired_inputs::settle_stale))
         .route("/api/v2/conversations/{id}/messages",post(routes::message))
-        .route("/api/v2/conversations/{id}/messages/{message}/revisions",get(message_revisions_http::history).post(message_revisions_http::revise))
         .route("/api/v2/conversations/{id}/events",get(routes::events))
         .merge(timer_http::routes(state.timers.clone()))
         .nest("/api/v2",attachment_transfer::router())
-        .merge(memory_service::router(state.clone()))
         .merge(archived_history_http::router())
         .merge(source_receipts_http::router())
         .merge(source_intake_http::router())
@@ -902,11 +881,7 @@ pub fn router(state: AppState) -> Router {
         .merge(attachment_keys_http::router())
         .merge(message_times_http::router())
         .merge(conversation_posts_http::router())
-        .merge(tracker_http::router())
-        .merge(tracker_actions_http::router())
-        .merge(tracker_automation_http::router())
         .merge(thread_icons::router())
-        .merge(thread_asks_http::router())
         .merge(local_files_http::router())
         .merge(agent_timers_http::router())
         .merge(ledger_http::router())
@@ -917,7 +892,6 @@ pub fn router(state: AppState) -> Router {
         .merge(whatsapp_chats_http::router())
         .merge(whatsapp::device_link::router())
         .merge(whatsapp::presentation_http::router())
-        .merge(restricted_http::router())
         .merge(vault_http::router())
         .merge(credentials_http::router())
         .merge(google_connect::router())
@@ -928,7 +902,7 @@ pub fn router(state: AppState) -> Router {
         .merge(live::router())
         // Labels each matched request with its route template for logs and metrics.
         .route_layer(middleware::from_fn(observability::record_route))
-        .fallback(|| async { Error(StatusCode::NOT_FOUND,"not_found","Endpoint not found") })
+        .fallback(|uri: axum::http::Uri| async move { http::removed::unknown_endpoint(uri.path()) })
         .layer(DefaultBodyLimit::max(40 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(),guard))
         .layer(middleware::from_fn(response_shaping::shape))

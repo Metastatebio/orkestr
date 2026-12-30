@@ -113,7 +113,6 @@ pub(super) async fn scan(c: &mut Conn, owner: &str, now: i64) -> Result<(Counter
     .await
     .map_err(unavailable)?;
     hash.update(last_turn_event.to_le_bytes());
-    super::super::work::hash_ask_receipts(c, owner, &mut hash).await?;
     Ok((counters, hash))
 }
 

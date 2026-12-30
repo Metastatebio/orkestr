@@ -435,7 +435,7 @@ async fn operator_password_recovery_ends_every_subscription_of_the_owner() {
 }
 
 /// A second owner on the same store (production setup is a singleton; the
-/// fixture bypasses only that CHECK, as tracker/review_annotation_tests.rs does).
+/// fixture bypasses only that CHECK).
 async fn second_owner(store: &Store) -> OwnerId {
     let second = OwnerId(Uuid::new_v4());
     let mut conn = store.pool.acquire().await.unwrap();

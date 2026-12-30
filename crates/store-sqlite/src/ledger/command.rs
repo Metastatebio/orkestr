@@ -65,9 +65,6 @@ impl Ctx<'_> {
         match self.caller {
             Caller::Agent {
                 conversation: own, ..
-            }
-            | Caller::Coordinator {
-                conversation: own, ..
             } => {
                 if own.to_string() != conversation {
                     return Err(ResourceError::NotFound);
@@ -133,9 +130,7 @@ fn permitted(caller: &Caller, command: &LedgerCommand) -> Result<()> {
         ) => Ok(()),
         (_, C::RequestLinkTask(_)) => Err(ResourceError::Unauthorized),
         (_, C::GoalSet(_)) => super::goals::authorize_set(caller),
-        (Caller::Coordinator { .. }, C::RequestOpen(_) | C::RequestCancel(_)) => Ok(()),
-        (Caller::Coordinator { .. }, _)
-        | (
+        (
             Caller::Owner { .. },
             C::RequestStage(_) | C::RequestAdoptQuestion(_) | C::WorkUnassigned(_),
         ) => Err(ResourceError::Unauthorized),
@@ -278,12 +273,6 @@ async fn apply_validated(
     let digest = command_digest(&envelope.command)?;
     if let Some(receipt) = replay(c, &ctx.owner, &scope, ctx.command_id, &digest).await? {
         return Ok(Applied::Replay(receipt));
-    }
-    if matches!(
-        (caller, &envelope.command),
-        (Caller::Coordinator { .. }, C::RequestOpen(_))
-    ) {
-        super::coordinator::check_open_rate(c, &ctx, &scope).await?;
     }
     let mut owner_edit_effect = EditEffect::None;
     let receipt = match &envelope.command {

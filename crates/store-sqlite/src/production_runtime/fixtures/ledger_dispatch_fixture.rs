@@ -1,6 +1,6 @@
 //! Test-only: a ledger test's next Deep turn, and what its consumed dispatch carries: the
 //! ledger enrollment and the turn text.
-use super::super::thread_asks::tests::ready_in;
+use super::super::turn_fixture::ready_in;
 use super::super::{ConsumedProviderDispatch, ExecutionConsumption};
 use super::LedgerCase;
 use orkestr_v2_application::runtime::{DispatchClaimResult, RuntimeStore};

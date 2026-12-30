@@ -57,8 +57,7 @@ class GrantToolRedirects(unittest.TestCase):
         yield 'local_files', lambda m: m.Client(self.url, CONVERSATION, GRANT), \
             lambda c: c.status('r1'), 'LocalFilesError'
         yield 'reply_attach', lambda m: m.Client(self.url, CONVERSATION, GRANT), attach, 'AttachError'
-        yield 'thread_ask', lambda m: m.Client(self.url, CONVERSATION, GRANT), lambda c: c.targets(), 'AskError'
-        yield 'thread_ask_provision', lambda m: m.Api(self.url), lambda c: c.directory(), 'ProvisionError'
+        yield 'agent_timer_provision', lambda m: m.Api(self.url), lambda c: c.directory(), 'ProvisionError'
 
     def test_every_grant_tool_reports_unexpected_redirect_without_following(self):
         for name, build, act, error_name in self.cases():

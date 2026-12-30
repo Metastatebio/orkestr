@@ -16,13 +16,12 @@ What is planned: [task list, goals, automation](roadmap.md).
 
 ## Use it
 
-- Chats: [sidebar](v2/conversation-sidebar.md), [settings and desktops of a chat](v2/conversation-resources.md), [posts](v2/conversation-posts.md), [ask another chat](v2/thread-asks.md), [hand over work](v2/thread-work-handoffs.md)
+- Chats: [sidebar](v2/conversation-sidebar.md), [settings and desktops of a chat](v2/conversation-resources.md), [posts](v2/conversation-posts.md)
 - Goals and tasks: [task ledger](v2/task-ledger-architecture.md), [where the work of a chat is shown](v2/thread-work-interface.md), [questions to you](v2/thread-native-decisions.md)
 - Timers: [calendar timers](v2/calendar-timers.md), [timers an agent sets](v2/agent-timers.md), [timers in the web app](v2/ui-timers.md)
 - Files: [files panel](v2/workspace-files.md), [viewer](v2/file-viewer.md), [folder on your computer](v2/local-files.md), [encrypted uploads](v2/encrypted-browser-uploads.md), [encryption at rest](v2/attachment-encryption.md)
 - Logins: [credentials](v2/credentials.md), [vault](v2/vault.md)
-- [Inbox and alerts](v2/operator-alerts.md), [apps page](v2/app-links.md), [sites](v2/sites.md), [memory](v2/memory-service-api.md)
-- Job tracker: [data and API](v2/tracker-store-api.md), [mail scan](v2/tracker-scan-actions.md)
+- [Inbox and alerts](v2/operator-alerts.md), [apps page](v2/app-links.md), [sites](v2/sites.md)
 
 ## WhatsApp
 

@@ -234,61 +234,6 @@ async fn lapsed_deep_and_lost_fast_close_the_window_failed_and_resume_it() {
     );
 }
 
-/// That shape written by a schema-53 release: upgrading changes
-/// no row, then the lapsed Worker settles and the proposal is accepted.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn schema53_lapsed_worker_settles_after_upgrade() {
-    let _real = crate::test_template::real_migrations();
-    let b = workbench_with(WorkerEnd::Running).await;
-    let w = &b.p.w;
-    let window = w.status.window_id;
-    expire(&w.f.store, &b.worker).await;
-    super::upgrade::downgrade_to_schema53(&w.f.store).await;
-    assert_eq!(
-        count(&w.f.store, "SELECT max(version) FROM _sqlx_migrations").await,
-        53
-    );
-    let before = fixtures::snapshot(&w.f.store).await;
-    let fresh = restart_window(w, window, 1).await;
-    assert_eq!(
-        count(&fresh, "SELECT max(version) FROM _sqlx_migrations").await,
-        sqlx::migrate!("./migrations")
-            .iter()
-            .last()
-            .unwrap()
-            .version
-    );
-    assert_eq!(
-        before,
-        fixtures::snapshot(&fresh).await,
-        "upgrade changes no row"
-    );
-    for table in ["production_run_lapses", "production_lapsed_retirements"] {
-        assert_eq!(
-            count(&fresh, &format!("SELECT count(*) FROM {table}")).await,
-            0
-        );
-    }
-    assert_eq!(
-        settle(&fresh, w, window, 1).await,
-        vec![b.worker.run.run_id.clone()]
-    );
-    accept(&fresh, w, &b.p.fast, &b.p.fast_done).await;
-    accept(&fresh, w, &b.p.deep, &b.p.deep_done).await;
-    assert_eq!(
-        reconcile(&fresh, w, Decision::AbandonUnaccepted, Actor::Owner)
-            .await
-            .unwrap()
-            .outcome,
-        Outcome::Accepted
-    );
-    assert!(sqlx::query("PRAGMA foreign_key_check")
-        .fetch_all(&fresh.pool)
-        .await
-        .unwrap()
-        .is_empty());
-}
-
 /// The Deep proposed while its Worker was still in native
 /// setup. No delegation can be admitted under a proposed parent, so the task
 /// never runs. It must end visibly as failed, and its confirmed (unused)

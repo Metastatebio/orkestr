@@ -369,21 +369,6 @@ impl CoreView for StoreView<'_> {
         }))
     }
 
-    async fn thread_ask_inputs(&self, after_sequence: i64, limit: u16) -> ViewResult<Value> {
-        let value = self
-            .store
-            .thread_ask_reply_inputs(
-                self.credential,
-                &self.owner,
-                &self.conversation,
-                after_sequence,
-                limit,
-            )
-            .await
-            .map_err(|_| ViewError::status(503, "thread_ask_unavailable"))?;
-        json(value)
-    }
-
     async fn snapshot(&self, after: Option<i64>, limit: u16) -> ViewResult<Value> {
         let snapshot = IntakeStore::snapshot(
             self.store,

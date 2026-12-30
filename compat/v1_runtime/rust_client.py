@@ -503,7 +503,6 @@ class RustClient:
                 "/intelligence": (), "/held-inputs": ("after_sequence", "limit", "message_id"), "/window/queue": (), "/events": ("after", "limit"),
                 "/timer-inputs": ("after_sequence", "limit", "include"), "/settings": ("include_goal_footer", "include_default_model"),
                 "/posts": ("pending", "limit"),
-                "/thread-ask-inputs": ("after_sequence", "limit"),
                 "/ledger/whatsapp/tasks": (), "/ledger/whatsapp/goals": ()}
         payload = path.path.startswith("/payloads/") and identity(path.path[10:])
         post_ack = (method == "POST" and path.path.startswith("/posts/") and
@@ -515,11 +514,9 @@ class RustClient:
                             identity(path.path[19:]))
         retire = (method == "POST" and path.path.startswith("/inputs/") and path.path.endswith("/retire") and
                   identity(path.path[8:-7]))
-        revision = (method == "POST" and path.path.startswith("/messages/") and path.path.endswith("/revisions") and
-                    identity(path.path[10:-10]))
         require((method == "GET" and (path.path in read or payload or steering or agent_attachment)) or
                 (method == "POST" and path.path == "/ledger/whatsapp/goals/commands") or
-                post_ack or retire or revision or
+                post_ack or retire or
                 (method == "POST" and path.path in ("/messages", "/window", "/accept", "/settings/render", "/ledger/whatsapp-footer",
                                                     "/ledger/whatsapp/tasks/sources", "/ledger/whatsapp/tasks/commands",
                                                     "/ledger/whatsapp/goals/sources", "/ledger/whatsapp/goals/commands",

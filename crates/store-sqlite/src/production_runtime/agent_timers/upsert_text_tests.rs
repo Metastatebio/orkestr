@@ -2,7 +2,7 @@
 //! unfinished) can change the text of its next firing, without fencing that
 //! run, without moving the planned occurrence and without duplicating runs.
 use super::super::super::observation_tests::input;
-use super::super::super::thread_asks::tests::{finish, owner_input};
+use super::super::super::turn_fixture::{finish, owner_input};
 use super::*;
 use crate::timers::authority::TEST_TIMER_CLOCK_MS;
 

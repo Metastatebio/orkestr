@@ -295,11 +295,6 @@ async fn every_kind_of_answer_sends_its_table_as_files() {
             "Continued the task. See /srv/out.txt",
         ),
         (
-            "thread ask answer",
-            "thread_ask_answer",
-            "The research desk says yes.",
-        ),
-        (
             "web answer routine=False scrub=True",
             "web_answer",
             "Deploy is fine. See /var/log/deploy.txt\n[orkestr-attachment \
@@ -353,7 +348,6 @@ async fn answers_sent_before_get_no_files_after_a_restart() {
             "ledger continuation",
             "Continued the task. See /srv/out.txt",
         ),
-        ("thread ask answer", "The research desk says yes."),
         ("own message and correction", "Noted the correction."),
     ] {
         let c = Case::new(true).await;

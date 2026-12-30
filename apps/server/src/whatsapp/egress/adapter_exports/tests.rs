@@ -149,8 +149,6 @@ fn web_outputs_match_the_pinned_adapter() {
         let watch = Watch {
             message_id: message_id.to_owned(),
             excerpt: web_excerpt(&text),
-            thread_name: None,
-            thread_ask: false,
             internal_context: false,
         };
         let exports = case["exports"].as_array().unwrap();
@@ -188,53 +186,33 @@ fn web_outputs_match_the_pinned_adapter() {
 }
 
 #[test]
-fn thread_ask_and_task_updates_match_the_pinned_adapter() {
+fn task_updates_match_the_pinned_adapter() {
     let fixture = fixture();
     let goals = fixture["goals_line"].as_str();
-    for (index, case) in fixture["thread_asks"]
+    for (index, case) in fixture["task_updates"]
         .as_array()
         .unwrap()
         .iter()
         .enumerate()
     {
         let message_id = case["message_id"].as_str().unwrap();
-        let (watch, audience, answer) = match case["target_name"].as_str() {
-            Some(name) => (
-                Watch::thread_ask(message_id, name),
-                Audience { scrub_paths: false },
-                "The other thread answered.".to_owned(),
-            ),
-            None => (
-                Watch {
-                    message_id: message_id.to_owned(),
-                    excerpt: case["internal_excerpt"].as_str().unwrap().to_owned(),
-                    thread_name: None,
-                    thread_ask: false,
-                    internal_context: true,
-                },
-                Audience { scrub_paths: true },
-                format!("Internal answer {}", fixture["paths"].as_str().unwrap()),
-            ),
+        let watch = Watch {
+            message_id: message_id.to_owned(),
+            excerpt: case["internal_excerpt"].as_str().unwrap().to_owned(),
+            internal_context: true,
         };
-        let progress_text = if watch.internal_context {
-            "Internal progress."
-        } else {
-            "Progress from the other thread."
-        };
+        let audience = Audience { scrub_paths: true };
+        let answer = format!("Internal answer {}", fixture["paths"].as_str().unwrap());
         let exports = case["exports"].as_array().unwrap();
         let progress = web_progress(
             &watch,
-            if watch.internal_context {
-                "payload-3"
-            } else {
-                "payload-2"
-            },
-            progress_text,
+            "payload-3",
+            "Internal progress.",
             audience,
             ExportIdentity::default(),
         );
         assert_export(
-            &format!("thread ask {index} progress"),
+            &format!("task update {index} progress"),
             &progress,
             &exports[0],
         );
@@ -247,6 +225,6 @@ fn thread_ask_and_task_updates_match_the_pinned_adapter() {
             goals,
             ExportIdentity::default(),
         );
-        assert_export(&format!("thread ask {index} answer"), &answer, &exports[1]);
+        assert_export(&format!("task update {index} answer"), &answer, &exports[1]);
     }
 }

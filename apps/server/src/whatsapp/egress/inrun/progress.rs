@@ -263,7 +263,7 @@ pub fn web_progress_payload<'a>(
 }
 
 /// `Worker.web_progress` and `Ledger.web_progress`: one progress note of an
-/// awaited web, thread-ask or internal answer's running run.
+/// awaited web or internal answer's running run.
 pub fn web_progress(
     policy: Policy,
     watch: &mut WebWatchState,

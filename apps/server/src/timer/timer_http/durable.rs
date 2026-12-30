@@ -2,9 +2,13 @@
 //! No browser credentials, instruction cache, caller clock or HTTP dispatch port.
 use crate::observability::try_log_line;
 use orkestr_v2_application::runtime::RuntimeStoreError;
-use orkestr_v2_store_sqlite::timers::scan_action::TimerWorkKind;
-use orkestr_v2_store_sqlite::{timers::access::HistoryError, Store};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use orkestr_v2_store_sqlite::timers::{access::HistoryError, TimerWorkKind};
+use orkestr_v2_store_sqlite::Store;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -51,10 +55,7 @@ pub struct DurableTick {
     pub deferred: u32,
     /// Runs started by inbound trigger events.
     pub triggered: u32,
-    /// Typed mailbox actions; these admit no model or window work.
-    pub tracker_actions: u32,
     /// Cross-conversation requests queued, settled or returned (same authority).
-    pub thread_asks: u32,
     /// Task ledger system continuations admitted (same authority, ORK-896).
     pub ledger: u32,
 }
@@ -71,21 +72,15 @@ pub struct DurableTimerController {
     /// stay due in Core and fire on a later pass or in the next process.
     paused: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     weekly_overview: Option<super::weekly_overview::WeeklyOverviewCheck>,
-    tracker_mail: Option<Arc<crate::tracker_mail_runtime::TrackerMailRuntime>>,
-    scan_in_progress: Option<Uuid>,
+    /// Last logged refusal per namespace, so a lasting one is logged once.
+    alerts: BTreeMap<Uuid, &'static str>,
     timeout_retry: Option<Instant>,
-    /// Last logged thread-ask refusal, so a lasting one is logged once.
-    thread_ask_refusal: Option<String>,
     /// Last logged ledger pass refusal, likewise.
     ledger_refusal: Option<String>,
     goal_refusal: Option<String>,
     /// The release cuts this process accepted (ORK-902): the ledger pass
     /// admits nothing in a conversation they still hold inputs of.
     cut_releases: Option<Arc<crate::cut_release::CutReleases>>,
-    /// Rotation over open requests; process-local, never authority.
-    thread_ask_cursor: orkestr_v2_store_sqlite::ThreadAskCursor,
-    #[cfg(test)]
-    pub(crate) test_scan_delay: Option<Duration>,
     #[cfg(test)]
     pub(crate) test_trigger_delay: Option<(Duration, Arc<std::sync::atomic::AtomicBool>)>,
     /// Shortens SUPERVISOR_GRACE so the bound itself is testable in seconds.
@@ -114,16 +109,11 @@ impl DurableTimerController {
             wake: None,
             paused: None,
             weekly_overview: None,
-            tracker_mail: None,
-            scan_in_progress: None,
+            alerts: BTreeMap::new(),
             timeout_retry: None,
-            thread_ask_refusal: None,
             ledger_refusal: None,
             goal_refusal: None,
             cut_releases: None,
-            thread_ask_cursor: Default::default(),
-            #[cfg(test)]
-            test_scan_delay: None,
             #[cfg(test)]
             test_trigger_delay: None,
             #[cfg(test)]
@@ -137,13 +127,6 @@ impl DurableTimerController {
             #[cfg(test)]
             test_ledger_cuts: None,
         }
-    }
-    pub(crate) fn with_tracker_mail(
-        mut self,
-        runtime: Arc<crate::tracker_mail_runtime::TrackerMailRuntime>,
-    ) -> Self {
-        self.tracker_mail = Some(runtime);
-        self
     }
     /// Write the weekly goals overview when its setting asks for one.
     pub(crate) fn with_weekly_overview(
@@ -207,18 +190,12 @@ impl DurableTimerController {
             Ok(result) => result.map(|tick| (tick, true)),
             Err(_) => {
                 self.timeout_retry = Some(Instant::now() + RETRY_BASE);
-                if let Some(namespace) = self.scan_in_progress.take() {
-                    self.hold(namespace, Instant::now());
-                    self.alert(namespace, "tracker_scan_pass_timed_out");
-                    self.after = Some(namespace);
-                } else {
-                    // A scan may already have committed before triggers
-                    // exhausted this pass. Report no withdrawal or delivery.
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({"event":"timer_controller_pass_timeout","retry_after_ms":5000,"receipts_remain_authoritative":true})
-                    );
-                }
+                // Report no withdrawal or delivery: a run may already have
+                // been admitted before this pass ran out of time.
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"timer_controller_pass_timeout","retry_after_ms":5000,"receipts_remain_authoritative":true})
+                );
                 Ok((
                     DurableTick {
                         deferred: 1,
@@ -252,7 +229,7 @@ impl DurableTimerController {
             .supervisor
             .due_timer_scheduler_candidates(self.after, PAGE)
             .await?;
-        let mut next = next_cursor(&candidates);
+        let next = next_cursor(&candidates);
         let mut result = DurableTick::default();
         let now = Instant::now();
         for namespace in candidates {
@@ -277,38 +254,18 @@ impl DurableTimerController {
                 }
             };
             result.scanned += 1;
-            let kind = self.supervisor.timer_work_kind(&issuer, namespace).await;
-            let scan = matches!(kind, Ok(TimerWorkKind::TrackerScan));
-            if scan {
-                self.scan_in_progress = Some(namespace);
-            }
-            let admission = match kind {
-                Ok(TimerWorkKind::Instruction) => self
-                    .supervisor
-                    .admit_authorized_timer_turn(&issuer, namespace, self.queue_window)
-                    .await
-                    .map(|r| !r.duplicate),
-                Ok(TimerWorkKind::TrackerScan) => match &self.tracker_mail {
-                    Some(runtime) => {
-                        let result = runtime
-                            .run(&self.supervisor, &issuer, namespace)
-                            .await
-                            .map(|_| true);
-                        #[cfg(test)]
-                        if let Some(delay) = self.test_scan_delay.take() {
-                            tokio::time::sleep(delay).await;
-                        }
-                        result
-                    }
-                    None => {
-                        self.alert(namespace, "tracker_reader_not_configured");
-                        Err(HistoryError::Conflict)
-                    }
-                },
+            let admission = match self.supervisor.timer_work_kind(&issuer, namespace).await {
+                Ok(TimerWorkKind::Instruction) => {
+                    self.supervisor
+                        .admit_authorized_timer_turn(&issuer, namespace, self.queue_window)
+                        .await
+                }
                 Err(error @ (HistoryError::Unavailable | HistoryError::Unauthorized)) => {
                     return Err(error);
                 }
-                Err(_) => {
+                // A stored mail scan has no code that runs it any more: its
+                // occurrence stays held and the other timers go on.
+                Ok(TimerWorkKind::TrackerScan) | Err(_) => {
                     self.alert(namespace, "timer_work_kind_refused");
                     self.hold(namespace, now);
                     result.deferred += 1;
@@ -316,21 +273,14 @@ impl DurableTimerController {
                 }
             };
             match admission {
-                Ok(fresh) => {
+                Ok(receipt) => {
                     self.backoff.remove(&namespace);
-                    if scan {
-                        result.tracker_actions += 1;
-                    } else if fresh {
+                    if !receipt.duplicate {
                         result.admitted += 1;
                     }
                 }
                 // Concurrently disabled/stopped, Stop boundary changed or the
                 // window queue is full: hold with backoff, recreate nothing.
-                Err(_) if scan => {
-                    self.hold(namespace, now);
-                    self.alert(namespace, "tracker_scan_failed_occurrence_held");
-                    result.deferred += 1;
-                }
                 Err(
                     HistoryError::Conflict | HistoryError::NotFound | HistoryError::Unavailable,
                 ) => {
@@ -339,42 +289,12 @@ impl DurableTimerController {
                 }
                 Err(error) => return Err(error),
             }
-            // At most one bounded I/O wait per five-second pass. Rotate after
-            // this namespace even if the read is held, so other work stays fair.
-            if scan {
-                self.scan_in_progress = None;
-                next = Some(namespace);
-                break;
-            }
             // Issuer drops here; no instruction or credential is retained locally.
         }
         self.after = next;
         self.triggers(&mut result, now).await?;
         if let Some(check) = &mut self.weekly_overview {
             check.run(&self.supervisor).await;
-        }
-        let mut asked = false;
-        match self
-            .supervisor
-            .advance_thread_asks(self.queue_window, &mut self.thread_ask_cursor)
-            .await
-        {
-            Ok(tick) => {
-                result.thread_asks = tick.queued + tick.settled + tick.returned;
-                asked = tick.queued + tick.returned > 0;
-                self.thread_ask_refusal = None;
-            }
-            // Never stops timers: requests stay durable and retry next pass.
-            Err(error) => {
-                let reason = format!("{error:?}");
-                if self.thread_ask_refusal.as_deref() != Some(reason.as_str()) {
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({"event":"thread_ask_pass_refused","reason":reason,"requests_remain_durable":true})
-                    );
-                    self.thread_ask_refusal = Some(reason);
-                }
-            }
         }
         let release_cuts = self.release_cuts();
         #[cfg(test)]
@@ -388,7 +308,7 @@ impl DurableTimerController {
             &mut self.ledger_refusal,
         )
         .await;
-        if result.admitted + result.triggered + result.ledger > 0 || asked {
+        if result.admitted + result.triggered + result.ledger > 0 {
             if let Some(wake) = &self.wake {
                 wake();
             }
@@ -403,15 +323,18 @@ impl DurableTimerController {
         self.backoff
             .insert(namespace, (failures, now + retry_delay(failures)));
     }
-    fn alert(&self, namespace: Uuid, reason: &'static str) {
-        if let Some(runtime) = &self.tracker_mail {
-            runtime.alert(namespace, reason);
-        } else {
-            eprintln!(
-                "{}",
-                serde_json::json!({"event":"timer_work_refused","namespace":namespace,"reason":reason,"occurrence_held":true})
-            );
+    fn alert(&mut self, namespace: Uuid, reason: &'static str) {
+        if self.alerts.get(&namespace) == Some(&reason) {
+            return;
         }
+        if self.alerts.len() >= 256 && !self.alerts.contains_key(&namespace) {
+            self.alerts.pop_first();
+        }
+        self.alerts.insert(namespace, reason);
+        eprintln!(
+            "{}",
+            serde_json::json!({"event":"timer_work_refused","namespace":namespace,"reason":reason,"occurrence_held":true})
+        );
     }
     /// Runs for recorded inbound events (new message or email). Same fresh
     /// issuer, backoff and window queue as clock occurrences.

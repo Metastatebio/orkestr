@@ -16,10 +16,10 @@ Core: the local HTTP API (machine Bearer and browser cookie authentication), own
 | `src/conversation/`, `src/message/` | Conversation resources, sidebar, history, messages and attachments |
 | `src/runtime/`, `src/native/` | Run admission, steering, source receipts and native execution |
 | `src/owned_execution/`, `src/window_runtime/` | Owned process and execution window lifecycle |
-| `src/ledger/`, `src/task/` | Ledger routes, task center, thread asks and worker tasks |
+| `src/ledger/`, `src/task/` | Ledger routes, task center and worker tasks |
 | `src/desktop/`, `src/provider/` | Browser and desktop sessions, provider routing and quota |
 | `src/capability/` | Capability reads, registration, catalogs, local file access and Google connect (start, callback, vault grant) |
-| `src/timer/`, `src/tracker/` | Agent timers, scheduler lifecycle and mail tracker |
+| `src/timer/` | Agent timers and scheduler lifecycle |
 | `src/push/`, `src/whatsapp/` | Browser push and WhatsApp chat integration |
 | `src/deploy/`, `src/status/`, `src/legacy/` | Startup, release control, live status and V1 links |
 
@@ -31,7 +31,7 @@ child files live in the folder named after it.
 
 ## Depends on / used by
 
-Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`, `orkestr-v2-mail-reader`, `orkestr-v2-restricted`. Used by: `apps/ui` (HTTP only), `packaging/`, `provider-broker/`, `compat/`.
+Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`, `orkestr-v2-mail-reader`. Used by: `apps/ui` (HTTP only), `packaging/`, `provider-broker/`, `compat/`.
 
 ## Invariants
 

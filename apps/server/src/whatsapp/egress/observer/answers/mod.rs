@@ -1,6 +1,6 @@
 //! Accepted answers: replies to a person's input, timer and ledger
-//! continuation finals, owner web messages and their answers, returned
-//! thread-ask answers and task updates.
+//! continuation finals, owner web messages and their answers, and
+//! task updates.
 //!
 //! Each pass discovers new sources after the binding's switch sequence,
 //! then drives every awaited answer: it matches the source's runs by its
@@ -13,7 +13,6 @@
 pub mod accepted;
 mod apps;
 pub mod inputs;
-pub mod thread_ask;
 pub mod timers;
 pub mod web;
 
@@ -68,8 +67,7 @@ pub fn kind_of(id: &str) -> &'static Kind {
     kinds::kind(id).expect("registered answer kind")
 }
 
-/// An awaited answer of a web message, a returned thread-ask answer or an
-/// internal task update (the adapter's `web_watch` row).
+/// An awaited answer of a web message or an internal task update (the adapter's `web_watch` row).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Watch {
     pub message_id: String,
@@ -82,9 +80,6 @@ pub struct Watch {
     /// Recorded at mirror time for web messages: an operator note's silent
     /// answer is acknowledged with "Noted.".
     pub operator_note: Option<bool>,
-    /// The thread-ask ID and the answering thread's name.
-    pub thread_ask: Option<String>,
-    pub thread_name: Option<String>,
     pub internal_context: bool,
     /// The internal context is a host tool result or a note.
     pub host_result: bool,
@@ -99,8 +94,6 @@ impl Watch {
         adapter_exports::Watch {
             message_id: self.message_id.clone(),
             excerpt: self.excerpt.clone(),
-            thread_name: self.thread_name.clone(),
-            thread_ask: self.thread_ask.is_some(),
             internal_context: self.internal_context,
         }
     }
@@ -111,8 +104,6 @@ impl Watch {
             HOST_RESULT_ANSWER
         } else if self.internal_context {
             "task_update"
-        } else if self.thread_ask.is_some() {
-            "thread_ask_answer"
         } else if noted {
             "web_answer_noted"
         } else {
@@ -125,11 +116,10 @@ impl Watch {
 #[derive(Debug, Default)]
 pub struct State {
     pub web_cursor: Option<i64>,
-    pub thread_ask_cursor: Option<i64>,
     pub timer_cursor: Option<i64>,
     pub input_cursor: Option<i64>,
     pub local_cursor: Option<i64>,
-    /// Awaited web, thread-ask and task-update answers in adoption order.
+    /// Awaited web and task-update answers in adoption order.
     pub watches: Vec<Watch>,
     /// The last pass finished some of them, or moved on in the messages or
     /// the journal, and the next can go on at once.
@@ -208,12 +198,11 @@ impl State {
 pub async fn emits<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Vec<Emit> {
     let mut out = Vec::new();
     state.errors.clear();
-    let steps: [&'static str; 7] = [
+    let steps: [&'static str; 6] = [
         "inputs",
         "local_inputs",
         "timers",
         "discover_web",
-        "thread_ask",
         "drive_web",
         "drive_timers",
     ];
@@ -223,7 +212,6 @@ pub async fn emits<V: CoreView>(pass: &Pass<'_, V>, state: &mut State) -> Vec<Em
             "local_inputs" => inputs::drive_local(pass, state).await,
             "timers" => timers::discover(pass, state).await,
             "discover_web" => web::discover(pass, state).await,
-            "thread_ask" => thread_ask::discover(pass, state).await,
             "drive_web" => web::drive(pass, state).await,
             _ => timers::drive(pass, state).await,
         };

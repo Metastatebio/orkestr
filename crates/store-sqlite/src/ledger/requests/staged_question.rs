@@ -23,9 +23,6 @@ pub(super) async fn stage(
     };
     let here = conversation.to_string();
     ctx.enter(c, &here).await?;
-    if super::coordinator::scoped_key(&draft.request_key) {
-        return Err(ResourceError::Conflict("ledger_coordinator_key_reserved"));
-    }
     if super::request_adoption::reserved_key(&draft.request_key) {
         return Err(ResourceError::Conflict(
             "ledger_question_source_key_reserved",

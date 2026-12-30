@@ -27,7 +27,6 @@ use std::{
 #[derive(Clone, PartialEq)]
 pub struct LiveContext {
     pub status: Option<ExecutionStatus>,
-    pub csrf: String,
     pub execution: Signal<Execution>,
 }
 
@@ -374,7 +373,6 @@ pub fn AcceptedReplies(
         .filter(|status| status.run_id.is_some())
         .and_then(|status| orkestr_v2_ui::live_answer::working_line(status.phase));
     let times_now = times.read();
-    let input_csrf = live.as_ref().map(|context| context.csrf.clone());
     rsx! { section { class: if inline { "chat-transcript" } else { "accepted-history" }, "aria-label":"Accepted replies",
         if !inline { h2 { "Accepted replies" } }
         if question_unavailable { p { role: "status", "The original question is unavailable in this thread." } }
@@ -394,14 +392,14 @@ pub fn AcceptedReplies(
                         id: anchor, tabindex: can_reply.then_some("-1"), "data-replyable": "{can_reply}",
                         match &row {
                             Row::Input(input) => rsx! { crate::chat_input_view::ChatInput {
-                                input: input.clone(), id: id.clone(), inline, csrf: input_csrf.clone(), session_scope, onexpired,
+                                input: input.clone(), id: id.clone(), inline, session_scope,
                                 quote_target: input.reply_to.as_ref().and_then(|quote| chat_timeline::loaded_quote_target(quote, &loaded_targets)).map(str::to_owned)
                             } },
-                            Row::Reply(reply) => rsx! { AcceptedReply { conversation:id.clone(), row:reply.clone(), session_scope, onexpired, can_reply, focus: question_anchor.clone(),
+                            Row::Reply(reply) => rsx! { AcceptedReply { conversation:id.clone(), row:reply.clone(), session_scope, can_reply, focus: question_anchor.clone(),
                                 answer: answers.get(&reply.acceptance_sequence).cloned().unwrap_or(Answer::Loading) } },
-                            Row::Post(post) => rsx! { crate::conversation_posts_view::PostBubble { conversation: id.clone(), post: post.clone(), can_reply, onexpired } },
+                            Row::Post(post) => rsx! { crate::conversation_posts_view::PostBubble { conversation: id.clone(), post: post.clone(), can_reply } },
                             Row::Update(update) => rsx! { crate::run_updates_view::UpdateBubble { conversation: id.clone(), update: update.clone(), can_reply,
-                                answer: update_answers.get(&update.sequence).cloned().unwrap_or(Answer::Loading), onexpired } },
+                                answer: update_answers.get(&update.sequence).cloned().unwrap_or(Answer::Loading) } },
                         }
                         if let Row::Post(post) = &row {
                             crate::message_time_view::MessageTime { at_ms: post.created_ms, now_ms: now() }
@@ -448,7 +446,6 @@ fn AcceptedReply(
     /// What the chat has read for this reply (ORK-797). Text once read stays.
     answer: Answer,
     session_scope: Signal<SessionScope>,
-    onexpired: EventHandler<()>,
 ) -> Element {
     let waiting = answer == Answer::Loading && !row.payload_removed && row.payload_id.is_some();
     // A quiet hint, and only when no text has come for a few seconds.
@@ -507,8 +504,7 @@ fn AcceptedReply(
                     }
                     crate::message_actions_view::MessageMenu { message_id: row.completion_event_id.to_string(),
                         copy: Some(display.clone()),
-                        reply: can_reply.then(|| crate::message_actions_view::ReplyTarget { draft_key: reply_conversation.clone(), composer: "composer".into(), author: chat_timeline::QuoteAuthor::Assistant, text: display }),
-                        onexpired }
+                        reply: can_reply.then(|| crate::message_actions_view::ReplyTarget { draft_key: reply_conversation.clone(), composer: "composer".into(), author: chat_timeline::QuoteAuthor::Assistant, text: display }) }
                     if let Some(anchor) = focus.as_ref().filter(|target| can_reply
                         && target.completion_event_id == row.completion_event_id
                         && target.acceptance_sequence == row.acceptance_sequence) {

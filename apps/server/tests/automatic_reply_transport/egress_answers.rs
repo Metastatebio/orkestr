@@ -140,7 +140,6 @@ async fn run_op<V: observer::CoreView>(
         "inputs" => answers::inputs::drive_inputs(pass, state).await,
         "timers" => answers::timers::discover(pass, state).await,
         "web" => answers::web::discover(pass, state).await,
-        "thread_ask" => answers::thread_ask::discover(pass, state).await,
         "drive_web" => answers::web::drive(pass, state).await,
         "drive_timers" => answers::timers::drive(pass, state).await,
         other => panic!("unknown op {other}"),
@@ -647,16 +646,6 @@ pub(super) fn accepted_input(view: &ReplayView, message: &str, answer: &str, ren
         200,
         json!({"messages": [], "last_sequence": 0, "next_cursor": null}),
     );
-    view.push(
-        key(
-            "GET",
-            "/thread-ask-inputs",
-            &[("after_sequence", "0".into()), ("limit", "20".into())],
-            None,
-        ),
-        200,
-        json!({"inputs": [], "last_sequence": 0}),
-    );
 }
 
 #[tokio::test]
@@ -1100,11 +1089,6 @@ async fn every_kind_of_answer_queues_its_file() {
             "ledger continuation",
             "ledger_continuation_final",
             "Continued the task. See /srv/out.txt",
-        ),
-        (
-            "thread ask answer",
-            "thread_ask_answer",
-            "The research desk says yes.",
         ),
     ];
     for (name, kind, answer) in expected {

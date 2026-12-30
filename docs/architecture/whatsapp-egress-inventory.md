@@ -115,7 +115,7 @@ footer (quota and queue lines).
 | `web_answer` | Acceptance of that message's Deep run | Matched runs, `/accepted-results`, payload | Reply settings, reply files, Needs you, goals line | Timer, parent `🖥️ (web) ↩ <excerpt>` | `uuid5(WEB, answer:<id>)`; after 5 h kept only while the message waits, its run works, or its answer was accepted in the last 5 h; dropped after a failed run |
 | `web_answer_noted` | That answer is silent and the message was an operator note | Same | `Noted.` | Timer | Same ID as `web_answer` |
 | `web_progress` | A new progress payload of that run (`progress_updates`, the first 3 at least 60 s apart, then the newest at most every 10 min) | Run status, payload | 3,500 characters, scrub | Timer `progress`, parent `🖥️ (web) progress: <excerpt>` | `uuid5(WEB, progress:<id>:<payload>)` |
-| `thread_ask_answer` | Acceptance of the turn a returned thread-ask answer started | `/thread-ask-inputs` | As `web_answer` | Timer, parent `↩ from <thread>` (`(progress)` for notes) | Web watch keyed by the Core message ID |
+| `thread_ask_answer` | None: no new one is made. Outputs an earlier version queued keep the kind | | As `web_answer` | Timer | As `web_answer` |
 | `task_update` | Acceptance of an internal-context turn or a message correction | Snapshot rows, internal-context registry | As `web_answer` | Timer, `task-update` / `task-update-progress` | Same |
 | `host_result_answer` | Acceptance of the turn a host tool result or a note from another thread or the operator session started | Core's admission records of the host tool broker or the note | As `web_answer`, no progress | Timer, `task-update`; Core only, checked again before each send | `uuid5(WEB, answer-reply:<id>)`; kept as `web_answer`; refused only when recorded before these answers were switched on or when the chat is no longer the only one |
 | `local_reply_mirror` | A nonempty final or refusal of a V1-local input with `group_mirror` | Export of that input | `↩` header (localized), 80-character excerpt, file names; connected assistant silent final → `Noted.` | Timer, `local-reply` | `uuid5(LOCAL_REPLY, …)` |
@@ -243,7 +243,7 @@ that strips.
 worker. `drive_binding` runs one pass for a Core-owned binding (it first
 checks `Store::whatsapp_core_route` and does nothing otherwise) and calls each
 slice: `answers` (accepted finals, timers, ledger continuations, web mirror
-and answers, thread-ask answers, task updates), `inrun` (progress notes,
+and answers, task updates), `inrun` (progress notes,
 `Update:` lines, questions, heartbeats, activity notices), `notices`
 (refusal and continuation decisions), `work` (thread work notices and
 work-status posts), `acknowledge` (the relay's working acknowledgement) and

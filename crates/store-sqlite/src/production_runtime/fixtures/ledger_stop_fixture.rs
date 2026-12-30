@@ -1,7 +1,7 @@
 //! Test-only: Stops of a ledger test's running Deep turn (system or owner),
 //! a later turn without finishing one, and a process restart.
 use super::super::observation_tests::input as observation;
-use super::super::thread_asks::tests::next_turn;
+use super::super::turn_fixture::next_turn;
 use super::LedgerCase;
 use crate::Store;
 use orkestr_v2_application::runtime::{ProviderEvent, RuntimeStore};

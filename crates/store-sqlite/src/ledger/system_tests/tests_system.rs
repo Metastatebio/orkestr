@@ -408,12 +408,6 @@ async fn a_system_turn_has_no_owner_authority() {
             .await,
         Err(ResourceError::Conflict("ledger_owner_paused"))
     );
-    // Never a command for another thread.
-    let other = lab.case.conversation("Other").await;
-    assert_eq!(
-        lab.case.thread_ask(&lab.c, &other).await,
-        Err(ResourceError::Conflict("thread_ask_not_owner_commanded"))
-    );
     lab.finish().await;
 }
 

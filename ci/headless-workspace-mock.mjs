@@ -4,7 +4,6 @@ import { createServer } from 'node:http';
 import { liveChannelMock, snapshotTag } from './headless-live-channel-mock.mjs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
-import { trackerApi } from './headless-tracker-mock.mjs';
 import { encryptedUploadMock } from './headless-encrypted-uploads.mjs';
 import { localFilesMock } from './headless-local-files-mock.mjs';
 import { credentialsApi } from './headless-credentials-mock.mjs';
@@ -36,7 +35,6 @@ async function api(state, req, res, url) {
     deployment: {format: 'orkestr-v2-deployment-times-v1',server: {source_commit:'f'.repeat(40),deployed_at_unix:1700000300}},
     ...(state.pushOffered ? {features: ['push_v1']} : {}),
   });
-  if (await trackerApi(state, req, res, url, { json, body })) return;
   if (await credentialsApi(state, req, res, url, { json, body })) return;
   if (await devicesApi(state, req, res, url, { json })) return;
   if (await pushApi(state, req, res, url, { json, body })) return;

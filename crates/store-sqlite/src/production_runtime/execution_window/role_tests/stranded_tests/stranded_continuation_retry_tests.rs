@@ -5,7 +5,7 @@
 //! again exactly once; the next window takes it only while its source fence
 //! holds, and one whose fence fails is retired with a receipt.
 use super::*;
-use orkestr_v2_contracts::{EventId, InputAuthor, MessageInput, QueuedWindowWithdrawal};
+use orkestr_v2_contracts::{InputAuthor, MessageInput, QueuedWindowWithdrawal};
 
 /// A result for `source`, admitted while it runs and joined to its window,
 /// as the queue dispatcher does.
@@ -55,16 +55,6 @@ async fn queued_source(
         window_id: None,
         predecessor_window_id: None,
     }
-}
-
-async fn queue(store: &Store, event: &EventId) -> (String, String, Option<String>) {
-    sqlx::query_as(
-        "SELECT state,request_key,window_id FROM execution_window_queue WHERE event_id=?",
-    )
-    .bind(event.to_string())
-    .fetch_one(&store.pool)
-    .await
-    .unwrap()
 }
 
 /// The dispatcher's next round for a requeued result: the same input under

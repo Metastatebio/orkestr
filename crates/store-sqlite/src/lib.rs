@@ -25,7 +25,7 @@ use source::{intake, source_context, source_continuation, source_receipts};
 pub use sqlite::store_diagnostics;
 use sqlite::{change_feed, paths, snapshot_page};
 #[cfg(test)]
-use sqlite::{query_plan_tests, test_template};
+use sqlite::{downgrade_fixture, query_plan_tests, test_template};
 use whatsapp::whatsapp_chats;
 
 use open_error::{OpenError, OpenResult};
@@ -40,8 +40,6 @@ use std::{path::Path, time::Duration};
 use uuid::Uuid;
 pub mod mcp_oauth;
 pub mod postfix_mail;
-pub mod tracker;
-pub use tracker::{ScanRecord, ScannedMessage, TrackerCaller, TrackerConfig};
 // Keep the module path used by diagnostics.
 #[path = "conversation/archived_history/mod.rs"]
 pub mod archived_history;
@@ -63,10 +61,7 @@ pub use conversation_resources::{
 pub use runtime::InboxPoll;
 #[path = "conversation/conversations.rs"]
 mod conversations;
-pub use restricted::{
-    PendingApproval, RestrictedApprovalStatus, RestrictedContextRow, RestrictedRunnerThread,
-    SESSION_GRANT_TTL_MS,
-};
+pub use restricted::PendingApproval;
 pub use sidebar::{EventTime, SidebarConversation, SidebarConversations};
 pub use whatsapp::egress as whatsapp_egress;
 pub use whatsapp::switch as whatsapp_switch;
@@ -78,7 +73,6 @@ pub mod ledger;
 mod message_revisions;
 #[path = "sqlite/open_error.rs"]
 mod open_error;
-pub use message_revisions::MessageRevisionError;
 #[path = "sqlite/pool/mod.rs"]
 mod pool;
 #[path = "sqlite/preflight/mod.rs"]
@@ -98,8 +92,8 @@ pub use production_runtime::{
     ExecutionWindowRetirement, FastAdmissionInput, FastSource, InputState, LedgerSystemTick,
     LeftInput, OperatorProviderPolicy, ProductionSupervisorStore, ReadySessionTransition,
     RenewalRefusalInfo, RenewalStage, RetiredExecutionWindowContext, RunLeaseTransition,
-    RunRenewalAuthority, StrandedExecutionWindow, StrandedExecutionWindowPlan, ThreadAskCursor,
-    ThreadAskTick, TimerSchedulerIssuer, WaitingInputs, WorkerAdmissionInput, WorkerDelegation,
+    RunRenewalAuthority, StrandedExecutionWindow, StrandedExecutionWindowPlan,
+    TimerSchedulerIssuer, WaitingInputs, WorkerAdmissionInput, WorkerDelegation,
     WorkerDelegationReceipt, WorkerDelegationResult, WorkerDelegationState, WorkerTaskClaim,
     DEFAULT_DEEP_BURST_QUIET_MS, EXECUTION_WINDOW_BASE_LIFETIME_MS, EXECUTION_WINDOW_CLEANUP_MS,
     EXECUTION_WINDOW_MAX_LIFETIME_MS, FAST_INPUT_BUDGET, FAST_NOTE_RESERVE,
@@ -475,9 +469,6 @@ mod capability_tables_rollback;
 
 #[path = "message/attachment_store/mod.rs"]
 pub mod attachment_store;
-
-#[path = "capability/memory/mod.rs"]
-pub mod memory;
 
 /// Owner credential vault (ORK-784).
 #[path = "access/vault/mod.rs"]

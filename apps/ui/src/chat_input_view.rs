@@ -13,9 +13,7 @@ pub fn ChatInput(
     id: String,
     inline: bool,
     #[props(default)] quote_target: Option<String>,
-    csrf: Option<String>,
     session_scope: Signal<SessionScope>,
-    onexpired: EventHandler<()>,
 ) -> Element {
     let author = chat_timeline::QuoteAuthor::from_actor(&input.actor);
     if let Some(notice) = &input.revisions.notice {
@@ -25,9 +23,6 @@ pub fn ChatInput(
         return rsx! { article { "data-message-id": "{input.id}",
             strong { "{author.label()}" }
             p { class: "message-removed", "You deleted this message." }
-            if let (true, Some(csrf)) = (inline, &csrf) {
-                crate::message_actions_view::MessageMenu { key: "menu-{input.id}", message_id: input.id.clone(), history: Some(crate::message_actions_view::History { conversation: id.clone(), csrf: csrf.clone() }), onexpired }
-            }
         } };
     }
     let display = message_file_refs::display_text(&input.text);
@@ -45,14 +40,11 @@ pub fn ChatInput(
             small { class: "message-edited", "{chat_timeline::edited_label(source)}" }
         }
         if inline {
-            // One actions menu: Reply, Copy text, and Edit, Delete, History where allowed.
+            // One actions menu: Reply and Copy text.
             crate::message_actions_view::MessageMenu { key: "menu-{input.id}-{input.revisions.revision}", message_id: input.id.clone(),
                 reply: Some(crate::message_actions_view::ReplyTarget { draft_key: id.clone(), composer: "composer".into(),
                     author, text: display.clone() }),
-                copy: Some(display),
-                revise: csrf.as_ref().filter(|_| input.revisions.can_revise).map(|csrf| crate::message_actions_view::Revise { conversation: id.clone(), text: input.text.clone(), revision: input.revisions.revision, csrf: csrf.clone() }),
-                history: csrf.as_ref().filter(|_| input.revisions.edited_from.is_some()).map(|csrf| crate::message_actions_view::History { conversation: id.clone(), csrf: csrf.clone() }),
-                onexpired }
+                copy: Some(display) }
         }
         crate::outbox_view::TimelineDelivery { message_id: input.id.clone() }
     } }

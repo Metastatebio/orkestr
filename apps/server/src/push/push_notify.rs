@@ -1,8 +1,8 @@
-//! "Needs you" notifier: pushes to the owner's devices when restricted work awaits approval.
+//! "Needs you" notifier: pushes to the owner's devices when work awaits approval.
 //! Runs only with `ORKESTR_PUSH=on`.
 
-// "Needs you" notifier. When work in a restricted thread
-// stops for the owner's approval (a pending `restricted_approvals` row), the
+// "Needs you" notifier. When work stops for
+// the owner's approval (a pending `restricted_approvals` row), the
 // owner's remembered devices get a payload-free push through the reviewed
 // sender. Runs only with `ORKESTR_PUSH=on`.
 //

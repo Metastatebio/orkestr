@@ -25,7 +25,6 @@
   "ordinary_http_dispatch_progress_acceptance_and_revocation": 43,
   "worker_original_proofs_allow_only_fresh_stopped_continuation": 38,
   "claude_stop_requires_terminal_reap_and_preserves_held_inputs": 34,
-  "preflight::tests::schema36_edges::populated_prefixes_copy_first_edges_to_50_preserve_rows_and_rollback_source": 30,
   "owner_tasks_have_distinct_native_bindings_bounded_dispatch_and_durable_control": 30,
   "ordinary_fast_stopped_restart_and_unproven_restart_refusals": 29,
   "http_and_crash_recovery": 24,
