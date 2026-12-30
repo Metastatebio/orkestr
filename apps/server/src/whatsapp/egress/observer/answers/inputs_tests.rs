@@ -109,8 +109,6 @@ async fn an_accepted_input_is_answered_without_its_journal() {
     let deep = own_run(&view, &mut watch).await.unwrap().unwrap();
     assert_eq!(run_id(&deep), ACCEPTED);
     assert_eq!(view.journal_reads.load(Ordering::Relaxed), 0);
-    // An input that stays awaited goes on from the journal after its message.
-    assert_eq!(watch.cursor, 7);
 }
 
 #[tokio::test]
@@ -123,14 +121,17 @@ async fn an_input_without_an_accepted_answer_reads_the_journal() {
     assert_eq!(watch.cursor, 8);
 }
 
-/// A read that fails for a moment does not lose the accepted run.
+/// A read that fails for a moment, here or later while the answer is prepared,
+/// does not lose the accepted run: the next pass finds it again.
 #[tokio::test]
 async fn an_accepted_input_is_asked_for_again_after_a_failed_read() {
     let view = View::new(true);
     view.unreadable.store(true, Ordering::Relaxed);
     let mut watch = watch();
     assert!(own_run(&view, &mut watch).await.is_err());
-    let deep = own_run(&view, &mut watch).await.unwrap().unwrap();
-    assert_eq!(run_id(&deep), ACCEPTED);
+    for _ in 0..2 {
+        let deep = own_run(&view, &mut watch).await.unwrap().unwrap();
+        assert_eq!(run_id(&deep), ACCEPTED);
+    }
     assert_eq!(view.journal_reads.load(Ordering::Relaxed), 0);
 }

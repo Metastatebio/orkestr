@@ -133,7 +133,8 @@ pub enum Progress {
 /// The Deep run that answers `watch`, as Core reports it now.
 ///
 /// Core knows the runs of an answer it accepted. A restarted observer meets
-/// every old input here: without this it read the chat's journal for each.
+/// every old input here: without this it read the chat's journal for each. The
+/// cursor stays, so a pass after a failed read asks Core again.
 async fn own_run<V: CoreView>(
     view: &V,
     watch: &mut InputWatch,
@@ -176,10 +177,6 @@ async fn own_run<V: CoreView>(
                 }
             }
         }
-    }
-    if accepted {
-        // Only now: after a failed read the next pass asks Core again.
-        watch.cursor = watch.sequence;
     }
     Ok(deep)
 }
