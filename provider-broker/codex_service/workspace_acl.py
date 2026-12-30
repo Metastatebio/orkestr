@@ -13,12 +13,6 @@ import struct
 from .contract import require
 
 
-def owner(profile, executor):
-    value=profile.get('project_owner_uid',executor)
-    require(type(value) is int and 0<value<2**31,'workspace_project_owner_uid')
-    return value
-
-
 def source_group(gid, selected_writers, source_groups=None):
     """Resolve every current NSS member; an unknown/unselected writer is fatal.
 

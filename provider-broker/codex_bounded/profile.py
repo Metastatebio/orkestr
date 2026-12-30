@@ -7,11 +7,10 @@ from isolation import policy
 
 
 class Configuration:
-    def __init__(self, package, role=None, *, workspace_descriptor=None):
-        self.package = Package(package, workspace_descriptor=workspace_descriptor)
-        self.profile = SelectedCodexProfile(self.package.profile_path(role), workspace_descriptor=workspace_descriptor)
-        self.workspace_descriptor = workspace_descriptor
-        self.workspace = self.profile.workspace if workspace_descriptor is None else "/workspace"
+    def __init__(self, package, role=None):
+        self.package = Package(package)
+        self.profile = SelectedCodexProfile(self.package.profile_path(role))
+        self.workspace = self.profile.workspace
 
         self.issued = False
 
@@ -27,8 +26,7 @@ class Configuration:
                 mounts += ["--ro-bind", str(path), "/opt/provider/" + name]
             index = command.index("--chdir")
             command[index:index] = mounts
-            # Parent owns 5 until this one child is spawned; broker then closes its copy.
-            return command, (descriptor,) if self.workspace_descriptor is None else (descriptor,5)
+            return command, (descriptor,)
         except BaseException:
             os.close(descriptor)
             raise

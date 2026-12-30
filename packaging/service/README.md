@@ -261,18 +261,20 @@ symlinks. Credentials inside the UI tree are refused. This requires the same
 stable trusted namespace as preparation; subsequent hostile path replacement is
 not prevented by this preflight.
 
-### Companion and worker places
+### Companion
 
-An optional `roles` plan field enables the existing Fast companion and names
-exactly four worker places. Core no longer starts anything in those places; the
-plan still lists them. Its shape is `{"fast":{"workspace":"/private/fast",
-"state_root":"/private/fast-state"},"workers":[...]}`, with four analogous
-Worker entries. Every path is operator supplied. Each generated launcher pins
-one literal role; HTTP inputs cannot select its executable, profile or account.
-All six native homes are disjoint; read-only workspaces may be shared. A native
-home can contain separately bound sessions from different conversations; this
-is role separation, not per-conversation filesystem isolation.
+An optional `roles` plan field enables the existing Fast companion. Its shape is
+`{"fast":{"workspace":"/private/fast","state_root":"/private/fast-state"}}`.
+Every path is operator supplied. The generated launcher pins its literal role;
+HTTP inputs cannot select its executable, profile or account. The native homes
+are disjoint; read-only workspaces may be shared. A native home can contain
+separately bound sessions from different conversations; this is role separation,
+not per-conversation filesystem isolation.
 The one outer manager/window retains aggregate limits across these roles.
+
+A plan of an earlier release may still name `workers` there, and
+`workspace_exec` and `additional_workspace_exec` beside it. The package carries
+none of them. For project folders see `docs/v2/host-full-access.md`.
 
 An explicit `preserve_state: true` plan permits preparing a new immutable package
 against existing private application/native state and protected manager roots.
@@ -283,17 +285,7 @@ migration preserves historical windows, generations and consumed budgets;
 unfinished work remains subject to reconciliation. This flag supplies no proof
 of quiescence and grants no permission to replay an unfinished window.
 
-### Project folders
-
-The optional `workspace_exec` field requires `roles` and is copied into the
-protected beta configuration; `additional_workspace_exec` lists further ones.
-Its closed fields are `conversation_id`, `project_id`, `workspace`,
-`allowed_roots`, `protected_roots`, `cgroup_root` and `toolchain_root`, with the
-optional `trusted` and `project_owner_uid`. `allowed_roots` must equal
-`[workspace]`. All values are trusted operator configuration.
-
-Packaging checks the shape, the folder and its Git directory. No command starts
-from these settings and Core ignores them; see `docs/v2/host-full-access.md`.
+### Host access
 
 The optional plan field `host_full_access` (instance-level, equivalent to host
 root; see `docs/v2/host-full-access.md`) is validated with the same closed shape
@@ -408,8 +400,7 @@ launches. This is metadata
 launch only; existing parent grants, native readiness and consumed business
 execution fences still authorize every actual inference.
 
-`--provider roles` runs Deep and Fast from a launch file that also names the four
-worker places. It uses fixed read-only Codex fixture natives. Workspace, privileged host and
+`--provider roles` runs Deep and Fast. It uses fixed read-only Codex fixture natives. Workspace, privileged host and
 resume paths remain refused, and production split startup remains disabled.
 
 The root launch path initializes the exact attested conversation export directory

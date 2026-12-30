@@ -106,7 +106,7 @@ def receive_launch_context(package, descriptor=6):
     server = process(value['server_pid'])
     require(server and server['start'] == value['server_start'] and server['uid'] == value['server_uid'],
             'launch_capsule_server_changed')
-    require(value['role'] in ('deep', 'fast', 'claude', 'worker-0', 'worker-1', 'worker-2', 'worker-3'), 'launch_capsule_role')
+    require(value['role'] in ('deep', 'fast', 'claude'), 'launch_capsule_role')
     from .contract import setup_scope,preferences
     setup_scope(value['setup'],value['role'],value['owner_id'],value['conversation_id'])
     preferences(value['preferences'],value['role'])

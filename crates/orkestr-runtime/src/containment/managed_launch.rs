@@ -26,7 +26,7 @@ impl ManagedLaunchDescriptors {
         }
     }
     pub(super) fn attach_resume(&mut self, bootstrap: &UnixStream) -> Result<(), Error> {
-        if self.descriptors.len() != 4 || self.setup.is_some() || self.role.starts_with("worker-") {
+        if self.descriptors.len() != 4 || self.setup.is_some() {
             return Err(Error::AuthorityProtocol);
         }
         self.descriptors
@@ -92,7 +92,7 @@ impl ManagedLaunchDescriptors {
         let role = match binding.role {
             Role::Deep => "deep",
             Role::Fast => "fast",
-            Role::Worker => "worker",
+            Role::Worker => return Err(Error::AuthorityProtocol),
         };
         let provider = match provider {
             ProviderKind::Codex => "codex",
@@ -102,12 +102,7 @@ impl ManagedLaunchDescriptors {
         let expected = if self.role == "claude" {
             provider == "claude" && matches!(binding.role, Role::Deep | Role::Fast)
         } else {
-            provider == "codex"
-                && if self.role.starts_with("worker-") {
-                    role == "worker"
-                } else {
-                    self.role == role
-                }
+            provider == "codex" && self.role == role
         };
         if !expected || self.setup.is_some() || incarnation.is_empty() || incarnation.len() > 128 {
             return Err(Error::AuthorityProtocol);
@@ -189,10 +184,6 @@ pub(super) fn configuration(program: &Path) -> Result<Option<Configuration>, Err
         Some("launcher.py") => "deep",
         Some("launcher-fast.py") => "fast",
         Some("launcher-claude.py") => "claude",
-        Some("launcher-worker-0.py") => "worker-0",
-        Some("launcher-worker-1.py") => "worker-1",
-        Some("launcher-worker-2.py") => "worker-2",
-        Some("launcher-worker-3.py") => "worker-3",
         _ => return Err(Error::Unsupported),
     };
     Ok(Some(Configuration { role: role.into() }))

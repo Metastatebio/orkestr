@@ -30,8 +30,7 @@ acceptance checks still govern the single agent.
 
 `identity_split_single_agent_http.py` exercises three owner turns, canonical
 acceptance, window retirement and exact native-session resume using disposable
-synthetic providers and real Core/Root custody. Its Codex launch file names four
-worker places. It requires zero Fast and Worker runs and Root launches.
+synthetic providers and real Core/Root custody. It requires zero Fast and Worker runs and Root launches.
 These fixtures do not prove real provider-account or production acceptance.
 
 The bounded Codex fixture requires the existing Linux x86-64 syscall

@@ -43,10 +43,17 @@ Instance level, every conversation served by the instance:
 
 ## Project folders
 
-`workspace_exec` and `additional_workspace_exec` in the beta config name the
-project folder of a conversation. The folder can belong to another user; the
-executor then needs its own ACL entry on it. The folder and its Git directory
-are checked when the package is prepared. At run time the root manager checks
-folders inside a declared private home and makes them visible to the executor.
-Every listed folder is named as safe for Git. Agents work there with their ordinary tools. There is no separate command
-tool, and Core ignores both settings.
+There is no setting for a project folder. An agent works in any folder that its
+operating-system user can read and write, with its ordinary tools. If the folder
+belongs to another user:
+
+- give the agents' user its own ACL entry on it (`setfacl -R -m u:USER:rwX` and
+  the same as a default entry, `-d`);
+- name the folder in that user's own Git settings, for each provider home:
+  `git config --global --add safe.directory /path/to/folder`. Git otherwise
+  refuses it with `detected dubious ownership`.
+
+The working directory from `conversation_workspaces` needs no Git entry; the
+broker adds it for that conversation. A service plan of an earlier release may
+still name `workspace_exec`, `additional_workspace_exec` and
+`roles.workers`; the packager leaves them out.

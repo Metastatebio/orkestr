@@ -44,12 +44,6 @@ pub(crate) struct BetaConfig {
     /// native agent; retained role inventory does not enable a companion.
     #[serde(default)]
     pub legacy_companions: bool,
-    /// Settings of the removed project commands. A file may still carry them
-    /// (the root manager reads the project folders from them); Core does not.
-    #[serde(default, rename = "workspace_exec")]
-    _workspace_exec: Option<serde::de::IgnoredAny>,
-    #[serde(default, rename = "additional_workspace_exec")]
-    _additional_workspace_exec: Option<serde::de::IgnoredAny>,
     /// Owner-wide bound on concurrently live execution windows (conversations
     /// with active Deep work). Further fresh-window intents queue durably.
     #[serde(default)]
@@ -506,15 +500,10 @@ mod tests {
         assert!(config.validate().is_err(), "nil conversation");
     }
     #[test]
-    fn a_file_is_valid_with_and_without_the_removed_project_settings() {
-        let without: BetaConfig = serde_json::from_value(input()).unwrap();
-        without.validate().unwrap();
-        let project = serde_json::json!({"workspace":"/srv/project"});
+    fn a_file_with_the_removed_project_settings_is_refused() {
         let mut value = input();
-        value["workspace_exec"] = project.clone();
-        value["additional_workspace_exec"] = serde_json::json!([project]);
-        let with: BetaConfig = serde_json::from_value(value).unwrap();
-        with.validate().unwrap();
+        value["workspace_exec"] = serde_json::json!({"workspace":"/srv/project"});
+        assert!(serde_json::from_value::<BetaConfig>(value).is_err());
     }
     #[test]
     fn window_capacity_defaults_and_is_bounded() {

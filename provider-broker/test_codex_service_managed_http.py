@@ -25,8 +25,7 @@ class AdvertisementTests(unittest.TestCase):
             self.assertIn('required=true',options[1]);self.assertEqual(options[0],'-c')
             self.assertEqual(json.loads(claude_options(package)[1])['mcpServers']['orkestr_managed'],
                 {'type':'http','url':context['managed_mcp_url']})
-            for role in ('fast','worker-0'):
-                context['role']=role;self.assertEqual(codex_options(package),())
+            context['role']='fast';self.assertEqual(codex_options(package),())
             context['role']='claude';context['setup']['role']='fast';self.assertEqual(claude_options(package),())
         for url in ('http://example.invalid:1/mcp','http://127.0.0.1:0/mcp','http://127.0.0.1:65536/mcp',
                     'http://127.0.0.1:1/mcp?owner=other','http://127.0.0.1:1/other','http://127.0.0.1:01/mcp'):

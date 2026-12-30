@@ -2,13 +2,14 @@
 
 The chat starts in the package's ordinary workspace. Its project folder is
 another one: it belongs to another user, the executor has its own ACL entry on
-it, the package still names it in `workspace_exec`, and Core's database has the
+it, the agent's own Git settings name it, and Core's database still has the
 project row. The synthetic native reads and commits there with real Git.
 
 `--previous TREE SERVER` runs the same chat alternately on an earlier release
 (its own source tree and Core) and on this one, over one database. Each phase is
 its own process, as in a release cut: windows drained, old Core gone, new Core
-started. Disposable root-owned fixtures only; no account, provider or live data.
+started. An earlier release still gets its worker places and the project folder
+in `workspace_exec`; this one gets neither. Disposable root-owned fixtures only; no account, provider or live data.
 """
 import argparse
 import json
@@ -32,6 +33,8 @@ from codex_service import package as packaged
 
 PROJECT_UID = UID - 7
 PROJECT = '44444444-4444-4444-8444-444444444444'
+# An earlier release: its package has worker places and names the project folder.
+EARLIER = 'launcher-worker-0.py' in packaged.ROLE_FILES
 CODE = ('broker', 'isolation', 'codex_bounded', 'codex_service')
 PATHS = ('root', 'package', 'workspace', 'account', 'auth', 'home', 'endpoint', 'ledger_directory')
 STATE = ('port', 'manifest', 'origin', 'bootstrap', 'browser_headers', 'conversation', 'owner', 'token', 'provider')
@@ -86,29 +89,54 @@ class ProjectRehearsal(host.HostRehearsal):
             str(source), '-o', str(self.package.root / 'native')], check=True, capture_output=True,
             env={'PATH': '/usr/bin:/bin'})
         os.chown(self.package.root / 'native', 0, GID); (self.package.root / 'native').chmod(0o550)
-        self.name_folder(self.package.conversation)
+        self.settings(self.package.conversation)
 
-    def name_folder(self, conversation):
-        path = self.package.root / 'beta.json'; beta = json.loads(path.read_text())
-        folder = str(self.project)
-        beta.pop('conversation_workspaces', None)
+    def settings(self, conversation):
+        """What a package of this tree's release carries for the folder and the worker places."""
+        root = self.fixture.package; path = root / 'beta.json'; beta = json.loads(path.read_text())
+        folder = str(self.project); environment = beta['managed_host']['environment']
+        beta.pop('conversation_workspaces', None); beta.pop('workspace_exec', None)
+        for name in [name for name in environment if name.startswith('GIT_CONFIG_')]: del environment[name]
+        # Release staging adds the folder here once; it stays on the way back.
+        own = Path(environment['HOME']) / '.gitconfig'
+        own.write_text('[safe]\n\tdirectory = ' + folder + '\n'); own.chmod(0o600); os.chown(own, UID, GID)
+        if 'roles' in beta:
+            self.worker_places(root, beta)
+            if EARLIER: self.name_folder(beta, conversation, folder, environment)
+        path.write_text(json.dumps(beta))
+
+    def worker_places(self, root, beta):
+        listed = root / 'manifest.json'; manifest = json.loads(listed.read_text())
+        beta['roles'].pop('workers', None); places = []
+        for role in ('worker-' + str(number) for number in range(4)):
+            launcher, profile = root / ('launcher-' + role + '.py'), root / ('profile-' + role + '.json')
+            for file in (launcher, profile):
+                file.unlink(missing_ok=True); manifest['files'].pop(file.name, None)
+            if not EARLIER: continue
+            state = self.fixture.root / (role + '-state'); state.mkdir(mode=0o700, exist_ok=True); os.chown(state, UID, GID)
+            launcher.write_text((root / 'launcher-fast.py').read_text().replace('broker-fast', 'broker-' + role))
+            profile.write_text(json.dumps({**json.loads((root / 'profile-fast.json').read_text()), 'state_root': str(state)}))
+            for file, mode in ((launcher, 0o550), (profile, 0o440)):
+                file.chmod(mode); os.chown(file, 0, GID); manifest['files'][file.name] = digest(file)
+            places.append({**beta['roles']['fast'], 'launcher': str(launcher), 'launcher_sha256': digest(launcher)})
+        if places: beta['roles']['workers'] = places
+        listed.write_text(json.dumps(manifest))
+
+    def name_folder(self, beta, conversation, folder, environment):
         # In a real package the manager's private file view adds this from the
-        # settings below (test_resource_namespace.py); the fixture has no such view.
-        beta['managed_host']['environment'].update(GIT_CONFIG_COUNT='1',
-            GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0=folder)
+        # settings below; the fixture has no such view.
+        environment.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0=folder)
         roots = [self.fixture.root / ('project-' + name) for name in ('protected', 'cgroups', 'image')]
         for root in roots: root.mkdir(exist_ok=True); root.chmod(0o755)
-        if 'roles' in beta:
-            beta['workspace_exec'] = {'conversation_id': conversation, 'project_id': PROJECT,
-                'project_owner_uid': PROJECT_UID, 'workspace': folder, 'allowed_roots': [folder],
-                'protected_roots': [str(roots[0])], 'cgroup_root': str(roots[1]), 'toolchain_root': str(roots[2]),
-                'trusted': {'network': True, 'host_toolchain': True, 'managed_executor': {
-                    'environment': {'HOME': '/home/example', 'PATH': '/usr/bin:/bin'}}}}
-        path.write_text(json.dumps(beta))
+        beta['workspace_exec'] = {'conversation_id': conversation, 'project_id': PROJECT,
+            'project_owner_uid': PROJECT_UID, 'workspace': folder, 'allowed_roots': [folder],
+            'protected_roots': [str(roots[0])], 'cgroup_root': str(roots[1]), 'toolchain_root': str(roots[2]),
+            'trusted': {'network': True, 'host_toolchain': True, 'managed_executor': {
+                'environment': {'HOME': '/home/example', 'PATH': '/usr/bin:/bin'}}}}
 
     def initialize_core(self):
         Rehearsal.initialize_core(self)
-        self.name_folder(self.conversation); self.refresh_manifest()
+        self.settings(self.conversation); self.refresh_manifest()
         # What a chat with a project already has: its project and the opt-in to the
         # command, which the release before checks at every start.
         identity = [[str(path), path.stat().st_dev, path.stat().st_ino, path.stat().st_uid]
@@ -165,7 +193,7 @@ class ProjectRehearsal(host.HostRehearsal):
         manifest['files'].update({name: digest(root / name) for name in listed})
         built = json.loads(subprocess.check_output([str(self.binary), '--version', '--json'], cwd='/'))
         if built.get('source_commit'): manifest['source_commit'] = built['source_commit']
-        path.write_text(json.dumps(manifest)); self.refresh_manifest()
+        path.write_text(json.dumps(manifest)); self.settings(self.conversation); self.refresh_manifest()
 
     def turn(self, number):
         path = '/api/v2/conversations/' + self.conversation

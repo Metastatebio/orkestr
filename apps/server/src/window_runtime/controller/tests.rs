@@ -226,12 +226,8 @@ fn conversation_workspace_replaces_only_that_conversations_deep_and_fast_directo
         "namespace":"synthetic-native","supervisor_key":"synthetic-supervisor",
         "host_full_access":{"environment":{"HOME":"/home/example","PATH":"/usr/bin"}}
     });
-    let role = |n: usize| {
-        serde_json::json!({"launcher":format!("/opt/synthetic/launcher-{n}"),
-            "launcher_sha256":"b".repeat(64),"workspace":"/srv/synthetic/workspace"})
-    };
-    value["roles"] =
-        serde_json::json!({"fast":role(0),"workers":[role(1),role(2),role(3),role(4)]});
+    value["roles"] = serde_json::json!({"fast":{"launcher":"/opt/synthetic/launcher-fast",
+        "launcher_sha256":"b".repeat(64),"workspace":"/srv/synthetic/workspace"}});
     let mapped = ConversationId(Uuid::new_v4());
     let other = ConversationId(Uuid::new_v4());
     value["conversation_workspaces"] =
@@ -261,12 +257,6 @@ fn conversation_workspace_replaces_only_that_conversations_deep_and_fast_directo
         roles.fast.workspace,
         std::path::PathBuf::from("/srv/v1/workspaces/thread")
     );
-    // The stored Worker places keep the configured instance workspace.
-    assert!(roles
-        .workers
-        .iter()
-        .flatten()
-        .all(|w| w.workspace == std::path::Path::new("/srv/synthetic/workspace")));
     let unmapped = selected_config(&base, &other).unwrap();
     assert_eq!(unmapped.workspace, base.workspace);
     assert_eq!(

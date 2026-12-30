@@ -33,11 +33,11 @@ def request():
 
 
 class LaunchTransportTests(unittest.TestCase):
-    def test_a_launch_that_asks_for_the_removed_project_command_is_refused(self):
+    def test_a_launch_that_asks_for_a_removed_place_or_command_is_refused(self):
         from codex_service.contract import decode, HEADER
         value=request();value['role']='worker-0';value['setup']['role']='worker'
-        self.assertEqual(decode(encode(value)[HEADER.size:])['role'],'worker-0')
-        value['workspace_worker']=True
+        with self.assertRaisesRegex(Refused,'setup_launcher'):decode(encode(value)[HEADER.size:])
+        value=request();value['workspace_worker']=True
         with self.assertRaisesRegex(Refused,'fields'):decode(encode(value)[HEADER.size:])
 
     def test_preferences_are_closed_provider_scoped_and_never_an_environment(self):

@@ -105,8 +105,9 @@ async fn mounted_capabilities_keep_configuration_separate_from_live_role_authori
         "manager_socket":"/run/example/control.sock","launcher":"/opt/example/launcher",
         "launcher_sha256":"a".repeat(64),"workspace":"/srv/example",
         "namespace":"synthetic-beta","supervisor_key":"synthetic-supervisor",
-        "roles":{"fast":role("fast"),"workers":[role("worker-0"),role("worker-1"),role("worker-2"),role("worker-3")]}
-    })).unwrap();
+        "roles":{"fast":role("fast")}
+    }))
+    .unwrap();
     let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
     let parent: u32 = stat
         .rsplit_once(')')

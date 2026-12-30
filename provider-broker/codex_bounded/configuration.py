@@ -2,13 +2,12 @@
 from pathlib import Path
 import re
 import stat
-import uuid
 from .trust import digest, metadata, private, protected, require, system_dependency
 
 HOSTS = ("chatgpt.com",)
 HELPERS = ("bounded_budget.py", "bounded_io.py", "bounded_pool.py", "bounded_dns.py", "bounded_proxy.py")
 ISOLATION = ("__init__.py", "policy.py", "launch.py", "authenticated.py",
-             "authenticated_budget.py", "supervisor.py", "workspace_fd.py", *HELPERS)
+             "authenticated_budget.py", "supervisor.py", *HELPERS)
 BROKER = ("configuration.py", "protocol.py", "plan_projection.py", "transport.py", "reaping.py", "codex_bootstrap.py",
           "desk_tool.py")
 MODULES = ("__init__.py", "trust.py", "configuration.py", "profile.py", "broker.py",
@@ -25,7 +24,7 @@ ROLE_FILES |= {f"{kind}-{role}.{suffix}" for role in ROLES
 
 
 class Package:
-    def __init__(self, root, expected=None, *, workspace_descriptor=None):
+    def __init__(self, root, expected=None):
         self.root = protected(root, True)
         manifest_path = protected(self.root / "manifest.json")
         if expected is not None:
@@ -58,12 +57,11 @@ class Package:
         self.manifest = manifest
         self.runtime = metadata(self.root / "runtime.json")
         if self.two_roles:
-            require(workspace_descriptor is None, "workspace_roles_not_supported")
             from .roles import bind
             bind(self)
         else:
             self.profile = metadata(self.root / "profile.json")
-            self._bindings(workspace_descriptor)
+            self._bindings()
 
     def profile_path(self, role=None):
         if self.two_roles:
@@ -73,7 +71,7 @@ class Package:
         return self.root / "profile.json"
 
 
-    def _bindings(self, workspace_descriptor=None):
+    def _bindings(self):
         value = self.runtime
         require(set(value) == {"format", "uid", "gid", "home", "execution_config",
                 "execution_config_sha256", "bootstrap_file", "port", "lifetime_seconds"} and
@@ -93,32 +91,11 @@ class Package:
         execution = self.execution
         required = {"schema_version", "mode", "conversation_id", "machine_token_file", "launcher",
                     "launcher_sha256", "workspace", "namespace", "supervisor_key"}
-        require(required <= set(execution) <= required | {"provider", "role", "execution_budget", "workspace_authority"},
+        require(required <= set(execution) <= required | {"provider", "role", "execution_budget"},
                 "execution_fields")
         require(execution["schema_version"] == 1 and execution["mode"] == "isolated-acceptance-v1" and
                 execution.get("provider", "codex") == "codex" and execution.get("role", "deep") == "deep",
                 "selected_codex_deep_only")
-        # Operator configuration is not a descriptor/grant issuer. Core validates
-        # roots and current generation; only the closed descriptor entry uses FD5.
-        authority = execution.get("workspace_authority")
-        if authority is not None:
-            require(type(authority) is dict and set(authority) ==
-                    {"project_id", "allowed_roots", "protected_roots"}, "workspace_authority_fields")
-            try:
-                project = uuid.UUID(authority["project_id"])
-                require(project.int != 0, "workspace_project")
-            except (ValueError, TypeError, AttributeError):
-                require(False, "workspace_project")
-            for key in ("allowed_roots", "protected_roots"):
-                paths = authority[key]
-                require(type(paths) is list and len(paths) <= 128 and
-                        (key != "allowed_roots" or len(paths) > 0), "workspace_roots")
-                for path in paths:
-                    require(type(path) is str and len(path.encode("utf-8")) <= 4096 and
-                            Path(path).is_absolute() and not any(ord(c) < 32 for c in path) and
-                            ".." not in Path(path).parts, "workspace_root_path")
-        if workspace_descriptor is not None:
-            require(authority is not None, "workspace_opt_in_required")
         require(execution["launcher"] == str(self.root / "launcher.py") and
                 execution["launcher_sha256"] == digest(self.root / "launcher.py"), "launcher_binding")
         private(execution["machine_token_file"], self.uid)  # Metadata only; server authenticates it.
@@ -131,13 +108,7 @@ class Package:
                 profile["hosts"] == list(HOSTS), "profile_artifact_binding")
         for path in (self.root / "server", self.root / "native", self.root / "launcher.py"):
             require(path.stat().st_mode & 0o111, "executable_required")
-        if workspace_descriptor is None:
-            workspace = private(profile["workspace"], self.uid, True)
-        else:
-            from isolation.workspace_fd import InheritedWorkspace, logical_workspace
-            require(type(workspace_descriptor) is InheritedWorkspace,"workspace_descriptor_type")
-            workspace_descriptor.validate()
-            workspace = Path(logical_workspace(profile["workspace"]))
+        workspace = private(profile["workspace"], self.uid, True)
         account = private(profile["state_root"], self.uid, True)
         auth = private(profile["auth_file"], self.uid)
         require(auth.name == "auth.json", "canonical_auth_reference")

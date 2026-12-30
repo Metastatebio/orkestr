@@ -55,18 +55,17 @@ pub(crate) fn load(path: &Path, home: &Path) -> Result<BetaConfig, &'static str>
         return Err(REFUSED);
     }
     if let Some(roles) = &config.roles {
-        for role in roles.launches() {
-            let info = private_directory(&role.workspace, executor_uid, gid)?;
-            if role.workspace.starts_with(home)
-                || home.starts_with(&role.workspace)
-                || (home_info.dev(), home_info.ino()) == (info.dev(), info.ino())
-            {
-                return Err(REFUSED);
-            }
-            let bytes = protected_bytes(&role.launcher, gid, true, 16 * 1024 * 1024)?;
-            if format!("{:x}", Sha256::digest(bytes)) != role.launcher_sha256 {
-                return Err(REFUSED);
-            }
+        let role = &roles.fast;
+        let info = private_directory(&role.workspace, executor_uid, gid)?;
+        if role.workspace.starts_with(home)
+            || home.starts_with(&role.workspace)
+            || (home_info.dev(), home_info.ino()) == (info.dev(), info.ino())
+        {
+            return Err(REFUSED);
+        }
+        let bytes = protected_bytes(&role.launcher, gid, true, 16 * 1024 * 1024)?;
+        if format!("{:x}", Sha256::digest(bytes)) != role.launcher_sha256 {
+            return Err(REFUSED);
         }
     }
     if let Some(claude) = &config.claude {
@@ -98,10 +97,9 @@ pub(crate) fn load(path: &Path, home: &Path) -> Result<BetaConfig, &'static str>
     protected_chain(path, None)?;
     protected_chain(&config.launcher, None)?;
     if let Some(roles) = &config.roles {
-        for role in roles.launches() {
-            private_directory(&role.workspace, executor_uid, gid)?;
-            protected_chain(&role.launcher, None)?;
-        }
+        let role = &roles.fast;
+        private_directory(&role.workspace, executor_uid, gid)?;
+        protected_chain(&role.launcher, None)?;
     }
     if let Some(claude) = &config.claude {
         private_directory(&claude.workspace, executor_uid, gid)?;

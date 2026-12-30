@@ -25,7 +25,7 @@ class RolePackageTests(unittest.TestCase):
         self.fixture.prepare()
         self.root = self.fixture.package
         base = json.loads((self.root / "profile.json").read_bytes())
-        roles = {"workers": []}
+        roles = {}
         for role in ROLE_NAMES:
             state = self.fixture.root / ("native-" + role)
             state.mkdir(mode=0o700); os.chown(state, UID, GID)
@@ -36,10 +36,8 @@ class RolePackageTests(unittest.TestCase):
             packager.write(launcher, script.encode(), GID, 0o550)
             packager.write(self.root / f"profile-{role}.json",
                            packager.encoded({**base, "state_root": str(state)}), GID)
-            value = {"launcher": str(launcher), "launcher_sha256": digest(launcher),
-                     "workspace": base["workspace"]}
-            if role == "fast": roles["fast"] = value
-            else: roles["workers"].append(value)
+            roles[role] = {"launcher": str(launcher), "launcher_sha256": digest(launcher),
+                           "workspace": base["workspace"]}
         manifest = json.loads((self.root / "manifest.json").read_bytes())
         manifest["files"].update({name: digest(self.root / name) for name in ROLE_FILES})
         (self.root / "manifest.json").write_text(json.dumps(manifest))
@@ -54,11 +52,11 @@ class RolePackageTests(unittest.TestCase):
             package = Package(self.root)
         self.assertEqual(set(package.role_profiles), {"deep", *ROLE_NAMES})
         profiles = [json.loads(path.read_bytes()) for path in package.role_profiles.values()]
-        self.assertEqual(len({p["state_root"] for p in profiles}), 6)
+        self.assertEqual(len({p["state_root"] for p in profiles}), 2)
         self.assertEqual({p["auth_file"] for p in profiles}, {str(self.fixture.auth)})
 
-    def test_rehashed_worker_native_state_alias_is_refused(self):
-        self.fixture.alter("profile-worker-0.json", lambda value:
+    def test_rehashed_native_state_alias_is_refused(self):
+        self.fixture.alter("profile-fast.json", lambda value:
                            value.update(state_root=str(self.fixture.account)))
         with self.assertRaisesRegex(Refused, "role_state_scope_overlap"):
             Package(self.root)
@@ -73,7 +71,7 @@ class RolePackageTests(unittest.TestCase):
 
     def test_rehashed_role_launcher_substitution_is_refused(self):
         def substitute(value):
-            value["roles"]["workers"][0] = dict(value["roles"]["fast"])
+            value["roles"]["fast"]["launcher"] = value["launcher"]
         self.fixture.alter("beta.json", substitute)
         with self.assertRaisesRegex(Refused, "role_launcher_binding"):
             Package(self.root)
@@ -84,6 +82,14 @@ class RolePackageTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "role_configuration"):
             Package(self.root)
 
+    def test_the_removed_worker_places_and_project_folders_are_refused(self):
+        original = json.loads((self.root / "beta.json").read_bytes())
+        self.fixture.alter("beta.json", lambda value: value["roles"].update(workers=[]))
+        with self.assertRaisesRegex(Refused, "roles_format"):
+            Package(self.root)
+        self.fixture.alter("beta.json", lambda value: value.update(roles=original["roles"], workspace_exec={}))
+        with self.assertRaisesRegex(Refused, "beta_format"):
+            Package(self.root)
 
     def host_fast(self):
         """Host full access with a real service-user home and operator auth."""
@@ -187,8 +193,7 @@ class PausedRoleTests(unittest.TestCase):
             with self.subTest(role=role):
                 self.check_launch('broker-' + role, 'open-owned-session', {role: None}, True)
         self.check_launch('broker-fast', 'open-owned-session', {}, False)
-        self.check_launch('broker-worker-0', 'resume-owned-session', {'worker-0': None}, False)
-        self.check_launch('broker-worker-4', 'open-owned-session', {'worker-4': None}, False)
+        self.check_launch('broker-worker-0', 'open-owned-session', {'worker-0': None}, False)
 
 
 if __name__ == '__main__':

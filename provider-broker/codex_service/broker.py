@@ -46,12 +46,10 @@ def main(root, role="deep"):
         Channel, protocol, Refused, subreaper, reaped_exit, Pump = modules(package.root)
         fresh = ["open-owned-session", "--protocol", protocol]
         resumed = ["resume-owned-session", "--protocol", protocol]
-        worker = role.startswith("worker-")
         if package.identity_split:
             from .identity import launch_context
             require(launch_context() is not None, 'launch_context_required')
-        allowed = (fresh,) if worker else (fresh, resumed)
-        require(role in package.role_profiles and sys.argv[1:] in allowed, "broker_operation")
+        require(role in package.role_profiles and sys.argv[1:] in (fresh, resumed), "broker_operation")
         def stop(_number, _frame):
             from protocol import Failure
             raise Refused("owned selected Codex stopped", Failure.SIGNAL)
@@ -92,7 +90,7 @@ def main(root, role="deep"):
                         quota_observer=quota_observer(package, config),
                         host_full_access=getattr(config, "host_full_access", False) is True,
                         conversation_workspaces=conversation_workspace_paths(getattr(package, "beta", {}))
-                        if not worker and getattr(config, "host_full_access", False) is True else (),
+                        if getattr(config, "host_full_access", False) is True else (),
                         fast_only=role == "fast",
                         rollout_sessions=rollout_sessions,
                         desk_login=role=='deep' and getattr(package,'identity_split',False) and 'desk_login' in getattr(package,'runtime',{})

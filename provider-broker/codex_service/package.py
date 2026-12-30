@@ -18,17 +18,15 @@ MODULES_SERVICE = ("__init__.py", "contract.py", "ledger.py", "budget.py", "cust
                    "server_child.py", "manager_service_peer.py", "broker.py", "profile.py", "entry.py", "role_profiles.py", "model_catalog.py",
                    "claude_broker.py", "identity.py", "launch.py", "launch_child.py", "proxy.py", "attachment_exports.py",
                    "password_recovery.py", "managed_resume.py", "managed_host.py", "native_io.py", "desk_operations.py", "desk_anchor.py", "provider_login.py", "provider_login_files.py", "provider_login_anchor.py", "voice_ask.py",
-    "workspace_custody.py", "workspace_environment.py", "workspace_acl.py",
+    "workspace_custody.py", "workspace_acl.py",
                    "managed_ingress.py", "managed_journal.py", "managed_budget.py", "managed_control.py", "managed_client.py", "managed_native.py", "managed_runs.py",
                    "managed_socket_owner.py", "managed_http.py", "managed_advertisement.py", "managed_capabilities.py", "managed_context.py",
                    "qualification.py", "qualification_publish.py", "fast_sampler.py", "fast_sample_kernel.py", "fast_sample_evidence.py")
 # Settings of the removed workers. A package that still names them starts as if
 # they were absent.
 RETIRED_FIELDS = {"managed_workers", "managed_worker_execution_budget_ms"}
-# Shared with the server and packager: room for many per-conversation
-# command profiles.
+# Shared with the server and packager: room for many per-conversation settings.
 MAX_BETA_CONFIG_BYTES = 262144
-MAX_ADDITIONAL_WORKSPACE_EXEC = 128
 
 
 def conversation_workspace_paths(beta):
@@ -328,7 +326,7 @@ class Package:
         require(max(len(bytes(self.control)), len(bytes(self.endpoint))) < 100, "endpoint_bound")
         trusted_origin(value["trusted_origin"])
         beta = self.beta
-        require(set(beta) - {"roles", "legacy_companions", "workspace_exec", "additional_workspace_exec", "max_active_windows",
+        require(set(beta) - {"roles", "legacy_companions", "max_active_windows",
                              "window_max_minutes", "conversation_window_max_minutes",
                              "host_full_access", "managed_host", "claude", "conversation_workspaces", "provider_routing", "codex_default_model", "identity_split", "deploy_maintenance_marker",
                              "release_interruption_dir", "native_attach_dir"} == {"schema_version", "owner_id", "conversation_id", "manager_socket",
@@ -392,31 +390,6 @@ class Package:
                         r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", k)
                         for k in table), "conversation_workspaces")
             conversation_workspace_paths(beta)
-        additional = beta.get("additional_workspace_exec", [])
-        # Project folders of some conversations. No command starts from these
-        # settings; the folders are bound and trusted for git.
-        require(type(additional) is list and len(additional) <= MAX_ADDITIONAL_WORKSPACE_EXEC
-                and (not additional or "workspace_exec" in beta), "workspace_exec_config")
-        for command in ([beta["workspace_exec"]] if "workspace_exec" in beta else []) + additional:
-            require(type(command) is dict and set(command) - {"trusted","project_owner_uid"} == {"conversation_id",
-                    "project_id", "workspace", "allowed_roots", "protected_roots", "cgroup_root",
-                    "toolchain_root"} and "roles" in beta, "workspace_exec_config")
-            # Runtime validates the trusted profile's fields, limits and overlaps.
-            require(type(command.get("trusted", {})) is dict, "workspace_exec_trusted")
-            identifier(command["conversation_id"])
-            identifier(command["project_id"])
-            require(type(command["workspace"]) is str and command["allowed_roots"] == [command["workspace"]]
-                    and type(command["protected_roots"]) is list and command["protected_roots"],
-                    "workspace_exec_roots")
-            for path in [command["workspace"], command["cgroup_root"], command["toolchain_root"],
-                         *command["protected_roots"]]:
-                require(type(path) is str and path.startswith("/") and len(path) <= 4096
-                        and "\0" not in path and ".." not in Path(path).parts,
-                        "workspace_exec_path")
-            require(("trusted" in command) == ("trusted" in beta["workspace_exec"]), "workspace_exec_trusted")
-        scopes = [(c["conversation_id"], c["project_id"]) for c in
-                  ([beta["workspace_exec"]] if "workspace_exec" in beta else []) + additional]
-        require(len({c for c, _ in scopes}) == len({p for _, p in scopes}) == len(scopes), "workspace_exec_scope")
         profile = self.profile
         require(set(profile) == {"format", "native", "auth_file", "state_root", "workspace",
                 "egress_socket", "supervisor", "hosts"}
@@ -508,8 +481,6 @@ class Package:
             value = metadata(profile)
             forbidden.extend(Path(value[k]) for k in ('workspace', 'state_root', 'auth_file'))
         forbidden.extend(Path(value) for value in conversation_workspace_paths(self.beta))
-        for command in ([self.beta['workspace_exec']] if 'workspace_exec' in self.beta else []) + self.beta.get('additional_workspace_exec', []):
-            forbidden.append(Path(command['workspace']))
         if self.claude:
             value = metadata(self.root / 'claude-private.json')
             forbidden.extend(Path(value[k]) for k in ('account', 'workspace', 'home', 'temporary'))

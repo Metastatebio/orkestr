@@ -1,4 +1,4 @@
-"""Native-only sealed CWD projections, without new Worker command profiles."""
+"""Sealed CWD projections of single chats."""
 import copy
 import os
 from pathlib import Path
@@ -24,13 +24,7 @@ class NativeWorkspaceTests(unittest.TestCase):
     def setUp(self):
         self.f=fixture.ResourceNamespaceTests('run');self.f.setUp();self.addCleanup(self.f.doCleanups)
         f=self.f
-        self.other_home,self.worker_repo,self.worker,hidden=f.private_worktree()
-        self.hidden=hidden
-        # Four pre-existing Worker command profiles remain exactly four.
-        worker=f.beta['workspace_exec']
-        f.beta['additional_workspace_exec']=[{**copy.deepcopy(worker),'project_id':str(uuid.uuid4()),
-            'conversation_id':str(uuid.uuid4())} for _ in range(3)]
-        self.worker_profiles=copy.deepcopy([worker,*f.beta['additional_workspace_exec']])
+        self.other_home,_,_,self.hidden=f.private_worktree()
         self.repo=f.old/'native-repository';self.repo.mkdir(mode=0o700)
         subprocess.run(['/usr/bin/git','init','-q',str(self.repo)],check=True,capture_output=True)
         self.nongit=f.old/'native-not-a-repository';self.nongit.mkdir(mode=0o700)
@@ -52,17 +46,16 @@ class NativeWorkspaceTests(unittest.TestCase):
             '--regid='+str(EXEC),'--clear-groups','/usr/bin/python3','-I','-S','-B','-c',script,*map(str,args)],
             cwd=str(cwd),capture_output=True,text=True,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'},timeout=10)
 
-    def test_native_repo_nongit_and_declared_other_owner_keep_paths_without_worker_grants(self):
+    def test_native_repo_nongit_and_declared_other_owner_keep_paths(self):
         f=self.f;initial=ns('mnt');before=[p.stat().st_uid for p in (self.repo,self.nongit,self.other)]
         with Activation(f.selected,f.ctx):
             receipt=verify(f.selected,f.ctx)
-            native=[row for row in receipt['projects'] if 'conversation_id' in row]
+            native=receipt['projects']
             self.assertEqual({row['conversation_id'] for row in native},set(self.mapping))
             from codex_service.resource_projects import verify_projects
             forged=dict(native[0]);forged['project_id']=forged.pop('conversation_id')
             with self.assertRaisesRegex(Refused,'resource_project_receipt'):
                 verify_projects([forged],f.ctx,receipt['home_lookups'],receipt['creator'],f.doc['source_homes'])
-            self.assertEqual(f.ctx['projects'],self.worker_profiles)
             self.assertEqual(f.beta['conversation_workspaces'],self.mapping)
             self.assertFalse(self.hidden.exists())
             for path in (self.repo,self.nongit,self.other):
@@ -82,12 +75,11 @@ class NativeWorkspaceTests(unittest.TestCase):
                 '--regid='+str(EXEC),'--clear-groups','/usr/bin/git','status','--porcelain'],
                 cwd=str(self.repo),env=env,capture_output=True,text=True,timeout=10)
             self.assertEqual(status.returncode,0,status.stderr)
-            with patch.object(identity,'_CONTEXT',dict(owner_id=owner,conversation_id=conversation,role='worker-0')):
-                env=git_environment(package,{})
-            self.assertNotIn(str(self.repo),env.values())
+            for launch in (None,dict(owner_id=owner,conversation_id=str(uuid.uuid4()),role='deep'),
+                           dict(owner_id=str(uuid.uuid4()),conversation_id=conversation,role='deep')):
+                with patch.object(identity,'_CONTEXT',launch):self.assertEqual(git_environment(package,{}),{})
         self.assertEqual(ns('mnt'),initial)
         self.assertEqual([p.stat().st_uid for p in (self.repo,self.nongit,self.other)],before)
-        self.assertEqual(f.ctx['projects'],self.worker_profiles)
 
     def test_whole_home_credentials_and_native_replacement_refuse(self):
         f=self.f;key=next(iter(self.mapping));original=f.beta['conversation_workspaces'][key]
@@ -132,7 +124,7 @@ class NativeWorkspaceTests(unittest.TestCase):
         subprocess.run(['/usr/bin/setfacl','-m',f'u:{OLD}:rwx,g::rwx,g:0:rwx,o::---',str(parent)],check=True,capture_output=True)
         with self.assertRaises(Refused):
             fd=open_checked(self.repo,OLD,executor=EXEC,executor_gid=EXEC,ancestry=f.doc['source_homes'])
-            os.close(fd)  # Worker custody retains its original strict policy.
+            os.close(fd)  # Without selected writers the strict policy stays.
         with Activation(f.selected,f.ctx):
             receipt=verify(f.selected,f.ctx)
             self.assertNotIn(str(parent),[row['path'] for row in receipt['projects']])

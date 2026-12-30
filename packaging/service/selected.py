@@ -13,8 +13,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from artifact_boundary import separate
-from beta_config import (validate as validate_beta, workspace_exec as validate_workspace_exec,
-                         additional_workspace_exec as validate_additional_workspace_exec, window_lifetimes,
+from beta_config import (validate as validate_beta, window_lifetimes,
                          conversation_workspaces as validate_conversation_workspaces,
                          provider_routing as validate_provider_routing,
                          host_full_access as validate_host_full_access)
@@ -23,7 +22,6 @@ from manager_source import authority
 from prepare import inventory, settings
 from release import final_bindings, wrapper
 import selected_roles
-import selected_managed
 import selected_resources
 
 
@@ -87,9 +85,9 @@ def pair_bytes(plan):
     return pair
 
 
-# Settings of the removed workers: a plan may still name them, the package does not.
-RETIRED = {'managed_workers', 'managed_worker_execution_budget_ms'}
-OPTIONAL = {'resource_namespace', 'agent_timer_grants', 'qualification_record', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'managed_host', 'operator_recovery', 'desk_login', 'managed_operations', 'managed_limits', 'attachment_export_dir', 'password_rotation_ready', 'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home', 'roles', 'preserve_state', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access',
+# Settings of the removed workers and project folders: a plan may still name them, the package does not.
+RETIRED = {'managed_workers', 'managed_worker_execution_budget_ms', 'workspace_exec', 'additional_workspace_exec'}
+OPTIONAL = {'resource_namespace', 'agent_timer_grants', 'qualification_record', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'managed_host', 'operator_recovery', 'desk_login', 'managed_operations', 'managed_limits', 'attachment_export_dir', 'password_rotation_ready', 'authority_uid', 'authority_gid', 'executor_uid', 'executor_gid', 'provider_home', 'roles', 'preserve_state', 'max_active_windows', 'host_full_access',
             'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing',
             'codex_default_model', 'code_mode_host', 'code_mode_host_sha256', 'claude', 'claude_quota_projection', 'codex_quota_projection', 'live_map', 'desktop_broker', 'provider_quota', 'timer_config', 'whatsapp_chats', 'v1_chat_icons_dir', 'metrics_port', 'trusted_loopback_proxy'}
 CLAUDE_PATHS = ('executable', 'account', 'workspace', 'home', 'temporary')
@@ -190,9 +188,6 @@ def optional(plan):
                 other=Path(plan[key])
                 require(path!=other and path not in other.parents and other not in path.parents,
                         'attachment export scope overlap')
-    if 'workspace_exec' in plan:
-        require('roles' in plan, 'workspace execution requires configured Worker roles')
-        validate_workspace_exec(plan['workspace_exec'])
     if 'managed_host' in plan:
         require('authority_uid' in plan and 'host_full_access' not in plan,
                 'managed host requires explicit split identity and excludes legacy full access')
@@ -227,15 +222,9 @@ def optional(plan):
                 and type(value['account_ref']) is str and str(uuid.UUID(value['account_ref']))==value['account_ref']
                 and uuid.UUID(value['account_ref']).int != 0,
                 f'closed passive {label} quota projection required')
-    privileged = plan.get('workspace_exec', {}).get('trusted', {}).get('host_privileged') is True
-    require(not privileged or 'host_full_access' in plan,
-            'host-privileged commands require host_full_access')
     window_lifetimes(plan)
     validate_conversation_workspaces(plan)
     validate_provider_routing(plan)
-    if 'additional_workspace_exec' in plan:
-        require('roles' in plan, 'workspace execution requires configured Worker roles')
-        validate_additional_workspace_exec(plan)
 
 
 def prepare(plan):
@@ -330,7 +319,7 @@ def prepare(plan):
             # their qualified single-UID plan without mixing newer source in.
             identity={'split':False, 'authority_uid':uid, 'executor_uid':uid, 'executor_gid':gid,
                       'provider_home':str(Path(plan['home'])/'provider-home')}
-        selected_managed.modes(plan, identity['split'])
+        require(not identity['split'] or 'host_full_access' not in plan,'split legacy privileged mode refused')
         resources.enter_context(selected_resources.view(plan, manager))
         home=trust.private(plan['home'],identity['authority_uid'],True)
         trust.private(home/'data',identity['authority_uid'],True)
@@ -354,14 +343,8 @@ def prepare(plan):
         for index,a in enumerate(roots):
             for b in roots[index+1:]:require(a!=b and a not in b.parents and b not in a.parents,'isolated path overlap')
         role_paths = selected_roles.validate(plan['roles'],trust,uid,roots,preserve) if 'roles' in plan else None
-        for command in ([plan['workspace_exec']] if 'workspace_exec' in plan else [])+plan.get('additional_workspace_exec',[]):
-            project = selected_managed.project(command, trust, identity)
-            isolated = [*roots, *(p for pair in role_paths.values() for p in pair)]
-            for other in isolated:
-                require(project != other and project not in other.parents and other not in project.parents,
-                        'project must be separate from provider and service state')
         role_files = getattr(manager,'ROLE_FILES',set()) if role_paths is not None else set()
-        require(role_paths is None or len(role_files)==10,'manager role inventory required')
+        require(role_paths is None or len(role_files)==2,'manager role inventory required')
         host_files = set(getattr(manager,'HOST_FILES',set())) if 'code_mode_host' in plan else set()
         require(not host_files or host_files == {'codex-code-mode-host'},'manager host inventory required')
         claude_plan = plan.get('claude')
@@ -384,7 +367,6 @@ def prepare(plan):
             scopes=[*roots,Path(identity['provider_home'])]
             if role_paths:scopes.extend(p for pair in role_paths.values() for p in pair)
             if claude_plan:scopes.extend(claude_dirs)
-            scopes.extend(Path(c['workspace']) for c in ([plan['workspace_exec']] if 'workspace_exec' in plan else [])+plan.get('additional_workspace_exec',[]))
             scopes.extend(Path(v['path'] if type(v) is dict else v) for v in plan.get('conversation_workspaces',{}).values())
             bind_exports(plan['attachment_export_dir'],identity['authority_uid'],gid,scopes)
         package_files = manager.FILES | role_files | host_files | claude_files
@@ -446,10 +428,6 @@ def prepare(plan):
                 runtime['attachment_export_dir']=plan['attachment_export_dir']
             if role_paths is not None:
                 beta['roles']=selected_roles.emit(inner,role_paths,profile,gid,entry,write,encoded)
-            if 'workspace_exec' in plan:
-                beta['workspace_exec']=plan['workspace_exec']
-            if 'additional_workspace_exec' in plan:
-                beta['additional_workspace_exec']=plan['additional_workspace_exec']
             if 'max_active_windows' in plan:
                 beta['max_active_windows']=plan['max_active_windows']
             for key in ('deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir', 'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing', 'codex_default_model'):
@@ -509,7 +487,7 @@ def prepare(plan):
                       'files':{name:pin(inner/name)['sha256'] for name in sorted(package_files)},
                       'dependencies':deps,'ui':{name:info['sha256'] for name,info in pair['web']['files'].items()}}
             write(inner/'manifest.json',encoded(manifest),gid);digest=pin(inner/'manifest.json')['sha256']
-            selected_managed.validate_package(manager.Package(inner,digest));final_bindings(inner,inner,gid)
+            manager.Package(inner,digest);final_bindings(inner,inner,gid)
             write(output/'start-service',wrapper(output,Path('/usr/bin/python3').resolve(),digest),gid,True)
             receipt={'format':'orkestr-v2-selected-service-release-v1','source_commit':source,
                      'version':pair['version'],'pair_sha256':plan['pair_sha256'],'native_sha256':plan['native_sha256'],
@@ -517,7 +495,6 @@ def prepare(plan):
                      'startup_dependencies':{name:pin(trusted(Path(name).resolve())) for name in ('/bin/sh','/usr/bin/python3')},
                      'credential_contents_read':False,'provider_invoked':False,
                      'preserved_existing_state':preserve,'roles_enabled':role_paths is not None,
-                     'workspace_exec_enabled':'workspace_exec' in beta,
                      'host_full_access_enabled':'host_full_access' in beta,
                      'claude_enabled':'claude' in beta,
                      'transitive_startup_closure_qualified':False,

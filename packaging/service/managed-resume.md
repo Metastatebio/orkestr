@@ -1,7 +1,7 @@
 # Managed native continuation
 
 Split-identity launch supports fresh sessions and accepted Deep/Fast native
-continuation. Worker slots still start fresh. Selecting this support does not
+continuation. Selecting this support does not
 enable the production split or qualify other workspace/privileged-helper modes.
 
 The existing Core metadata grant and original retired/reaped continuation ticket

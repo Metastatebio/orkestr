@@ -126,8 +126,8 @@ class ServiceRolesCase:
         self.workspaces["deep"], self.accounts["deep"] = f.workspace, f.account
         beta = json.loads((f.package / "beta.json").read_bytes())
         profile = json.loads((f.package / "profile.json").read_bytes())
-        roles = {"workers": []}
-        for role in ("fast", "worker-0", "worker-1", "worker-2", "worker-3"):
+        roles = {}
+        for role in ("fast",):
             workspace, account = f.directory(role + "-workspace"), f.directory(role + "-account")
             self.workspaces[role], self.accounts[role] = workspace, account
             launcher = f.package / ("launcher-" + role + ".py")
@@ -135,11 +135,7 @@ class ServiceRolesCase:
             packager.write(launcher, script.encode(), GID, 0o550)
             packager.write(f.package / ("profile-" + role + ".json"), packager.encoded({**profile,
                 "workspace": str(workspace), "state_root": str(account)}), GID)
-            value = {"launcher": str(launcher), "launcher_sha256": digest(launcher), "workspace": str(workspace)}
-            if role == "fast":
-                roles["fast"] = value
-            else:
-                roles["workers"].append(value)
+            roles[role] = {"launcher": str(launcher), "launcher_sha256": digest(launcher), "workspace": str(workspace)}
         beta["roles"] = roles
         beta["legacy_companions"] = True  # Explicit historical dual-role fixture.
         # Two live windows: a third conversation must queue durably, then start.

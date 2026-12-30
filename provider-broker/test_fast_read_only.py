@@ -226,7 +226,7 @@ class FastCodexToolTests(unittest.TestCase):
     def test_only_the_fast_role_launches_with_its_own_home_and_restrictions(self):
         root, operator, state = self.tree()
         commands = {}
-        for role in ("fast", "deep", "worker-0"):
+        for role in ("fast", "deep"):
             commands[role], descriptors = self.configuration(role, operator, state).isolated_command()
             self.assertEqual(descriptors, ())
             self.assertEqual(commands[role][-2:], ["--listen", "stdio://"])
@@ -241,14 +241,13 @@ class FastCodexToolTests(unittest.TestCase):
         # A setting, never `--disable`: 0.173.0 would refuse to start on that name.
         self.assertEqual(fast[fast.index("features.statsig_gates=false") - 1], "-c")
         self.assertNotIn("statsig_gates", fast)
-        for role in ("deep", "worker-0"):
-            # A Codex thread goal would start turns the broker never started.
-            self.assertEqual(commands[role][-10:], ["/opt/example/native", "app-server",
-                                                   "-c", "features.statsig_gates=false",
-                                                   "--disable", "goals", "--disable", "omit_skill_descriptions",
-                                                   "--listen", "stdio://"])
-            self.assertIn(f"CODEX_HOME={operator}", commands[role])
-            self.assertNotIn(f"CODEX_HOME={self.expected_home(operator, state)}", commands[role])
+        # A Codex thread goal would start turns the broker never started.
+        self.assertEqual(commands["deep"][-10:], ["/opt/example/native", "app-server",
+                                                  "-c", "features.statsig_gates=false",
+                                                  "--disable", "goals", "--disable", "omit_skill_descriptions",
+                                                  "--listen", "stdio://"])
+        self.assertIn(f"CODEX_HOME={operator}", commands["deep"])
+        self.assertNotIn(f"CODEX_HOME={self.expected_home(operator, state)}", commands["deep"])
 
     def test_an_environment_file_cannot_move_fast_back_to_the_operator_home(self):
         root, operator, state = self.tree()
