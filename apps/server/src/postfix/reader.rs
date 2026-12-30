@@ -1,4 +1,4 @@
-//! Publish the Postfix projection into a tracker-readable, private Maildir.
+//! Publish the Postfix projection into a private Maildir.
 use super::DispatchError;
 use orkestr_v2_mail_reader::{envelope, mime, profile, MailFolder};
 use orkestr_v2_store_sqlite::postfix_mail::AttachmentPolicy;
@@ -16,8 +16,9 @@ pub(super) struct RustInbox {
     pub mailbox_id: String,
     pub owner_id: String,
     pub profile: PathBuf,
-    #[serde(default)]
-    pub conversation_id: Option<uuid::Uuid>,
+    /// Existing settings files may name a chat; nothing reads it.
+    #[serde(default, rename = "conversation_id")]
+    pub _conversation_id: Option<uuid::Uuid>,
     pub inbox: PathBuf,
     pub raw: PathBuf,
 }
@@ -236,7 +237,7 @@ fn reader_mime(raw: &[u8], key: &str, attachment_policy: AttachmentPolicy) -> Ve
     let message = envelope::parse(raw);
     let (headers, _) = mime::split(raw);
     let mut rendered = Vec::new();
-    // Keep only fields interpreted by the tracker. Postfix ingress has no
+    // Keep only the fields a mail reader needs. Postfix ingress has no
     // configured trust in authentication headers carried by the sender.
     for name in [
         "From",
@@ -270,7 +271,7 @@ fn reader_mime(raw: &[u8], key: &str, attachment_policy: AttachmentPolicy) -> Ve
         rendered.extend_from_slice(b"Precedence: bulk\n");
     }
     rendered.extend_from_slice(b"Content-Type: text/plain; charset=utf-8\n\n");
-    // Keep attachments in the private raw archive. The tracker sees headers only
+    // Keep attachments in the private raw archive. The Maildir gets headers only
     // when quarantine applies.
     if attachment_policy == AttachmentPolicy::None {
         rendered.extend_from_slice(message.text.as_bytes());
@@ -323,7 +324,7 @@ mod tests {
                 route: RustInbox {
                     mailbox_id: "synthetic-mailbox".into(),
                     owner_id: "synthetic-owner".into(),
-                    conversation_id: None,
+                    _conversation_id: None,
                     profile,
                     inbox,
                     raw: root.join("raw"),
@@ -490,10 +491,9 @@ mod tests {
             [envelope::message_ref("<sent@example.test>")]
         );
         assert!(message.text.is_empty());
-        assert_eq!(message.authserv, None);
-        assert!(!String::from_utf8(rendered)
-            .unwrap()
-            .contains("Attachment data"));
+        let rendered = String::from_utf8(rendered).unwrap();
+        assert!(!rendered.contains("Authentication-Results"));
+        assert!(!rendered.contains("Attachment data"));
     }
 
     #[test]

@@ -17,7 +17,6 @@ mod runtime;
 mod status;
 mod task;
 mod timer;
-mod tracker;
 mod whatsapp;
 #[cfg(unix)]
 pub use whatsapp::automatic_reply_transport;
@@ -74,11 +73,6 @@ use task::{
 pub use task::{worker_execution, worker_tasks};
 use timer::{agent_timers_http, timer_lifecycle};
 pub use timer::{timer_bootstrap, timer_http};
-pub use tracker::tracker_scan_pool;
-use tracker::{
-    tracker_actions_http, tracker_automation_http, tracker_http, tracker_mail_runtime,
-    tracker_mail_sources,
-};
 pub use whatsapp::ingress_peer::{
     serve_whatsapp_ingress_peer, serve_whatsapp_ingress_peer_reporting, RefusalReports,
 };
@@ -112,7 +106,6 @@ mod window_runtime;
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
-    tracker_mail: Arc<tracker_mail_runtime::TrackerMailRuntime>,
     executions: execution_registry::ExecutionRegistry,
     fast_executions: execution_registry::ExecutionRegistry,
     window_handles: Option<window_runtime::handles::Handles>,
@@ -206,9 +199,6 @@ impl AppState {
     /// The process-wide deploy drain (inert until bound to a home directory).
     pub fn deploy_drain(&self) -> Arc<deploy_drain::DeployDrain> {
         self.deploy_drain.clone()
-    }
-    pub async fn shutdown_tracker_reads(&self) -> Result<(), &'static str> {
-        self.tracker_mail.shutdown().await
     }
     pub async fn shutdown_beta_window(&self) -> Result<(), &'static str> {
         match &self.window_controller {
@@ -420,13 +410,12 @@ impl AppState {
         )
     }
     /// The controller of each timer supervisor lifecycle: the deploy drain's
-    /// pause, tracker mail, the release cuts this process accepted (ORK-902,
+    /// pause, the release cuts this process accepted (ORK-902,
     /// for the ledger pass) and window dispatch.
     pub(crate) fn durable_controller(
         &self,
     ) -> impl Fn(Store) -> timer_http::durable::DurableTimerController + Send + 'static {
         let drain = self.deploy_drain.clone();
-        let tracker_mail = self.tracker_mail.clone();
         let cut_releases = self.cut_releases.clone();
         let window = self.window_controller.as_ref().map(Arc::downgrade);
         let home = self.weekly_overview_home.clone();
@@ -436,7 +425,6 @@ impl AppState {
             // A deploy drain defers fires: due occurrences stay due in Core.
             let mut controller = timer_http::durable::DurableTimerController::new(supervisor)
                 .with_pause(Arc::new(move || drain.is_draining()))
-                .with_tracker_mail(tracker_mail.clone())
                 .with_weekly_overview(home.as_deref().map(|home| {
                     timer_http::weekly_overview::WeeklyOverviewCheck::at(home, &origin)
                 }))
@@ -477,7 +465,6 @@ impl AppState {
         let deploy_drain = Arc::<deploy_drain::DeployDrain>::default();
         Ok(Self {
             timers: timer_http::DurableOwnerController::new(store.clone()),
-            tracker_mail: Arc::new(tracker_mail_runtime::TrackerMailRuntime::new()?),
             store,
             executions: execution_registry::ExecutionRegistry::default(),
             fast_executions: execution_registry::ExecutionRegistry::default(),
@@ -894,9 +881,6 @@ pub fn router(state: AppState) -> Router {
         .merge(attachment_keys_http::router())
         .merge(message_times_http::router())
         .merge(conversation_posts_http::router())
-        .merge(tracker_http::router())
-        .merge(tracker_actions_http::router())
-        .merge(tracker_automation_http::router())
         .merge(thread_icons::router())
         .merge(local_files_http::router())
         .merge(agent_timers_http::router())

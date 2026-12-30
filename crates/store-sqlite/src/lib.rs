@@ -25,7 +25,7 @@ use source::{intake, source_context, source_continuation, source_receipts};
 pub use sqlite::store_diagnostics;
 use sqlite::{change_feed, paths, snapshot_page};
 #[cfg(test)]
-use sqlite::{query_plan_tests, test_template};
+use sqlite::{downgrade_fixture, query_plan_tests, test_template};
 use whatsapp::whatsapp_chats;
 
 use open_error::{OpenError, OpenResult};
@@ -40,8 +40,6 @@ use std::{path::Path, time::Duration};
 use uuid::Uuid;
 pub mod mcp_oauth;
 pub mod postfix_mail;
-pub mod tracker;
-pub use tracker::{ScanRecord, ScannedMessage, TrackerCaller, TrackerConfig};
 // Keep the module path used by diagnostics.
 #[path = "conversation/archived_history/mod.rs"]
 pub mod archived_history;

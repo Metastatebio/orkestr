@@ -1,8 +1,6 @@
 use super::*;
 
-const RAW: &[u8] = b"Authentication-Results: mx.google.com; dkim=pass header.i=@linkedin.com header.s=s1; spf=pass smtp.mailfrom=bounce.linkedin.com\r\n\
-Authentication-Results: forged.example; dkim=pass header.i=@evil.example\r\n\
-From: \"LinkedIn\" <Jobs-NoReply@LinkedIn.com>\r\n\
+const RAW: &[u8] = b"From: \"LinkedIn\" <Jobs-NoReply@LinkedIn.com>\r\n\
 Subject: =?UTF-8?Q?Alex,_your_application_was_sent_to_Acme?=\r\n\
 Date: Tue, 20 Oct 2026 09:00:00 +0000\r\n\
 Message-ID: <a1@linkedin.com>\r\n\
@@ -23,13 +21,7 @@ fn envelope_fields_are_normalised() {
         e.links,
         vec!["https://www.linkedin.com/comm/jobs/view/4012345678/?trk=x"]
     );
-    assert_eq!(e.authserv.as_deref(), Some("mx.google.com"));
     assert!(e.list_unsubscribe);
-    assert!(!e.expunged);
-    assert!(e.dkim_aligned(&["mx.google.com".into()]));
-    // Only the topmost (receiving server's) header counts.
-    assert_eq!(e.auth.len(), 2);
-    assert!(!e.dkim_aligned(&["forged.example".into()]));
 }
 
 #[test]
@@ -48,23 +40,6 @@ fn missing_message_id_distinguishes_body_and_recipient_but_ignores_local_flags()
 }
 
 #[test]
-fn alignment_uses_the_organisational_domain() {
-    assert_eq!(org_domain("us.greenhouse-mail.io"), "greenhouse-mail.io");
-    assert_eq!(org_domain("mail.example.co.uk"), "example.co.uk");
-    let mut e = parse(b"From: x@us.greenhouse-mail.io\r\nAuthentication-Results: mx.google.com; dkim=pass header.d=greenhouse-mail.io\r\n\r\n");
-    assert!(e.dkim_aligned(&["mx.google.com".into()]));
-    assert!(!e.dkim_aligned(&[]));
-    e.auth[0].result = "fail".into();
-    assert!(!e.dkim_aligned(&["mx.google.com".into()]));
-}
-
-#[test]
-fn shared_hosting_siblings_are_not_treated_as_one_signing_domain() {
-    let e = parse(b"From: x@victim.github.io\r\nAuthentication-Results: mx.google.com; dkim=pass header.d=attacker.github.io\r\n\r\n");
-    assert!(!e.dkim_aligned(&["mx.google.com".into()]));
-}
-
-#[test]
 fn addresses_parse_with_and_without_names() {
     assert_eq!(
         parse_address("Riley Recruiter via LinkedIn <inmail-hit-reply@linkedin.com>"),
@@ -77,12 +52,6 @@ fn addresses_parse_with_and_without_names() {
         parse_address("plain@Example.com"),
         (String::new(), "plain@example.com".into())
     );
-}
-
-#[test]
-fn thunderbird_expunged_flag_is_detected() {
-    let e = parse(b"X-Mozilla-Status: 0009\r\nFrom: a@example.com\r\n\r\n");
-    assert!(e.expunged);
 }
 
 #[test]

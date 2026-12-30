@@ -27,7 +27,7 @@ fn removed(path: &str) -> bool {
             | [
                 "conversations",
                 _,
-                "thread-ask-grant" | "thread-asks" | "thread-ask-inputs" | "restricted",
+                "thread-ask-grant" | "thread-asks" | "thread-ask-inputs" | "restricted" | "tracker",
                 ..
             ]
             | ["conversations", _, "messages", _, "revisions"]
@@ -43,6 +43,11 @@ mod tests {
         for path in [
             "/api/v2/memory/settings",
             "/api/v2/conversations/a/messages/b/revisions",
+            "/api/v2/conversations/a/thread-asks/targets",
+            "/api/v2/conversations/a/restricted/approvals",
+            "/api/v2/thread-ask-grants",
+            "/api/v2/conversations/a/tracker",
+            "/api/v2/conversations/a/tracker/automation",
         ] {
             assert_eq!(unknown_endpoint(path).0, StatusCode::GONE, "{path}");
         }
@@ -53,6 +58,7 @@ mod tests {
             "/api/v2/conversations/a/messages/b",
             "/api/v2/conversations/a/messages/b/revisions/c",
             "/api/v2/conversations/a/revisions",
+            "/api/v2/conversations/a/trackers",
             "/memory",
         ] {
             assert_eq!(unknown_endpoint(path).0, StatusCode::NOT_FOUND, "{path}");

@@ -22,7 +22,6 @@ What is planned: [task list, goals, automation](roadmap.md).
 - Files: [files panel](v2/workspace-files.md), [viewer](v2/file-viewer.md), [folder on your computer](v2/local-files.md), [encrypted uploads](v2/encrypted-browser-uploads.md), [encryption at rest](v2/attachment-encryption.md)
 - Logins: [credentials](v2/credentials.md), [vault](v2/vault.md)
 - [Inbox and alerts](v2/operator-alerts.md), [apps page](v2/app-links.md), [sites](v2/sites.md)
-- Job tracker: [data and API](v2/tracker-store-api.md), [mail scan](v2/tracker-scan-actions.md)
 
 ## WhatsApp
 

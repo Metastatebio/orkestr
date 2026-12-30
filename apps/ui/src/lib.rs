@@ -19,8 +19,6 @@ pub mod run_state;
 pub mod session_scope;
 pub mod sites;
 pub mod stop;
-pub mod tracker_setup;
-pub mod tracker_table;
 pub mod whatsapp_chat;
 pub mod workers;
 pub use reconcile::{newest_page, reconcile};
