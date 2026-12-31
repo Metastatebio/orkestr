@@ -184,6 +184,7 @@ pub(crate) fn deep_text(
 }
 
 #[cfg(test)]
+#[path = "house_rules/tests"]
 mod tests {
     use super::*;
 
@@ -324,7 +325,6 @@ or the shared rules it names. Never edit these."
         assert!(!section.contains("Thread ledger tools") && !section.contains("ledger.py"));
     }
 
-    #[path = "goal_tests.rs"]
     mod goal_tests;
 
     #[test]

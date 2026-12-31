@@ -261,8 +261,8 @@ pub(crate) async fn settle_stale(
 }
 
 #[cfg(test)]
-#[path = "stale_inputs_http_tests.rs"]
+#[path = "tests/stale_inputs_http_tests.rs"]
 mod stale_tests;
 #[cfg(test)]
-#[path = "retired_inputs_http_tests.rs"]
+#[path = "tests/retired_inputs_http_tests.rs"]
 mod tests;

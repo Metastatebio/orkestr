@@ -5,7 +5,7 @@ import {detect,extension} from './detect.mjs';
 import {button,el,size} from './dom.mjs';
 import {entered,left,trackBack} from './back.mjs';
 import {compute} from './compute.mjs';
-import {publishedUiBuild,validBuild} from '../../src/ui_build_probe.mjs';
+import {publishedUiBuild,validBuild} from '../../src/page/ui_build_probe.mjs';
 export {addressed} from './addressed.mjs';
 
 // Above this a file is only fetched after a tap, to protect a phone's memory.
@@ -21,12 +21,12 @@ const part=loading=>loading.catch(async error=>{
   const loaded=document.querySelector('meta[name=orkestr-ui-build]')?.content,published=validBuild(loaded)?await publishedUiBuild():null;
   throw published&&published!==loaded?Object.assign(Error('Orkestr was updated. Reload the page.'),{reload:true}):error;
 });
-const text=()=>part(import('./view_text.mjs'));
+const text=()=>part(import('./views/view_text.mjs'));
 /** Views with a readable form and their source; the text view shows the source. */
 const FORMATTED={
-  markdown:{limit:FORMATTED_PAGE,show:async(view,content)=>(await part(import('./view_markdown.mjs'))).markdownView(view,content)},
-  html:{limit:FORMATTED_JSON,show:async(view,content)=>(await part(import('./view_page.mjs'))).pageView(view,content)},
-  table:{limit:Infinity,show:async(view,content,file)=>(await part(import('./view_table.mjs'))).tableView(view,await(await part(import('./csv.mjs'))).openCsv(content,extension(file.name),view.pause))},
+  markdown:{limit:FORMATTED_PAGE,show:async(view,content)=>(await part(import('./views/view_markdown.mjs'))).markdownView(view,content)},
+  html:{limit:FORMATTED_JSON,show:async(view,content)=>(await part(import('./views/view_page.mjs'))).pageView(view,content)},
+  table:{limit:Infinity,show:async(view,content,file)=>(await part(import('./views/view_table.mjs'))).tableView(view,await(await part(import('./csv.mjs'))).openCsv(content,extension(file.name),view.pause))},
   json:{limit:FORMATTED_JSON,show:async(view,content)=>(await text()).textView(view,await compute('json',content,view.signal))},
 };
 // Lets the page answer a tap, such as Close, between two pieces of work.
@@ -43,14 +43,14 @@ async function textual(view,file){
   }
   return textView(view,content);
 }
-const picture=async(view,file)=>(await part(import('./view_media.mjs'))).imageView(view,file);
-const media=async(view,file)=>(await part(import('./view_media.mjs'))).mediaView(view,file);
+const picture=async(view,file)=>(await part(import('./views/view_media.mjs'))).imageView(view,file);
+const media=async(view,file)=>(await part(import('./views/view_media.mjs'))).mediaView(view,file);
 const VIEWS={
-  pdf:async(view,file)=>(await part(import('./view_pdf.mjs'))).pdfView(view,file),
-  zip:async(view,file)=>(await part(import('./view_zip.mjs'))).zipView(view,file),
+  pdf:async(view,file)=>(await part(import('./views/view_pdf.mjs'))).pdfView(view,file),
+  zip:async(view,file)=>(await part(import('./views/view_zip.mjs'))).zipView(view,file),
   image:picture,video:media,audio:media,
   svg:async(view,file)=>view.source?textual(view,{...file,kind:'text'}):(view.tools.append(button('Source',()=>view.reload({source:true}))),picture(view,{...file,type:'image/svg+xml'})),
-  office:async(view,file)=>file.format?(await part(import('./view_office.mjs'))).officeView(view,file):view.explain(`${file.label}: there is no viewer for this format. Use Download.`),
+  office:async(view,file)=>file.format?(await part(import('./views/view_office.mjs'))).officeView(view,file):view.explain(`${file.label}: there is no viewer for this format. Use Download.`),
   binary:async(view,file)=>{
     const head=new Uint8Array(await file.blob.slice(0,2048).arrayBuffer()),lines=[];
     for(let at=0;at<head.length;at+=8){const part=[...head.subarray(at,at+8)];lines.push(`${at.toString(16).padStart(4,'0')}  ${part.map(b=>b.toString(16).padStart(2,'0')).join(' ').padEnd(23)}  ${part.map(b=>b>31&&b<127?String.fromCharCode(b):'.').join('')}`);}

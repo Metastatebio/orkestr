@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaCards, providerQuotaRequest, disconnectedCards} from '../src/provider_quota.mjs';
+import {quotaCards, providerQuotaRequest, disconnectedCards} from '../../src/settings/provider_quota.mjs';
 const now = Date.parse('2026-01-01T12:00:00Z');
 const q = {fiveHourRemainingPct:75,weeklyRemainingPct:0,fiveHourResetsAt:'2026-01-01T13:00:00Z',weeklyResetsAt:'2026-01-03T12:00:00Z',observedAt:'2026-01-01T11:59:00Z',stale:false,limited:false};
 test('reported windows retain zero quota and reset times, stripping private metadata',()=>{

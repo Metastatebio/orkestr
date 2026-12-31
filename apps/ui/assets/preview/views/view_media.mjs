@@ -1,5 +1,5 @@
-import {button,el,size,zoomable} from './dom.mjs';
-import {pixels} from './detect.mjs';
+import {button,el,size,zoomable} from '../dom.mjs';
+import {pixels} from '../detect.mjs';
 
 const MAX_PIXELS=100e6,MAX_SVG=10*1024*1024;
 const ONLY_SAFARI={'image/heic':'HEIC photos','image/heif':'HEIF photos','image/tiff':'TIFF pictures'};

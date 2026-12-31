@@ -35,7 +35,7 @@ fn HeldInputsPoll(
     let read = use_hook(move || conversation.map(|id| model.write().begin(id, after)));
     let mut now = use_signal(|| 0u64);
     let channel = use_hook(move || {
-        let channel = document::eval(include_str!("execution_poll.js"));
+        let channel = document::eval(include_str!("../runs/execution_poll.js"));
         let _ = channel.send(json!({"path":format!("/api/v2/conversations/{id}/held-inputs?after_sequence={after}&limit=50")}));
         channel
     });

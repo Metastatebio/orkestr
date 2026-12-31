@@ -4,7 +4,7 @@
 // can be named. Empty names, '.', '..', a leading or trailing '/', backslashes
 // and control characters are refused before the browser is asked.
 const MiB = 1024 * 1024;
-// Must equal the server's LOCAL_FILE_* limits (crates/contracts/src/local_files.rs).
+// Must equal the server's LOCAL_FILE_* limits (crates/contracts/src/files/local_files.rs).
 export const LIMITS = Object.freeze({pathMax:1024,nameMax:255,depthMax:32,listMax:1000,pathsMax:64,
   writeMax:MiB,readMax:64*MiB,packageMax:64*MiB,hashMax:128*MiB});
 

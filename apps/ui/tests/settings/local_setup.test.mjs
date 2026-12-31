@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {takeLocalSetup, HANDOFF} from '../src/local_setup.mjs';
+import {takeLocalSetup, HANDOFF} from '../../src/settings/local_setup.mjs';
 const token = 'A'.repeat(43);
 test('a desktop handoff is read once and removed from the page', () => {
     const scope = {[HANDOFF]: {bootstrap: token}};

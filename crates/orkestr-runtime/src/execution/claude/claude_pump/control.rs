@@ -1,8 +1,11 @@
 //! One issued Claude cancellation, correlated terminal, then original-tree reap.
 //! Neither acknowledgement nor local process death can become durable Stopped.
+#[path = "control/protocol.rs"]
 mod protocol;
+#[path = "control/tests.rs"]
 #[cfg(test)]
 mod tests;
+#[path = "control/write.rs"]
 mod write;
 use super::*;
 use crate::{

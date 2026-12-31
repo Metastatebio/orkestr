@@ -109,5 +109,5 @@ pub(super) fn upcoming(rule: &CalendarRule, from_ms: i64, count: usize) -> Resul
 }
 
 #[cfg(test)]
-#[path = "calendar_tests.rs"]
+#[path = "../tests/calendar_tests.rs"]
 mod tests;

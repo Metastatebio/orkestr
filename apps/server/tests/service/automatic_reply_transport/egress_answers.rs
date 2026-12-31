@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 
 const FIXTURE: &str =
-    include_str!("../../../../checks/tests/contracts/whatsapp/v1/egress/answers.json");
+    include_str!("../../../../../checks/tests/contracts/whatsapp/v1/egress/answers.json");
 
 pub(super) fn relay() -> RelaySettings {
     RelaySettings {

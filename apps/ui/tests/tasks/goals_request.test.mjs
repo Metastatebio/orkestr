@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 
-const source = await readFile(new URL('../src/request.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../../src/client/request.js', import.meta.url), 'utf8');
 const execute = new (Object.getPrototypeOf(async () => {}).constructor)('dioxus', 'fetch', source);
 const sidebar = '/api/v2/sidebar?include_hidden=true&include_goals=true';
 const threads = '/api/v2/task-center/threads';

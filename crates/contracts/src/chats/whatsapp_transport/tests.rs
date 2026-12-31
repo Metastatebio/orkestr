@@ -2,7 +2,8 @@ use super::*;
 use serde_json::{json, Value};
 use std::path::Path;
 
-const FIXTURE: &str = include_str!("../../../../checks/tests/contracts/whatsapp/v1/exchange.json");
+const FIXTURE: &str =
+    include_str!("../../../../../checks/tests/contracts/whatsapp/v1/exchange.json");
 
 #[test]
 fn schema_matches_rust() {
@@ -141,7 +142,7 @@ fn rejects_unknown_fields_on_empty_tagged_variants() {
     }
 
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../checks/tests/contracts/whatsapp/v1/unknown-fields.json"
+        "../../../../../checks/tests/contracts/whatsapp/v1/unknown-fields.json"
     ))
     .unwrap();
     assert_rejected::<Quote>(&fixture["Quote"]);

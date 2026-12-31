@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const code = await readFile(new URL('../src/payload_poll.js', import.meta.url), 'utf8');
+const code = await readFile(new URL('../../src/results/payload_poll.js', import.meta.url), 'utf8');
 const execute = new (Object.getPrototypeOf(async function(){}).constructor)('dioxus','fetch',code);
 const path='/api/v2/conversations/00000000-0000-4000-8000-000000000003/payloads/00000000-0000-4000-8000-000000000004';
 function channel() {

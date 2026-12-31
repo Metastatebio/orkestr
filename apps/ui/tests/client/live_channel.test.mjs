@@ -6,7 +6,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const code = await readFile(new URL('../src/live_channel.js', import.meta.url), 'utf8');
+const code = await readFile(new URL('../../src/client/live_channel.js', import.meta.url), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 const install = new AsyncFunction('dioxus', 'globalThis', code);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

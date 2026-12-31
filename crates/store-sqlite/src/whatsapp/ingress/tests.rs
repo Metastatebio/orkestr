@@ -1525,5 +1525,4 @@ mod review_regressions {
 
 mod commands;
 
-#[path = "tests/recovery.rs"]
 mod recovery;

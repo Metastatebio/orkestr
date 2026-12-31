@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {liveMapRequest, LIVE_MAP_LIMIT} from '../src/live_map_request.mjs';
+import {liveMapRequest, LIVE_MAP_LIMIT} from '../../src/host/live_map_request.mjs';
 test('reads the live map with a cookie-only GET', async () => {
  const seen = [];
  const result = await liveMapRequest({}, async (path, o) => {

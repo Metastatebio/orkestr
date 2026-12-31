@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-const source=await readFile(new URL('../src/beta_request.js',import.meta.url),'utf8');
+const source=await readFile(new URL('../../src/settings/beta_request.js',import.meta.url),'utf8');
 const {betaRequest}=await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const conversation='00000000-0000-4000-8000-000000000001';
 const read={route:'beta',method:'GET',body:null};

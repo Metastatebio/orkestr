@@ -15,6 +15,7 @@ use orkestr_v2_contracts::ledger::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+#[path = "ledger/accepted_response.rs"]
 mod accepted_response;
 use accepted_response::accepted_text;
 

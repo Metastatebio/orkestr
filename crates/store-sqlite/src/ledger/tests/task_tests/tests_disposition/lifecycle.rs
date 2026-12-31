@@ -408,7 +408,7 @@ async fn migration_checksum_and_zero_loss_rollback_guard_are_consistent() {
         format!(
             "{:x}",
             Sha384::digest(include_bytes!(
-                "../../../../migrations/0124_ledger_turn_dispositions.sql"
+                "../../../../../migrations/0124_ledger_turn_dispositions.sql"
             ))
         ),
         ROLLBACK_0124_SHA384

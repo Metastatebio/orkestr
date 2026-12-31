@@ -109,7 +109,7 @@ pub fn Credentials(
         spawn(async move {
             let mut eval = document::eval(&format!(
                 "{}\n{}",
-                include_str!("../attachments/age.mjs").replace("export ", ""),
+                include_str!("../../files/attachments/age.mjs").replace("export ", ""),
                 include_str!("../vault_reveal.js")
             ));
             if eval.send(serde_json::json!({ "id": id })).is_err() {
@@ -133,7 +133,7 @@ pub fn Credentials(
     let Some(current) = page() else {
         return rsx! {
             section { class: "credentials-page", "aria-label": "Credentials",
-                style { "{include_str!(\"../credentials.css\")}" }
+                style { "{include_str!(\"../../style/credentials.css\")}" }
                 p { class: "credentials-intro", role: "status",
                     if failure().is_empty() { "Loading credentials…" } else { "{failure}" }
                 }
@@ -171,7 +171,7 @@ pub fn Credentials(
     };
     rsx! {
         section { class: "credentials-page", "aria-label": "Credentials",
-            style { "{include_str!(\"../credentials.css\")}" }
+            style { "{include_str!(\"../../style/credentials.css\")}" }
             p { class: "credentials-intro",
                 "Passwords, tokens and API keys your chats and desks may use. Values are never shown in this list. "
                 small { "{store}" }

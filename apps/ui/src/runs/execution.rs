@@ -61,6 +61,7 @@ pub struct Execution {
     failure: Option<&'static str>,
 }
 
+#[path = "execution/presentation.rs"]
 mod presentation;
 pub use presentation::{failure_label, failure_notice, model_label};
 

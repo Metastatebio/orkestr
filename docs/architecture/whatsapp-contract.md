@@ -9,7 +9,7 @@ Orkestr-authored text.
 
 ## Version 1 wire contract
 
-[`contracts::whatsapp_transport`](../../crates/contracts/src/whatsapp_transport/)
+[`contracts::whatsapp_transport`](../../crates/contracts/src/chats/whatsapp_transport/)
 defines the five envelope kinds. The [generated JSON Schema](../../crates/contracts/schema/whatsapp-transport-v1.json)
 and [TypeScript and Python bindings](../../checks/tests/contracts/whatsapp/v1/) travel
 with the same synthetic exchange. V1 is a closed contract. Unknown versions,
@@ -90,7 +90,7 @@ node tests/contracts/whatsapp/v1/check_exchange.mts
 
 ## Group commands
 
-[`whatsapp_transport::group`](../../crates/contracts/src/whatsapp_transport/group.rs)
+[`whatsapp_transport::group`](../../crates/contracts/src/chats/whatsapp_transport/group.rs)
 is a separate versioned contract next to the five envelopes, which it leaves
 unchanged. Its [JSON Schema](../../crates/contracts/schema/whatsapp-group-v1.json)
 generates `group-bindings.mts` and `group-bindings.py`, and the checks above

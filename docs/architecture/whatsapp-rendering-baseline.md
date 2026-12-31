@@ -41,7 +41,7 @@ cargo test --locked -p orkestr-v2-server --lib whatsapp_rendering
 cargo test --locked -p orkestr-v2-server --lib whatsapp_footer_requires_adapter_credentials_and_enrollment
 ```
 
-The [Core render result](../../crates/contracts/src/whatsapp_transport/rendering.rs)
+The [Core render result](../../crates/contracts/src/chats/whatsapp_transport/rendering.rs)
 carries a deliverable scope, audience, text and optional ledger references,
 or a silent receipt. The dispatch producer owns persistent receipt identity,
 part sizing, queue admission, and retries. The synthetic leaf check passes

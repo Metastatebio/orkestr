@@ -1,6 +1,6 @@
 // Rows as a table with fixed-height rows, so only the rows near the screen exist in
 // the page. A tap on a cell shows its whole text.
-import {button,el,watchBlocks} from './dom.mjs';
+import {button,el,watchBlocks} from '../dom.mjs';
 
 const ROW=34,MAX_ROWS=500000;
 export const MAX_COLUMNS=200;

@@ -1,106 +1,210 @@
+#[path = "page/about.rs"]
 mod about;
+#[path = "results/acceptance_button.rs"]
 mod acceptance_button;
+#[path = "results/accepted_payloads_view.rs"]
 mod accepted_payloads_view;
+#[path = "results/accepted_results_bridge.rs"]
 mod accepted_results_bridge;
+#[path = "results/accepted_results_newest.rs"]
 mod accepted_results_newest;
+#[path = "results/accepted_results_view.rs"]
 mod accepted_results_view;
+#[path = "sites/apps_view.rs"]
 mod apps_view;
+#[path = "messages/archived_history_view.rs"]
 mod archived_history_view;
+#[path = "files/attachment_keys_view.rs"]
 mod attachment_keys_view;
+#[path = "files/attachments_view.rs"]
 mod attachments_view;
+#[path = "runs/background_work_settings.rs"]
 mod background_work_settings;
+#[path = "settings/beta_bridge.rs"]
 mod beta_bridge;
+#[path = "settings/beta_discovery.rs"]
 mod beta_discovery;
+#[path = "settings/beta_settings.rs"]
 mod beta_settings;
+#[path = "settings/beta_window_view.rs"]
 mod beta_window_view;
+#[path = "page/build_badge.rs"]
 mod build_badge;
+#[path = "files/chat_files_view.rs"]
 mod chat_files_view;
+#[path = "composer/chat_input_view.rs"]
 mod chat_input_view;
+#[path = "chats/chat_settings_view.rs"]
 mod chat_settings_view;
+#[path = "composer/composer.rs"]
 mod composer;
+#[path = "composer/composer_answer.rs"]
 mod composer_answer;
+#[path = "composer/composer_tools.rs"]
 mod composer_tools;
+#[path = "chats/conversation_location.rs"]
 mod conversation_location;
+#[path = "chats/conversation_posts_view.rs"]
 mod conversation_posts_view;
+#[path = "chats/conversation_sidebar.rs"]
 mod conversation_sidebar;
+#[path = "chats/conversation_status_poll.rs"]
 mod conversation_status_poll;
+#[path = "messages/copy_button.rs"]
 mod copy_button;
+#[path = "settings/credentials_view/mod.rs"]
 mod credentials_view;
+#[path = "runs/current_work.rs"]
 mod current_work;
+#[path = "desks/desk_owner_actions.rs"]
 mod desk_owner_actions;
+#[path = "desks/desk_sharing_view.rs"]
 mod desk_sharing_view;
+#[path = "desks/desktop_open_view.rs"]
 mod desktop_open_view;
+#[path = "desks/desktop_resource_row.rs"]
 mod desktop_resource_row;
+#[path = "settings/devices_view.rs"]
 mod devices_view;
+#[path = "settings/enrollment_view.rs"]
 mod enrollment_view;
+#[path = "runs/execution_panel.rs"]
 mod execution_panel;
+#[path = "runs/execution_poll.rs"]
 mod execution_poll;
+#[path = "composer/held_inputs_poll.rs"]
 mod held_inputs_poll;
+#[path = "composer/held_inputs_view.rs"]
 mod held_inputs_view;
+#[path = "messages/history.rs"]
 mod history;
+#[path = "host/host_dashboard.rs"]
 mod host_dashboard;
+#[path = "host/host_metrics_chart.rs"]
 mod host_metrics_chart;
+#[path = "host/host_metrics_fetch.rs"]
 mod host_metrics_fetch;
+#[path = "host/host_metrics_panel.rs"]
 mod host_metrics_panel;
+#[path = "host/host_metrics_poll.rs"]
 mod host_metrics_poll;
+#[path = "host/host_metrics_view.rs"]
 mod host_metrics_view;
+#[path = "host/host_overview.rs"]
 mod host_overview;
+#[path = "page/install_hint_view.rs"]
 mod install_hint_view;
+#[path = "host/intelligence_view.rs"]
 mod intelligence_view;
+#[path = "tasks/ledger_card.rs"]
 mod ledger_card;
+#[path = "tasks/ledger_controller.rs"]
 mod ledger_controller;
+#[path = "tasks/ledger_post.rs"]
 mod ledger_post;
+#[path = "tasks/ledger_strip.rs"]
 mod ledger_strip;
+#[path = "tasks/ledger_view.rs"]
 mod ledger_view;
+#[path = "client/live.rs"]
 mod live;
+#[path = "host/live_map_view.rs"]
 mod live_map_view;
+#[path = "files/local_files_view.rs"]
 mod local_files_view;
+#[path = "settings/local_setup.rs"]
 mod local_setup;
+#[path = "messages/message_actions_view.rs"]
 mod message_actions_view;
+#[path = "messages/message_time_view.rs"]
 mod message_time_view;
+#[path = "settings/model_settings_view.rs"]
 mod model_settings_view;
+#[path = "chats/new_whatsapp_chat.rs"]
 mod new_whatsapp_chat;
+#[path = "host/operator_alerts_view.rs"]
 mod operator_alerts_view;
+#[path = "settings/orkestr_settings_view.rs"]
 mod orkestr_settings_view;
+#[path = "composer/outbox_driver.rs"]
 mod outbox_driver;
+#[path = "composer/outbox_view.rs"]
 mod outbox_view;
+#[path = "settings/owner_password_view.rs"]
 mod owner_password_view;
+#[path = "client/page_memory_bridge.rs"]
 mod page_memory_bridge;
+#[path = "client/page_request.rs"]
 mod page_request;
+#[path = "runs/progress_view.rs"]
 mod progress_view;
+#[path = "chats/projects_view.rs"]
 mod projects_view;
+#[path = "runs/provider_handoff_view.rs"]
 mod provider_handoff_view;
+#[path = "settings/provider_quota_panel.rs"]
 mod provider_quota_panel;
+#[path = "settings/provider_sign_in_view.rs"]
 mod provider_sign_in_view;
+#[path = "page/push_optin_view.rs"]
 mod push_optin_view;
+#[path = "composer/reply_quote_view.rs"]
 mod reply_quote_view;
+#[path = "results/request_thread_view.rs"]
 mod request_thread_view;
+#[path = "messages/rich_text_view.rs"]
 mod rich_text_view;
+#[path = "runs/run_updates_view.rs"]
 mod run_updates_view;
+#[path = "client/scoped_request_links.rs"]
 mod scoped_request_links;
+#[path = "page/scroll_pin.rs"]
 mod scroll_pin;
+#[path = "chats/sidebar_resize.rs"]
 mod sidebar_resize;
+#[path = "sites/sites_view/mod.rs"]
 mod sites_view;
+#[path = "runs/steering_view.rs"]
 mod steering_view;
+#[path = "runs/stop_button.rs"]
 mod stop_button;
+#[path = "tasks/task_center_client.rs"]
 mod task_center_client;
+#[path = "tasks/task_center_controller.rs"]
 mod task_center_controller;
+#[path = "tasks/task_center_rows.rs"]
 mod task_center_rows;
+#[path = "timers/timer_bridge.rs"]
 mod timer_bridge;
+#[path = "timers/timer_card_view.rs"]
 mod timer_card_view;
+#[path = "timers/timer_detail_view.rs"]
 mod timer_detail_view;
+#[path = "timers/timer_editor_view.rs"]
 mod timer_editor_view;
+#[path = "timers/timer_pause_view.rs"]
 mod timer_pause_view;
+#[path = "timers/timer_screen.rs"]
 mod timer_screen;
+#[path = "tasks/today_view.rs"]
 mod today_view;
+#[path = "client/transport.rs"]
 mod transport;
+#[path = "page/ui_build_notice.rs"]
 mod ui_build_notice;
+#[path = "files/upload_progress_view.rs"]
 mod upload_progress_view;
+#[path = "page/views.rs"]
 mod views;
+#[path = "desks/virtual_desks_view.rs"]
 mod virtual_desks_view;
+#[path = "tasks/work_view.rs"]
 mod work_view;
+#[path = "chats/workspace.rs"]
 mod workspace;
+#[path = "files/workspace_files_view.rs"]
 mod workspace_files_view;
+#[path = "chats/workspace_navigation.rs"]
 mod workspace_navigation;
 use dioxus::prelude::*;
 use orkestr_v2_ui::{session_scope::SessionScope, Draft};
@@ -440,7 +544,9 @@ fn LiveChannel(generation: u64) -> Element {
     rsx! {}
 }
 
+#[path = "files/message_files_view.rs"]
 mod message_files_view;
+#[path = "composer/oversized_composer.rs"]
 mod oversized_composer;
 
 fn publish_browser_sign_out() {

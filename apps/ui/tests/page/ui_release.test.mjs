@@ -6,9 +6,9 @@ import {mkdtemp,mkdir,readFile,readdir,realpath,rm,writeFile,symlink,link,trunca
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {compatible,encoded,LIMITS,requirements,sha,validateManifest} from '../scripts/release_contract.mjs';
-import {createManifest,prepareSnapshot} from '../scripts/ui_release.mjs';
-import {HEAD,INSTALL_ONLY,REGISTER,serviceWorker} from '../scripts/pwa_assets.mjs';
+import {compatible,encoded,LIMITS,requirements,sha,validateManifest} from '../../scripts/release_contract.mjs';
+import {createManifest,prepareSnapshot} from '../../scripts/ui_release.mjs';
+import {HEAD,INSTALL_ONLY,REGISTER,serviceWorker} from '../../scripts/pwa_assets.mjs';
 
 const SOURCE='a'.repeat(40),BACKEND='b'.repeat(40);
 const required={api_contract_version:0,required_server_features:[]};
@@ -108,7 +108,7 @@ test('CLI rejects noncanonical or duplicate-key manifests and never selects a re
   const f=await fixture(t),manifest=join(f.root,'manifest.json'),approval=join(f.root,'backend.json');
   await writeFile(approval,encoded(profile));
   await writeFile(manifest,JSON.stringify(f.manifest,null,2));
-  const cli=fileURLToPath(new URL('../scripts/ui_release.mjs',import.meta.url));
+  const cli=fileURLToPath(new URL('../../scripts/ui_release.mjs',import.meta.url));
   const args=[cli,'snapshot','--bundle',f.bundle,'--manifest',manifest,'--approved-backend',approval,'--observed-backend',approval,'--output',join(f.root,'snapshot')];
   await assert.rejects(promisify(execFile)(process.execPath,args),/canonical UI manifest/);
   await writeFile(manifest,encoded(f.manifest).toString().replace('{','{"format":"wrong",'));
@@ -118,7 +118,7 @@ test('CLI rejects noncanonical or duplicate-key manifests and never selects a re
 });
 
 test('the checked-in release requirements pass the release contract (sorted, unique, known fields)',async()=>{
-  const file=fileURLToPath(new URL('../release_requirements.json',import.meta.url));
+  const file=fileURLToPath(new URL('../../release_requirements.json',import.meta.url));
   const value=JSON.parse(await readFile(file,'utf8'));
   assert.doesNotThrow(()=>requirements(value));
   assert.deepEqual(value.required_server_features,[...value.required_server_features].sort());

@@ -1313,7 +1313,7 @@ mod tests {
     use super::*;
 
     const FIXTURE: &str =
-        include_str!("../../../../../checks/tests/contracts/whatsapp/v1/egress/commands.json");
+        include_str!("../../../../../../checks/tests/contracts/whatsapp/v1/egress/commands.json");
 
     /// Scripted Core responses; records every request.
     struct Core {

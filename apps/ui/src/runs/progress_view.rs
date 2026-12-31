@@ -79,7 +79,7 @@ pub fn ProgressView(
             let Some(progress) = status.progress.as_ref() else {
                 return;
             };
-            let eval = document::eval(include_str!("payload_poll.js"));
+            let eval = document::eval(include_str!("../results/payload_poll.js"));
             let _=eval.send(json!({"method":"GET","path":format!("/api/v2/conversations/{}/payloads/{}",status.conversation_id,progress.payload_id)}));
             read_channel.set(Some(eval));
             let mut eval = eval;
@@ -186,7 +186,7 @@ pub fn ProgressView(
                     let status=status.clone();let csrf=csrf.clone();busy.set(true);
                     spawn(async move {
                         let Some(progress)=status.progress.as_ref() else{return;};
-                        let eval=document::eval(include_str!("payload_request.js"));
+                        let eval=document::eval(include_str!("../results/payload_request.js"));
                         let _=eval.send(json!({"method":"DELETE","path":format!("/api/v2/conversations/{}/payloads/{}",status.conversation_id,progress.payload_id),"csrf":csrf}));channel.set(Some(eval));
                         let response=eval.join::<Value>().await;
                         if !session_scope.read().is_current(owner) || execution.read().selection_generation()!=selection {return;}

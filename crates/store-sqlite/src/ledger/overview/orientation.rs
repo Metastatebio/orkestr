@@ -144,5 +144,6 @@ async fn read(
     Ok((snapshot, selected, work, dependencies))
 }
 
+#[path = "orientation/tests.rs"]
 #[cfg(test)]
 mod tests;

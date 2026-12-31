@@ -298,7 +298,7 @@ async fn browser_login_and_settings_navigation() {
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", socket.local_addr().unwrap());
     let fixture = Fixture::with_origin(&origin).await;
-    let settings = include_str!("../../../../ui/src/orkestr_settings_view.rs");
+    let settings = include_str!("../../../../ui/src/settings/orkestr_settings_view.rs");
     let link = settings
         .lines()
         .find(|line| line.contains(r#""WhatsApp device link""#))
@@ -311,8 +311,8 @@ async fn browser_login_and_settings_navigation() {
         .clone()
         .route("/", get(move || async move { Html(settings_html) }));
     let server = tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
-    let script =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/tests/device_link.test.mjs");
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ui/tests/settings/device_link.test.mjs");
     let result = tokio::process::Command::new("node")
         .args(["--test", "--test-name-pattern=real Core browser login"])
         .arg(script)

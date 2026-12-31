@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {uiAssetUrl} from '../src/asset_base.mjs';
+import {uiAssetUrl} from '../../src/page/asset_base.mjs';
 const origin='https://example.test';
 const document=content=>({querySelector:()=>content?{content}:null,URL:origin+'/'});
 test('ordinary startup retains root assets while a pinned page retains its own helper',()=>{
@@ -19,7 +19,7 @@ import {readFileSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join as joinPath} from 'node:path';
 import vm from 'node:vm';
-import {crc32, favicon, HEAD, icon, INSTALL_ONLY, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, staticCopy, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../scripts/pwa_assets.mjs';
+import {crc32, favicon, HEAD, icon, INSTALL_ONLY, manifest, NOTICE_BODY, NOTICE_TITLE, REGISTER, registerScript, serviceWorker, staticCopy, THEME, tombstoneWorker, workerEnabled, writeAssets} from '../../scripts/pwa_assets.mjs';
 import {createHash, webcrypto} from 'node:crypto';
 const version = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 const RELEASE_A = {js: Buffer.from('release A js'), wasm: Buffer.from('release A wasm')};
@@ -163,7 +163,7 @@ test('bundle head links the manifest and registers the worker only in a secure c
   assert.match(HEAD, /<link rel="manifest" href="\/manifest.json" crossorigin="use-credentials">/, 'a sign-in proxy must see the cookies');
   assert.match(HEAD, /<link rel="apple-touch-icon" href="\/icon-180.png">/);
   assert.match(REGISTER, /window\.isSecureContext/);
-  const bundle = readFileSync(new URL('../scripts/bundle.sh', import.meta.url), 'utf8');
+  const bundle = readFileSync(new URL('../../scripts/bundle.sh', import.meta.url), 'utf8');
   assert.match(bundle, /\$pwa_head<\/head>/);
   assert.match(bundle, /<script>\$pwa_register<\/script>/);
   assert.match(bundle, /pwa_assets\.mjs" "\$UI_BUNDLE_DIR" "\$js_version" "\$wasm_version"/);
@@ -239,11 +239,11 @@ test('a bundle built with the worker off never registers and always cleans up', 
     writeAssets(directory, JS, WASM, false);
     assert.equal(readFileSync(joinPath(directory, 'sw.js'), 'utf8'), tombstoneWorker());
   } finally { rmSync(directory, {recursive: true}); }
-  assert.match(readFileSync(new URL('../scripts/bundle.sh', import.meta.url), 'utf8'), /ORKESTR_UI_SERVICE_WORKER=off/);
+  assert.match(readFileSync(new URL('../../scripts/bundle.sh', import.meta.url), 'utf8'), /ORKESTR_UI_SERVICE_WORKER=off/);
 });
 
 // Install hint (Settings > This device): src/install_hint.mjs.
-import {environment, installState, isIos, promptInstall} from '../src/install_hint.mjs';
+import {environment, installState, isIos, promptInstall} from '../../src/page/install_hint.mjs';
 test('the page keeps the browser install prompt for Settings and forgets it once installed', async () => {
   for (const script of [REGISTER, registerScript(false)]) {
     const {listeners, window} = await page(script);
@@ -291,7 +291,7 @@ test('the install button reports only what the browser said, once', async () => 
 
 test('the install hint module still parses after the view strips its exports', () => {
   // install_hint_view.rs evaluates the module text with every "export " removed.
-  const source = readFileSync(new URL('../src/install_hint.mjs', import.meta.url), 'utf8').replaceAll('export ', '');
+  const source = readFileSync(new URL('../../src/page/install_hint.mjs', import.meta.url), 'utf8').replaceAll('export ', '');
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   const run = new AsyncFunction('window', source + '\nreturn installState(environment(window));');
   return run({isSecureContext: true, navigator: {userAgent: 'iPhone'}, matchMedia: () => ({matches: false})})
@@ -356,7 +356,7 @@ test('the tombstone worker handles no pushes', () => {
 
 // Notifications opt-in (Settings > This device): src/push_optin.mjs, with a
 // synthetic PushManager and server. No real push service is involved.
-import {pushState, pushSupported, turnOff, turnOn} from '../src/push_optin.mjs';
+import {pushState, pushSupported, turnOff, turnOn} from '../../src/page/push_optin.mjs';
 const PUBLIC_KEY = Buffer.from([4, ...Array(64).fill(7)]).toString('base64url');
 function pushWindow({features = ['push_v1'], server = {remembered: true, subscribed: false}, statuses = {}, permission = 'default',
   answer = 'granted', registered = true, existingKey = null, secure = true, failures = {}} = {}) {
@@ -482,7 +482,7 @@ test('turning off unsubscribes in the browser and deletes on the server with CSR
   assert.equal(await turnOff(expired.win, 'x'), 'expired');
 });
 test('push_optin_view.rs can evaluate the module without its exports', async () => {
-  const source = readFileSync(new URL('../src/push_optin.mjs', import.meta.url), 'utf8').replaceAll('export ', '');
+  const source = readFileSync(new URL('../../src/page/push_optin.mjs', import.meta.url), 'utf8').replaceAll('export ', '');
   const {win} = pushWindow();
   const run = new Function('window', `${source}\nreturn pushState(window);`);
   assert.equal(await run(win), 'off');

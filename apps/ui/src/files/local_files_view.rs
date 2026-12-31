@@ -57,7 +57,7 @@ pub fn LocalFolder(
             if csrf.is_empty() || !session_scope.read().is_current(owner) {
                 return;
             }
-            let assets = include_str!("asset_base.mjs").replace("export ", "");
+            let assets = include_str!("../page/asset_base.mjs").replace("export ", "");
             let config = json!({"conversation":conversation,"csrf":csrf,"root_id":root,"log_id":log_root,"chip_id":chip_root,"files_href":files_href});
             let script = format!("{assets}\nconst config=await dioxus.recv();let stopped=false;const stop=dioxus.recv().then(()=>{{stopped=true;}});let root;for(let i=0;i<40;i++){{root=document.getElementById(config.root_id);if(root)break;await new Promise(r=>setTimeout(r,25));}}if(!root||stopped)return null;let module;try{{module=await import(uiAssetUrl('encrypted_upload.js'));}}catch{{root.textContent='Local folder controls unavailable. Reload to retry.';return null;}}if(stopped)return null;root.replaceChildren();const logRoot=config.log_id?document.getElementById(config.log_id):null;const chipRoot=config.chip_id?document.getElementById(config.chip_id):null;const panel=module.mountLocalFiles({{conversation:config.conversation,csrf:config.csrf,root,logRoot,chipRoot,filesHref:config.files_href}});try{{await stop;}}finally{{panel.close();}}return null;");
             let eval = document::eval(&script);

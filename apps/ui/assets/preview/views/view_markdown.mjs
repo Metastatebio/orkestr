@@ -1,7 +1,7 @@
 // Markdown drawn as DOM nodes from the parser's tokens. HTML inside the file stays
 // text, only web and mail links open, and pictures from the network are not loaded.
-import {compute} from './compute.mjs';
-import {el,webLink} from './dom.mjs';
+import {compute} from '../compute.mjs';
+import {el,webLink} from '../dom.mjs';
 
 const entity=text=>text.includes('&')?new DOMParser().parseFromString(text.replaceAll('<','&lt;'),'text/html').documentElement.textContent:text;
 const inline=token=>token.tokens?token.tokens.map(draw):[entity(token.text??token.raw??'')];

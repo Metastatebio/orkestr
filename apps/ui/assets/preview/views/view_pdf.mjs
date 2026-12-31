@@ -1,7 +1,7 @@
 // PDF pages on canvases. PDF.js parses in its own worker and reads the file in
 // pieces; only pages near the screen are drawn and kept.
 import * as pdf from 'pdfjs-dist/legacy/build/pdf.mjs';
-import {button,debounce,el,keepPlace,watchBlocks,zoomable} from './dom.mjs';
+import {button,debounce,el,keepPlace,watchBlocks,zoomable} from '../dom.mjs';
 
 // A picture over DECODED_PIXELS is left out; one over KEPT_PIXELS is drawn from a smaller copy.
 const CANVAS_PIXELS=10e6,DECODED_PIXELS=50e6,KEPT_PIXELS=10e6,PIECE=512*1024;

@@ -409,5 +409,6 @@ impl Store {
     }
 }
 
+#[path = "brief/tests.rs"]
 #[cfg(test)]
 mod tests;

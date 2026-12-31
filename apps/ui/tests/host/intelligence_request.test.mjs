@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {intelligenceRequest} from '../src/intelligence_request.mjs';
+import {intelligenceRequest} from '../../src/host/intelligence_request.mjs';
 const conversation='00000000-0000-4000-8000-000000000001';
 test('capability reads use only the selected authenticated conversation',async()=>{
  const result=await intelligenceRequest({conversation},async(path,options)=>{

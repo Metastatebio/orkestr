@@ -2,15 +2,21 @@
 //! This does not construct a supervisor, credentials, or a permissive fence.
 pub(crate) mod cancellation_fence;
 mod capacity;
+#[path = "execution/claude/claude_lifecycle.rs"]
 mod claude_lifecycle;
+#[path = "execution/claude/claude_pump.rs"]
 mod claude_pump;
+#[path = "execution/claude/claude_session.rs"]
 mod claude_session;
 mod current_work;
 mod desk_result;
 mod fence;
+#[path = "execution/context/house_rules.rs"]
 pub mod house_rules;
 mod lease_refresh;
+#[path = "execution/context/model_evidence.rs"]
 mod model_evidence;
+#[path = "execution/context/plan_evidence.rs"]
 mod plan_evidence;
 mod provider_write;
 mod pump;
@@ -20,6 +26,7 @@ mod session;
 mod steering;
 mod thread_work;
 mod window_deadline;
+#[path = "execution/context/work_context.rs"]
 mod work_context;
 pub use claude_pump::{ClaudePump, StoppingClaude};
 pub use claude_session::{PreparingClaude, ReadyClaude};
@@ -27,12 +34,16 @@ pub use pump::{CodexPump, StopFailure, StoppingCodex};
 pub use renewal_refusal::{QuarantineOwned, RenewalRefusal};
 pub use session::{PreparingCodex, ReadyCodex, SetupFailure};
 pub use steering::{SteeringProgress, SteeringReadiness};
+#[path = "execution/tests/capacity_flow_tests.rs"]
 #[cfg(test)]
 mod capacity_flow_tests;
+#[path = "execution/tests/native_model_tests.rs"]
 #[cfg(test)]
 mod native_model_tests;
+#[path = "execution/tests/session_tests.rs"]
 #[cfg(test)]
 mod session_tests;
+#[path = "execution/tests/tests.rs"]
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -241,6 +252,7 @@ pub fn submit_codex(
         .map_err(|failure| SubmissionFailure::Transport(failure.cause))
 }
 
+#[path = "execution/tests/claude_tests.rs"]
 #[cfg(test)]
 mod claude_tests;
 

@@ -108,8 +108,8 @@ async fn cut_retry_migration_upgrades_the_coordinator_schema() {
     .fetch_all(&reopened.pool)
     .await
     .unwrap();
-    let coordinator = include_bytes!("../../../migrations/0112_ledger_coordinator.sql");
-    let cut_retry = include_bytes!("../../../migrations/0113_cut_retry_disposition.sql");
+    let coordinator = include_bytes!("../../../../migrations/0112_ledger_coordinator.sql");
+    let cut_retry = include_bytes!("../../../../migrations/0113_cut_retry_disposition.sql");
     assert_eq!(
         recorded,
         vec![

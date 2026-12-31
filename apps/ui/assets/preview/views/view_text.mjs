@@ -1,5 +1,5 @@
 // Text, code and logs: wrapping, search, and only the blocks near the screen in the page.
-import {button,debounce,el,keepPlace,size,watchBlocks} from './dom.mjs';
+import {button,debounce,el,keepPlace,size,watchBlocks} from '../dom.mjs';
 
 const TEXT_LIMIT=32*1024*1024,BLOCK_LINES=200,BLOCK_CHARS=16000,MATCHES=10000,LINE=20;
 

@@ -17,7 +17,7 @@
 // and offers a fresh pick instead of repeating a Reconnect the browser keeps refusing.
 
 import {encryptedUploadClient} from '../attachments/encrypted_upload.mjs';
-import {setTitleMark} from '../title_marks.mjs';
+import {setTitleMark} from '../../messages/title_marks.mjs';
 import {listFolder} from './folder.mjs';
 import {DENIED, folderState} from './folder_state.mjs';
 import {createRelay} from './relay.mjs';

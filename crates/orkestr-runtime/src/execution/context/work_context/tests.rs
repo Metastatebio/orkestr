@@ -1,6 +1,7 @@
 use super::*;
 use uuid::Uuid;
 
+#[path = "tests/policy.rs"]
 mod policy;
 
 fn context() -> AgentWorkContext {

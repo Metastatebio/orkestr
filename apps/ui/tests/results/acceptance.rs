@@ -2,7 +2,7 @@ use orkestr_v2_contracts::*;
 use orkestr_v2_ui::{acceptance::Acceptances, execution::Execution};
 fn proposal() -> ConversationEvent {
     let mut value: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../checks/fixtures/provider-observed-progress.json"
+        "../../../../checks/fixtures/provider-observed-progress.json"
     ))
     .unwrap();
     value["schema_version"] = 5.into();

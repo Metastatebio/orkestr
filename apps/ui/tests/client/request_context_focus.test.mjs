@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {focusRequestContext} from '../src/request_context_focus.mjs';
+import {focusRequestContext} from '../../src/client/request_context_focus.mjs';
 
 function fixture() {
   const calls = [], frames = [];

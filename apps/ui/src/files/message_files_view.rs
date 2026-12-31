@@ -33,7 +33,7 @@ pub(crate) fn use_file_cards(
             {
                 return;
             }
-            let assets = include_str!("asset_base.mjs").replace("export ", "");
+            let assets = include_str!("../page/asset_base.mjs").replace("export ", "");
             let config = json!({"conversation":conversation,"files":files,"root_id":root});
             let script=format!("{assets}\nconst config=await dioxus.recv();let stopped=false;const stop=dioxus.recv().then(()=>{{stopped=true;}});let root;for(let i=0;i<40;i++){{root=document.getElementById(config.root_id);if(root)break;await new Promise(r=>setTimeout(r,25));}}if(!root||stopped)return null;let module;try{{module=await import(uiAssetUrl('encrypted_upload.js'));}}catch{{root.textContent='Attachment controls unavailable. Reload to retry.';return null;}}if(stopped)return null;root.replaceChildren();const viewer=module.mountMessageFiles({{...config,root}});try{{await stop;}}finally{{viewer.close();}}return null;");
             let eval = document::eval(&script);

@@ -2,6 +2,7 @@
 use super::*;
 use orkestr_v2_contracts::ExecutionPhase;
 use std::time::{Duration, Instant};
+#[path = "tests/fixture.rs"]
 mod fixture;
 use fixture::{pause, Case};
 

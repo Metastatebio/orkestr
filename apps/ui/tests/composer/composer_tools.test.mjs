@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { enterSends, installEnterSend } from '../src/composer_keys.mjs';
-import { carriesFiles, installDropZone, installPasteAttach, pasteIntoBox, pastedFiles } from '../src/attach_files.mjs';
+import { enterSends, installEnterSend } from '../../src/composer/composer_keys.mjs';
+import { carriesFiles, installDropZone, installPasteAttach, pasteIntoBox, pastedFiles } from '../../src/files/attach_files.mjs';
 
 const key = (extra = {}) => ({ key: 'Enter', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, keyCode: 13, ...extra });
 

@@ -84,8 +84,9 @@ mod tests {
     use crate::whatsapp::egress::adapter_exports::{scrub, Audience};
     use serde_json::Value;
 
-    const FIXTURE: &str =
-        include_str!("../../../../../checks/tests/contracts/whatsapp/v1/egress/goals_footer.json");
+    const FIXTURE: &str = include_str!(
+        "../../../../../../checks/tests/contracts/whatsapp/v1/egress/goals_footer.json"
+    );
 
     /// Every line the adapter's composer produced, byte for byte, with the
     /// ledger scrub of an owner-only and of a shared chat.

@@ -10,7 +10,6 @@ use orkestr_v2_contracts::{
 };
 use stop_fixture::{stop_source, SourceStop};
 
-#[path = "stop_fixture.rs"]
 mod stop_fixture;
 
 async fn fixture() -> (Case, ProviderAdmission, MessageInput, SourceReceiptQuery) {
@@ -436,7 +435,6 @@ async fn source_receipt_links_actual_continuation_run_and_accepted_report_not_bu
     close(f).await;
 }
 
-#[path = "completed_source_tests.rs"]
 mod completed_source_tests;
 
 #[path = "continuation_dispatch_tests.rs"]

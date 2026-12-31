@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {acceptedPayload, acceptedPayloads} from '../src/accepted_payload_request.mjs';
+import {acceptedPayload, acceptedPayloads} from '../../src/results/accepted_payload_request.mjs';
 const id = '00000000-0000-4000-8000-000000000001';
 const input = {conversation: id, payload: id};
 test('fixed protected route and raw response preserve integer bytes', async () => {

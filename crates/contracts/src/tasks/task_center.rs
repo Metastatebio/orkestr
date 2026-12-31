@@ -9,9 +9,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "task_center/service_levels.rs"]
 mod service_levels;
+#[path = "task_center/signals.rs"]
 mod signals;
+#[path = "task_center/task_links.rs"]
 mod task_links;
+#[path = "task_center/today.rs"]
 mod today;
 pub use service_levels::*;
 pub use signals::*;

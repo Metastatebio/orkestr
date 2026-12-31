@@ -289,7 +289,7 @@ private overlay has a one-off update for them.
 - Server: `local_files_http::tests` (grant header only, CSRF and browser
   session, 1 MiB write route limit, unprepared uploads refused)
   and `note_sha256_reads_the_materialized_receipt_format`.
-- Browser worker: `apps/ui/src/local_files/*.test.mjs` with the synthetic
+- Browser worker: `apps/ui/src/files/local_files/*.test.mjs` with the synthetic
   directory handle `checks/ci/local-files-fake-directory.mjs`.
 - Headless: `checks/ci/headless-local-files.mjs` runs the real UI bundle against
   the synthetic API (`headless-local-files-mock.mjs`). Chromium in CI cannot

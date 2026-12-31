@@ -18,7 +18,7 @@ fn ready<F: Future>(future: F) -> F::Output {
 }
 fn page(sequences: &[i64], watermark: i64, next: Option<i64>) -> ConversationSnapshot {
     let mut page: ConversationSnapshot = serde_json::from_str(include_str!(
-        "../../../checks/fixtures/conversation-snapshot.json"
+        "../../../../checks/fixtures/conversation-snapshot.json"
     ))
     .unwrap();
     let base = page.messages[0].clone();

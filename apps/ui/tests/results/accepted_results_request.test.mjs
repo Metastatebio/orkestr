@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {acceptedResults} from '../src/accepted_results_request.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {acceptedResults} from '../../src/results/accepted_results_request.mjs';
 const conversation='00000000-0000-4000-8000-000000000001';
 test('fixed bounded page route preserves raw sequence',async()=>{const raw='{"acceptance_sequence":9223372036854775807}';const result=await acceptedResults({conversation,after:"0"},async(path,options)=>{assert.equal(path,`/api/v2/conversations/${conversation}/accepted-results?after_sequence=0&limit=20`);assert.equal(options.redirect,'error');assert.equal(options.credentials,'same-origin');return new Response(raw);});assert.equal(result.text,raw);});
 test('unsafe cursor rejected before network',async()=>{await assert.rejects(acceptedResults({conversation,after:2**53},()=>{throw Error('network');}),/cursor/);});

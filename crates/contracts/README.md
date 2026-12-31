@@ -6,7 +6,7 @@ Version 0 HTTP contracts shared by Core, the web app and tools: request and resp
 
 ## Entry points
 
-- `src/lib.rs` (types)
+- `src/lib.rs` (types; the topic folders beside it only group the files)
 
 ## Depends on / used by
 

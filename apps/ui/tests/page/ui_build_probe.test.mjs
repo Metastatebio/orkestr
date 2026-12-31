@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { publishedUiBuild, validBuild } from '../src/ui_build_probe.mjs';
+import { publishedUiBuild, validBuild } from '../../src/page/ui_build_probe.mjs';
 
 const ROOT_BUILD = '0123456789abcdef-abcdef0123456789';
 const RELEASE_BUILD = 'a'.repeat(64);

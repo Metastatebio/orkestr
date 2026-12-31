@@ -33,13 +33,13 @@ struct Picked {
 }
 
 fn helper(call: &str) -> String {
-    let source = include_str!("attach_files.mjs").replace("export ", "");
+    let source = include_str!("../files/attach_files.mjs").replace("export ", "");
     format!("{source}\n{call}")
 }
 
 fn file_helper(call: &str, conversation: &str, csrf: &str) -> String {
-    let source = include_str!("attach_files.mjs").replace("export ", "");
-    let assets = include_str!("asset_base.mjs").replace("export ", "");
+    let source = include_str!("../files/attach_files.mjs").replace("export ", "");
+    let assets = include_str!("../page/asset_base.mjs").replace("export ", "");
     let context = json!({"conversation":conversation,"csrf":csrf});
     // Open the picker before loading the uploader. Optional browser
     // facilities must not prevent the owner selecting a file.
@@ -48,7 +48,7 @@ fn file_helper(call: &str, conversation: &str, csrf: &str) -> String {
 
 /// Runs `call` against the loaded encrypted uploader (`encrypted_composer.mjs`).
 fn uploader_call(call: &str) -> String {
-    let assets = include_str!("asset_base.mjs").replace("export ", "");
+    let assets = include_str!("../page/asset_base.mjs").replace("export ", "");
     format!("{assets}\nconst module=await import(uiAssetUrl('encrypted_upload.js'));return await module.{call};")
 }
 
@@ -67,7 +67,7 @@ fn discard_script(conversation: &str, csrf: &str, upload_id: &str) -> String {
 const CANCELLED_KEPT: usize = 16;
 
 fn paste_helper(conversation: &str, csrf: &str, input: &str) -> String {
-    let assets = include_str!("asset_base.mjs").replace("export ", "");
+    let assets = include_str!("../page/asset_base.mjs").replace("export ", "");
     let context = json!({"conversation":conversation,"csrf":csrf});
     let input = json!(input);
     format!("{assets}\nconst module=await import(uiAssetUrl('encrypted_upload.js')); dioxus.send(await module.nativePaste({context},document.getElementById({input}),{{progress:value=>dioxus.send({{progress:value}})}}));return null;")

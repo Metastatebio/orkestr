@@ -3,10 +3,10 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCipheriv, createHmac, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes} from 'node:crypto';
-import {AGE_IDENTITY_KEY, ageBech32Decode, ageGenerateIdentity, ageIdentityToRecipient} from '../src/attachments/age.mjs';
+import {AGE_IDENTITY_KEY, ageBech32Decode, ageGenerateIdentity, ageIdentityToRecipient} from '../../src/files/attachments/age.mjs';
 
-const age = (await readFile(new URL('../src/attachments/age.mjs', import.meta.url), 'utf8')).replace(/export /g, '');
-const bridge = await readFile(new URL('../src/vault_reveal.js', import.meta.url), 'utf8');
+const age = (await readFile(new URL('../../src/files/attachments/age.mjs', import.meta.url), 'utf8')).replace(/export /g, '');
+const bridge = await readFile(new URL('../../src/settings/vault_reveal.js', import.meta.url), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 const run = new AsyncFunction('dioxus', 'fetch', `${age}\n${bridge}`);
 

@@ -102,5 +102,6 @@ impl StopEvidence {
     }
 }
 
+#[path = "protocol/tests.rs"]
 #[cfg(test)]
 mod tests;

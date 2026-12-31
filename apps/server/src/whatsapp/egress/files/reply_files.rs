@@ -425,5 +425,5 @@ impl Staging for CoreStaging<'_> {
 }
 
 #[cfg(test)]
-#[path = "extras_tests/reply_files.rs"]
+#[path = "../extras_tests/reply_files.rs"]
 mod tests;

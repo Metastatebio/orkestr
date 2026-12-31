@@ -2,6 +2,7 @@ use super::*;
 use crate::ledger::tests_fixture::*;
 use serde_json::json;
 
+#[path = "tests/tracking_disabled.rs"]
 mod tracking_disabled;
 
 fn goal() -> LedgerGoal {

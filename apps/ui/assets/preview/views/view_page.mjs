@@ -1,5 +1,5 @@
 // An HTML file in a frame that runs no scripts, has no origin and loads nothing.
-import {el} from './dom.mjs';
+import {el} from '../dom.mjs';
 
 const POLICY="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 const LEADS=new Set(['href','ping','action','formaction','target']),LOADS=new Set(['src','srcset','poster','background']);

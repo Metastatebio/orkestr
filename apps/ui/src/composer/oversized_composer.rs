@@ -63,7 +63,7 @@ pub fn submit(
     preparing.set(true);
     status.set("Preparing your full message as an encrypted text attachment…".into());
     spawn(async move {
-        let assets = include_str!("asset_base.mjs").replace("export ", "");
+        let assets = include_str!("../page/asset_base.mjs").replace("export ", "");
         let config = serde_json::json!({"conversation":conversation,"csrf":csrf});
         let expected = serde_json::json!(typed.clone());
         let script = format!("{assets}\nconst element=document.getElementById('composer');if(!element||element.value!=={expected})return {{error:'The draft changed. Send again.'}};try{{const module=await import(uiAssetUrl('encrypted_upload.js'));return await module.nativePaste({config},element,{{retainSuccess:true}});}}catch{{return {{error:'Encrypted text upload interrupted. Send again to resume.'}};}}");

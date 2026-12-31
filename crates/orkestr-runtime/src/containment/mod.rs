@@ -1,12 +1,16 @@
 //! Capability-scoped, bounded Linux child transport. This is not an OS sandbox.
 //! Runtime owns provider protocols and the private consumed-turn adapter.
+#[path = "broker/broker.rs"]
 pub(crate) mod broker;
+#[path = "broker/broker_frames.rs"]
 mod broker_frames;
 mod cancellation;
 mod claude_cancellation;
 mod desk_result;
 mod environment;
+#[path = "broker/framing.rs"]
 mod framing;
+#[path = "broker/input_budget.rs"]
 mod input_budget;
 pub(crate) use input_budget::{
     frame_fits as input_frame_fits, frame_fits_with_limit as input_frame_fits_with_limit,
@@ -76,6 +80,7 @@ pub(crate) struct TurnFailure {
 #[cfg(test)]
 mod tests;
 
+#[path = "tests/retained_tests.rs"]
 #[cfg(test)]
 mod retained_tests;
 

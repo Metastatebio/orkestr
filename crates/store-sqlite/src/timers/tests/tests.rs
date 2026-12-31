@@ -26,7 +26,7 @@ async fn fixture() -> (Store, OwnerId, ConversationId, std::path::PathBuf) {
     .await
     .unwrap();
     if exists == 0 {
-        sqlx::raw_sql(include_str!("schema-proposal.sql"))
+        sqlx::raw_sql(include_str!("../schema-proposal.sql"))
             .execute(&store.pool)
             .await
             .unwrap();
@@ -472,9 +472,7 @@ async fn failed_claim_transaction_leaves_no_partial_occurrence() {
     cleanup(store, directory).await;
 }
 
-#[path = "input_atomic_tests.rs"]
 mod input_atomic_tests;
-#[path = "input_tests.rs"]
 mod input_tests;
 
 #[test]

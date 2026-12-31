@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {selectedConversation,conversationFragment,selectedV1Link,keepsFragment} from '../src/selected_conversation.mjs';
+import {selectedConversation,conversationFragment,selectedV1Link,keepsFragment} from '../../src/chats/selected_conversation.mjs';
 const id='00000000-0000-4000-8000-00000000000a';
 test('only an exact canonical conversation presentation pointer survives reload',()=>{
  assert.equal(selectedConversation(`#conversation/${id.toUpperCase()}`),id);

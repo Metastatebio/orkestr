@@ -223,7 +223,7 @@ fn TimerRead(
     let path = format!("/api/v2/timers/{namespace}");
     let channel = use_hook(move || {
         fresh.set(false);
-        let eval = document::eval(include_str!("execution_poll.js"));
+        let eval = document::eval(include_str!("../runs/execution_poll.js"));
         let _ = eval.send(json!({"path":path}));
         eval
     });

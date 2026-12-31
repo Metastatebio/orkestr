@@ -134,7 +134,7 @@ async fn populated_plan_migration_round_trips_with_the_sqlx_checksum() {
         .await
         .unwrap();
     assert_eq!(used, 1);
-    let forward = include_bytes!("../../../migrations/0128_ledger_run_plans.sql");
+    let forward = include_bytes!("../../../../migrations/0128_ledger_run_plans.sql");
     let checksum: Vec<u8> =
         sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version=128")
             .fetch_one(&mut *tx)
@@ -173,7 +173,7 @@ async fn populated_plan_migration_round_trips_with_the_sqlx_checksum() {
     assert_eq!(
         restored_tip.1,
         Sha384::digest(include_bytes!(
-            "../../../migrations/0137_capability_runner.sql"
+            "../../../../migrations/0137_capability_runner.sql"
         ))
         .to_vec()
     );

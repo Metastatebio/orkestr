@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const code=await readFile(new URL('../src/acceptance_request.js',import.meta.url),'utf8');
+const code=await readFile(new URL('../../src/results/acceptance_request.js',import.meta.url),'utf8');
 const execute=new (Object.getPrototypeOf(async function(){}).constructor)('dioxus','fetch','setTimeout','clearTimeout',code);
 const input={path:'/api/v2/conversations/00000000-0000-4000-8000-000000000003/accept',csrf:'synthetic-csrf',body:{run_id:'00000000-0000-4000-8000-000000000005',completion_event_id:'00000000-0000-4000-8000-000000000006',expected_revision:10,request_key:'accept:original'}};
 function bridge(value=input){let n=0,cancel;return {recv:()=>++n===1?Promise.resolve(value):new Promise(r=>cancel=r),cancel:()=>cancel?.()};}

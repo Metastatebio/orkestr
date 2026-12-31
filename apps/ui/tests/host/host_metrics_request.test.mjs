@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {hostMetricsRequest} from '../src/host_metrics_request.mjs';
+import {hostMetricsRequest} from '../../src/host/host_metrics_request.mjs';
 
 test('reads summary and history with cookie-only GETs and returns the ETag', async () => {
  for (const path of ['/api/v2/host-metrics', '/api/v2/host-metrics/history?range=15m', '/api/v2/host-metrics/history?range=7d', '/api/v2/host-metrics/consumers', '/api/v2/host-metrics/disks']) {

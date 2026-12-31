@@ -1,5 +1,7 @@
 //! First-turn Claude output, with actual native writes fenced on every suffix.
+#[path = "claude_pump/control.rs"]
 mod control;
+#[path = "claude_pump/lease.rs"]
 mod lease;
 use super::*;
 use crate::{

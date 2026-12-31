@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {archivedHistoryRequest} from '../src/archived_history_request.mjs';
+import {archivedHistoryRequest} from '../../src/messages/archived_history_request.mjs';
 const id = '00000000-0000-4000-8000-000000000001';
 const read = {conversation:id, after:'9007199254740993', limit:50};
 test('archive reads are cookie-only GETs with an exact decimal cursor', async () => {

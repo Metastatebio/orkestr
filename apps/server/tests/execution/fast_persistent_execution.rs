@@ -1,12 +1,12 @@
 //! Actual Fast native lifecycle; no reconstructed grants or synthetic observations.
 // This target exercises ordinary Fast lifecycle; window-only entry points are
 // compiled and checked with the production server library.
-#[path = "../src/runtime/fast_execution/mod.rs"]
+#[path = "../../src/runtime/fast_execution/mod.rs"]
 #[allow(dead_code)]
 mod fast_execution;
-#[path = "support/fast_process.rs"]
+#[path = "../support/fast_process.rs"]
 mod fixture;
-#[path = "../../../crates/orkestr-runtime/src/execution/reuse/host_identity.rs"]
+#[path = "../../../../crates/orkestr-runtime/src/execution/reuse/host_identity.rs"]
 mod host_identity;
 use fast_execution::{FastStart, LiveFast, PreparingFast};
 use fixture::Case;

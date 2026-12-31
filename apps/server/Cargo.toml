@@ -57,3 +57,120 @@ sqlx.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # Synthetic browser identities for the sealed-attachment HTTP tests.
 age = { version = "=0.11.2", default-features = false }
+
+# Tests in a topic folder; each stays a program of its own.
+[[test]]
+name = "claude_execution"
+path = "tests/execution/claude_execution.rs"
+
+[[test]]
+name = "control_dispatch"
+path = "tests/execution/control_dispatch.rs"
+
+[[test]]
+name = "control_registry"
+path = "tests/execution/control_registry.rs"
+
+[[test]]
+name = "execution_accept"
+path = "tests/execution/execution_accept.rs"
+
+[[test]]
+name = "execution_process"
+path = "tests/execution/execution_process.rs"
+
+[[test]]
+name = "execution_stop"
+path = "tests/execution/execution_stop.rs"
+
+[[test]]
+name = "fast_execution"
+path = "tests/execution/fast_execution.rs"
+
+[[test]]
+name = "fast_persistent_execution"
+path = "tests/execution/fast_persistent_execution.rs"
+
+[[test]]
+name = "provider_payload"
+path = "tests/execution/provider_payload.rs"
+
+[[test]]
+name = "stop_execution"
+path = "tests/execution/stop_execution.rs"
+
+[[test]]
+name = "owned_claude_http"
+path = "tests/owned/owned_claude_http.rs"
+
+[[test]]
+name = "owned_claude_lifecycle_http"
+path = "tests/owned/owned_claude_lifecycle_http.rs"
+
+[[test]]
+name = "owned_claude_stop_http"
+path = "tests/owned/owned_claude_stop_http.rs"
+
+[[test]]
+name = "owned_execution"
+path = "tests/owned/owned_execution.rs"
+
+[[test]]
+name = "owned_execution_budget"
+path = "tests/owned/owned_execution_budget.rs"
+
+[[test]]
+name = "owned_execution_cleanup"
+path = "tests/owned/owned_execution_cleanup.rs"
+
+[[test]]
+name = "owned_execution_group"
+path = "tests/owned/owned_execution_group.rs"
+
+[[test]]
+name = "owned_execution_group_recovery"
+path = "tests/owned/owned_execution_group_recovery.rs"
+
+[[test]]
+name = "owned_execution_idle_reap"
+path = "tests/owned/owned_execution_idle_reap.rs"
+
+[[test]]
+name = "owned_execution_recovery"
+path = "tests/owned/owned_execution_recovery.rs"
+
+[[test]]
+name = "owned_fast"
+path = "tests/owned/owned_fast.rs"
+
+[[test]]
+name = "owned_fast_stopped"
+path = "tests/owned/owned_fast_stopped.rs"
+
+[[test]]
+name = "owned_steering_http"
+path = "tests/owned/owned_steering_http.rs"
+
+[[test]]
+name = "automatic_reply_transport"
+path = "tests/service/automatic_reply_transport.rs"
+
+[[test]]
+name = "process"
+path = "tests/service/process.rs"
+
+[[test]]
+name = "resource_health"
+path = "tests/service/resource_health.rs"
+
+[[test]]
+name = "timer_lifecycle"
+path = "tests/service/timer_lifecycle.rs"
+
+[[test]]
+name = "version_identity"
+path = "tests/service/version_identity.rs"
+
+[[test]]
+name = "version_identity_http"
+path = "tests/service/version_identity_http.rs"

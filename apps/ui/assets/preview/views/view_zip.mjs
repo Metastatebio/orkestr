@@ -1,5 +1,5 @@
-import {button,debounce,el,size,watchBlocks} from './dom.mjs';
-import {MAX_ENTRIES,readEntry,readZip,refusal} from './zip.mjs';
+import {button,debounce,el,size,watchBlocks} from '../dom.mjs';
+import {MAX_ENTRIES,readEntry,readZip,refusal} from '../zip.mjs';
 
 const ROW=58,PER=50;
 

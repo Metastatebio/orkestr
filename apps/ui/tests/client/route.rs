@@ -283,7 +283,7 @@ fn conversation_destinations_stay_bookmarkable_and_global_ones_carry_no_conversa
 fn the_reload_pointer_accepts_every_conversation_destination() {
     // `selected_conversation.mjs` decides which fragments survive a reload;
     // a tab missing from its pattern would fall back to Chat (ORK-786).
-    let pattern = include_str!("../src/selected_conversation.mjs")
+    let pattern = include_str!("../../src/chats/selected_conversation.mjs")
         .lines()
         .find(|line| line.starts_with("const pattern ="))
         .expect("reload pattern declaration");

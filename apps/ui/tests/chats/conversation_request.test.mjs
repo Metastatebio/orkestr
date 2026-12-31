@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {conversationRequest} from '../src/conversation_request.mjs';
+import {conversationRequest} from '../../src/chats/conversation_request.mjs';
 const read = {method:'GET',after:'9007199254740993',body:null};
 test('directory cursor remains exact raw decimal and reads use the owner cookie only',async()=>{
  const result=await conversationRequest(read,async(path,o)=>{

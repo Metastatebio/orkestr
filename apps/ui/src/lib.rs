@@ -1,24 +1,42 @@
 //! Client presentation only. Accepted input is not model completion.
+#[path = "results/acceptance.rs"]
 pub mod acceptance;
+#[path = "results/accepted_payloads.rs"]
 pub mod accepted_payloads;
+#[path = "results/accepted_results.rs"]
 pub mod accepted_results;
+#[path = "sites/app_links.rs"]
 pub mod app_links;
+#[path = "messages/archived_history.rs"]
 pub mod archived_history;
+#[path = "tasks/ledger.rs"]
 pub mod ledger;
+#[path = "results/payload.rs"]
 pub mod payload;
 use orkestr_v2_contracts::{ConversationSnapshot, Message, MessageInput, Scope};
 use std::collections::BTreeMap;
 
+#[path = "chats/chat_settings.rs"]
 pub mod chat_settings;
+#[path = "runs/execution.rs"]
 pub mod execution;
+#[path = "host/host_resources.rs"]
 pub mod host_resources;
+#[path = "settings/model_settings.rs"]
 pub mod model_settings;
+#[path = "runs/provider_handoff.rs"]
 pub mod provider_handoff;
+#[path = "messages/reconcile.rs"]
 mod reconcile;
+#[path = "runs/run_state.rs"]
 pub mod run_state;
+#[path = "client/session_scope.rs"]
 pub mod session_scope;
+#[path = "sites/sites.rs"]
 pub mod sites;
+#[path = "runs/stop.rs"]
 pub mod stop;
+#[path = "chats/whatsapp_chat.rs"]
 pub mod whatsapp_chat;
 pub use reconcile::{newest_page, reconcile};
 
@@ -174,47 +192,82 @@ impl Projection {
     }
 }
 
+#[path = "composer/held_inputs.rs"]
 pub mod held_inputs;
+#[path = "runs/live_answer.rs"]
 pub mod live_answer;
+#[path = "client/live_stream.rs"]
 pub mod live_stream;
 
+#[path = "timers/timer_labels.rs"]
 pub mod timer_labels;
+#[path = "timers/timer_rules.rs"]
 pub mod timer_rules;
+#[path = "timers/timers.rs"]
 pub mod timers;
 
+#[path = "page/build_identity.rs"]
 pub mod build_identity;
 
+#[path = "runs/steering.rs"]
 pub mod steering;
 
+#[path = "settings/beta_window.rs"]
 pub mod beta_window;
 
+#[path = "settings/beta_inputs.rs"]
 pub mod beta_inputs;
+#[path = "client/page_memory.rs"]
 pub mod page_memory;
 
+#[path = "files/chat_files.rs"]
 pub mod chat_files;
+#[path = "messages/chat_timeline.rs"]
 pub mod chat_timeline;
+#[path = "composer/composer_attachments.rs"]
 pub mod composer_attachments;
+#[path = "chats/conversation_directory.rs"]
 pub mod conversation_directory;
+#[path = "chats/conversation_status.rs"]
 pub mod conversation_status;
+#[path = "settings/credentials.rs"]
 pub mod credentials;
+#[path = "host/host_metrics.rs"]
 pub mod host_metrics;
+#[path = "host/intelligence.rs"]
 pub mod intelligence;
+#[path = "host/live_map.rs"]
 pub mod live_map;
+#[path = "messages/message_time.rs"]
 pub mod message_time;
+#[path = "composer/outbox.rs"]
 pub mod outbox;
+#[path = "messages/rich_text.rs"]
 pub mod rich_text;
+#[path = "client/route.rs"]
 pub mod route;
+#[path = "runs/run_updates.rs"]
 pub mod run_updates;
+#[path = "composer/send_intent.rs"]
 pub mod send_intent;
+#[path = "chats/sidebar.rs"]
 pub mod sidebar;
 
+#[path = "files/upload_progress.rs"]
 pub mod upload_progress;
+#[path = "files/workspace_files.rs"]
 pub mod workspace_files;
 
+#[path = "host/deployment_times.rs"]
 pub mod deployment_times;
+#[path = "desks/desk_presentation.rs"]
 pub mod desk_presentation;
+#[path = "files/message_file_refs.rs"]
 pub mod message_file_refs;
+#[path = "messages/oversized_message.rs"]
 pub mod oversized_message;
 
+#[path = "tasks/task_center.rs"]
 pub mod task_center;
+#[path = "messages/thread_answer.rs"]
 pub mod thread_answer;

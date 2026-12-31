@@ -3,7 +3,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const requestCode = await readFile(new URL('../src/request.js', import.meta.url), 'utf8');
+const requestCode = await readFile(new URL('../../src/client/request.js', import.meta.url), 'utf8');
 const execute = new (Object.getPrototypeOf(async function() {}).constructor)('dioxus','fetch',requestCode);
 
 test('synthetic same-origin HTML/module/WASM and relative session transport',async()=>{

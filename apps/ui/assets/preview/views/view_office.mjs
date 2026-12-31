@@ -1,9 +1,9 @@
 // Word as a readable page, Excel as tables, PowerPoint as the text and pictures of each slide.
-import {attribute,inside,kid,kids,linkId,openPackage} from './office.mjs';
-import {detect,pixels} from './detect.mjs';
-import {breather,el,watchBlocks,webLink} from './dom.mjs';
-import {letters} from './sheet.mjs';
-import {openWorkbook} from './xlsx.mjs';
+import {attribute,inside,kid,kids,linkId,openPackage} from '../office.mjs';
+import {detect,pixels} from '../detect.mjs';
+import {breather,el,watchBlocks,webLink} from '../dom.mjs';
+import {letters} from '../sheet.mjs';
+import {openWorkbook} from '../xlsx.mjs';
 import {tableView} from './view_table.mjs';
 
 const EMU=9525,PICTURE_LIMIT=50*1024*1024,PICTURE_PIXELS=50e6,SLIDES=1000,SLIDE_XML=2*1024*1024,LEVELS=9,PARAGRAPHS=50000,PIECE=100;

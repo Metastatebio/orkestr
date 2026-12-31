@@ -113,7 +113,7 @@ pub fn Sites(sites: SitesCatalog, session_scope: Signal<SessionScope>) -> Elemen
         Err((text, retry)) => {
             return rsx! {
                 section { class: "sites-page", "aria-label": "Sites",
-                    style { "{include_str!(\"../sites.css\")}" }
+                    style { "{include_str!(\"../../style/sites.css\")}" }
                     p { class: "sites-intro", role: "status", "{text}" }
                     if retry {
                         button { r#type: "button", class: "sites-retry", onclick: move |_| {
@@ -133,7 +133,7 @@ pub fn Sites(sites: SitesCatalog, session_scope: Signal<SessionScope>) -> Elemen
     };
     rsx! {
         section { class: "sites-page", "aria-label": "Sites",
-            style { "{include_str!(\"../sites.css\")}" }
+            style { "{include_str!(\"../../style/sites.css\")}" }
             p { class: "sites-intro",
                 "Web pages and apps your chats published. Each opens in a new tab at its own address; a chat with a live site also links it in its header."
             }

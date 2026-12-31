@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {File} from 'node:buffer';
 import {webcrypto} from 'node:crypto';
-import {uploadPastedText} from '../src/attachments/pasted_text.mjs';
+import {uploadPastedText} from '../../src/files/attachments/pasted_text.mjs';
 globalThis.File ??= File;
 globalThis.crypto ??= webcrypto;
 

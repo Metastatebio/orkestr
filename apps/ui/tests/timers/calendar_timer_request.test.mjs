@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';import test from 'node:test';import assert from 'node:assert/strict';
-const load=async(name)=>new(Object.getPrototypeOf(async function(){}).constructor)('dioxus','fetch',await readFile(new URL('../src/'+name,import.meta.url),'utf8'));
+const load=async(name)=>new(Object.getPrototypeOf(async function(){}).constructor)('dioxus','fetch',await readFile(new URL('../../src/timers/'+name,import.meta.url),'utf8'));
 const execute=await load('calendar_timer_request.js');
 const clock=await load('timer_clock.js');
 const id='00000000-0000-4000-8000-000000000001';

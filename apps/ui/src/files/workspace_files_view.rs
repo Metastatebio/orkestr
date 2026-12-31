@@ -212,7 +212,7 @@ fn FileViewer(
             .map(|entry| files::viewer_source(&conversation, &here, entry))
             .collect();
         async move {
-            let assets = include_str!("asset_base.mjs").replace("export ", "");
+            let assets = include_str!("../page/asset_base.mjs").replace("export ", "");
             let script = format!("{assets}\nconst config=await dioxus.recv();let viewer,stopped=false;const stop=dioxus.recv().then(()=>{{stopped=true;viewer?.close();}});try{{const {{openViewer,addressed}}=await import(uiAssetUrl('file_preview.js'));if(stopped)return null;await new Promise(done=>{{stop.then(done);viewer=openViewer(config.files.map(file=>addressed(file,{{expired:()=>dioxus.send('expired')}})),config.index,{{onclose:done}});}});dioxus.send('closed');}}catch{{dioxus.send('failed');}}return null;");
             let mut eval = document::eval(&script);
             if eval

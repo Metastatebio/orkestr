@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';import test from 'node:test';import assert from 'node:assert/strict';
-const execute=new(Object.getPrototypeOf(async function(){}).constructor)('dioxus','fetch',await readFile(new URL('../src/timer_request.js',import.meta.url),'utf8'));
+const execute=new(Object.getPrototypeOf(async function(){}).constructor)('dioxus','fetch',await readFile(new URL('../../src/timers/timer_request.js',import.meta.url),'utf8'));
 const base='/api/v2/timers/00000000-0000-4000-8000-000000000001';
 const body={expected_revision:1,request_key:'synthetic-key',action:'disable'};
 function channel(input){let first=true,stop;return{recv:()=>first?(first=false,Promise.resolve(input)):new Promise(r=>stop=r),stop:()=>stop()};}

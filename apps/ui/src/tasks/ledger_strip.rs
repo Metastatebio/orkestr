@@ -129,7 +129,7 @@ pub fn NeedsYouStrip(
         Hide::Visible.persist(&show_key);
         // The owner can return to the composer before the opening frame runs.
         // A pending strip jump must not override that newer focus choice.
-        let source = include_str!("request_context_focus.mjs").replace("export ", "");
+        let source = include_str!("../client/request_context_focus.mjs").replace("export ", "");
         let _ = document::eval(&format!(
             "{source}\nfocusRequestContext('needs-you-here',globalThis,'nearest');return null;"
         ));

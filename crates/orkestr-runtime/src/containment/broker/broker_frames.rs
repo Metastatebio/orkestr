@@ -1,8 +1,11 @@
 //! Private lineage and closed frame checks; bytes never issue Core authority.
 use super::process::{validate_metadata, Process};
 use super::Error;
+#[path = "broker_frames/claude.rs"]
 mod claude;
+#[path = "broker_frames/desk.rs"]
 pub(super) mod desk;
+#[path = "broker_frames/work_context.rs"]
 pub(super) mod work_context;
 use serde_json::Value;
 use std::path::Path;

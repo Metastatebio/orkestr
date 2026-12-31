@@ -1,9 +1,9 @@
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import './goals_request.test.mjs';
-import './timer_detail_request.test.mjs';
-const code = await readFile(new URL('../src/request.js', import.meta.url), 'utf8');
+import '../tasks/goals_request.test.mjs';
+import '../timers/timer_detail_request.test.mjs';
+const code = await readFile(new URL('../../src/client/request.js', import.meta.url), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 const execute = new AsyncFunction('dioxus', 'fetch', code);
 const base = {method:'POST',path:'/api/v2/browser/session',body:{username:'synthetic-user',password:'synthetic-password'},csrf:'',bootstrap:''};

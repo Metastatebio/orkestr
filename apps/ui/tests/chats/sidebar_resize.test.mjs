@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {MIN, MAX, STEP, KEY, clampWidth, keyWidth, maxWidth, installResize} from '../src/sidebar_resize.mjs';
+import {MIN, MAX, STEP, KEY, clampWidth, keyWidth, maxWidth, installResize} from '../../src/chats/sidebar_resize.mjs';
 
 function element() {
   const listeners = {}, attributes = {};

@@ -30,7 +30,7 @@ pub(super) async fn later_migrations(c: &mut Conn) {
     .await
     .unwrap();
     sqlx::raw_sql(include_str!(
-        "../../../../migrations/0101_agent_timer_instruction_updates.sql"
+        "../../../../../migrations/0101_agent_timer_instruction_updates.sql"
     ))
     .execute(&mut *c)
     .await

@@ -556,7 +556,6 @@ pub use retirement::{ReapedMetadata, RetiringMetadata};
 #[cfg(test)]
 mod tests;
 
-#[path = "metadata/claude.rs"]
 mod claude;
 
 mod broker_locator;

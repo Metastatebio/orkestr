@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {conversationStatusRequest, sidebarStatusRequest} from '../src/conversation_status_request.mjs';
+import {conversationStatusRequest, sidebarStatusRequest} from '../../src/chats/conversation_status_request.mjs';
 const a = '00000000-0000-4000-8000-000000000001', b = '00000000-0000-4000-8000-000000000002';
 test('reads execution then queue per conversation with cookie-only GETs', async () => {
  const seen = [];

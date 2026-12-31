@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import puppeteer from 'puppeteer';
-import { installPin, THRESHOLD } from '../src/scroll_pin.mjs';
+import { installPin, THRESHOLD } from '../../src/page/scroll_pin.mjs';
 
 function fakeEnv() {
   const observers = [];
@@ -51,7 +51,7 @@ test('a request jump releases the pin and returning to the bottom restores it', 
       <div style="height: 800px">Transcript history</div>
     </div>
   `);
-  const source = await readFile(new URL('../src/scroll_pin.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../../src/page/scroll_pin.mjs', import.meta.url), 'utf8');
   await page.addScriptTag({ content: source.replaceAll('export ', '') });
   const result = await page.evaluate(async () => {
     const transcript = document.getElementById('transcript');

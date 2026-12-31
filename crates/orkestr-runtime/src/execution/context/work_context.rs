@@ -361,5 +361,6 @@ pub(super) fn with_text(
     (raw.to_owned(), Delivery::SeparateContext)
 }
 
+#[path = "work_context/tests.rs"]
 #[cfg(test)]
 mod tests;

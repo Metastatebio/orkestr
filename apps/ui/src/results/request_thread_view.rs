@@ -81,7 +81,7 @@ fn RequestContext(conversation: String, request: String) -> Element {
         if ready && !*focused.peek() {
             focused.set(true);
             let target = serde_json::json!(&focus);
-            let source = include_str!("request_context_focus.mjs").replace("export ", "");
+            let source = include_str!("../client/request_context_focus.mjs").replace("export ", "");
             let _ = document::eval(&format!(
                 "{source}\nfocusRequestContext({target});return null;"
             ));

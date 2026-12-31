@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const code=await readFile(new URL('../src/steering_request.js',import.meta.url),'utf8');
+const code=await readFile(new URL('../../src/runs/steering_request.js',import.meta.url),'utf8');
 const execute=new (Object.getPrototypeOf(async function(){}).constructor)('dioxus','fetch','setTimeout','clearTimeout',code);
 const input={method:'POST',path:'/api/v2/conversations/00000000-0000-4000-8000-000000000003/steer',csrf:'synthetic-csrf',body:{run_id:'00000000-0000-4000-8000-000000000005',expected_revision:10,request_key:'stop:original'}};
 function bridge(value=input){let n=0,cancel;return {recv:()=>++n===1?Promise.resolve(value):new Promise(r=>cancel=r),cancel:()=>cancel?.()};}

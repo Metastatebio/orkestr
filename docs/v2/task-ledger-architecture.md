@@ -2,7 +2,7 @@
 
 The task ledger keeps goals, tasks and open questions of every chat in Core's
 database. The web app, WhatsApp and the agents all read and change the same
-records. The types are in `crates/contracts/src/ledger/`, the storage in
+records. The types are in `crates/contracts/src/tasks/ledger/`, the storage in
 `crates/store-sqlite/src/ledger/`, the routes in `apps/server/src/ledger/`.
 
 ## Records
@@ -158,7 +158,7 @@ thresholds are constants in `ledger/tasks/task_center/signals.rs`.
 | `GET`, `PUT /api/v2/conversations/{id}/ledger/system-limits` | Limits for automatic runs |
 | `/api/v2/conversations/{id}/ledger/whatsapp…` | Status, footer, goals and tasks in WhatsApp |
 
-The command types are listed in `crates/contracts/src/ledger/command.rs`. Lists come in
+The command types are listed in `crates/contracts/src/tasks/ledger/command.rs`. Lists come in
 pages. If a cursor is refused with 409, start again at the first page.
 
 ## Database changes
