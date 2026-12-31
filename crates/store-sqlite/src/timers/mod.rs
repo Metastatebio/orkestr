@@ -3,33 +3,42 @@
 pub mod access;
 pub(crate) mod agent;
 pub mod authority;
+#[path = "calendar/calendar.rs"]
 mod calendar;
+#[path = "calendar/calendar_timer.rs"]
 pub mod calendar_timer;
 mod claim;
 pub use claim::TimerWorkKind;
 mod control;
 mod detail;
+#[path = "triggers/goal_sessions.rs"]
 pub(crate) mod goal_sessions;
 pub use calendar::local_time_label;
 pub use detail::TimerDetail;
 mod import;
 pub mod input;
 mod instruction_update;
+#[path = "triggers/mail_start.rs"]
 pub(crate) mod mail_start;
 pub use mail_start::MailFilter;
 pub mod outcome;
 pub mod policy;
+#[path = "policy/policy_pause.rs"]
 mod policy_pause;
 pub(crate) use policy::FOREVER_MS;
 pub(crate) use policy_pause::{at_rest, pause_conversation_in};
 mod replacement;
+#[path = "calendar/schedule.rs"]
 mod schedule;
 mod target;
+#[path = "triggers/trigger.rs"]
 pub mod trigger;
 pub use target::{TimerInputRecord, TimerListing, TimerTarget};
+#[path = "tests/tests.rs"]
 #[cfg(test)]
 mod tests;
 mod types;
+#[path = "calendar/zoned.rs"]
 pub(crate) mod zoned;
 
 use crate::Store;

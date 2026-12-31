@@ -453,7 +453,6 @@ fn bounded(value: &Value, depth: usize, nodes: &mut usize) -> Result<(), Blocker
 }
 
 #[cfg(test)]
-#[path = "claude_rpc/tests.rs"]
 mod tests;
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ from protocol import CLIPPED_NOTE, MAX_OUTPUT_FRAME, MAX_REPLY_BYTES, Refused, c
 from test_protocol import opened, ready, request, turn
 
 RUNTIME_TEXTS = (pathlib.Path(__file__).resolve().parents[2]
-                 / "crates/contracts/src/conversation_settings.rs")
+                 / "crates/contracts/src/settings/conversation_settings.rs")
 
 
 def turkish_reply(size=MAX_REPLY_BYTES + 19):

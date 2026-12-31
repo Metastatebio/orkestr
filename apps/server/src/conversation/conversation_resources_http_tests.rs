@@ -1,11 +1,11 @@
 use super::*;
-#[path = "../runtime/fast_run_receipt_http_tests.rs"]
+#[path = "../runtime/tests/fast_run_receipt_http_tests.rs"]
 mod fast_run_receipt_tests;
 #[path = "message_provider_generation_http_tests.rs"]
 mod message_provider_generation_tests;
-#[path = "../runtime/source_intake_http_tests.rs"]
+#[path = "../runtime/tests/source_intake_http_tests.rs"]
 mod source_intake_tests;
-#[path = "../runtime/source_receipts_http_tests.rs"]
+#[path = "../runtime/tests/source_receipts_http_tests.rs"]
 mod source_receipt_tests;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

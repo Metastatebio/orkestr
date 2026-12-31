@@ -111,5 +111,5 @@ pub(super) fn start_reaper_retained(
 }
 
 #[cfg(test)]
-#[path = "reaper_tests.rs"]
+#[path = "tests/reaper_tests.rs"]
 mod tests;

@@ -1,82 +1,123 @@
 //! Version 0 HTTP contracts. No storage or provider dependencies.
+#[path = "messages/accepted_results.rs"]
 mod accepted_results;
 pub use accepted_results::*;
+#[path = "runs/run_updates.rs"]
 mod run_updates;
 pub use run_updates::*;
+#[path = "messages/message_revisions.rs"]
 mod message_revisions;
 pub use message_revisions::*;
+#[path = "messages/source_receipts.rs"]
 mod source_receipts;
 pub use source_receipts::*;
+#[path = "messages/source_intake.rs"]
 mod source_intake;
 pub use source_intake::*;
+#[path = "runs/fast_run_receipt.rs"]
 mod fast_run_receipt;
 pub use fast_run_receipt::*;
+#[path = "messages/archived_history.rs"]
 mod archived_history;
 pub use archived_history::*;
+#[path = "chats/conversations.rs"]
 mod conversations;
+#[path = "host/live_map.rs"]
 mod live_map;
 pub use conversations::*;
 pub use live_map::*;
+#[path = "runs/fast_role_settings.rs"]
 mod fast_role_settings;
 pub use fast_role_settings::*;
+#[path = "settings/conversation_settings.rs"]
 mod conversation_settings;
 pub use conversation_settings::*;
+#[path = "settings/claude_native_reset.rs"]
 mod claude_native_reset;
 pub use claude_native_reset::*;
+#[path = "settings/provider_handoff.rs"]
 mod provider_handoff;
 pub use provider_handoff::*;
+#[path = "settings/provider_sign_in.rs"]
 mod provider_sign_in;
 pub use provider_sign_in::*;
+#[path = "settings/model_policy.rs"]
 mod model_policy;
 pub use model_policy::*;
+#[path = "timers/calendar_rule.rs"]
 mod calendar_rule;
 pub use calendar_rule::*;
+#[path = "timers/timer_results.rs"]
 mod timer_results;
 pub use timer_results::*;
+#[path = "desktops/desktop_leases.rs"]
 mod desktop_leases;
 pub use desktop_leases::*;
+#[path = "timers/agent_timers.rs"]
 mod agent_timers;
 pub use agent_timers::*;
+#[path = "files/local_files.rs"]
 mod local_files;
 pub use local_files::*;
+#[path = "files/workspace_files.rs"]
 mod workspace_files;
 pub use workspace_files::*;
+#[path = "chats/sidebar.rs"]
 mod sidebar;
 pub use sidebar::*;
+#[path = "files/message_attachments.rs"]
 mod message_attachments;
 pub use message_attachments::*;
+#[path = "files/agent_attachments.rs"]
 mod agent_attachments;
 pub use agent_attachments::*;
+#[path = "messages/message_times.rs"]
 mod message_times;
 pub use message_times::*;
+#[path = "messages/conversation_posts.rs"]
 mod conversation_posts;
 pub use conversation_posts::*;
+#[path = "chats/whatsapp_chats.rs"]
 mod whatsapp_chats;
 pub use whatsapp_chats::*;
+#[path = "host/beta.rs"]
 mod beta;
+#[path = "chats/whatsapp_transport/mod.rs"]
 pub mod whatsapp_transport;
 pub use beta::*;
+#[path = "host/intelligence.rs"]
 mod intelligence;
 pub use intelligence::*;
+#[path = "runs/cancellation.rs"]
 mod cancellation;
+#[path = "messages/held_inputs.rs"]
 mod held_inputs;
 pub use held_inputs::*;
+#[path = "messages/retired_inputs.rs"]
 mod retired_inputs;
 pub use retired_inputs::*;
+#[path = "runs/execution.rs"]
 mod execution;
+#[path = "runs/execution_models.rs"]
 mod execution_models;
 pub use execution::*;
 pub use execution_models::*;
+#[path = "messages/events.rs"]
 mod events;
+#[path = "runs/production_events.rs"]
 mod production_events;
 pub use production_events::*;
+#[path = "host/resource_health.rs"]
 mod resource_health;
 pub use resource_health::*;
+#[path = "host/host_metrics.rs"]
 mod host_metrics;
 pub use host_metrics::*;
+#[path = "runs/stopped.rs"]
 mod stopped;
 pub use cancellation::*;
 pub use stopped::*;
+#[path = "runs/runtime.rs"]
 pub mod runtime;
 pub use events::*;
 use serde::{Deserialize, Serialize};
@@ -450,66 +491,89 @@ pub struct SetupResponse {
     pub global_conversation_id: ConversationId,
 }
 
+#[path = "runs/production_cancellation.rs"]
 mod production_cancellation;
 pub use production_cancellation::*;
+#[path = "runs/production_stopped.rs"]
 mod production_stopped;
 pub use production_stopped::*;
 
+#[path = "runs/execution_control.rs"]
 mod execution_control;
 pub use execution_control::*;
 
+#[path = "runs/execution_stop.rs"]
 mod execution_stop;
 pub use execution_stop::*;
 
+#[path = "runs/provider_payload.rs"]
 mod provider_payload;
 pub use provider_payload::*;
 
+#[path = "runs/execution_acceptance.rs"]
 mod execution_acceptance;
 pub use execution_acceptance::*;
 
+#[path = "runs/steering.rs"]
 mod steering;
 pub use steering::*;
 
+#[path = "files/attachments.rs"]
 mod attachments;
 pub use attachments::*;
 
+#[path = "files/encrypted_upload.rs"]
 mod encrypted_upload;
 pub use encrypted_upload::*;
 
+#[path = "files/attachment_transfer.rs"]
 mod attachment_transfer;
 pub use attachment_transfer::*;
 
+#[path = "files/attachment_keys.rs"]
 mod attachment_keys;
 pub use attachment_keys::*;
 
+#[path = "settings/browser_session.rs"]
 mod browser_session;
 pub use browser_session::BrowserSessionProjection;
 
+#[path = "messages/automatic_reply.rs"]
 mod automatic_reply;
 pub use automatic_reply::*;
 
+#[path = "runs/execution_window.rs"]
 mod execution_window;
 pub use execution_window::*;
+#[path = "runs/execution_window_queue.rs"]
 mod execution_window_queue;
 pub use execution_window_queue::*;
 
+#[path = "runs/execution_window_reconciliation.rs"]
 mod execution_window_reconciliation;
 pub use execution_window_reconciliation::*;
 
+#[path = "desktops/desktop_inventory.rs"]
 mod desktop_inventory;
 pub use desktop_inventory::*;
 
+#[path = "desktops/desktop_sharing.rs"]
 mod desktop_sharing;
 pub use desktop_sharing::*;
 
+#[path = "desktops/desktop_reservations.rs"]
 mod desktop_reservations;
 pub use desktop_reservations::*;
 
+#[path = "host/build_times.rs"]
 pub mod build_times;
 
 /// Task Ledger (docs/v2/task-ledger-architecture.md).
+#[path = "tasks/ledger/mod.rs"]
 pub mod ledger;
+#[path = "host/operator_alerts.rs"]
 pub mod operator_alerts;
 
 /// Task Center read models and enrollment controls.
+#[path = "tasks/task_center.rs"]
 pub mod task_center;

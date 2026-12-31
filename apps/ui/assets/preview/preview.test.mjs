@@ -11,8 +11,8 @@ import {builtIn,formatValue} from './number_format.mjs';
 import {inside} from './office.mjs';
 import {tree} from './xml.mjs';
 import {letters,parseSheet,sharedStrings,sheetSource} from './sheet.mjs';
-import {numeric} from './view_table.mjs';
-import {blocksOf,decode,findAll} from './view_text.mjs';
+import {numeric} from './views/view_table.mjs';
+import {blocksOf,decode,findAll} from './views/view_text.mjs';
 import {zip} from '../../../../checks/ci/headless-file-preview-files.mjs';
 
 const head=text=>new TextEncoder().encode(text);

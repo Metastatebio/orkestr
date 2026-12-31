@@ -8,6 +8,7 @@
 // grant while its Deep run is running. An agent can never answer for the owner.
 // A repeated `(owner, scope, command_id)` returns its stored receipt.
 
+#[path = "overview/agent_snapshot.rs"]
 pub(crate) mod agent_snapshot;
 #[path = "requests/answer_notice.rs"]
 mod answer_notice;
@@ -23,8 +24,11 @@ mod binding_pass;
 mod binding_text;
 #[path = "bindings/binding_web.rs"]
 mod binding_web;
+#[path = "overview/brief.rs"]
 mod brief;
+#[path = "commands/caller.rs"]
 mod caller;
+#[path = "commands/command.rs"]
 mod command;
 #[path = "dispositions/disposition.rs"]
 pub(crate) mod disposition;
@@ -43,6 +47,7 @@ mod thread_work;
 pub use disposition_rollback::*;
 #[path = "work_flow/continue_web.rs"]
 mod continue_web;
+#[path = "commands/control.rs"]
 mod control;
 #[path = "work_flow/current_work.rs"]
 pub(crate) mod current_work;
@@ -65,6 +70,7 @@ pub(crate) mod alert_start;
 #[path = "requests/needs_you_chat.rs"]
 mod needs_you_chat;
 mod observe;
+#[path = "overview/orientation.rs"]
 pub(crate) mod orientation;
 #[path = "requests/post_approval.rs"]
 pub(crate) mod post_approval;
@@ -90,6 +96,7 @@ mod rollback;
 mod rows;
 mod satisfy;
 mod service_levels;
+#[path = "commands/source.rs"]
 mod source;
 #[path = "requests/staged_question.rs"]
 pub(crate) mod staged_question;
@@ -120,154 +127,156 @@ mod task_wait_label;
 #[path = "tasks/task_whatsapp.rs"]
 pub(crate) mod task_whatsapp;
 #[cfg(test)]
-#[path = "system_tests/tests_alert_start.rs"]
+#[path = "tests/system_tests/tests_alert_start.rs"]
 mod tests_alert_start;
 #[cfg(test)]
-#[path = "request_tests/tests_answer_notice_lifecycle.rs"]
+#[path = "tests/request_tests/tests_answer_notice_lifecycle.rs"]
 mod tests_answer_notice_lifecycle;
 #[cfg(test)]
-#[path = "system_tests/tests_auth.rs"]
+#[path = "tests/system_tests/tests_auth.rs"]
 mod tests_auth;
 #[cfg(test)]
-#[path = "binding_tests/tests_bind.rs"]
+#[path = "tests/binding_tests/tests_bind.rs"]
 mod tests_bind;
 #[cfg(test)]
-#[path = "binding_tests/tests_bind_approval.rs"]
+#[path = "tests/binding_tests/tests_bind_approval.rs"]
 mod tests_bind_approval;
 #[cfg(test)]
-#[path = "binding_tests/tests_binding.rs"]
+#[path = "tests/binding_tests/tests_binding.rs"]
 mod tests_binding;
 #[cfg(test)]
-#[path = "binding_tests/tests_binding_approval.rs"]
+#[path = "tests/binding_tests/tests_binding_approval.rs"]
 mod tests_binding_approval;
 #[cfg(test)]
-#[path = "binding_tests/tests_binding_edits.rs"]
+#[path = "tests/binding_tests/tests_binding_edits.rs"]
 mod tests_binding_edits;
 #[cfg(test)]
-#[path = "binding_tests/tests_binding_provenance.rs"]
+#[path = "tests/binding_tests/tests_binding_provenance.rs"]
 mod tests_binding_provenance;
 #[cfg(test)]
-#[path = "binding_tests/tests_binding_rules.rs"]
+#[path = "tests/binding_tests/tests_binding_rules.rs"]
 mod tests_binding_rules;
 #[cfg(test)]
-#[path = "work_tests/tests_continue.rs"]
+#[path = "tests/work_tests/tests_continue.rs"]
 mod tests_continue;
 #[cfg(test)]
-#[path = "work_tests/tests_continue_control.rs"]
+#[path = "tests/work_tests/tests_continue_control.rs"]
 mod tests_continue_control;
 #[cfg(test)]
-#[path = "work_tests/tests_continue_recovery.rs"]
+#[path = "tests/work_tests/tests_continue_recovery.rs"]
 mod tests_continue_recovery;
 #[cfg(test)]
-#[path = "system_tests/tests_control.rs"]
+#[path = "tests/system_tests/tests_control.rs"]
 mod tests_control;
 #[cfg(all(test, unix))]
-#[path = "system_tests/tests_coordinator.rs"]
+#[path = "tests/system_tests/tests_coordinator.rs"]
 mod tests_coordinator;
 #[cfg(test)]
-#[path = "system_tests/tests_cut_pass.rs"]
+#[path = "tests/system_tests/tests_cut_pass.rs"]
 mod tests_cut_pass;
 #[cfg(test)]
-#[path = "task_tests/tests_disposition.rs"]
+#[path = "tests/task_tests/tests_disposition.rs"]
 mod tests_disposition;
 #[cfg(test)]
-#[path = "work_tests/tests_enrolled_turns.rs"]
+#[path = "tests/work_tests/tests_enrolled_turns.rs"]
 mod tests_enrolled_turns;
 #[cfg(test)]
-#[path = "system_tests/tests_fixture.rs"]
+#[path = "tests/system_tests/tests_fixture.rs"]
 mod tests_fixture;
 #[cfg(test)]
-#[path = "task_tests/tests_goal_completion.rs"]
+#[path = "tests/task_tests/tests_goal_completion.rs"]
 mod tests_goal_completion;
 #[cfg(test)]
-#[path = "task_tests/tests_goals.rs"]
+#[path = "tests/task_tests/tests_goals.rs"]
 mod tests_goals;
 #[cfg(test)]
-#[path = "system_tests/tests_migration.rs"]
+#[path = "tests/system_tests/tests_migration.rs"]
 mod tests_migration;
 #[cfg(test)]
-#[path = "system_tests/tests_plan.rs"]
+#[path = "tests/system_tests/tests_plan.rs"]
 mod tests_plan;
 #[cfg(test)]
-#[path = "binding_tests/tests_rebind.rs"]
+#[path = "tests/binding_tests/tests_rebind.rs"]
 mod tests_rebind;
 #[cfg(test)]
-#[path = "binding_tests/tests_rebind_hold.rs"]
+#[path = "tests/binding_tests/tests_rebind_hold.rs"]
 mod tests_rebind_hold;
 #[cfg(test)]
-#[path = "binding_tests/tests_rebind_release.rs"]
+#[path = "tests/binding_tests/tests_rebind_release.rs"]
 mod tests_rebind_release;
 #[cfg(test)]
-#[path = "binding_tests/tests_rebind_resume.rs"]
+#[path = "tests/binding_tests/tests_rebind_resume.rs"]
 mod tests_rebind_resume;
 #[cfg(test)]
-#[path = "request_tests/tests_request_migration.rs"]
+#[path = "tests/request_tests/tests_request_migration.rs"]
 mod tests_request_migration;
 #[cfg(test)]
-#[path = "request_tests/tests_request_replies.rs"]
+#[path = "tests/request_tests/tests_request_replies.rs"]
 mod tests_request_replies;
 #[cfg(test)]
-#[path = "request_tests/tests_request_sources.rs"]
+#[path = "tests/request_tests/tests_request_sources.rs"]
 mod tests_request_sources;
 #[cfg(test)]
-#[path = "request_tests/tests_respond.rs"]
+#[path = "tests/request_tests/tests_respond.rs"]
 mod tests_respond;
 #[cfg(test)]
-#[path = "work_tests/tests_service_levels.rs"]
+#[path = "tests/work_tests/tests_service_levels.rs"]
 mod tests_service_levels;
 #[cfg(test)]
-#[path = "request_tests/tests_stranded_answer.rs"]
+#[path = "tests/request_tests/tests_stranded_answer.rs"]
 mod tests_stranded_answer;
 #[cfg(test)]
-#[path = "system_tests/tests_system.rs"]
+#[path = "tests/system_tests/tests_system.rs"]
 mod tests_system;
 #[cfg(test)]
-#[path = "system_tests/tests_system_cut.rs"]
+#[path = "tests/system_tests/tests_system_cut.rs"]
 mod tests_system_cut;
 #[cfg(test)]
-#[path = "system_tests/tests_system_cut_order.rs"]
+#[path = "tests/system_tests/tests_system_cut_order.rs"]
 mod tests_system_cut_order;
 #[cfg(test)]
-#[path = "system_tests/tests_system_deadline.rs"]
+#[path = "tests/system_tests/tests_system_deadline.rs"]
 mod tests_system_deadline;
 #[cfg(test)]
-#[path = "system_tests/tests_system_rules.rs"]
+#[path = "tests/system_tests/tests_system_rules.rs"]
 mod tests_system_rules;
 #[cfg(test)]
-#[path = "task_tests/tests_task_center.rs"]
+#[path = "tests/task_tests/tests_task_center.rs"]
 mod tests_task_center;
 #[cfg(test)]
-#[path = "task_tests/tests_task_registration.rs"]
+#[path = "tests/task_tests/tests_task_registration.rs"]
 mod tests_task_registration;
 #[cfg(test)]
-#[path = "task_tests/tests_tasks.rs"]
+#[path = "tests/task_tests/tests_tasks.rs"]
 mod tests_tasks;
 #[cfg(test)]
-#[path = "system_tests/tests_visibility.rs"]
+#[path = "tests/system_tests/tests_visibility.rs"]
 mod tests_visibility;
 #[cfg(test)]
-#[path = "request_tests/tests_wait.rs"]
+#[path = "tests/request_tests/tests_wait.rs"]
 mod tests_wait;
 #[cfg(test)]
-#[path = "work_tests/tests_whatsapp.rs"]
+#[path = "tests/work_tests/tests_whatsapp.rs"]
 mod tests_whatsapp;
 #[cfg(test)]
-#[path = "work_tests/tests_whatsapp_pasted.rs"]
+#[path = "tests/work_tests/tests_whatsapp_pasted.rs"]
 mod tests_whatsapp_pasted;
 #[cfg(test)]
-#[path = "work_tests/tests_work.rs"]
+#[path = "tests/work_tests/tests_work.rs"]
 mod tests_work;
 #[cfg(test)]
-#[path = "work_tests/tests_work_contract.rs"]
+#[path = "tests/work_tests/tests_work_contract.rs"]
 mod tests_work_contract;
 #[path = "tasks/unassigned_work.rs"]
 mod unassigned_work;
 mod wait;
+#[path = "whatsapp/whatsapp.rs"]
 mod whatsapp;
 #[path = "bindings/whatsapp_binding.rs"]
 mod whatsapp_binding;
 #[path = "goal_tracking/whatsapp_goals.rs"]
 mod whatsapp_goals;
+#[path = "whatsapp/whatsapp_turn.rs"]
 pub(crate) mod whatsapp_turn;
 #[path = "work_flow/work/mod.rs"]
 mod work;

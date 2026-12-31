@@ -8,11 +8,11 @@
     "apps/server/src/whatsapp/tables",
     "checks",
     "crates/orkestr-runtime/src/containment/tests",
-    "crates/orkestr-runtime/src/execution/claude_pump/control/tests",
     "packaging"
   ],
   "web": [
     "apps/ui/assets",
+    "apps/ui/src",
     "apps/ui/tests",
     "apps/whatsapp",
     "checks"

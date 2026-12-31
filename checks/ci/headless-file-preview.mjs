@@ -51,7 +51,7 @@ export async function serve(bundle,list,policy=CSP){
   const foreign=[],elsewhere=createServer((req,res)=>{foreign.push(req.url);res.writeHead(404).end();});
   await new Promise(resolve=>elsewhere.listen(0,'127.0.0.1',resolve));
   const address=`http://127.0.0.1:${elsewhere.address().port}`,own=data=>data.length<1e5&&data.includes('FOREIGN')?data.toString().replaceAll('FOREIGN',address):data;
-  const style=await readFile(new URL('../../apps/ui/src/style.css',import.meta.url),'utf8'),requests=[];
+  const style=await readFile(new URL('../../apps/ui/src/style/style.css',import.meta.url),'utf8'),requests=[];
   const page=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Viewer</title><link rel="icon" href="data:,"><style>${style}</style><body><p>Chat behind the viewer</p><script type="module">
     import {openViewer} from '/file_preview.js';
     window.workers=0;const Native=Worker;window.Worker=class extends Native{constructor(...args){super(...args);window.workers++;}terminate(){if(!this.ended)window.workers--;this.ended=true;super.terminate();}};

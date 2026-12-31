@@ -118,5 +118,5 @@ pub(crate) async fn read(
 }
 
 #[cfg(test)]
-#[path = "held_inputs_http_tests.rs"]
+#[path = "tests/held_inputs_http_tests.rs"]
 pub(crate) mod tests;

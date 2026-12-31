@@ -1,6 +1,5 @@
 //! Authenticated execution projection and revision-guarded Stop handoff.
 #[cfg(test)]
-#[path = "execution/retired_history_tests.rs"]
 mod retired_history_tests;
 use crate::*;
 mod projection;

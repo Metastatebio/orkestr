@@ -11,7 +11,7 @@ cannot acquire a sequence. An edit or deletion needs the same verified owner
 participant as the original input.
 
 The inbound peer consumes requests defined in
-[the Rust ingress contract](../../crates/contracts/src/whatsapp_transport/ingress.rs)
+[the Rust ingress contract](../../crates/contracts/src/chats/whatsapp_transport/ingress.rs)
 and the existing [V1 envelopes](whatsapp-contract.md). The [companion JSON Schema](../../crates/contracts/schema/whatsapp-ingress-v1.json) generates the ingress bindings. A listener that requires
 client certificates can hand its authenticated TLS stream to
 `serve_whatsapp_ingress_peer`. The peer uses the W3-02 frame format and handles

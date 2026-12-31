@@ -179,7 +179,7 @@ self.addEventListener('activate', (event) => {
 export const HEAD = `<link rel="manifest" href="/manifest.json" crossorigin="use-credentials"><meta name="theme-color" content="${THEME}">` +
   `<link rel="apple-touch-icon" href="/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes">` +
   `<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Orkestr">`;
-const KEEP_PROMPT = `  // Keep the browser's install prompt for Settings > This device (src/install_hint.mjs).
+const KEEP_PROMPT = `  // Keep the browser's install prompt for Settings > This device (src/page/install_hint.mjs).
   window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); window.__orkestrInstall = event; });
   window.addEventListener('appinstalled', () => { window.__orkestrInstall = null; });`;
 const REMOVE_WORKERS = `    navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))).catch(() => {});

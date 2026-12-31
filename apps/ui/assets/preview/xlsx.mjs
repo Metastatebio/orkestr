@@ -3,7 +3,7 @@ import {compute} from './compute.mjs';
 import {attribute,kid,kids,linkId,openPackage} from './office.mjs';
 import {builtIn} from './number_format.mjs';
 import {sheetSource} from './sheet.mjs';
-import {MAX_COLUMNS} from './view_table.mjs';
+import {MAX_COLUMNS} from './views/view_table.mjs';
 
 /** What the table leaves out or shows differently from Excel, in one line each. */
 function remarks({cut,merged,mirrored,raw},left){

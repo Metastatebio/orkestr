@@ -2,7 +2,7 @@
 
 Core answers these commands from the verified WhatsApp owner of a bound
 conversation, without an AI run. The code is in
-`apps/server/src/whatsapp/egress/commands.rs`. It took over the rules and replies of
+`apps/server/src/whatsapp/egress/commands/commands.rs`. It took over the rules and replies of
 the earlier Python adapter; where this page says "adapter", the rule now applies to
 Core. [What is planned](roadmap.md) for goals: a target, a date and a weekly overview.
 

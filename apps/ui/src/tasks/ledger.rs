@@ -1,0 +1,340 @@
+//! Task Ledger page logic: wording, counts and command bodies. The page reads the ledger
+//! endpoint and sends only typed commands; receipts never claim work started or resumed.
+
+// Task Ledger page logic: wording, counts and command bodies. The page is a view of
+// the ledger read endpoint and sends only typed commands to the ledger command
+// endpoint. Receipts never say work "started" or "resumed": start is observed later,
+// as a continuation in state `started`.
+
+use orkestr_v2_contracts::ledger::{
+    ApprovalDecision, ContinuationHold, ContinuationState, DisplayState, LedgerCommand,
+    LedgerCommandEnvelope, LedgerReceipt, LedgerRequest, NeedsYouRequest, NeedsYouSnapshot,
+    QuestionAnchor, RequestKind, RequestRespond, RequestSourceKind, ResponseValidation,
+    ResponseValue, LEDGER_LINE_MAX, LEDGER_TEXT_MAX,
+};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[path = "ledger/accepted_response.rs"]
+mod accepted_response;
+use accepted_response::accepted_text;
+
+/// One snapshot for the global badge, chat badges and both request lists.
+#[derive(Default)]
+pub struct NeedsYou {
+    threads: BTreeMap<String, Vec<NeedsYouRequest>>,
+    counts: BTreeMap<String, u32>,
+    total: u64,
+    omitted: u64,
+    optional_goal_reviews: u64,
+    alerts: u32,
+    sequence: i64,
+}
+
+impl NeedsYou {
+    pub fn from_snapshot(snapshot: NeedsYouSnapshot) -> Self {
+        let mut threads: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut shown = 0;
+        for item in snapshot
+            .items
+            .into_iter()
+            .filter(|i| i.request.state.is_unresolved())
+        {
+            shown += 1;
+            threads
+                .entry(item.request.conversation_id.to_string())
+                .or_default()
+                .push(item);
+        }
+        for items in threads.values_mut() {
+            items.sort_by_key(|i| i.request.created_ms);
+        }
+        Self {
+            threads,
+            counts: snapshot.by_conversation,
+            total: snapshot.total,
+            omitted: snapshot.total.saturating_sub(shown),
+            optional_goal_reviews: snapshot.optional_goal_reviews,
+            alerts: snapshot.alerts,
+            sequence: snapshot.snapshot_sequence,
+        }
+    }
+
+    /// Open Inbox alerts that ask the owner for an action.
+    pub fn alerts(&self) -> u32 {
+        self.alerts
+    }
+
+    pub fn sequence(&self) -> i64 {
+        self.sequence
+    }
+
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
+    pub fn count(&self, thread: &str) -> u32 {
+        self.counts.get(thread).copied().unwrap_or_default()
+    }
+
+    pub fn omitted(&self) -> u64 {
+        self.omitted
+    }
+
+    pub fn optional_goal_reviews(&self) -> u64 {
+        self.optional_goal_reviews
+    }
+
+    pub fn items(&self, thread: &str) -> &[NeedsYouRequest] {
+        self.threads.get(thread).map_or(&[], Vec::as_slice)
+    }
+
+    /// Read-only pointers back to canonical request context, never answers.
+    /// A source repair can refer to an older result than the opening run.
+    pub fn requests_at_source<'a>(
+        &'a self,
+        thread: &str,
+        anchor: &'a QuestionAnchor,
+    ) -> impl Iterator<Item = &'a NeedsYouRequest> + 'a {
+        self.items(thread).iter().filter(move |item| {
+            item.question_anchor.as_ref() == Some(anchor)
+                && item.source.as_ref().is_none_or(|source| {
+                    source.request_revision == item.request.revision
+                        && source.reference.kind == RequestSourceKind::Result
+                        && source.reference.id == anchor.completion_event_id.0
+                })
+        })
+    }
+
+    pub fn threads(&self) -> Vec<(&str, &[NeedsYouRequest])> {
+        let mut groups: Vec<_> = self
+            .threads
+            .iter()
+            .map(|(id, items)| (id.as_str(), items.as_slice()))
+            .collect();
+        groups.sort_by_key(|(id, items)| (items[0].request.created_ms, *id));
+        groups
+    }
+}
+
+pub fn needs_you_hide_key(viewer: Option<&str>, thread: &str) -> String {
+    let viewer = viewer.unwrap_or("viewer");
+    format!("orkestr.v2.needsYouHidden.{viewer}.{thread}")
+}
+
+/// How long ago, in the owner's words: "just now", "5 min", "3 h", "2 d".
+pub fn age_label(ms: i64) -> String {
+    let minutes = ms.max(0) / 60_000;
+    match minutes {
+        0 => "just now".into(),
+        1..=59 => format!("{minutes} min"),
+        60..=1_439 => format!("{} h", minutes / 60),
+        _ => format!("{} d", minutes / 1_440),
+    }
+}
+
+/// "5 min ago" from two timestamps; "just now" stays as is.
+pub fn ago(now_ms: i64, then_ms: i64) -> String {
+    match age_label(now_ms - then_ms) {
+        label if label == "just now" => label,
+        label => format!("{label} ago"),
+    }
+}
+
+pub fn state_label(state: DisplayState) -> &'static str {
+    state.label()
+}
+
+pub fn kind_label(kind: RequestKind) -> &'static str {
+    match kind {
+        RequestKind::Information => "Information",
+        RequestKind::Choice => "Choice",
+        RequestKind::Approval => "Approval",
+        RequestKind::Review => "Review",
+        RequestKind::Access => "Access",
+        RequestKind::Direction => "Direction",
+    }
+}
+
+/// What the owner is told when a send failed. Only an unknown outcome may
+/// have been recorded; sending the same answer again is then safe.
+pub fn failure_text(label: &str, status: u16, message: &str) -> String {
+    if outcome_unknown(status) {
+        format!(
+            "{label}: {message} It may or may not have been recorded. Sending exactly the same answer again is safe: it is recorded once. A different answer is a new submission."
+        )
+    } else if status == 409 && message.contains("ledger_request_response_source_unverified") {
+        format!("{label}: The original question changed or is unavailable. No answer was recorded. Review the refreshed request context; your draft is kept.")
+    } else if status == 409 {
+        format!("{label}: {message} The page shows the current state.")
+    } else {
+        format!("{label}: {message}")
+    }
+}
+
+/// A conversation's title from the Needs-you items, else a short id.
+pub fn conversation_label(items: &[NeedsYouRequest], id: &str) -> String {
+    items
+        .iter()
+        .find(|i| i.request.conversation_id.to_string() == id)
+        .and_then(|i| i.conversation_title.clone())
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| format!("Conversation {}", id.chars().take(8).collect::<String>()))
+}
+
+fn hold_label(hold: ContinuationHold) -> &'static str {
+    match hold {
+        ContinuationHold::Paused => "the pause to end",
+        ContinuationHold::SourceSuperseded => {
+            "a retry: the chat's agent session changed (press Resume to retry)"
+        }
+        ContinuationHold::NoSourceRun => "a run to continue from",
+        ContinuationHold::ConversationUnavailable => "the conversation to become available",
+        ContinuationHold::NeedsOwnerSession => "your session",
+        ContinuationHold::QueueFull => "room in the work queue (press Resume to retry)",
+    }
+}
+
+/// What the owner is told after sending a response (spec 7.4).
+pub fn receipt_text(receipt: &LedgerReceipt) -> String {
+    let validation = receipt.response.as_ref().map(|r| r.validation);
+    const DUPLICATE: &str = "Already recorded; nothing new was started.";
+    if receipt.duplicate {
+        return DUPLICATE.into();
+    }
+    match validation {
+        Some(ResponseValidation::Conflict) => {
+            "This request was already answered differently; your answer is kept but not applied."
+                .into()
+        }
+        Some(ResponseValidation::Stale) => stale_text(receipt.note.as_deref()),
+        Some(ResponseValidation::Rejected) => {
+            "This answer was not accepted; the request is still open.".into()
+        }
+        Some(ResponseValidation::Pending) => "Received. I am checking it.".into(),
+        Some(ResponseValidation::Accepted) => accepted_text(receipt),
+        Some(ResponseValidation::Duplicate) => DUPLICATE.into(),
+        None => other_text(receipt),
+    }
+}
+
+fn stale_text(note: Option<&str>) -> String {
+    let (why, current) = match note.unwrap_or("") {
+        n if n.contains("request_revised") => {
+            ("The request changed while you were answering.", true)
+        }
+        n if n.contains("action_changed") => (
+            "The action to approve changed while you were answering.",
+            true,
+        ),
+        n if n.contains("task_cancelled") => ("The task was cancelled.", false),
+        n if n.contains("request_cancelled") => ("The request was cancelled.", false),
+        _ => ("The request is no longer the one you answered.", true),
+    };
+    let tail = if current {
+        " The current request is shown on this page."
+    } else {
+        ""
+    };
+    format!("{why} Your answer is kept but not applied.{tail}")
+}
+
+fn other_text(receipt: &LedgerReceipt) -> String {
+    if receipt.kind == "request.cancel" && receipt.applied {
+        return "Removed from Needs you.".into();
+    }
+    let state = receipt
+        .task
+        .as_ref()
+        .map(|t| (t.lifecycle, t.control))
+        .map(|(l, c)| {
+            use orkestr_v2_contracts::ledger::{TaskControl, TaskLifecycle};
+            if l == TaskLifecycle::Cancelled {
+                " The task is cancelled."
+            } else if c == TaskControl::Paused {
+                " The task is paused."
+            } else {
+                " The task is not paused."
+            }
+        })
+        .unwrap_or("");
+    if receipt.applied {
+        format!("Recorded.{state}")
+    } else {
+        "Nothing changed.".into()
+    }
+}
+
+/// A text answer, or `None` when blank or longer than the ledger accepts.
+pub fn text_response(text: &str) -> Option<ResponseValue> {
+    let text = text.trim();
+    (!text.is_empty() && text.len() <= LEDGER_TEXT_MAX)
+        .then(|| ResponseValue::Text { text: text.into() })
+}
+
+fn note_of(note: &str) -> Option<String> {
+    let note = note.trim();
+    (!note.is_empty()).then(|| note.chars().take(LEDGER_LINE_MAX / 4).collect())
+}
+
+pub fn choice_response(option: &str, note: &str) -> ResponseValue {
+    ResponseValue::Choice {
+        option: option.into(),
+        note: note_of(note),
+    }
+}
+
+/// An approval carries the exact digest of the action shown on the card.
+pub fn approval_response(
+    request: &LedgerRequest,
+    decision: ApprovalDecision,
+    note: &str,
+) -> Option<ResponseValue> {
+    let action = request.action.as_ref()?;
+    Some(ResponseValue::Approval {
+        decision,
+        action_digest: action.digest.clone(),
+        note: note_of(note),
+    })
+}
+
+/// `request.respond` against the revision the owner saw.
+pub fn respond_command(
+    request: &LedgerRequest,
+    response: ResponseValue,
+    source: Option<QuestionAnchor>,
+) -> LedgerCommand {
+    LedgerCommand::RequestRespond(RequestRespond {
+        request_id: request.id,
+        expected_request_revision: request.revision,
+        response,
+        source,
+    })
+}
+
+pub fn command_value(command: &LedgerCommand) -> Value {
+    serde_json::to_value(command).unwrap_or(Value::Null)
+}
+
+/// The POST body: the command with its client `command_id`.
+pub fn envelope(command_id: &str, command: LedgerCommand) -> Value {
+    serde_json::to_value(LedgerCommandEnvelope {
+        command_id: command_id.into(),
+        command,
+    })
+    .unwrap_or(Value::Null)
+}
+
+/// A new submission gets `fresh`; a retry of the same command after a lost
+/// reply keeps its id, so the server can recognise it as a duplicate.
+pub fn reuse_or_new(previous: Option<&(Value, String)>, command: &Value, fresh: &str) -> String {
+    match previous {
+        Some((sent, id)) if sent == command => id.clone(),
+        _ => format!("web-{fresh}"),
+    }
+}
+
+/// Whether a failed send may have reached the server (retry reuses its id).
+pub fn outcome_unknown(status: u16) -> bool {
+    status == 0 || status >= 500
+}

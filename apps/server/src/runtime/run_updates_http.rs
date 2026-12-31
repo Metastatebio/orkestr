@@ -99,5 +99,5 @@ fn invalid_query() -> Error {
 }
 
 #[cfg(test)]
-#[path = "run_updates_http_tests.rs"]
+#[path = "tests/run_updates_http_tests.rs"]
 mod tests;

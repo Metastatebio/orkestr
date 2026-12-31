@@ -1,6 +1,6 @@
 //! Find the Markdown tables of a reply and read their cells.
 //!
-//! The rules follow the web chat (`apps/ui/src/rich_text.rs`): a line with a
+//! The rules follow the web chat (`apps/ui/src/messages/rich_text.rs`): a line with a
 //! pipe above a separator line starts a table, which ends at the first line
 //! without a pipe or at the start of another block. A table between code
 //! fences is code.
