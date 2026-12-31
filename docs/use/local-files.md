@@ -1,11 +1,11 @@
-# Local folder relay (ORK-750, proof of concept)
+# Folder on your computer
 
 A thread can work on files of a folder on the owner's own computer, from a
 machine without admin rights, through the Orkestr web app in Chrome or Edge.
 The owner grants one folder to one conversation in the browser. While that
 tab stays open on the conversation, the thread can list the folder, read and
 hash files, package a selection, and write files. Writes apply on their own
-(ORK-810): the owner allowed changes once, when he connected the folder, and
+: the owner allowed changes once, when he connected the folder, and
 sees every write in the chat's Folder activity. Nothing outside the granted
 folder can be named.
 
@@ -41,7 +41,7 @@ owner's tab ── poll every 2 s ─► POST /local-files/poll ────┘ 
    name with `getDirectoryHandle`/`getFileHandle`. It posts the result.
 4. File bytes never travel in the result JSON. A read or a package is
    uploaded with the existing encrypted upload client (age-encrypted chunks,
-   see [encrypted browser uploads](encrypted-browser-uploads.md)) and
+   see [encrypted browser uploads](encrypted-uploads.md)) and
    prepared for the assistant like a composer attachment. The result names
    that upload; the server checks the upload itself (this owner and
    conversation, completed, prepared, the requested file name) and returns
@@ -79,7 +79,7 @@ owner's tab ── poll every 2 s ─► POST /local-files/poll ────┘ 
   and the tab each refuse anything else; the tab also refuses it if a server
   were to send one (`invalid_path`). There is no API that can name a file
   outside the handle.
-- **Read and write, granted once (ORK-810).** Connect asks the browser, in
+- **Read and write, granted once.** Connect asks the browser, in
   that click, to let the site view and change the folder. A browser that
   grants viewing only leaves the folder read-only: the Files panel says so,
   writes fail as `permission_denied`, and **Allow changes** asks again in a
@@ -94,7 +94,7 @@ owner's tab ── poll every 2 s ─► POST /local-files/poll ────┘ 
   tab held are offered to the new one.
 - **Visible.** While connected, the composer's folder chip shows "● name"
   and the browser tab title starts with "● ". The chip links to the chat's
-  **Files** panel (ORK-809), whose first section, **Your folder**, holds the
+  **Files** panel, whose first section, **Your folder**, holds the
   state in words, Disconnect, the folder's own files (top level, read in the
   browser, refreshed after each write and on **Refresh**) and **Folder
   activity**.
@@ -105,11 +105,8 @@ owner's tab ── poll every 2 s ─► POST /local-files/poll ────┘ 
   browser policy, or a Reconnect is not allowed), the chip says why right
   under it, Files says it too, and the chip then offers **Choose folder…**
   instead of a Reconnect the browser keeps refusing. A cancelled picker says
-  nothing. Before 2026-11-26 these messages only went to the collapsed Files
-  section, so a refused Connect looked like a button that did nothing.
-- **No approval step (ORK-810).** Before ORK-810 each write waited for the
-  owner's **Allow write** in the tab serving the folder. Writes now apply on
-  their own.
+  nothing.
+- **No approval step.** Writes apply on their own.
 - **Logged.** Every request stays in `local_file_requests` (operation,
   paths, run, grant generation, times, outcome, result). Write content is
   cleared once the request is finished; its size and SHA-256 stay. The tab
@@ -121,8 +118,7 @@ owner's tab ── poll every 2 s ─► POST /local-files/poll ────┘ 
 - **Caps.** At most 64 unfinished requests per conversation (the tab works
   on 8 at a time, the rest wait queued) and 120 per 10 minutes; past either
   a new request gets `429 local_files_rate_limited`, and the agent tool waits
-  and asks again with the same key within its timeout. Before ORK-810 the
-  cap was 8 unfinished requests, so a batch of 10 writes lost 2.
+  and asks again with the same key within its timeout.
 
 ## API
 
@@ -142,7 +138,7 @@ Operations: `list` (one directory, not recursive, at most 1000 entries),
 `write` (create or replace one file in an existing folder), `package` (an
 uncompressed ustar archive `selection-<id>.tar` of 1 to 64 files).
 Tab error codes: `not_found`, `not_a_file`, `not_a_directory`, `too_large`,
-`refused_by_owner` (only from UI releases before ORK-810),
+`refused_by_owner` (only from older web apps),
 `permission_denied`, `invalid_path`, `changed`, `browser_error`. The server
 advertises `local_files_v1` in `/api/v2/health`, which the UI release requires.
 
@@ -162,7 +158,7 @@ advertises `local_files_v1` in `/api/v2/health`, which the UI release requires.
 
 Reads and packages are ordinary encrypted uploads: they count toward the
 owner's 4 GiB encrypted upload reservation and stay until they are deleted
-(see [encrypted browser uploads](encrypted-browser-uploads.md)).
+(see [encrypted browser uploads](encrypted-uploads.md)).
 
 ## Agent tool
 
@@ -189,7 +185,7 @@ refused or failed. Each call prints its request key first; after a lost
 answer, rerun with `--request-key KEY` to get the same request.
 
 `--timeout` defaults to 120 s (at most 600 s, the server maximum). A write
-needs no approval (ORK-810), but a tab in the background may poll only once
+needs no approval, but a tab in the background may poll only once
 a minute, so a write's timeout is never below 120 s; a shorter one is raised
 with a note on stderr. While the conversation's queue is full
 (`429 local_files_rate_limited`) the tool waits and asks again with the same
@@ -200,7 +196,7 @@ generated rules of a new WhatsApp chat (`house_rules::files_rules`, with
 `agent_timers.local_files_tool`, by default
 `/usr/local/libexec/orkestr-local-files/local_files.py`): run it in its own
 shell, never through a Root request, host.exec, sudo or another user (the
-grant works only for the agent). Since ORK-810 the rules say a write applies
+grant works only for the agent). The rules say a write applies
 on its own while the folder is connected (no `--timeout 600`, no asking
 before many files). Rules files written before carry the old bullet; the
 private overlay has a one-off update for them.
@@ -212,7 +208,7 @@ private overlay has a one-off update for them.
 2. With `agent_timers` configured (see [agent timers](agent-timers.md)) the
    server issues every conversation's local-files grant itself, beside its
    agent grant: at creation and after each admitted input, and again when the
-   installed file is missing or no longer the current grant (ORK-804). A
+   installed file is missing or no longer the current grant. A
    revoked grant stays revoked. Nothing else is needed.
 3. Without it, provision the grant by hand:
    `local_files_provision.py --v2-url URL --credentials FILE --grant-dir DIR

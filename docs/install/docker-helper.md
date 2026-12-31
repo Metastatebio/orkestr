@@ -1,4 +1,4 @@
-# Local Docker first-install helper (review draft)
+# Docker helper
 
 This helper addresses terminal installs that appear to do nothing while Docker
 is unavailable. It checks a local engine with a deadline, reports progress,
@@ -6,9 +6,9 @@ pulls the pinned public image, starts its loopback-only container and waits for
 the local web page to answer. Docker Desktop on a Mac runs a Linux engine:
 the helper checks the **engine's** OS and architecture, not the Mac host OS.
 
-This is a source review artifact, not a new release or a published download
-endpoint. It installs the existing [public beta.6][release]. That release uses
-the bootstrap token; the [password-only source setup](local-docker-account-setup.md)
+It is not a published download and has not been tried on a real Mac yet. It
+installs the existing [public beta.6][release]. That release uses
+the bootstrap token; the [password-only source setup](docker.md)
 is a different, unreleased flow. The helper does not enable it on beta.6.
 
 ## From a checkout containing this helper
@@ -90,24 +90,6 @@ If inspection says the container is missing but the helper reports existing
 data volumes, stop here and preserve those volumes. This first-install helper
 does not reconstruct a missing container or qualify a stopped-state restore.
 The [beta.6 release notes](https://github.com/otcan/orkestr/releases/tag/v2.0.0-beta.6) describe the named-volume
-layout and the release's recovery limitations. These commands do not change the
-real-install qualification status below.
-
-## Validation and release boundary
-
-The Python fixture tests substitute Docker, curl and the host OS query. They
-cover Linux/macOS host labels with Linux architecture aliases, bounded hung
-commands and child cleanup, remote-context precedence, preserved existing
-data, pull/start/page failures, dry runs, invalid arguments and private
-diagnostic suppression. They make no network or provider calls.
-
-This has not yet been qualified on a real Mac or a fresh real Docker engine.
-Before advertising it as a supported installer, review the patch, run the
-applicable CI, perform fresh Mac/Linux installs against the exact image and
-record provider sign-in/conversation acceptance. Intel Mac and Windows support
-remain subject to the published release's limitations. A public installer URL,
-release tag/image change or announcement remains a separate release decision.
-
-No website route, CTA analytics or search performance is claimed for this draft.
+layout and the release's recovery limitations.
 
 [release]: https://github.com/otcan/orkestr/releases/tag/v2.0.0-beta.6

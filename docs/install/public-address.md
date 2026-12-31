@@ -1,4 +1,4 @@
-# Open Orkestr at another address (port, tunnel, reverse proxy)
+# Open it at another address
 
 **Unreleased source change.** The published `v2.0.0-beta.6` image does not
 have this setting yet. With beta.6, open Orkestr only at
@@ -38,7 +38,7 @@ message naming `ORKESTR_PUBLIC_URL`):
   unencrypted. Use `127.0.0.1`, not `localhost`. Port 80 is refused, because
   browsers drop it from the address.
 - Token-free local account setup (`ORKESTR_OSS_LOCAL_SETUP=1`, see
-  [local account setup](local-docker-account-setup.md)) needs a `127.0.0.1`
+  [local account setup](docker.md)) needs a `127.0.0.1`
   address. Behind a reverse proxy, use the first-time setup token instead.
 - A reverse proxy must forward the original `Host` header (in nginx,
   `proxy_set_header Host $http_host;`, which keeps a non-default port), should pass WebSocket upgrades and should not

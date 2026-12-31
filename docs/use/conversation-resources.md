@@ -1,4 +1,4 @@
-# Conversation resources: desktops, V1 workers and per-conversation controls
+# Settings and desktops of a chat
 
 Migration 0050 adds three owner-scoped resources to a V2 conversation. None of
 them admits input, starts execution or creates effects.

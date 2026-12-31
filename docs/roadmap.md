@@ -3,7 +3,7 @@
 This is a plan. Nothing on this page is built yet unless it says "exists".
 Work starts after the first version of Orkestr is removed from this repository.
 The order is fixed: list, goals, automation. Each part is one release for all
-chats, with no trial phase. Tracking: ORK-1058.
+chats, with no trial phase.
 
 ## What you will see
 
@@ -18,11 +18,11 @@ chats, with no trial phase. Tracking: ORK-1058.
 
 | Part | Exists | Missing |
 | --- | --- | --- |
-| List | [Tasks, goals, requests and answers](v2/task-ledger-architecture.md), the Today page with open requests, the [Inbox](v2/operator-alerts.md), signals for stuck work | Stuck and running work on Today, answers on Today, warnings that close when the matter is settled, every chat in the ledger |
-| Goals | Goals per chat with progress and evidence, [`/goal` in WhatsApp](whatsapp-goals-tasks.md), links from tasks to goals | Target and date, the limit of three, the weekly overview |
-| Events | [Event starts for timers](v2/calendar-timers.md#event-triggers): stored first, admitted once, bursts joined | A sender of mail events, a filter for which mail, the option in the agent's timer tool, events kept during a pause |
+| List | [Tasks, goals, requests and answers](use/task-ledger.md), the Today page with open requests, the [Inbox](use/inbox-and-alerts.md), signals for stuck work | Stuck and running work on Today, answers on Today, warnings that close when the matter is settled, every chat in the ledger |
+| Goals | Goals per chat with progress and evidence, [`/goal` in WhatsApp](whatsapp/goals-and-tasks.md), links from tasks to goals | Target and date, the limit of three, the weekly overview |
+| Events | [Event starts for timers](use/calendar-timers.md#event-triggers): stored first, admitted once, bursts joined | A sender of mail events, a filter for which mail, the option in the agent's timer tool, events kept during a pause |
 | Deadlines | Tasks can hold a deadline; timed waits start a follow-up run | A deadline creates its own wait |
-| Retries | [A start that fails is tried again](v2/window-intent-retries.md) without limit | One retry for a run that was cut after it began |
+| Retries | [A start that fails is tried again](core/retry-a-start.md) without limit | One retry for a run that was cut after it began |
 
 The timer option "start on a new WhatsApp message" has no sender. It will be removed:
 a message in a chat starts that chat anyway.
@@ -62,10 +62,10 @@ that closes itself. It is never sent as a message.
 
 The live state of the host decides when an automatic start may run: processor,
 memory and swap, the reading that
-[parallel turns](v2/parallel-deep.md) already use. There is no fixed number of places.
+[parallel turns](agents/parallel-turns.md) already use. There is no fixed number of places.
 Your own messages and fixed timers do not wait for it. Without a reading, one
 automatic start runs at a time. Events that arrive together give one start. The
-[limits for automatic runs](v2/task-ledger-architecture.md#automatic-continuation) stay.
+[limits for automatic runs](use/task-ledger.md#automatic-continuation) stay.
 
 ## Rules for the build
 
@@ -85,23 +85,23 @@ automatic start runs at a time. Events that arrive together give one start. The
 
 S is one small pull request, M is one with a full review.
 
-| Step | Ticket | Size | Done when |
-| --- | --- | --- | --- |
-| 1. Service levels and a start measurement | ORK-895 | S | One answer and one event change the counters by exactly one |
-| 2. One list: needs you, stuck, running | ORK-892 | M | A request, a failing job and a running job appear once each, within 5 seconds |
-| 3. Answer in the list | ORK-1059 | M | The item closes within 10 seconds and the chat starts once, also after a restart |
-| 4. Warnings close themselves | ORK-1060 | M | A message that fails to start and then runs leaves no open warning |
-| 5. Every active chat is in the list | ORK-1061 | S | A new chat is there with its first message |
-| 6. Release the list | ORK-1062 | S | Steps 2 to 5 pass on the release |
-| 7. Goals with target and date, at most three | ORK-1063 | M | A goal past its date shows as late |
-| 8. Tasks belong to a goal | ORK-1064 | S | Every active goal has a date, no open task older than a day is without a goal |
-| 9. Weekly overview, release the goals | ORK-1065 | S | Two triggers for the same week send one message |
-| 10. Mail starts a chat | ORK-1066 | M | The same mail twice gives one start; other mail gives none |
-| 11. Chats set event starts themselves | ORK-1067 | S | A start asked for in plain words works and can be cancelled the same way |
-| 12. No event is lost in a pause or on a full host | ORK-1068 | S | Two events during a pause give one start after it |
-| 13. A deadline starts work | ORK-1069 | S | A moved deadline starts only at its new time |
-| 14. One retry, then the list | ORK-1070 | M | A job cut once finishes with one result; cut twice, it is in the list |
-| 15. Move timers that find nothing to events, release the automation | ORK-1071 | S | After 7 days: no lost event, no double start, fewer empty runs |
+| Step | Size | Done when |
+| --- | --- | --- |
+| 1. Service levels and a start measurement | S | One answer and one event change the counters by exactly one |
+| 2. One list: needs you, stuck, running | M | A request, a failing job and a running job appear once each, within 5 seconds |
+| 3. Answer in the list | M | The item closes within 10 seconds and the chat starts once, also after a restart |
+| 4. Warnings close themselves | M | A message that fails to start and then runs leaves no open warning |
+| 5. Every active chat is in the list | S | A new chat is there with its first message |
+| 6. Release the list | S | Steps 2 to 5 pass on the release |
+| 7. Goals with target and date, at most three | M | A goal past its date shows as late |
+| 8. Tasks belong to a goal | S | Every active goal has a date, no open task older than a day is without a goal |
+| 9. Weekly overview, release the goals | S | Two triggers for the same week send one message |
+| 10. Mail starts a chat | M | The same mail twice gives one start; other mail gives none |
+| 11. Chats set event starts themselves | S | A start asked for in plain words works and can be cancelled the same way |
+| 12. No event is lost in a pause or on a full host | S | Two events during a pause give one start after it |
+| 13. A deadline starts work | S | A moved deadline starts only at its new time |
+| 14. One retry, then the list | M | A job cut once finishes with one result; cut twice, it is in the list |
+| 15. Move timers that find nothing to events, release the automation | S | After 7 days: no lost event, no double start, fewer empty runs |
 
 Every step is tested in a chat that is used for nothing else. Step 1 needs one thing
 first: Core must record answers from WhatsApp again, in any wording and from any chat.

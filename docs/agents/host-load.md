@@ -1,4 +1,4 @@
-# Host resource health
+# Host load
 
 Authenticated `GET /api/v2/resources` returns `HostResourceHealth` schema 1.
 The current setup has a single administrator; retain operator-only authorization

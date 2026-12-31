@@ -1,4 +1,4 @@
-# Codex Fast model preferences
+# Codex Fast settings
 
 An owner can select a model and reasoning effort for a conversation's Codex Fast
 role without changing Deep or Workers. This only selects next-turn parameters;

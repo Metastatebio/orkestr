@@ -1,4 +1,4 @@
-# Native controls for an assigned desktop
+# Control a desktop
 
 The desktop lease client discovers and reserves desks. A CDP inspector reads
 web-page state. Chrome's own menus and saved-login suggestions require native

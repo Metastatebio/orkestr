@@ -19,7 +19,7 @@ pub struct SettingsForm {
     /// Off (default): owner turns are accepted automatically, like V1.
     pub review_before_accepting: bool,
     /// Off (default): one Deep turn at a time. On: read-only parallel Deep
-    /// turns may answer queued messages (docs/v2/parallel-deep.md).
+    /// turns may answer queued messages (docs/agents/parallel-turns.md).
     pub parallel_deep: bool,
     /// The value read with `revision`; an update sends the switch only
     /// when the owner changed it.

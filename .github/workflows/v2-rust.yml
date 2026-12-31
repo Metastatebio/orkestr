@@ -70,14 +70,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          # Documents are docs/ and the Markdown files at the top level, except the
-          # one that a Rust test reads. An empty list or an unusual name means "test".
+          # Documents are docs/ and the Markdown files at the top level.
+          # An empty list or an unusual name means "test".
           changed=$(git diff --name-only --no-renames "$BASE...$HEAD")
           answer=true
           [ -n "$changed" ] || answer=false
           while IFS= read -r path; do
             case "$path" in
-              docs/architecture/whatsapp-egress-inventory.md) answer=false ;;
               docs/*) ;;
               */*) answer=false ;;
               *.md) ;;

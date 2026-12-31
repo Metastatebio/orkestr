@@ -1,4 +1,4 @@
-# Provider refusals and model evidence
+# Refusals and the model that answered
 
 A Claude native synthetic retry with `isSynthetic` and `refused_message_id`, or
 its `model_refusal_fallback` notice, is provider policy evidence. It is never an

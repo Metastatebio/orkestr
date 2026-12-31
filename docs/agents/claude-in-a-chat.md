@@ -1,4 +1,4 @@
-# Claude Deep in execution windows
+# Claude in a chat
 
 A conversation whose owner settings select Claude (`PUT …/settings`,
 `provider: "claude"`; see conversation resources) runs its Deep turns on

@@ -1,4 +1,4 @@
-# Managed capability ingress preparation
+# Managed tools
 
 The explicit split-only selected-plan option `managed_operations: true` prepares
 a Root-side observer and authority control ports. It remains off by default.
@@ -153,18 +153,14 @@ shared connection slots (two saturated windows can still fill them). Core
 serves one run's claims one at a time, so the last of 16 parallel calls waits
 for the others within its own 35-second deadline. The backstop
 counts kept claims, including those of earlier manager lives, because held
-windows' claims are never removed early. Before 2026-11-18 the only bounds were
-32 claims per window and 128 HTTP requests per native for their whole life, and
-a refused caller's connection was closed without an answer.
+windows' claims are never removed early.
 
 Core keeps its own backstop on the managed operations of one window
 (`MANAGED_WINDOW_CLAIMS_MAX`, 2000, equal to the default above). Core counts
 only claims that reached it, so with equal values the manager answers first.
 Core refuses only a claim the manager has already let through, and that refusal
 still ends the window and its running Deep turn. A plan that raises
-`window_requests_max` above 2000 must raise Core's backstop too. Until
-2026-11-18 Core still stopped at 32: the 33rd host call of a busy window ended
-the window, the Deep turn, and the results it was waiting for.
+`window_requests_max` above 2000 must raise Core's backstop too.
 
 A refused call creates no claim and runs nothing. The caller is answered: a
 tool call receives an MCP tool error (`isError`, HTTP 200, because MCP clients

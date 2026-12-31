@@ -568,7 +568,7 @@ pub use desktop_reservations::*;
 #[path = "host/build_times.rs"]
 pub mod build_times;
 
-/// Task Ledger (docs/v2/task-ledger-architecture.md).
+/// Task Ledger (docs/use/task-ledger.md).
 #[path = "tasks/ledger/mod.rs"]
 pub mod ledger;
 #[path = "host/operator_alerts.rs"]

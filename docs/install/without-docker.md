@@ -1,4 +1,4 @@
-# Unprivileged V2 package and local launcher
+# Install without Docker
 
 This is the first bounded product installation increment. It assembles an
 already-built native server and optional web dist into a verified directory
@@ -167,50 +167,3 @@ instance binding, schema compatibility and dormant work/auth disposition. A
 precise coordination request has been sent to that lane. Do not hand-copy the
 snapshot into the target as a workaround. This is the next dependency, not a
 claim that restore or migration is complete.
-
-## Executed checks and pending acceptance
-
-```sh
-python3 -B -m unittest discover -s packaging/local/tests -v
-```
-
-Tests exercise actual synthetic filesystem/package installs, upgrades and SQLite
-WAL snapshots; process/HTTP/socket execution is mocked. They check preservation,
-root/existing-home/tamper/symlink refusal, lifecycle ownership, environment
-exclusion, health identity and gated restore. No server, listener, Docker,
-provider, existing home or credentials are used. No heavy build was run.
-
-Same-binary version-label upgrade tests package selection,
-restart and history only; cross-version schema compatibility is unexecuted.
-
-Pending/unexecuted: remote CI, macOS, cross-version schema upgrade, browser
-bootstrap handoff/interaction, canonical restore apply, Docker packaging/run,
-signed distribution, real providers and full workflow replacement. Independent
-review of the preceding artifact passed; these subsequent changes require their
-own review. The reviewed Linux path helper is integrated; its mount-topology/stat tests and
-consumer wiring tests pass in the combined lightweight suite. Supported
-filesystems are ext2/3/4, xfs, tmpfs and ramfs; layered/network/other filesystems
-fail closed. The optional privileged private-mount probe was not rerun here.
-Existing-home child checks protect the install/lock files and sibling
-directories as well as configured external roots; a package copied into the
-home is deliberately not treated as an external disjoint root. No production service, host privileges, cutover,
-legacy credential migration, Main WhatsApp or personal-account changes occur.
-
-Keep the trusted package entrypoint available, or invoke the copied package's
-`releases/<release-hash>/bin/orkestr-v2` inside the home (the hash is returned by
-version). This increment does not add a global PATH shim. For cleanup, stop and
-wait for the managed child, retain/delete private snapshots according to the
-owner's policy, then manually remove only the explicitly selected synthetic
-home/package directories. There is no automatic uninstaller or retention daemon.
-
-Path guard integration provenance: imported unchanged from reviewed commit
-`faa82e23caaf556a2b55e00475659d3a613f050b`. Independent source inspection covered
-mount parentage/visibility, filesystem-root mapping, inode anchors for absent
-leaves, unsupported-filesystem refusal, and mount-topology change detection.
-After canonical-return and packaged-home wiring fixes, the combined lightweight
-suite passed **74/74** tests. This includes 27 helper tests and 16 consumer API
-wiring tests. Restore-preview rejects aliases before opening the snapshot.
-No host mounts or namespaces changed; the optional private-mount probe was not
-rerun here. The changed-path actual-server lifecycle subsequently passed with
-this guard included; see the updated HTTP checkpoint for tooling and historical
-binary/UI identities. It remains installation evidence for those revisions only.

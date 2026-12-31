@@ -1,4 +1,4 @@
-# CI headless rendering
+# Browser checks
 
 The dedicated `v2-browser.yml` workflow renders the actual release WASM bundle
 against an owned temporary server and synthetic administrator on V2 branches.

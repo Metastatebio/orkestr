@@ -60,7 +60,7 @@ impl CodexRpc {
         }
     }
 
-    /// A read-only parallel Deep connection (docs/v2/parallel-deep.md): the
+    /// A read-only parallel Deep connection (docs/agents/parallel-turns.md): the
     /// same read-only sandbox, network off, as Fast on every instance. The
     /// broker independently forces it for every identity it serves on the
     /// read-only (Fast) service profile.

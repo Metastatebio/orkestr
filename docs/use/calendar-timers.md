@@ -1,7 +1,7 @@
 # Calendar timers, silent runs, pauses and event triggers
 
-Status: implemented on `v2/rust-rewrite` (migration `0063`; UI in the Timers tab). They run as described in
-[how a timer runs](thread-timers.md): calendar timers
+They run as described in
+[how a timer runs](how-a-timer-runs.md): calendar timers
 are ordinary durable timers (same owner grant, Stop fence, claim and window
 queue); only the schedule, a small policy and the handling of results are new.
 
@@ -83,7 +83,7 @@ exactly when `mail` is set.
 A filter without sender and subject fits every mail and is refused, and so is a mailbox
 from which no mail was ever copied.
 
-A host job copies new mail to the [Inbox](operator-alerts.md) every five minutes, read
+A host job copies new mail to the [Inbox](inbox-and-alerts.md) every five minutes, read
 only. When Core stores a new entry, it records one event for each enabled timer whose
 filter fits, in the same transaction. One message of one account is one event, however
 often it is copied. A mail without a time of arrival, or sent by a Gmail mailbox to itself, is

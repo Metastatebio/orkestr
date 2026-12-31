@@ -1,4 +1,4 @@
-# Installable web app (service worker)
+# Install as an app on your device
 
 The V2 UI bundle includes a web app manifest, icons and a service worker
 (`apps/ui/scripts/pwa_assets.mjs`, run by `bundle.sh`). Installing needs a

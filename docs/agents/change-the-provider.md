@@ -1,4 +1,4 @@
-# Change a conversation's provider with carried context
+# Change the provider of a chat
 
 An owner can change a conversation's provider after its latest work window is
 closed and the manager has released its processes and budget. Use **Chat

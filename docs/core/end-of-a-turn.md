@@ -1,4 +1,4 @@
-# Work turn dispositions
+# End of a turn
 
 Task completion, provider execution and the work left after a turn are separate
 facts. A successful provider reply does not complete a task. A thread can own
@@ -119,17 +119,3 @@ The backend validates references and state, but it does not prove that an agent'
 summary is substantively true. Acceptance evidence and independent review remain
 necessary. A recorded next action also does not by itself prove it has been
 scheduled; only the separate continuation/runtime fields establish that.
-
-## Storage and rollback
-
-Migration 0124 adds `ledger_turn_dispositions`, `ledger_turn_affected_tasks`, and
-append-only `ledger_turn_disposition_events`. Commands retain the existing
-idempotency receipt and transaction semantics. Repeating an identical command ID
-returns its earlier receipt; a different payload under that ID conflicts.
-
-The protected release operator must verify the exact SQLx SHA-384, schema and
-`ROLLBACK_0124_CHECK` in one `BEGIN IMMEDIATE` transaction before running the inverse.
-A recorded obligation, outcome, event or command receipt blocks destructive
-rollback. The code only exposes DDL and guards; it never runs the down-step.
-
-Production activation and verification belong to the existing release train.

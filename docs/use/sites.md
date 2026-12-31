@@ -1,4 +1,4 @@
-# V2 Sites (ORK-834)
+# Sites
 
 Chats can publish a folder as a static microsite, and the host can register
 an app, each at its own address: `https://<slug>.<sites domain>/`. The host

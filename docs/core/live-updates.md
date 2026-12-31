@@ -1,18 +1,7 @@
-# Browser live channel
+# Live updates in the browser
 
-Status: protocol 1, 2026-11-26. Replaces the browser's fixed-interval polling
-with one push channel per tab. The browser still reads every resource through
+Each browser tab has one push channel to Core (protocol 1). The browser still reads every resource through
 the same GET routes; the channel only says *when* to read.
-
-## Why
-
-One open conversation tab used to make 145–200 API requests a minute (about
-25 MB/h): the sidebar every 4 s, conversation status every 10 s, execution,
-intelligence and worker task status every 1.5–2 s, posts every 3 s, and an event
-stream that ended after 25 s of quiet and was reopened with a catch-up read.
-Behind a TLS-inspecting corporate proxy the event stream was also buffered, so
-updates arrived only with the 25 s catch-up, and the proxy kept server-side
-streams open for minutes after the browser had given up.
 
 ## Transport
 

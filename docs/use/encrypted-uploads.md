@@ -1,4 +1,4 @@
-# Encrypted browser uploads
+# Encrypted uploads
 
 Native V2 conversation Attach, dropped files, pasted images and Paste text use a resumable
 ciphertext protocol. The limit is **1,000,000,000 plaintext bytes per file**,
@@ -131,47 +131,3 @@ the corresponding plaintext provider export. This budget is not a total disk
 limit: provider plaintext copies can add approximately another 4 GiB. SQLite
 WAL, free-page high water, checkpoints, backups and rollback copies require
 additional capacity. Removing a composer chip does not delete the stored file.
-
-## Validation and remaining release gates
-
-Targeted tests cover decimal limit and limit+1, final chunk arithmetic,
-chunk-size enforcement, lost-response retry, process/store reopen and resume,
-file reselection mismatch, corrupt ciphertext, foreign owner/conversation,
-revoked credentials, encrypted metadata mismatch, provider-file receipt and
-atomic publication, partial-file cleanup, publication/revocation serialization,
-completed-file quota accounting, key permissions/symlinks/hardlinks, restart key
-retention and fail-closed corrupt keys. HTTP tests exercise the registered
-guarded router and its 413 request-body limit. Node tests use synthetic bytes
-and the maintained age package; the WASM UI is checked separately.
-
-These checks do **not** prove a real browser transferred and submitted a full
-1 GB file. Before release, exercise the built UI through the actual proxy with
-a generated 1,000,000,000-byte file, observe browser/server peak RSS, interrupt
-and resume, verify the provider file and complete SHA-256, and reject limit+1.
-Include multi-file quota/deletion, concurrent activity, cancellation/process
-death, restart recovery, and a small-file composer regression. Verify proxy
-body and request-duration limits accommodate individual chunks and the final
-preparation request. Test representative multi-GiB Core/WAL checkpoint,
-backup, restore, rollback size and latency against actual disk headroom. An
-external object store/file representation may be warranted later; do not infer
-backup performance from constant-memory chunk tests. No production deployment
-or live configuration change is implied by these source tests.
-
-The ignored manual test
-`encrypted_upload_http::tests::large_acceptance::actual_1gb_http_backup_restore_and_provider_reconstruction`
-performs an actual 1,000,000,000-byte transfer through the registered HTTP
-router, provider-file verification, SQLite online backup, restore from only
-ciphertext plus the retained ingest key, and provider reconstruction. It uses
-bounded generated chunks and streams both complete-file checksums. Explicitly
-enable it using the optimized `--release` test profile and
-`--ignored --exact --nocapture --test-threads=1`,
-`ORKESTR_V2_RUN_LARGE_UPLOAD_ACCEPTANCE=1`, and
-`ORKESTR_V2_LARGE_UPLOAD_SCRATCH` pointing to disposable absolute scratch.
-Its execution environment must also provide a disposable `ORKESTR_V2_HOME`;
-off-host wrappers must forward these test-only variables explicitly. Run under
-the authorized off-host build runner and measure warm execution with
-`/usr/bin/time -v`. The test prints a JSON receipt with process peak RSS,
-timings, actual provider size/checksum, backup size, and cleanup confirmation;
-retain execution receipts privately. It is excluded from ordinary CI because
-it writes several GiB. It proves HTTP/store acceptance, not a browser or reverse
-proxy transfer. Keep the latter release gates explicit even after it passes.

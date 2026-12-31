@@ -1,4 +1,4 @@
-# Attachment encryption at rest (V1 parity)
+# Encryption of stored files
 
 Attachment objects in the conversation attachment store are age ciphertext
 (X25519 recipients) for the owner's enrolled browsers, the model of the V1

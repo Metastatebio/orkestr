@@ -1,4 +1,4 @@
-# Thread work and a lighter Task Center
+# Where the work of a chat is shown
 
 Threads own the conversation and its work. The ledger records durable goals,
 tasks, requests and evidence internally. Normal conversation does not require
@@ -67,14 +67,14 @@ it is open. Today reads its list only while that page is open.
 
 ## Agent and message behavior
 
-The shared [operating policy](agent-work-context.md) keeps routine bookkeeping
+The shared [operating policy](../agents/agent-work-context.md) keeps routine bookkeeping
 internal and asks for useful progress, specific blockers, evidence and a real
 next disposition. It uses existing authority and ledger commands. Fast, Worker,
 read-only parallel Deep and unenrolled turns keep their existing role boundaries.
 
 Routine WhatsApp task and goal summaries are off by default. Explicit opt-in is
 preserved. Necessary questions, exact references and committed delivery receipts
-remain available. See [WhatsApp task and goal behavior](../whatsapp-goals-tasks.md).
+remain available. See [WhatsApp task and goal behavior](../whatsapp/goals-and-tasks.md).
 
 ## Implementation boundary
 

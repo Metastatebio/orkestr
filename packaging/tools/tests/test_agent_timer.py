@@ -101,16 +101,16 @@ class AgentTimerClient(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_create_once_and_daily_with_stable_keys(self):
-        code, out, err = self.run_cli('create', '--label', 'Biocytogen 12:15',
+        code, out, err = self.run_cli('create', '--label', 'Conference 12:15',
                                       '--at', '2026-10-27T12:00:00+01:00', '--text', 'Remind.')
         self.assertEqual(code, 0)
         self.assertTrue(json.loads(out)['changed'])
-        self.assertIn('Timer "Biocytogen 12:15" set', err)
+        self.assertIn('Timer "Conference 12:15" set', err)
         self.assertNotIn(GRANT, out + err)
         posted = FakeV2.calls[-1][2]
         self.assertEqual(posted['schedule'], {'kind': 'once', 'due_ms': 1_793_098_800_000})
         self.assertNotIn('conversation_id', posted)
-        self.run_cli('create', '--label', 'Biocytogen 12:15',
+        self.run_cli('create', '--label', 'Conference 12:15',
                      '--at', '2026-10-27T11:00:00Z', '--text', 'Remind.')
         keys = {c[2]['request_key'] for c in FakeV2.calls if c[0] == 'POST'}
         self.assertEqual(len(keys), 1, 'the same instant and text is the same request')

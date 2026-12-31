@@ -1,9 +1,9 @@
-# New WhatsApp chat from the Rust UI
+# New WhatsApp chat
 
 "New WhatsApp chat" creates a conversation and a WhatsApp group with the
 owner's numbers. The WhatsApp Web leaf creates the group, and Core connects it
 to the conversation. This needs Core to own the account's WhatsApp route
-([route switch](../architecture/whatsapp-route-switch.md)); otherwise the
+([route switch](route.md)); otherwise the
 request answers `404 whatsapp_chats_unconfigured`.
 
 ## Request
@@ -73,7 +73,7 @@ The generated rules file names the conversation and group. It says that no
 desktop is granted yet, that desktops, grants and shares come from Root, that
 desk-login needs Root's setup first, and that timers do not go through the
 older timer API. With `agent_timers` its Timers section is the chat's own agent
-timer command (`docs/v2/agent-timers.md`), so the chat's agent can list, pause,
+timer command (`docs/use/agent-timers.md`), so the chat's agent can list, pause,
 resume, skip and cancel this chat's timers from the first message; without it,
 Root changes timers. A retry never overwrites the file, so operators extend it
 in place: a desktop section after granting a desktop, desk-login, business
@@ -90,7 +90,7 @@ The operator then adds the desktop section, with the hold template, to the
 chat's rules file.
 
 While the owner shares all desks with all chats
-([conversation resources](conversation-resources.md#sharing-all-desks-with-all-chats)),
+([conversation resources](../use/conversation-resources.md#sharing-all-desks-with-all-chats)),
 the binding needs no slugs: it reaches every desk.
 
 ## Presentation
@@ -117,7 +117,7 @@ starts the chat's observer over: the next reading is its new baseline.
 
 The owner archives any chat with "Archive chat" in its settings
 (`POST /api/v2/conversations/{id}/archive`, see
-[conversation-sidebar.md](conversation-sidebar.md#archive)). That needs no
+[conversation-sidebar.md](../use/conversation-sidebar.md#archive)). That needs no
 operator step. The older mark below is for provisions only.
 
 `POST /api/v2/whatsapp-chats/{id}/archive` marks a provision archived. The row

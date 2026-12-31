@@ -1,4 +1,4 @@
-# Claude native continuity reset
+# Start a fresh Claude session
 
 A native `system/init` proves that Claude observed the requested session. It
 does not prove that the CLI has written a resumable transcript. If the process

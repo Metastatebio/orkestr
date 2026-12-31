@@ -1,4 +1,4 @@
-# Container listener opt-in
+# Listen inside a container
 
 Native startup defaults to `127.0.0.1:19822`. `ORKESTR_V2_BIND` continues
 to support native IPv4 and IPv6 loopback listeners.

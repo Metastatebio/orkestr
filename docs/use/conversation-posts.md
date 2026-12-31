@@ -1,7 +1,5 @@
 # Conversation posts
 
-Status: implemented on `v2/rust-rewrite` (migration `0066`).
-
 A conversation post is an assistant-side message written into a V2
 conversation from outside any run: an external coordinator session, or
 operator alert tooling. It shows in the V2 chat view and is delivered to a

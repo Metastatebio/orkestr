@@ -2,8 +2,7 @@
 //! with where Core stands on it.
 //!
 //! The hard switch of a binding is allowed only when [`switch_blockers`] is
-//! empty. `docs/architecture/whatsapp-egress-inventory.md` lists the same
-//! kinds; a test keeps the two in step.
+//! empty.
 
 use super::identity;
 use uuid::Uuid;
@@ -54,16 +53,6 @@ pub enum Status {
 }
 
 impl Status {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Core => "core",
-            Self::TriggerOnAdapter { .. } => "trigger on adapter",
-            Self::KeepOnAdapter { .. } => "keep on adapter",
-            Self::NeedsMigration { .. } => "needs migration",
-            Self::NotProducedLive { .. } => "not produced live",
-        }
-    }
-
     /// Whether switching a binding to Core would drop this output today.
     pub fn blocks_switch(self) -> bool {
         matches!(
@@ -361,7 +350,7 @@ pub const KINDS: &[Kind] = &[
         identity::NOTICE,
         Status::NotProducedLive {
             evidence: "Read receipts are not sends: the leaf asks Core for its accepted messages.",
-            plan: "None. See docs/whatsapp-read-receipts.md.",
+            plan: "None. See docs/whatsapp/read-receipts.md.",
         },
     ),
 ];
@@ -393,28 +382,5 @@ mod tests {
                 kind.id
             );
         }
-    }
-
-    /// The inventory's parity table lists exactly these kinds and statuses.
-    #[test]
-    fn inventory_document_matches_the_registry() {
-        let doc = include_str!("../../../../../docs/architecture/whatsapp-egress-inventory.md");
-        let table = doc
-            .split("<!-- parity:start -->")
-            .nth(1)
-            .and_then(|rest| rest.split("<!-- parity:end -->").next())
-            .expect("parity table markers");
-        let mut listed = Vec::new();
-        for line in table.lines().filter(|line| line.starts_with("| `")) {
-            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-            let id = cells[1].trim_matches('`');
-            let status = cells[cells.len() - 2];
-            listed.push((id.to_owned(), status.to_owned()));
-        }
-        let expected: Vec<(String, String)> = KINDS
-            .iter()
-            .map(|kind| (kind.id.to_owned(), kind.status.label().to_owned()))
-            .collect();
-        assert_eq!(listed, expected);
     }
 }

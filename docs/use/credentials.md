@@ -1,4 +1,4 @@
-# V2 Credentials page (ORK-826)
+# Credentials page
 
 The owner's passwords, tokens and API keys, and which chat used each one and
 when, on one page: `#credentials`, opened from Orkestr settings. It replaces

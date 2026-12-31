@@ -30,14 +30,6 @@ Worker roles are read only for open windows. Observation never sweeps or
 reconciles a window. Fast replies live in the Fast store and do not count
 toward unread or the preview.
 
-## Saved V1 registry
-
-`v1-registry.json` next to `ORKESTR_V2_DESKTOP_BROKER_CONFIG` holds
-`{"saved_registry":{"threads":[...]}}`, private like that file. Only old V1
-links come from it. It is read once, when Core starts. A missing or unusable file means an empty
-list: Core still starts and logs one
-`ALERT orkestr-v2-server v1_registry_unusable`.
-
 ## Old V1 deep links
 
 V1 links such as `/instance/ins_…/thread/thr_…` keep working on the Rust app's

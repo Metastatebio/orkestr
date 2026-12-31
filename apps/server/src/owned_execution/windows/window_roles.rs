@@ -407,7 +407,7 @@ impl ConfiguredExecution {
         };
         self.companion = Some(companion);
         self.fast_factory = Some(Box::new(fast));
-        // Read-only parallel Deep slots (docs/v2/parallel-deep.md) launch on
+        // Read-only parallel Deep slots (docs/agents/parallel-turns.md) launch on
         // the read-only Fast service profile under this window's Deep context.
         // The pool starts nothing while the owner's `parallel_deep` is off.
         let slots = super::deep_slots::DeepSlots::new(home);

@@ -1,4 +1,4 @@
-# Owner and automation credential lifecycle
+# Owner password and service credentials
 
 Owner password management uses the V2 Argon2 credential store. It does not use
 the V1 owner-login JSON file or its password-change implementation.

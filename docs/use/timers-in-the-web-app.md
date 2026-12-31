@@ -1,4 +1,4 @@
-# Timer web controls
+# Timers in the web app
 
 The Timers tab lists the conversation's timers. **Details** opens a timer in its
 own card with its schedule, next run and instruction text; its controls stay in

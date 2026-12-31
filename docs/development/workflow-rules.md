@@ -1,4 +1,4 @@
-# CI workflow policy (ORK-507 / ORK-508)
+# Workflow rules
 
 All external actions use reviewed immutable commits with adjacent version
 comments. Checkout explicitly disables credential persistence. The workflow
@@ -20,10 +20,8 @@ Fixtures are parsed only: no synthetic credential or untrusted action executes.
 
 GitHub-hosted jobs run on `ubuntu-24.04` (x64) and `ubuntu-24.04-arm`, the
 Ubuntu release of the production host and of the AWS runner image. The policy
-rejects floating labels such as `ubuntu-latest`. On 2026-11-18
-`ubuntu-latest` moved to Ubuntu 26.04 (Python 3.14, Bubblewrap 0.11, libffi
-3.5) without a change in this repository, and V2 tests that use the system
-`/usr/bin/python3` failed on unrelated pull requests. `actions/setup-python`
+rejects floating labels such as `ubuntu-latest`. A floating label moves
+to a new Ubuntu and Python without a change in this repository. `actions/setup-python`
 would not help: the worker sandbox runs `/usr/bin/python3` from root-owned
 paths, never a tool-cache Python. The Rust dependency cache key also does not
 include the Ubuntu release, so mixed images would share build outputs. Move to
@@ -178,15 +176,4 @@ the bootstrap pass.
 The workflow definition itself still requires protected review or an externally
 managed required workflow. A contributor able to rewrite the CI job and its
 checks can bypass candidate-side validation; a trusted base checkout alone is
-not administrative enforcement. No live enforcement claim is made here.
-
-ORK-478 owns live ruleset/required-review activation. No ruleset, protected
-branch setting, credential, runner configuration or production service is changed
-by this patch. `secret-policy` should be reviewed as a required check alongside
-the existing dependency gate; adding a job alone does not enforce merges.
-
-ORK-508 qualification still needs exact-candidate CI evidence and a separately
-approved inventory of remote refs before claiming complete private-repository
-history coverage. A clean synthetic or range scan does not qualify all refs or
-justify closing security alerts. Retain only aggregate schema-v2 evidence; never
-attach raw/redacted finding payloads to Jira or CI artifacts.
+not administrative enforcement.

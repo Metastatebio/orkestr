@@ -1,4 +1,4 @@
-# Attachment export custody and interrupted preparation
+# Files handed to an agent
 
 The optional sealed selected-service plan field `attachment_export_dir` is
 copied into the pinned service descriptor and supplied only to the server as

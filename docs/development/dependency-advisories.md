@@ -1,6 +1,6 @@
-# Continuous dependency advisory coverage
+# Dependency advisories
 
-ORK-511 / SCM-002 covers every npm v3 lockfile in the repository, including development,
+The scan covers every npm v3 lockfile in the repository, including development,
 optional, platform-specific and transitive packages. This is advisory detection,
 not proof that a package is non-malicious. No application dependency versions
 are changed by this control, and it never invokes `npm audit fix`.
@@ -34,8 +34,7 @@ npm run security:dependencies -- --root "$PWD" \
 
 PR and merge-queue scans execute scanner/policy from the immutable base commit,
 not the candidate. Push/manual/scheduled checks execute the accepted commit.
-New action references are full upstream commit SHAs with release annotations;
-the remaining existing CI actions are tracked by ORK-507. All new checkouts
+Action references are full upstream commit SHAs with release annotations. Checkouts
 disable credential persistence; workflow permissions are read-only.
 
 ## Blocking and triage policy
@@ -62,8 +61,7 @@ disable credential persistence; workflow permissions are read-only.
   a missed daily run or unavailable analysis for 24 hours requires investigation.
   Review dependency and action updates weekly through the normal release train.
 
-This is a proposed policy until owner review lands it and ORK-478 enforcement is
-activated. Repository JSON alone cannot establish an authentic human approval.
+Repository JSON alone cannot establish an authentic human approval.
 
 ## Provenance and lifecycle controls
 
@@ -94,37 +92,6 @@ hash-reviewed before invocation. No dependency `npm rebuild` or lifecycle
 script fallback is permitted. If a future platform needs one, revise the policy
 through review rather than silently enabling scripts for all packages.
 
-## ORK-478 landing-gate activation
-
-`.github/dependency-required-checks.json` is an integration contract, NOT proof
-of branch protection. ORK-478 owns live ruleset design and approval. Require
-`dependency-policy` and `secret-policy` (GitHub Actions producer) alongside
-`secret-scan`, preserving
-all other existing checks. Require up-to-date branches, owner review of
-workflow/scanner/exception/CODEOWNERS changes, and no silent admin bypass.
-Protect package manifests, lockfile and npm configuration as well: they select
-the parser and the workflow-check command. `secret-policy` additionally requires
-successful aggregate-evidence publication; `secret-scan` alone is not the
-complete ORK-508 landing contract.
-A normal required status check alone cannot prevent a writer modifying its
-own workflow to forge success; protect workflow/policy review or use a separately
-managed required workflow under the reviewed ORK-478 design.
-
-Bootstrap deliberately fails on a PR whose base lacks this scanner. There is
-no fallback to executing candidate policy. The release owner must review and
-qualify the initial scanner commit locally, then approve its initial landing
-under ORK-478; run authorized CI at that immutable commit before enforcing the
-new check. Subsequent policy/dependency updates must be staged so the trusted
-base contains approved lifecycle/exception changes before dependent changes.
-Do not disable existing secret checks to bootstrap this one.
-
-Before closure, read back active rulesets and qualify a denied landing for a
-failed, skipped, missing or unpublished scan. Retain exact accepted SHA, package
-and advisory counts, Dependabot/graph control state and rule-enforcement evidence.
-Local tests and the proposed config do not satisfy this external enforcement
-acceptance criterion. CI dispatch, main merge and enforcement activation remain
-separate owner-reviewed release steps.
-
 ## GitHub controls and rollback
 
 Enable/read back Dependabot alerts using the repository vulnerability-alerts
@@ -133,8 +100,3 @@ dependency-graph SBOM APIs separately; initial SBOM population can lag. See
 [GitHub's API contract](https://docs.github.com/en/rest/repos/repos#enable-vulnerability-alerts).
 Automated security-update PRs remain a separate owner decision; they are not
 required for alert/scanner coverage and must not bypass release review.
-
-Rollback is a reviewed revert of this CI/configuration change, coordinated with
-ORK-478 required checks so missing checks cannot silently permit landing. Do not
-disable repository alerts, weaken provenance, delete evidence, change application
-dependencies, or enable broad lifecycle execution as a rollback shortcut.

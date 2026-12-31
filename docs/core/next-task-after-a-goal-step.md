@@ -1,4 +1,4 @@
-# Goal completion recovery
+# Next task after a goal step
 
 This extends the existing goal completion pilot. A completed prerequisite can
 advance one existing, owner-created task that the owner linked to the same goal.
@@ -69,32 +69,3 @@ explicitly authorized new work turn remain the way to resume stopped work.
 Only the existing authenticated timer supervisor can run the sweep. The public
 browser, adapter, ordinary agent and an unbound Store cannot invoke admission
 by selecting a conversation identifier.
-
-## Migration and rollback
-
-Migration `0125_goal_completion_recovery.sql` creates only the owner/conversation
-scan cursor and completion Stop fences. SHA-384:
-
-`4cb51f9ebb773596fe909ece4aaf0b72844b033c65341d91053f9ba36d6634393d19c5b6e66eef1c6c2ccfeacd2d8a2d`
-
-The operator must verify the pinned migration checksum and schema, then run
-`ROLLBACK_0125_CHECK` and `ROLLBACK_0125_DDL` in one `BEGIN IMMEDIATE` transaction.
-The DDL-only inverse is refused while either new table contains data. Production
-activation, qualification and rollback remain owned by the existing release
-train; a feature branch or a configured test fixture is not deployment evidence.
-
-## Acceptance
-
-Focused tests cover completion before pilot selection, one recovered admission,
-restart replay, owner Stop before enrollment, another unresolved wait, disabled
-Goals, refused unbound callers, and atomic rollback when scheduling fails.
-Additional fixtures cover clock rollback, historical run fences, owner completion,
-a blocked page followed by eligible work, cursor restart, and revisiting an
-earlier item after its blocker is removed.
-Disposition regressions cover successful recovery after a valid audit, exact
-once-only admission, later real task edits and unauthenticated lookalike events.
-The existing pilot tests continue to cover live completion and revision fences.
-Production acceptance must still observe the exact released Core and UI source,
-the selected conversation's actual input and runtime receipt, and rollback
-readiness. Neither these fixtures nor the configuration option alone establish
-that the pilot has been activated in an installation.

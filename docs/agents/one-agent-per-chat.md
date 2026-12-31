@@ -1,4 +1,4 @@
-# Single-agent conversation windows
+# One agent per chat
 
 Configured conversations run one native Codex or Claude agent by default. The
 agent receives the original conversation input and owns its tools, useful

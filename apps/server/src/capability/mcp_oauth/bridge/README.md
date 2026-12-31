@@ -21,8 +21,7 @@ grant, and native admission checks the same bearer and thread in the write
 transaction. An authorized send creates a Core input with delegated authorship.
 The wait operation follows that input's own run within 45 seconds of receiving
 the request, including body extraction and OAuth checks. The
-message and its answer are shown in the thread's WhatsApp group
-([inventory](../../../../../../docs/architecture/whatsapp-egress-inventory.md)):
+message and its answer are shown in the thread's WhatsApp group:
 in full in the owner's own group, as one line without the text in a group with
 other people, unless the owner named that group for the full text. The field
 `deliver_to_whatsapp` is still accepted and changes nothing.

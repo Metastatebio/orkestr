@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn request_validation() {
-        assert!(create("reminder-1", "Biocytogen 12:15", "Remind").is_valid());
+        assert!(create("reminder-1", "Conference 12:15", "Remind").is_valid());
         assert!(!create("", "l", "t").is_valid());
         assert!(!create("bad key", "l", "t").is_valid());
         assert!(!create("k", " ", "t").is_valid());

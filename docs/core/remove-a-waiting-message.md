@@ -1,4 +1,4 @@
-# Retire an exact unstarted owner input
+# Remove a waiting message
 
 An authenticated owner can permanently retire one obsolete or duplicate input:
 
@@ -27,7 +27,7 @@ operation. Deep claims, stale Fast locators, window admission and pending-queue
 admission all retain the terminal fence after Stop, new input or a process
 restart. Fresh inputs remain independently eligible.
 
-## Settle a stale automatic result (ORK-798)
+## Settle a stale automatic result
 
 Some automatic results (host tool results fenced to the Deep turn that asked
 for them) were left in a window that has since closed, in a shape the retire

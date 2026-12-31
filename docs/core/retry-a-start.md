@@ -1,4 +1,4 @@
-# Window admission retries and idle native continuation
+# Retry a start
 
 A scheduled occurrence commits its input and window intent together. Once the
 timer advances, that intent is the durable record of pending work. Local window

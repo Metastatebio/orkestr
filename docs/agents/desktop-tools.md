@@ -1,10 +1,7 @@
-# Staged managed Deep desk capability
+# Desktop tools for an agent
 
-This is a fixed operation bridge, not a Root shell. Production split startup
-remains disabled. The complete disposable HTTP rehearsal covers a fresh bounded
-Codex Deep native, Core issuance, an authenticated Root manager, an approved
-synthetic helper, actual descendant cleanup and a result delivered to that same
-native call. It uses no website, Vault, real account or provider API.
+An agent can ask the session manager to run one of a few fixed operations on a
+desktop, for example a sign-in. It is not a root shell.
 
 The opt-in selected plan field is `desk_login: {path, sha256}`. It names a pinned,
 Root-owned configuration with protected ancestry. Its closed shape is:
@@ -80,16 +77,3 @@ owned child and immutable bytes. Every actual native-stdin suffix uses its
 dedicated current Core result fence and durable offset. A callback/commit
 failure poisons the writer permanently. There is no result-body constructor or
 raw helper output path for an agent.
-
-## Qualification limits
-
-The pinned native's `thread/resume` schema has no `dynamicTools` property. This
-fresh dynamic-tool profile explicitly rejects resume. It does not establish
-Claude, steering, long-running helper/lease-refresh or existing-session parity.
-A fixed process-level MCP/CLI ingress with actual managed caller and Core run
-proof is implemented separately in [managed capability ingress](managed-capability-ingress.md).
-Its explicit managed-host option covers the fresh/resume transport; the legacy
-dynamic-tool profile's limits above remain unchanged. Sessions must not be transplanted
-or silently lose their native identity. Protected Root-request submission also
-requires a typed agent-summary capability; writable intake or sudo fallback is
-not an acceptable replacement. No owner approval/review path is changed here.

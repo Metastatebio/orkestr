@@ -1,4 +1,4 @@
-# Core WhatsApp ingress
+# Incoming messages
 
 Core assigns a durable source sequence when an authenticated transport
 observes a message. The account grant identifies the transport certificate
@@ -12,9 +12,9 @@ participant as the original input.
 
 The inbound peer consumes requests defined in
 [the Rust ingress contract](../../crates/contracts/src/chats/whatsapp_transport/ingress.rs)
-and the existing [V1 envelopes](whatsapp-contract.md). The [companion JSON Schema](../../crates/contracts/schema/whatsapp-ingress-v1.json) generates the ingress bindings. A listener that requires
+and the existing [V1 envelopes](contract.md). The [companion JSON Schema](../../crates/contracts/schema/whatsapp-ingress-v1.json) generates the ingress bindings. A listener that requires
 client certificates can hand its authenticated TLS stream to
-`serve_whatsapp_ingress_peer`. The peer uses the W3-02 frame format and handles
+`serve_whatsapp_ingress_peer`. The peer uses the frame format of the contract and handles
 `grant_session`, `observe_inbound`, `stage_attachment` and inbound reports.
 It also accepts `provider_ack` sideband frames for the granted account and
 epoch. A frame may carry all three Core correlation IDs or omit them. The
@@ -99,7 +99,7 @@ requires the original provider event.
   says `quote_text: true`, so Core and leaf can be changed in either order.
 - Ingress emits no mark-read command. The leaf asks for `chat_signals` and
   marks exactly the messages Core has admitted; see
-  [WhatsApp read receipts](../whatsapp-read-receipts.md).
+  [WhatsApp read receipts](read-receipts.md).
 - Ledger recognizes a native owner task input from the admitted source row
   and exact Core destination. Legacy service credentials retain their
   existing authorization. Native footer-backed answer authority depends on
@@ -120,40 +120,3 @@ requires the original provider event.
 - `Store::whatsapp_ingress_refusals` lists refused messages. The egress
   refusal answerer maps each Core refusal point to the adapter's intake code
   and queues the relay's refusal text.
-
-## Rollout review
-
-Release 0141, then 0142, then 0143 in separate steps. Migration 0142 provisions
-empty tables. Its guarded rollback is available only before any new row is
-written. The ingress peer serves each connection of the mutual-TLS leaf
-listener. The [route switch](whatsapp-route-switch.md) enrolls every binding of
-the account at once and binds the listener only while Core owns the account.
-Without the route selector, Core startup binds and enrolls nothing.
-
-Before enabling a route, review the following differences against its V1
-policy and verify the corresponding data and transport support.
-
-- W3-02 can report null group authors. Review the binding's phone and LID
-  aliases. An input without matching evidence stays outside Core. The
-  account mismatch identified by the compatibility census stays outside the
-  cohort.
-- Replaying a transient download failure requires the leaf to fetch the
-  original provider message and resubmit it using the same event identity.
-  W3-02 still needs that recovery driver. Self-originated callbacks also
-  need the outbound correlation implemented with W3-04 so an echo cannot
-  claim owner authority.
-- Before enrollment, pair this handler with a leaf that honors binding
-  backpressure and reports the bounded failure above when a completion
-  exceeds its frame limit.
-- Core records each event separately and uses the ordinary Core queue.
-  Review the Legacy same-author three-second burst policy, hold/backlog
-  capacity and expiry, participant refusal replies, coordinator attachment,
-  chat-specific rules and command handling before enrollment. Native
-  provider observation also lacks V1-only quote snapshots and agent-output
-  quote evidence. Use the existing V1 route until the cohort decisions and
-  output joins are reviewed.
-
-Synthetic server and store fixtures exercise the framed peer, scope rejection,
-canonical ordering, exact receipt replay, both group and direct chat, staged
-and changed media retries, scoped quotes, mutations, hold/drain after restart,
-and the disabled global read gate.

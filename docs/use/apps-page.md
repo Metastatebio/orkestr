@@ -1,4 +1,4 @@
-# V2 Apps page: the owner's tools and apps
+# Apps page
 
 The web app has an **Apps** button in its header. It opens one page with
 links to the web apps the host runs beside Orkestr, for example the credential

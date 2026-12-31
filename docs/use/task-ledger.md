@@ -34,7 +34,7 @@ A wait for another system is a dependency, not a request to a person.
 ## Who may change what
 
 - **Owner.** Goals, tasks, answers and limits, in the web app. Goals and tasks also in
-  WhatsApp; see [goals and tasks in WhatsApp](../whatsapp-goals-tasks.md). Some
+  WhatsApp; see [goals and tasks in WhatsApp](../whatsapp/goals-and-tasks.md). Some
   commands are only for agents, such as the report at the end of a turn.
 - **Agent.** Records of its own chat, with the grant of the current run. It can
   create goals and set the target, last day, progress, blockers, next step and evidence
@@ -81,7 +81,7 @@ is over, a dependency is satisfied, or the deadline of an open task is near.
 ### Goal sessions
 
 A chat works on its active goals by itself, whoever wrote them. Core gives every chat with
-an active goal one ordinary [timer](thread-timers.md), "Work on goals": once a day at the
+an active goal one ordinary [timer](how-a-timer-runs.md), "Work on goals": once a day at the
 chat's own minute between 07:00 and 20:00 Berlin time. The usual timer rules apply, but it
 runs by the clock only and never on mail.
 

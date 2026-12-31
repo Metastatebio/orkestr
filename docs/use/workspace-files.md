@@ -19,10 +19,6 @@ on the host. Sections, top to bottom:
      until the owner presses **Show files of all chats** (see below).
    - *Private copies*.
 
-Until 2026-11-26 the server folder came first and *Your folder* sat under
-More. For a chat without a pinned folder that put every chat's files at the
-top of Files and hid the owner's own folder, its Connect and its errors.
-
 ## Which folder
 
 The operator's runtime plan (`beta.json`) decides where a conversation's

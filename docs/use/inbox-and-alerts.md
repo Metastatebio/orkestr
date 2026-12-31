@@ -1,4 +1,4 @@
-# Operator alerts and the Inbox
+# Inbox and alerts
 
 Open **Inbox** (Posteingang) at `#ledger/alerts` from Today. It is passive: entries wait there and never notify. Core closes an entry when its recovery arrives. A warning or notice that asks for no action and was not received again for 7 days closes too; a crit never does. A warning about one message or request (`ONE_MESSAGE` in `operator_alerts/mod.rs`) is different: it closes within a minute once every message it names ran successfully or has a settlement receipt (replaced, answered elsewhere or dropped). Otherwise it stays open at any age. The page lists it only when it asks the owner for an action or is critical. Each closing is one journal line (`operator_alert_closed` with the entry's id). Each source and alert name has one entry. Entries opened after the owner's mark are listed first under **New**, then the other open entries by source, then **Closed (n)**, which starts collapsed. **Seen up to here** marks that entry and everything older as seen; **Mark all as seen** marks all new entries. **Send to chat** puts the entry's text into the message box of a chat the owner picks and sends nothing. The snapshot updates through the live channel.
 
@@ -50,20 +50,11 @@ Repeats increment the group's count. Severity can rise while the alert is firing
 
 Core numbers every opening of an alert: when it starts firing, fires again after recovery or becomes critical. The number, `opened`, is close to the receipt time and always above every earlier one, so an alert that arrives late or carries an old time is still new. New means firing with a number above the mark. A repeat keeps its number. `PUT /api/v2/operator-alerts/seen` with `{"seen": …}`, the `opened` of an alert the owner was shown, moves his mark forward, never back and never past the newest opening. It needs the same browser session and the CSRF token. `GET` returns the mark as `seen`. The mark (`inbox:alerts`) and the numbers (`inbox:open:<alert id>`) are rows in `sidebar_read_marks`; the numbers of pruned alerts are removed.
 
-## Producer and rollout
+## How alerts get there
 
 `packaging/tools/operator-alerts/orkestr-alerts-push` accepts JSON on stdin or a single alert via named arguments. Its pinned loopback client reads the protected `/etc/orkestr-operator-alerts/client.json` and the root-owned, mode-0600 `credential.json` in the same directory. The credential file contains only `service_token`. The client accepts only the configured Core peer and the alert POST. It sends once with a three-second network deadline.
 
 The notify integration calls `queue` in `packaging/tools/operator-alerts/operator_alerts_notify.py`, which writes one file per event, with its event ID, to a root-owned spool. The systemd path in `packaging/tools/operator-alerts` starts `orkestr-alerts-drain` on a change and the companion timer retries every minute. It sends the events one by one, oldest first, and removes a file only when Core confirms that event with a receipt; Core ignores an event ID it already has. A transport failure, an authentication failure, HTTP 429 or a server error ends that pass. An event Core refuses stays, with an ALERT line, and does not hold up the others. Nothing expires. The spool holds at most 500 events; beyond that `queue` raises `SpoolFull` and the Inbox misses the event. The Inbox is a copy: a producer must deliver its alerts on its own way as well. Core has no authority over notify's delivery retry queue. The import CLI `packaging/tools/operator-alerts/orkestr-alerts-import-notify` reads currently firing warn and crit records from local notify state. It uses the event log to recover the first available sighting of each current incident and reuses stable event IDs between import and retry. Its `--dry-run` prints only the number of eligible alerts.
-
-`0116_operator_alerts.sql` creates two new tables and indexes. `0117_operator_alert_credential.sql` preserves the coordinator checks from migration 0112 and resolves the effective `purpose` from the existing coordinator discriminator or the new conversation-free alerts discriminator. The adapter exchange still requires `purpose IS NULL`. The guarded inverse SQL lives in `crates/store-sqlite/src/notification/operator_alerts/rollback.rs`. Credential rollback requires zero alert-purpose credentials, including revoked ones. Storage rollback requires both alert tables to be empty. Roll out the checksums, guarded inverses and matching Core and UI through the release train.
-
-The alert migrations follow cut retries (0113), Task Center enrollment (0114) and ledger goals (0115). The release candidate verifies that migration prefix. For an empty rollback, apply 0117 before 0116 in the same checked transaction.
-
-| Migration | SQLx SHA-384 |
-| --- | --- |
-| `0116_operator_alerts.sql` | `14f64c657893d48cfe1059bedf88f52af5e6915a4cb39382c8b78c662805c70142f1a8ec61d0a4e5ffe264cfbbccfd0d` |
-| `0117_operator_alert_credential.sql` | `756f057651450677047adfb50e72c67f581fdc57eda8e6dec19af94330b9e0e4a6792469fd47c7df4314db352018ae2f` |
 
 **Changing the release.** `chat` and `name_only` are only for a Core that knows them. Upgrade Core first, then let the producers send them. Before going back: stop the producers from sending them, then with Core stopped drop the starts that wait, because an older Core would run them as ordinary ones:
 

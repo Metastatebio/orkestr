@@ -1,4 +1,4 @@
-"""Real-HTTP read-only parallel Deep slots (docs/v2/parallel-deep.md).
+"""Real-HTTP read-only parallel Deep slots (docs/agents/parallel-turns.md).
 
 One window with the owner's `parallel_deep` switch on and auto-accept (the
 default). While the writer's Deep turn for input 1 is held, inputs 2 and 3

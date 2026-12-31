@@ -1,4 +1,4 @@
-# Core WhatsApp route
+# Who serves a WhatsApp account
 
 Core owns a physical WhatsApp account and all its bound chats. The
 [Web leaf](../../apps/whatsapp/README.md) behind the Core listener
@@ -178,9 +178,9 @@ The listener accepts TLS 1.3 over a Unix socket with mode 0660. It requires a
 client certificate from the configured client CA and a private key readable
 only by its owner. A stale socket is replaced, and any other file at that
 path refuses the bind. At most four leaf connections are served at once. Each
-connection runs the [ingress peer](whatsapp-ingress.md) under the client
+connection runs the [ingress peer](incoming.md) under the client
 certificate's fingerprint. The listener serves ingress. Core egress is
-separately gated, as described in the [egress guide](whatsapp-egress.md).
+separately gated, as described in the [egress guide](outgoing.md).
 
 Core writes to the leaf over the same connection. Once Core grants a session
 epoch, the peer registers the connection's writer for the account in the
@@ -188,12 +188,12 @@ shared leaf links
 ([`leaf_link`](../../apps/server/src/whatsapp/leaf_link.rs)). Any Core
 component can write a frame to the account's current session, and frames from
 several writers never interleave. Group commands
-([contract](whatsapp-contract.md#group-commands)) wait for the leaf's result
+([contract](contract.md#group-commands)) wait for the leaf's result
 with the same command id. A connection that ends removes its link, and its
 unanswered commands end without a result. "New WhatsApp chat" uses this path
 for `create_group` and `group_metadata`. The egress runtime writes its `send`
 envelopes through the same link's non-blocking outbox (see the
-[egress guide](whatsapp-egress.md#egress-runtime)).
+[egress guide](outgoing.md#egress-runtime)).
 
 A chat created while Core owns the account enrolls its single binding with
 the same rows and checks as a manifest (`Store::enroll_whatsapp_binding`).

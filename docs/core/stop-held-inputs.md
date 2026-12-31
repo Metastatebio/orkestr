@@ -1,4 +1,4 @@
-# Stop holds prior owner input
+# Stop and waiting messages
 
 Schema 25 records `production_stop_boundaries` and `production_held_inputs`.
 A fresh Deep cancellation transaction records the canonical cancellation EventId
@@ -25,7 +25,7 @@ checks remain in the browser controller; Bearer credentials are refused there.
 `?message_id=<id>` (instead of `after_sequence`/`limit`) returns the hold of that
 one message, or none, through `Store::held_owner_input_for_browser`; servers
 that support it advertise `held_input_lookup_v1`. The V1 adapter asks this way,
-so its answer does not depend on how many other inputs are held (ORK-795). A
+so its answer does not depend on how many other inputs are held. A
 hold whose input was retired afterwards is still listed: it never runs.
 
 `Store::held_owner_inputs_authenticated(credential, conversation, after_sequence,

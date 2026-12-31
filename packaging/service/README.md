@@ -274,7 +274,7 @@ The one outer manager/window retains aggregate limits across these roles.
 
 A plan of an earlier release may still name `workers` there, and
 `workspace_exec` and `additional_workspace_exec` beside it. The package carries
-none of them. For project folders see `docs/v2/host-full-access.md`.
+none of them. For project folders see `docs/agents/host-full-access.md`.
 
 An explicit `preserve_state: true` plan permits preparing a new immutable package
 against existing private application/native state and protected manager roots.
@@ -288,7 +288,7 @@ of quiescence and grants no permission to replay an unfinished window.
 ### Host access
 
 The optional plan field `host_full_access` (instance-level, equivalent to host
-root; see `docs/v2/host-full-access.md`) is validated with the same closed shape
+root; see `docs/agents/host-full-access.md`) is validated with the same closed shape
 and copied into the protected beta configuration. The release receipt records
 `host_full_access_enabled`. When `host_full_access.providers` is true, the plan
 must also pin `code_mode_host` and `code_mode_host_sha256` (the same Codex
@@ -435,7 +435,7 @@ faulted: passing this check proves physical cleanup, not automatic recovery or
 production activation. A separate kernel test preserves another known same-UID
 peer and never scans or kills processes merely by UID.
 
-The staged [Deep desk capability](../../docs/v2/managed-desk-capability.md) adds a
+The staged [Deep desk capability](../../docs/agents/desktop-tools.md) adds a
 fixed Root helper bridge with one-use Core grants and separate cleanup proof.
 Fresh HTTP, owner Stop and Root-anchor fault rehearsals remain disposable;
 existing-session/Claude/helper parity and production split startup stay gated.

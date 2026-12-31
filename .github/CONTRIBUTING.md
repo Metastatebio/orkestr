@@ -12,7 +12,18 @@ the same commit once it works in production.
 - Delete what is no longer used. Git history is the archive.
 - Comments and docs describe what is true now. Ticket numbers belong in commits and
   pull requests.
-- The [architecture decisions](../docs/architecture/README.md) explain where code belongs.
+
+## Where code belongs
+
+| Language | For what | Where |
+| --- | --- | --- |
+| Rust | State, decisions and every text Orkestr writes; the web app | `apps/server`, `apps/ui`, `crates` |
+| Python | Starting providers, packages and small command line tools | `apps/provider-broker`, `packaging`, `checks` |
+| TypeScript | The WhatsApp connection only: it sends and receives, Core decides | `apps/whatsapp` |
+
+Only Core opens its database. Other parts use the contracts in `crates/contracts`;
+change the Rust contract first, then generate the schema and the bindings.
+The setup of a particular host does not belong here.
 
 ## Checks
 

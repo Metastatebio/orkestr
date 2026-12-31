@@ -78,8 +78,8 @@ async fn grant_lifecycle_machine_only_and_refusal_codes() {
         (409, Some("agent_timer_no_running_turn"))
     );
     let create = serde_json::json!({
-        "request_key": "biocytogen-1215",
-        "label": "Biocytogen 12:15",
+        "request_key": "conference-1215",
+        "label": "Conference 12:15",
         "schedule": {"kind": "once", "due_ms": 4_000_000_000_000_i64},
         "text": "Remind the owner."
     })

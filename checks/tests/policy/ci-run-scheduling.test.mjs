@@ -371,7 +371,7 @@ test("only documents skip the Rust parts", () => {
     assert.equal(answer(() => { write("docs/a/b.md"); write("README.md"); }), yes);
     assert.equal(answer(() => fs.rmSync(path.join(root, "docs/old.md"))), yes);
     for (const file of ["crates/a/README.md", "Cargo.lock", "scripts/x.sh", ".github/workflows/x.yml", "docsx/a.md",
-      "docs/architecture/whatsapp-egress-inventory.md", "a b/docs/c.md", "docs/\u00fc.md"]) {
+      "a b/docs/c.md", "docs/\u00fc.md"]) {
       assert.equal(answer(() => { write("docs/a.md"); write(file); }), no, file);
     }
     assert.equal(answer(() => fs.renameSync(path.join(root, "crates/a/src/lib.rs"), path.join(root, "docs/lib.rs"))), no, "code moved into docs");

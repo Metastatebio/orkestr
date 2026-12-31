@@ -1,4 +1,4 @@
-# Authenticated input provenance
+# Where a message came from
 
 The message author's label and the request's authentication origin are separate.
 A delivery adapter can legitimately submit an owner, member or automation label;

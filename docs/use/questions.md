@@ -1,4 +1,4 @@
-# Questions stay in their original conversation
+# Questions to you
 
 Task Center and the Needs you strip are navigation views of canonical ledger
 requests. A card identifies the question, whether it blocks work and what its
@@ -198,25 +198,3 @@ that chat does the work. Agents record first and act once on the accepted
 answer; a repeated record gives no new permission.
 No text tells the owner how to word an answer, and an unclear answer to an
 approval gets no automatic post: the agent asks about the matter once.
-
-## Storage and rollback
-
-Migration `0123_ledger_request_sources.sql` adds an immutable per-revision
-source table and extends conversation posts with the reserved `agent` author.
-The post-table rebuild preserves row IDs, ordering, text and delivery evidence.
-The general post-create endpoint cannot manufacture the reserved author.
-
-The checked inverse lives in `request_source_rollback.rs` and
-`request_source_down.sql`. Verify the stored SQLx SHA-384 against
-`ROLLBACK_0123_SHA384` and require `ROLLBACK_0123_CHECK` to be zero in the same
-writer transaction before applying the inverse. Any source, agent post,
-source event or new-command receipt blocks rollback. Repair used installations
-forward; do not delete decision history to make a downgrade pass.
-
-Focused tests cover atomic publication failure, lost acknowledgement replay,
-truthful adapter delivery, source adoption and repair, answered-request
-preservation, old-source reads without writes, conversation/auth boundaries,
-explicit web and WhatsApp answers, discussion safety, changed approvals and
-migration preservation. Browser CI exercises navigation, the single composer,
-inline decisions, draft retention and live card updates. Production deployment
-and validation remain release-train actions.

@@ -1,4 +1,4 @@
-# Agent timers: a thread's agent manages its own timers (TASK-52)
+# Timers an agent sets
 
 A running Deep turn can list, create, cancel, pause, resume and skip the
 timers of **its own conversation**. The path is V2-only. It replaces agents
@@ -100,7 +100,7 @@ The design:
 | Recurring creates from a turn a timer started | none (one-shots allowed) | `403 agent_timer_timer_turn` |
 | One-shot lead time | at least 2 minutes ahead | `422 agent_timer_too_soon` |
 | Horizon | at most 400 days ahead | `422 agent_timer_too_far` |
-| Recurring interval (owner decision 2026-12-03; was 30 minutes) | never more often than every 10 minutes: two runs exactly 10 minutes apart are fine, 9:59 apart is refused | `422 agent_timer_too_frequent` |
+| Recurring interval  | never more often than every 10 minutes: two runs exactly 10 minutes apart are fine, 9:59 apart is refused | `422 agent_timer_too_frequent` |
 | Pause length | at most 60 days | `422 agent_timer_pause_invalid` |
 | Audited refusals per conversation per 10 minutes | 20, then refused without any write | `429 agent_timer_rate_limited` |
 
@@ -131,11 +131,11 @@ from `ORKESTR_V2_AGENT_TIMER_GRANT`, a private `--grant-file`, or
 
 ```sh
 agent_timer.py list
-agent_timer.py create --label "Biocytogen 12:15" --at 2026-10-27T12:00:00+01:00 --text "..."
+agent_timer.py create --label "Conference 12:15" --at 2026-10-27T12:00:00+01:00 --text "..."
 agent_timer.py create --label "CHECK 08:00" --daily 08:00 --timezone Europe/Berlin --text "..."
 agent_timer.py create --label "Inbox check" --every 10 --from 08:00 --to 20:00 --timezone Europe/Berlin --text "..."
 agent_timer.py create --label "Bank answers" --mail "Mailbox name" --sender bank.example --subject "loan" --text "..."
-agent_timer.py cancel "Biocytogen 12:15"
+agent_timer.py cancel "Conference 12:15"
 agent_timer.py pause "CHECK 08:00" --until 2026-11-03T08:00:00+01:00
 agent_timer.py resume "CHECK 08:00"
 agent_timer.py skip-next "CHECK 08:00"
@@ -223,7 +223,7 @@ allowance no longer applies. Without `agent_timers` nothing changes.
 Older servers refuse the key (`deny_unknown_fields`): add it only after the
 release with this change is live.
 
-### Every conversation (ORK-794)
+### Every conversation
 
 The same grant authenticates the reply attachment tool
 (`packaging/tools/reply_attach.py`), so with `agent_timers` configured the server
@@ -240,7 +240,7 @@ makes sure of a grant for every conversation, not only new WhatsApp chats
   directory is unusable. A failure is logged and never refuses the creation
   or the input.
 
-The local folder tool's own grant (ORK-804) is issued and installed the same
+The local folder tool's own grant is issued and installed the same
 way, beside it, as `<conversation>.local-files.grant`. An installed file of
 either grant counts as present only while it holds the grant Core has now: a
 file left stale by a rotation elsewhere is replaced with the next input.
@@ -263,7 +263,7 @@ app (or a timer occurrence, or accepted results) has no adapter line of its
 own. Core gives it the chat rules line of the conversation's latest earlier
 WhatsApp intake, unchanged (`store-sqlite` `production_runtime/acceptance_flow/web_rules.rs`),
 so it reads the chat's rules like a WhatsApp-typed turn instead of only the
-house note (ORK-804). Fast turns are unchanged.
+house note. Fast turns are unchanged.
 
 The agent runs the tool itself. A grant file owned by another user is refused
 with `grant_file_wrong_owner`, so root (through a Root request or sudo) never
@@ -294,31 +294,3 @@ The selected directory may contain multiple conversation grants, matching the
 existing shared-directory deployment model. This view does not establish
 filesystem confidentiality between conversations. Existing chat rules also
 need regeneration or a scoped update when their reader path changes.
-
-## Deployment and rollback
-
-Migration 85 adds `agent_timer_limits` only (additive). An older binary
-refuses the newer schema at preflight like any migration (see below); the
-upsert route and the limits routes are new, so an older server answers 404
-to `agent_timer.py upsert`.
-
-Migration 79 adds three tables and nothing else. It needs migration 78 first. #348 (parallel Fast) renumbers to 80 and ships after it.
-V2 migrations must be contiguous in deployment order. Preflight checks the
-applied `_sqlx_migrations` rows position by position against the source list.
-A database that applied 80 before 79 would therefore not open.
-
-The release train treats any schema change this way: when a release's
-migration rehearsal reports a changed schema, a failed health check leaves the
-new release running for operator recovery. It never starts the old binary on
-the migrated database, because the older binary refuses a newer schema at
-preflight. This applies to every migration, not only this one.
-
-There are no down-migrations in V2 (SQLx up-only). Rollback options:
-
-- **Disable the feature:** revoke the grants
-  (`agent_timer_provision.py --revoke --all-owner-conversations`, or `DELETE
-  .../agent-timer-grant`). The routes then refuse everything. Agent-created
-  timers stay ordinary timers the owner can disable.
-- **Code rollback below 79:** restore the train's pre-deploy database backup.
-  Timers and audit rows written since then are lost. Do not drop the tables
-  by hand on a live database.

@@ -1,4 +1,4 @@
-# Core WhatsApp egress
+# Outgoing messages
 
 Core owns the logical output ID, the physical sender fence, dispatch attempts,
 transport evidence and scoped reply files. A logical send is one part of a
@@ -81,7 +81,7 @@ still shows the table.
   every reply file.
 - **Switch.** `ORKESTR_V2_WHATSAPP_TABLE_FILES=0` turns it off. The default is on.
 
-## Activation gate
+## A send without a clear result
 
 The leaf can lose its correlated send result after the provider has accepted
 a message. It records the provider message ID with the binding, send and
@@ -96,9 +96,6 @@ three minutes while a file may still be uploading. The
 listener checks expiry every five seconds and commits a release with a notice
 in the binding's conversation. The authenticated leaf can still settle the
 original send through a correlated ACK.
-
-The [route switch](whatsapp-route-switch.md) gives the account to exactly one
-of Legacy and Core.
 
 ## Egress runtime
 

@@ -1,4 +1,4 @@
-# Local Docker account setup (unreleased)
+# Set up with Docker
 
 This change is for the next beta. The published beta.6 still requires the
 setup token from the container log.

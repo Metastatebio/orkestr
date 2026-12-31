@@ -31,7 +31,7 @@ fixed arguments `app-server --listen stdio://`. It creates a new persistent
 native thread per role/channel; it never resumes a V1 thread or connects to a
 shared app-server. The separate Claude entry
 (`claude_server.py`) and its installed-CLI qualification are described in
-`docs/v2/claude-installed-cli.md`.
+`docs/agents/claude-installed-cli.md`.
 
 The executable accepts exactly:
 

@@ -1,4 +1,4 @@
-# Agent current-work orientation
+# What an agent knows about current work
 
 An eligible primary Deep dispatch captures a versioned observation of the current
 conversation's ledger in the same transaction that consumes the dispatch. Codex

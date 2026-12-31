@@ -1,13 +1,10 @@
-# Owned Claude sessions against the installed CLI
+# How Core reads the installed Claude CLI
 
-The owned Claude path (`provider: "claude"` in the private isolated execution
-config, Deep role) was qualified end to end against the installed Claude Code
-CLI 2.1.295 with a real subscription login, on an isolated candidate instance
-with its own home, port and state. The first real turn never started; the
-fixes below are what it took to make the closed codec accept the actual CLI.
-Every fix keeps the codec closed: unknown frames still refuse the channel.
+The broker starts the installed Claude Code CLI and reads its JSON frames. It
+accepts only the frames it knows; an unknown one ends the channel. These are the
+habits of the real CLI that it has to handle.
 
-## Installed-CLI compatibility fixes
+## What the CLI does differently
 
 - **Device nodes.** The lifetime wrapper binds `/` without device access, so
   the Bun-based CLI aborted at startup. The wrapper now mounts a private minimal
@@ -77,21 +74,6 @@ ordinary bound. Long tools emit `tool_progress` and `keep_alive` frames; both
 are bounded discards. Claude background tasks stay disabled: each accepted turn
 is a new native process, so a detached job would die with it.
 
-## Qualification matrix (Deep role, real CLI, isolated candidate)
-
-| Scenario | Result |
-| --- | --- |
-| Fresh turn, web input to accepted result | pass |
-| Resume (`--resume`, same native UUID, context retained) | pass |
-| Server restart, then resumed turn | pass |
-| Stop while streaming (ACK and `aborted_streaming` terminal, reaped) | pass |
-| Fresh input after confirmed Stop | pass |
-| Follow-up while busy: queued, one run after acceptance | pass |
-| Auth failure (empty account): `failed`, no progress, no fallback | pass |
-| Quota (synthetic native, installed-CLI `rate_limit` frames): `failed` | pass, synthetic |
-| Full access: Bash tool with `sudo -n`, resume, Stop during a tool | pass |
-| Full access: 80 s tool run across 4 lease renewals, then Stop at 75 s | pass |
-
 ## Failure cause
 
 A `failed` execution status carries `failure: {"class": ...}` when the provider
@@ -114,5 +96,3 @@ cause, for example `Failed: provider usage limit reached`.
   ends with a note that the rest was not delivered; the turn still completes.
   Codex replies get the same bound and note. Before this, such a reply
   refused the turn and the owner received nothing.
-- A real quota exhaustion was not induced; quota evidence replays the
-  installed CLI's frame shapes through the real server and broker.

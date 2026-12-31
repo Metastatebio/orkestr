@@ -1,4 +1,4 @@
-# Trusted execution budgets
+# Time limits
 
 The optional private execution configuration accepts an `execution_budget`:
 
