@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from codex_service import entry
+from codex_service import entry, launch
 
 
 @unittest.skipUnless(os.geteuid()==0,'Root-owned diagnostic fixture')
@@ -74,8 +74,8 @@ class Tests(unittest.TestCase):
 
     def test_original_child_is_journaled_before_failure_cleanup(self):
         import ast
-        source=Path(entry.__file__).with_name('launch.py').read_text();tree=ast.parse(source)
-        launch=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='launch')
+        source=Path(launch.__file__).read_text();tree=ast.parse(source)
+        function=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='launch')
         journal=source.index("record['original_child']")
         self.assertLess(journal,source.index("require(time.monotonic()<deadline,'launch_pause_deadline')"))
         self.assertLess(source.index("record['failure']"),source.index('child.kill();'))
