@@ -49,13 +49,14 @@ too long.
 
 ## When one starts
 
-Only while the writer runs a turn and an owner message waits. One is set up at a
-time. All of these must hold:
+Only while the writer runs a turn. Only the message that waits longest is looked
+at: if it is a timer or an agent's note, none starts, even when an owner message
+waits behind it. One is set up at a time. All of these must hold:
 
 - Host load: the governor gate is open (without a governor: CPU pressure avg60 at
   most 40 %, memory pressure avg10 at most 10 %), memory pressure avg60 at most
-  2 % and full avg10 at most 1 %, swap-in at most 1 MiB/s, and 4 GiB or 10 % of
-  the memory stays free after the projected use. Starts are at least 1 second apart.
+  2 % and full avg10 at most 1 %, swap-in at most 1 MiB/s, and the larger of
+  4 GiB and 10 % of the memory stays free after the projected use. Starts are at least 1 second apart.
 - The projected use per turn is its measured peak memory; 1 GiB before the first
   measurement.
 - At most 3 per chat and 8 on the host.
@@ -69,7 +70,7 @@ time. All of these must hold:
 Answers can arrive out of order, so each one quotes its message.
 `GET .../execution?run_id=` adds `parallel_deep: true` for a parallel turn,
 `concurrent_deep: true` for every answer of such a burst, and
-`parallel_deferred: true` for one that crash recovery handed back.
+`parallel_deferred: true` for one whose message went back to the writer.
 
 ## Stop, close and crash
 
