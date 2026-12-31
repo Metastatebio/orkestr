@@ -14,7 +14,7 @@ separate work. Web comes first; iOS is deferred.
 ## Package contract
 
 Requires an unprivileged POSIX account, Python 3.11+, and an existing compatible
-server executable. Linux is currently required by the fail-closed filesystem identity guard.
+server executable. It needs Linux and a folder on ext2, ext3, ext4, xfs, tmpfs or ramfs; others are refused.
 macOS filesystem identity support and acceptance are pending; other platforms
 are unsupported by this launcher. The packaging tool records the host OS/CPU;
 assemble natively, not around a cross-compiled executable. A directory package

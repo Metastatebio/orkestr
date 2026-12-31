@@ -4,8 +4,8 @@ A thread can work on files of a folder on the owner's own computer, from a
 machine without admin rights, through the Orkestr web app in Chrome or Edge.
 The owner grants one folder to one conversation in the browser. While that
 tab stays open on the conversation, the thread can list the folder, read and
-hash files, package a selection, and write files. Writes apply on their own
-: the owner allowed changes once, when he connected the folder, and
+hash files, package a selection, and write files. Writes apply on their own:
+the owner allowed changes once, when he connected the folder, and
 sees every write in the chat's Folder activity. Nothing outside the granted
 folder can be named.
 

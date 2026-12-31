@@ -4,7 +4,7 @@
 
 The service broker can project quota from already-running Claude sessions into
 two small files. Core reads them for the navigation bar, the WhatsApp footer and
-the MCP tool ([top-resource-provider-quotas.md](quota-in-the-top-bar.md));
+the MCP tool ([quota in the top bar](quota-in-the-top-bar.md));
 V1 can read them too. The projection creates no provider request, canary, thread, run, message or execution authority.
 The existing canary and ordinary Claude work use the same broker path.
 

@@ -13,7 +13,7 @@ the CPU/RAM/disk summary or spend provider allowance.
 
 The server endpoint is browser-owner-only and projects a closed set of safe
 fields from the two quota projection files the provider broker writes
-([passive-provider-quota.md](quota-from-claude.md)). Account references
+([quota from Claude sessions](quota-from-claude.md)). Account references
 and any other identifier stay out of the answer. The browser cannot supply an
 owner selector. Session authority is rechecked after the read; other owners
 receive unavailable.

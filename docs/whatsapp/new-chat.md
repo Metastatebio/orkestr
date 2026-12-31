@@ -117,7 +117,7 @@ starts the chat's observer over: the next reading is its new baseline.
 
 The owner archives any chat with "Archive chat" in its settings
 (`POST /api/v2/conversations/{id}/archive`, see
-[conversation-sidebar.md](../use/conversation-sidebar.md#archive)). That needs no
+[archive](../use/conversation-sidebar.md#archive)). That needs no
 operator step. The older mark below is for provisions only.
 
 `POST /api/v2/whatsapp-chats/{id}/archive` marks a provision archived. The row

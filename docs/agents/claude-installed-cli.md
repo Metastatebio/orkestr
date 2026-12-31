@@ -89,7 +89,7 @@ cause, for example `Failed: provider usage limit reached`.
 ## Known limits
 
 - Beta execution windows run Claude Deep, and optionally a Claude Fast
-  companion, per conversation setting (see `claude-windows.md`). The isolated
+  companion, per conversation setting (see [claude in a chat](claude-in-a-chat.md)). The isolated
   execution-config factory stays Deep-only for Claude.
 - Steer is unavailable; a follow-up stays queued until acceptance.
 - A text block (or `result`) over 32 KiB is cut on a character boundary and
