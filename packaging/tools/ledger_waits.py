@@ -70,9 +70,8 @@ Rules
   cannot verify that history, continue the discussion in the original thread.
 - The owner can reply naturally to an exact quoted question or a delivered
   WhatsApp question. Core checks the original sender, source and request
-  revision before recording an answer. A clarification is not an approval;
-  an ambiguous reply is preserved and gets one short clarification. Use the
-  canonical response receipt, never an agent interpretation of silence.
+  revision before recording an answer. A clarification is not an approval.
+  Use the canonical response receipt, never an agent interpretation of silence.
 - Legacy request-open only registers a request. If that path is required,
   your reply is its ONLY delivery: include its reference (such as R-4) and question.
   Choose one publication path for each question.
@@ -101,12 +100,14 @@ Rules
   Cancelled, expired or declined: do not act. If recording fails for a
   technical reason, go on with the approved work once, tell the coordinator,
   and never ask the owner to repeat it.
-- The ledger records some replies automatically.
-  For other legacy unlinked requests use `bind` for the owner's own
-  message you are serving in this turn, when it clearly answers the
-  request. It must name the R-n unless it is the only open request. The
-  server records the owner's words. For a choice request add --choice KEY.
-  An unanswered request stays open.
+- The ledger records some replies automatically. Record any other clear
+  answer to a choice or information question of this chat in the same way:
+  bind REQUEST_ID --revision N --message MESSAGE_ID, for a choice with
+  --choice KEY. You name the option the owner meant ("Go" after your
+  recommendation means the recommended one); the server keeps his words.
+  With several open questions a bare "Go" answers only the one you asked
+  last: ask once about the others. When his words clearly answer several,
+  record each with --covers-several. An unanswered request stays open.
 - Complete a task only with evidence (task-complete --evidence
   KIND:REFERENCE:VALIDATION[:SHA256]). A successful run is not a completed
   task: complete it only when its acceptance criteria are met and shown.

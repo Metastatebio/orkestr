@@ -74,12 +74,12 @@ HINTS = {
     'ledger_owner_paused': 'The owner paused this task; only the owner can resume it.',
     'ledger_source_not_owner': 'That message was not written by the owner.',
     'ledger_source_unknown': 'No message with that id exists in this conversation: cite the Core message id of the owner message, not a WhatsApp or V1 id.',
-    'ledger_binding_ambiguous': 'Several open requests fit that message; nothing was bound.',
+    'ledger_binding_ambiguous': 'That message names another request, or only says yes or no while a later question is open; nothing was bound.',
     'ledger_unavailable': 'The ledger is unavailable right now.',
     'ledger_no_running_turn': 'No Deep turn of this conversation is running, so nothing can be recorded.',
     'ledger_source_not_current': 'That owner message is not an input of your current turn.',
     'ledger_source_too_old': 'The owner wrote that message before this text of the request was shown.',
-    'ledger_binding_unsupported': 'The message does not say that (a choice must name its option).',
+    'ledger_binding_unsupported': 'The message does not say that: it refuses, only asks back or names something else.',
     'ledger_approval_needs_owner_form': 'Not recorded, but a clear answer the owner typed counts: act on it, never ask for it again.',
     'ledger_task_key_conflict': 'That task key is already used for a different task.',
     'ledger_request_task_changed': 'The request belongs to a different task than before.',
@@ -427,8 +427,8 @@ def parser():
     p.add_argument('--reason')
 
     p = mutation('bind', 'Bind the OWNER\'s own message to a request. It never answers '
-                 'on the owner\'s behalf: the server checks the message and records the owner\'s words. It must be an '
-                 'input of this turn; for an approval, an earlier message or one of another chat also counts.')
+                 'on the owner\'s behalf: the server checks the message and records the owner\'s words. '
+                 'An earlier message also counts; for an approval, also one of another chat.')
     p.add_argument('request_id')
     p.add_argument('--revision', required=True, type=int, help='the request revision the message answers')
     p.add_argument('--message', required=True, metavar='MESSAGE_ID')

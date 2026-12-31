@@ -2,7 +2,9 @@
 //! and composer stay mounted; this is source context, not a second chat.
 use crate::ledger_controller::LedgerState;
 use dioxus::prelude::*;
-use orkestr_v2_contracts::ledger::{ApprovalDecision, RequestThreadContext, ResponseValue};
+use orkestr_v2_contracts::ledger::{
+    ApprovalDecision, RequestOption, RequestThreadContext, ResponseValue,
+};
 use orkestr_v2_ui::route::{Route, Tab};
 use orkestr_v2_ui::thread_answer::source_available;
 use serde_json::Value;
@@ -112,7 +114,7 @@ fn RequestContext(conversation: String, request: String) -> Element {
                     if let Some(answer) = &value.item.request.answer {
                         section { class: "request-recorded-answer", "aria-label": "Recorded answer",
                             h4 { "Your recorded answer" }
-                            p { "{answer_text(&answer.value)}" }
+                            p { "{answer_text(&answer.value, &value.item.request.options)}" }
                         }
                     }
                 },
@@ -126,10 +128,14 @@ fn RequestContext(conversation: String, request: String) -> Element {
     }
 }
 
-fn answer_text(value: &ResponseValue) -> String {
+fn answer_text(value: &ResponseValue, options: &[RequestOption]) -> String {
     match value {
         ResponseValue::Text { text } => text.clone(),
-        ResponseValue::Choice { option, note } => with_note(format!("Selected: {option}"), note),
+        ResponseValue::Choice { option, note } => {
+            let label = options.iter().find(|of| &of.key == option);
+            let label = label.map_or(option, |of| &of.label);
+            with_note(format!("Selected: {label}"), note)
+        }
         ResponseValue::Approval { decision, note, .. } => with_note(
             match decision {
                 ApprovalDecision::Approve => "Approved",

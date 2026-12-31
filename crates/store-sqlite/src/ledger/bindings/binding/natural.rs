@@ -56,46 +56,8 @@ pub(crate) async fn on_admission(
     .await
     .map_err(unavailable)?;
     super::super::binding_pass::bind_through(tx, owner, conversation, sequence).await?;
-    let ambiguous: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM ledger_message_links
-         WHERE owner_id=? AND message_id=? AND binding='ambiguous' AND response_id IS NULL)",
-    )
-    .bind(owner)
-    .bind(message.to_string())
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(unavailable)?;
-    // The agent reads an approval in any wording and records it itself
-    // (`bind_approval.rs`), or asks about the substance once.
-    let approval_open: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM ledger_requests
-         WHERE owner_id=? AND conversation_id=? AND kind='approval' AND state='open')",
-    )
-    .bind(owner)
-    .bind(conversation)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(unavailable)?;
-    if ambiguous && !approval_open {
-        // One canonical delivery intent, including replay after a lost ACK.
-        // This post creates no request, owner input or execution wake.
-        sqlx::query(
-            "INSERT INTO conversation_posts
-             (id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
-             VALUES(?,?,?,?,'agent','Question clarification',?,?,?)
-             ON CONFLICT(owner_id,conversation_id,request_key) DO NOTHING",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(owner)
-        .bind(conversation)
-        .bind(format!("ledger-reply-clarification:{message}"))
-        .bind("Which of the open questions do you mean, and what do you want?")
-        .bind(sequence)
-        .bind(now_ms())
-        .execute(&mut **tx)
-        .await
-        .map_err(unavailable)?;
-    }
+    // What no exact form settles is the agent's to read and to record
+    // (`bind_answer.rs`); no automatic question goes back to the owner.
     Ok(true)
 }
 

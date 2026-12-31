@@ -6,7 +6,7 @@
 //! An accepted answer makes the task eligible again once no other blocking
 //! request remains: one continuation per eligibility epoch, carried by the
 //! owner's own message when there is one, otherwise pending (web).
-use super::bind::{bind_checks, Recorder};
+use super::bind::Recorder;
 use super::binding::bound_answer;
 use super::command::{blockers, Ctx};
 use super::rows::{
@@ -94,7 +94,7 @@ pub(super) async fn respond(
             },
         ),
         (Caller::Agent { .. }, Some(message)) => {
-            let recorder = bind_checks(
+            let recorder = super::bind_answer::check(
                 c,
                 ctx,
                 &request,
@@ -138,7 +138,6 @@ pub(super) async fn respond(
             return Err(ResourceError::Invalid);
         }
     }
-    // A bound text answer is the owner's own words, never the agent's.
     let answer = Answer {
         value: recorder.value.as_ref().unwrap_or(answer.value),
         ..answer

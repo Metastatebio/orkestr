@@ -172,10 +172,9 @@ source-linked information request, a WhatsApp reply uses an explicit `Answer:`
 marker, with either its request reference or its delivered question context.
 The footer advertises `Reply R-1 answer: your answer` for those requests.
 A quoted “Why?” or “looks better” is discussion. Legacy unlinked information
-requests retain their existing answer handling. Agents cannot turn
-discussion of a source-linked question into an owner answer.
+requests retain their existing answer handling.
 
-An approval counts in any wording. The agent that serves the chat records it
+An answer counts in any wording. The agent that serves the chat records it
 with `request.bind_message` and names the owner's message as the proof; one
 message settles a second request only when the agent repeats the call with
 `covers_several`. Core refuses
@@ -196,5 +195,13 @@ approvals of other chats that the input names in `named_elsewhere`. The asking
 chat then gets the answer as its own input, like an answer on the web, and only
 that chat does the work. Agents record first and act once on the accepted
 answer; a repeated record gives no new permission.
-No text tells the owner how to word an answer, and an unclear answer to an
-approval gets no automatic post: the agent asks about the matter once.
+No text tells the owner how to word an answer, and an unclear answer gets no
+automatic post: the agent asks about the matter once.
+
+The same checks hold for every other question, with these differences. The
+message must stand in the chat that asked. For a choice the agent names the
+option, and the card shows it with the owner's words; Core refuses when the
+message is only a question back, only the name of another option, or a refusal
+where the agent read the recommended option. With several open questions, a
+bare "Go" or "yes" that names or quotes none of them answers only the one asked
+last. Core's own questions do not count here.

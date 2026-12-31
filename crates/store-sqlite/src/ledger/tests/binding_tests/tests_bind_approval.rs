@@ -6,7 +6,7 @@ use super::*;
 use orkestr_v2_contracts::InputAuthor;
 use std::time::Duration;
 
-const OWNER: Option<InputAuthor> = Some(InputAuthor::Owner);
+pub(super) const OWNER: Option<InputAuthor> = Some(InputAuthor::Owner);
 
 fn answer(decision: ApprovalDecision, digest: char) -> ResponseValue {
     ResponseValue::Approval {
@@ -25,14 +25,14 @@ fn yes(request: &RequestRef, digest: char, message: Uuid) -> LedgerCommand {
     )
 }
 
-fn refused(code: &'static str) -> Result<LedgerReceipt> {
+pub(super) fn refused(code: &'static str) -> Result<LedgerReceipt> {
     Err(ResourceError::Conflict(code))
 }
 
 /// Turns an admitted message into one of Core's own WhatsApp intake: no
 /// session, but an admitted event of the conversation's binding. The owner
 /// typed it in the next second, since WhatsApp knows no finer time.
-async fn native(lab: &Lab, message: Uuid) {
+pub(super) async fn native(lab: &Lab, message: Uuid) {
     let mut c = lab.store().pool.acquire().await.unwrap();
     let id = message.to_string();
     let run = |sql: &'static str| sqlx::query(sql);
@@ -63,12 +63,12 @@ async fn native(lab: &Lab, message: Uuid) {
 }
 
 /// Until the next change is later than everything typed so far.
-async fn a_moment() {
+pub(super) async fn a_moment() {
     tokio::time::sleep(Duration::from_millis(2100)).await;
 }
 
 /// A turn that ends with a reply, so the owner has seen the open requests.
-async fn shown(lab: &mut Lab, key: &str) {
+pub(super) async fn shown(lab: &mut Lab, key: &str) {
     lab.message(key, "Go on", OWNER).await;
     lab.next_turn(&format!("turn-{key}")).await;
 }
@@ -95,7 +95,7 @@ async fn the_explicit_form_binds_from_the_native_whatsapp_intake() {
 }
 
 /// The owner's own WhatsApp message in the conversation.
-async fn said(lab: &Lab, key: &str, words: &str) -> Uuid {
+pub(super) async fn said(lab: &Lab, key: &str, words: &str) -> Uuid {
     let message = lab.message(key, words, OWNER).await;
     native(lab, message).await;
     message
