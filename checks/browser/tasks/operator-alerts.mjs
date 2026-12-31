@@ -138,8 +138,8 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     // Send to chat fills that chat's message box and sends nothing. The list is
     // the sidebar's own: opening it reads nothing.
     // The page's own refresh may fall in between; it reads the sidebar, then Needs you.
-    const reads = path => state.requests.filter(request => request === `GET ${path}`).length;
-    const extraReads = () => reads('/api/v2/sidebar') - reads('/api/v2/ledger/needs-you');
+    const readsOf = path => state.requests.filter(request => request === `GET ${path}`).length;
+    const extraReads = () => readsOf('/api/v2/sidebar') - readsOf('/api/v2/ledger/needs-you');
     for (let left = 20, before = -1; left && before !== state.requests.length; left--) {
       before = state.requests.length;
       await new Promise(done => setTimeout(done, 250));
