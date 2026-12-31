@@ -14,7 +14,7 @@ at the end is empty: switching earlier silently drops those outputs.
 
 | Stage | Pin | Live evidence |
 | --- | --- | --- |
-| Adapter export stage | `packaging/tools/service-client/runtime/` at Product `eaeec07cd3e8` | `/opt/orkestr-v2-wa-adapter/eaeec07cd3e8` provides the pinned adapter fixture source |
+| Adapter export stage | `compat/v1_runtime/` at Product `eaeec07cd3e8` | `/opt/orkestr-v2-wa-adapter/eaeec07cd3e8` provides the pinned adapter fixture source |
 | V1 import and relay text stage | Legacy tag `v1-live-connectors-20261217` | The running relay is `/opt/orkestr-connectors/current` (release `work-notice-84f529c7`, revision `01528c9a`), set by a drop-in over the base unit. Its 44 relay and connector files match the tag byte for byte. The `465fe1bc` release named in the base unit is an older minimal relay and is not used |
 | Relay configuration | Private host config | 71 groups, `replyPrefix` set, `appendDebugFooter` on, `maxReplyChars` unset (40,000), dynamic groups, acknowledgements and timer notifications on |
 

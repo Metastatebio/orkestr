@@ -24,7 +24,7 @@ crates you changed.
 cargo fmt --all -- --check
 cargo check --locked --workspace
 cargo test --locked -p <crate>
-python3 -I -S -B checks/tests/run_adapter_tests.py
+python3 -I -S -B -m unittest discover -s packaging/tools/service-client/tests
 ```
 
 Workflow and browser checks need Node 22:

@@ -6,7 +6,7 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 install_dir="${ORKESTR_RESOURCE_LIFECYCLE_INSTALL_DIR:-/usr/local/lib/orkestr}"
 config_file="${ORKESTR_RESOURCE_LIFECYCLE_CONFIG_FILE:-/etc/orkestr/resource-lifecycle.env}"
 state_dir="${ORKESTR_RESOURCE_LIFECYCLE_STATE_DIR:-/var/lib/orkestr-resource-lifecycle}"
@@ -19,7 +19,7 @@ script_path="$install_dir/resource-lifecycle-watchdog.mjs"
 
 install -d -m 0755 "$install_dir" /etc/orkestr
 install -d -m 0700 "$state_dir"
-install -m 0755 "$repo_dir/scripts/resource-lifecycle-watchdog.mjs" "$script_path"
+install -m 0755 "$source_dir/resource-lifecycle-watchdog.mjs" "$script_path"
 
 if [ ! -e "$config_file" ]; then
   {
