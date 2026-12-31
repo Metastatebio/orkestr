@@ -17,7 +17,7 @@ export async function verifyCargoSnapshot(root, commit, policyCommit) {
   if (git(root, ["rev-parse", "HEAD"]) !== commit || git(policyRoot, ["rev-parse", "HEAD"]) !== policyCommit) throw new Error("scan_commit_mismatch");
   if (!(await fs.lstat(path.join(root, lockPath))).isFile()) throw new Error("scan_regular_file_required");
   git(root, ["diff", "--no-ext-diff", "--no-textconv", "--exit-code", commit, "--", lockPath]);
-  if (git(policyRoot, ["status", "--porcelain", "--", "scripts/security/cargo-*", "scripts/security/dependency-*"])) throw new Error("dirty_scanner_policy");
+  if (git(policyRoot, ["status", "--porcelain", "--", "checks/security/cargo-*", "checks/security/dependency-*"])) throw new Error("dirty_scanner_policy");
 }
 
 // The lock is read as data only: no cargo, no build script and no crate code runs.

@@ -3,7 +3,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 
-from . import operator_alerts_notify as notify
+import operator_alerts_notify as notify
 
 NOTIFY_STATE = Path("/var/lib/orkestr-notify")
 

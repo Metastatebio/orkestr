@@ -4,7 +4,7 @@ fn http_and_crash_recovery() {
     let result = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/intake_process.py"
+            "/../../checks/tests/intake_process.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .status()
@@ -17,7 +17,7 @@ fn database_aliases_are_refused_without_mutation() {
     let result = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/database_paths.py"
+            "/../../checks/tests/database_paths.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .status()

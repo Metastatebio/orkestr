@@ -6,7 +6,7 @@ A conversation post is an assistant-side message written into a V2
 conversation from outside any run: an external coordinator session, or
 operator alert tooling. It shows in the V2 chat view and is delivered to a
 bound WhatsApp group through the V1 runtime adapter
-(`compat/v1_runtime`).
+(`packaging/tools/service-client/runtime`).
 
 A post records one row and nothing else. It never creates an input, never
 wakes or steers a provider and never starts execution.

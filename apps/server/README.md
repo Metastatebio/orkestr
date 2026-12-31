@@ -31,7 +31,7 @@ child files live in the folder named after it.
 
 ## Depends on / used by
 
-Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`, `orkestr-v2-mail-reader`. Used by: `apps/ui` (HTTP only), `packaging/`, `provider-broker/`, `compat/`.
+Depends on: `orkestr-runtime`, `orkestr-v2-store-sqlite`, `orkestr-v2-application`, `orkestr-v2-contracts`, `orkestr-v2-mail-reader`. Used by: `apps/ui` (HTTP only), `packaging/`, `apps/provider-broker/`, `packaging/tools/service-client/`.
 
 ## Invariants
 

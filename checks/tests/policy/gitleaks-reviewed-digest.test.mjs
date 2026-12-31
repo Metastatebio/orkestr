@@ -5,13 +5,13 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { scannerRelease, scannerLogOptions } from "../../scripts/security/secret-scan.mjs";
-import { scanEnvironment } from "../../scripts/security/secret-scan-scope.mjs";
+import { scannerRelease, scannerLogOptions } from "../../security/secret-scan.mjs";
+import { scanEnvironment } from "../../security/secret-scan-scope.mjs";
 
 const binary = process.env.ORKESTR_TEST_GITLEAKS_BINARY;
-const config = fileURLToPath(new URL("../../scripts/security/gitleaks.toml", import.meta.url));
+const config = fileURLToPath(new URL("../../security/gitleaks.toml", import.meta.url));
 const lifetimeDigest = "4632be4e94cef92a0b8a2970bad0a55a1925d07d7926eb05a6af32ef512954d7";
-const manifests = ["codex", "claude", "worker"].map(kind => `provider-broker/${kind}-package.json`);
+const manifests = ["codex", "claude", "worker"].map(kind => `apps/provider-broker/${kind}-package.json`);
 const entry = value => `  "reaping.py": "${value}"`;
 // Each hex symbol occurs four times (entropy 4), above the pinned rule's 3.5.
 // This permutation also avoids its hex stopwords; random hex can contain them.

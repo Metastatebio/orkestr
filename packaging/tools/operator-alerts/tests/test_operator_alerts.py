@@ -17,11 +17,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-V2 = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(V2))
-from compat import operator_alerts_client as client
-from compat import operator_alerts_import as importer
-from compat import operator_alerts_notify as notify
+ALERTS = Path(__file__).resolve().parents[1]
+CLIENT = ALERTS.parent / "service-client"
+sys.path[:0] = [str(ALERTS), str(CLIENT)]
+import operator_alerts_client as client
+import operator_alerts_import as importer
+import operator_alerts_notify as notify
 
 AT = 1_767_225_600.125
 PROD_RULES = [
@@ -89,7 +90,7 @@ class OperatorAlerts(unittest.TestCase):
 
     def drain(self, push=None):
         """Run the sender once; its log."""
-        namespace = runpy.run_path(str(V2 / "tools/orkestr-alerts-drain"))
+        namespace = runpy.run_path(str(ALERTS / "orkestr-alerts-drain"))
         drain = namespace["drain"]
         with patch.dict(drain.__globals__, {"push": push} if push else {}), redirect_stderr(StringIO()) as log:
             drain()
@@ -202,7 +203,7 @@ class OperatorAlerts(unittest.TestCase):
             base = Path(temp)
             pins = {}
             for name in client.service_client.RUNTIME_FILES:
-                data = (V2 / "compat/v1_runtime" / name).read_bytes()
+                data = (CLIENT / "runtime" / name).read_bytes()
                 (base / name).write_bytes(data)
                 pins[name] = sha256(data).hexdigest()
             credential, config = base / "credential.json", base / "client.json"

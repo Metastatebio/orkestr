@@ -1,4 +1,4 @@
-"""Run from a clean checkout: python3 -B tests/test_first_turn_timer_discovery.py.
+"""Run from a clean checkout: python3 -B checks/tests/test_first_turn_timer_discovery.py.
 
 Needs rustc, a Linux shell and Python's standard library. The fixture runs
 the real prompt renderer and timer CLI against a disposable loopback endpoint.
@@ -16,7 +16,7 @@ import threading
 import unittest
 
 
-V2 = Path(__file__).resolve().parents[1]
+V2 = Path(__file__).resolve().parents[2]
 CONVERSATION = '00000000-0000-4000-8000-00000000000a'
 INPUT = 'Can you schedule a regular check in this conversation?'
 DRIVER = '''
@@ -67,7 +67,7 @@ class FirstTurnTimerDiscovery(unittest.TestCase):
             shutil.copyfile(V2 / 'crates/orkestr-runtime/src/execution/house_rules.rs',
                             root / 'house_rules.rs')
             cli = root / 'agent_timer.py'
-            shutil.copyfile(V2 / 'tools/agent_timer.py', cli)
+            shutil.copyfile(V2 / 'packaging/tools/agent_timer.py', cli)
             (root / 'first_turn.rs').write_text(DRIVER)
             entry = root / 'first_turn'
             subprocess.run(['rustc', '--edition=2021', 'first_turn.rs', '-o', entry],

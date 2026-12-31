@@ -4,9 +4,10 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from compat import operator_alerts_notify as notify
-from compat.operator_alerts_client import push
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "service-client")]
+import operator_alerts_notify as notify
+from operator_alerts_client import push
 
 
 def log(text):

@@ -165,7 +165,7 @@ answers that request.
 
 ## Route contract
 
-[`adapter-core-routes.json`](../tests/contracts/whatsapp/v1/adapter-core-routes.json)
+[`adapter-core-routes.json`](../checks/tests/contracts/whatsapp/v1/adapter-core-routes.json)
 lists the conversation routes the adapter could call and its goal command
 sequence. Core's tests check that Core routes every entry and applies the same
 sequence.

@@ -1,10 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadDenylist, scanDenylist } from "./security/oss-private-denylist.mjs";
-import { scanText } from "./security/oss-secret-patterns.mjs";
+import { loadDenylist, scanDenylist } from "./oss-private-denylist.mjs";
+import { scanText } from "./oss-secret-patterns.mjs";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const generatedDirs = new Set([
   ".angular",
@@ -57,7 +57,7 @@ async function assertNoPrivateArtifacts() {
   const files = await walk(".");
   const hits = [];
   for (const file of files) {
-    if (file === "scripts/oss-boundary-check.mjs") continue;
+    if (file === "checks/security/oss-boundary-check.mjs") continue;
     const text = await readText(file).catch(() => "");
     const lines = text.split("\n");
     lines.forEach((line, index) => {

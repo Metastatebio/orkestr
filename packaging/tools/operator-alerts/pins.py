@@ -4,20 +4,20 @@ from hashlib import sha256, sha384
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 STORE = ROOT / "crates/store-sqlite"
 MIGRATIONS = STORE / "migrations"
 INSTALL = (
-    "tools/orkestr-alerts-push",
-    "tools/orkestr-alerts-drain",
-    "tools/orkestr-alerts-import-notify",
-    "compat/service_client.py",
-    "compat/operator_alerts_client.py",
-    "compat/operator_alerts_import.py",
-    "compat/operator_alerts_notify.py",
-    "tools/operator-alerts/orkestr-operator-alerts.path",
-    "tools/operator-alerts/orkestr-operator-alerts.service",
-    "tools/operator-alerts/orkestr-operator-alerts.timer",
+    "packaging/tools/operator-alerts/orkestr-alerts-push",
+    "packaging/tools/operator-alerts/orkestr-alerts-drain",
+    "packaging/tools/operator-alerts/orkestr-alerts-import-notify",
+    "packaging/tools/service-client/service_client.py",
+    "packaging/tools/operator-alerts/operator_alerts_client.py",
+    "packaging/tools/operator-alerts/operator_alerts_import.py",
+    "packaging/tools/operator-alerts/operator_alerts_notify.py",
+    "packaging/tools/operator-alerts/orkestr-operator-alerts.path",
+    "packaging/tools/operator-alerts/orkestr-operator-alerts.service",
+    "packaging/tools/operator-alerts/orkestr-operator-alerts.timer",
 )
 
 

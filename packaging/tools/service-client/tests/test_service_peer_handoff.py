@@ -10,8 +10,8 @@ from unittest.mock import patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from v1_runtime import service_peer
-from v1_runtime.service_peer import Connection, PeerError
+from runtime import service_peer
+from runtime.service_peer import Connection, PeerError
 from peer_test_fixture import CorePeer
 from test_service_client import Peer, OWNER
 

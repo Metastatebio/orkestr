@@ -11,7 +11,7 @@ import tempfile
 from codex_bounded.configuration import BROKER, ISOLATION, MODULES, ROLE_MODULES
 from codex_bounded.trust import digest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("selected_codex_packager", ROOT / "packaging/selected_codex.py")
 packager = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(packager)
@@ -27,11 +27,11 @@ class Fixture:
         self.root.chmod(0o755)
         self.repository = self.root / "repository"
         self.repository.mkdir()
-        source = ROOT / "provider-broker"
+        source = ROOT / "apps/provider-broker"
         for directory, names in (("", BROKER), ("isolation", ISOLATION),
                                  ("codex_bounded", ROLE_MODULES if roles else MODULES)):
             for name in names:
-                relative = Path("provider-broker") / directory / name
+                relative = Path("apps/provider-broker") / directory / name
                 target = self.repository / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((source / directory / name).read_bytes())

@@ -4,7 +4,7 @@ fn claude_stop_requires_terminal_reap_and_preserves_held_inputs() {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/owned_claude_stop_http.py"
+            "/../../checks/tests/owned_claude_stop_http.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .env_clear()

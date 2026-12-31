@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type {
   DispatchState, FailureCode, GroupCommand, GroupCommandCreateGroup, GroupMember, GroupResult, GroupResultFailed,
   GroupSource,
-} from '../../../tests/contracts/whatsapp/v1/group-bindings.mjs';
+} from '../../../checks/tests/contracts/whatsapp/v1/group-bindings.mjs';
 import type { GroupJournal, GroupRecord, GroupSetup } from './group-journal.mjs';
 import type { GroupProvider, ProviderGroup } from './provider.mjs';
 import { record, sha256, timed, wireId } from './wire.mjs';

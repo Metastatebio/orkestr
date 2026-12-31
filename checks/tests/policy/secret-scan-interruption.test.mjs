@@ -5,9 +5,9 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { runScanner } from "../../scripts/security/scanner-process.mjs";
+import { runScanner } from "../../security/scanner-process.mjs";
 
-const cli = fileURLToPath(new URL("../../scripts/security/secret-scan.mjs", import.meta.url));
+const cli = fileURLToPath(new URL("../../security/secret-scan.mjs", import.meta.url));
 const env = { PATH: "/usr/local/bin:/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const pause = () => new Promise(resolve => setTimeout(resolve, 20));
 async function until(check) {

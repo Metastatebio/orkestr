@@ -24,14 +24,14 @@ crates you changed.
 cargo fmt --all -- --check
 cargo check --locked --workspace
 cargo test --locked -p <crate>
-python3 -I -S -B tests/run_adapter_tests.py
+python3 -I -S -B checks/tests/run_adapter_tests.py
 ```
 
 Workflow and browser checks need Node 22:
 
 ```sh
-npm ci --prefix ci/browser-dependencies --ignore-scripts
-ln -s ci/browser-dependencies/node_modules node_modules
-node scripts/security/workflow-policy.mjs
-node --test tests/policy/*.test.mjs
+npm ci --prefix checks/ci/browser-dependencies --ignore-scripts
+ln -s checks/ci/browser-dependencies/node_modules node_modules
+node checks/security/workflow-policy.mjs
+node --test checks/tests/policy/*.test.mjs
 ```

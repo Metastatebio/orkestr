@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { coverageTracker, requireCoverage } from "../../scripts/security/scanner-coverage.mjs";
-import { scanEnvironment } from "../../scripts/security/secret-scan-scope.mjs";
-import { scanRepository, scannerRelease } from "../../scripts/security/secret-scan.mjs";
-import { runScanner } from "../../scripts/security/scanner-process.mjs";
+import { coverageTracker, requireCoverage } from "../../security/scanner-coverage.mjs";
+import { scanEnvironment } from "../../security/secret-scan-scope.mjs";
+import { scanRepository, scannerRelease } from "../../security/secret-scan.mjs";
+import { runScanner } from "../../security/scanner-process.mjs";
 
 const binary = process.env.ORKESTR_TEST_GITLEAKS_BINARY;
 const summary = (count, bytes, error = "") => `${error}12:01AM INF ${count} commits scanned.\n12:01AM INF scanned ~${bytes} bytes (fixture) in 1ms\n`;

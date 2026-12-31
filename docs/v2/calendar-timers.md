@@ -1,7 +1,7 @@
 # Calendar timers, silent runs, pauses and event triggers
 
-Status: implemented on `v2/rust-rewrite` (migration `0063`; UI in the Timers tab). Builds on the
-per-thread timer moves in [thread-timers.md](thread-timers.md): calendar timers
+Status: implemented on `v2/rust-rewrite` (migration `0063`; UI in the Timers tab). They run as described in
+[how a timer runs](thread-timers.md): calendar timers
 are ordinary durable timers (same owner grant, Stop fence, claim and window
 queue); only the schedule, a small policy and the handling of results are new.
 

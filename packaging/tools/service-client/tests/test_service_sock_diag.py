@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from v1_runtime import service_peer
+from runtime import service_peer
 
 
 LOCAL = ('127.0.0.1', 12345)

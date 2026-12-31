@@ -15,7 +15,7 @@ Depends on: `orkestr-v2-contracts`, `async-trait`. Used by: `crates/store-sqlite
 
 ## Invariants
 
-- Only contracts and `async-trait` as dependencies (enforced by `tests/check_boundaries.py`).
+- Only contracts and `async-trait` as dependencies (enforced by `checks/tests/check_boundaries.py`).
 - Admission never waits on a provider.
 
 ## How to test

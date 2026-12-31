@@ -34,9 +34,9 @@ Run the actual kernel fixture on a disposable privileged Linux test host:
 
 ```sh
 sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B -m unittest discover \
-  -s compat/tests -p test_service_peer.py -v
+  -s packaging/tools/service-client/tests -p test_service_peer.py -v
 sudo env PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B -m unittest discover \
-  -s compat/tests -p test_service_client.py -v
+  -s packaging/tools/service-client/tests -p test_service_client.py -v
 ```
 
 The fixture uses only synthetic HTTP data and two disposable numeric UIDs,

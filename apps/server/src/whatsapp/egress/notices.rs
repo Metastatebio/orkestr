@@ -865,7 +865,7 @@ mod tests {
 
     fn fixture() -> Json {
         serde_json::from_str(include_str!(
-            "../../../../../tests/contracts/whatsapp/v1/egress/notices.json"
+            "../../../../../checks/tests/contracts/whatsapp/v1/egress/notices.json"
         ))
         .expect("notices fixture")
     }

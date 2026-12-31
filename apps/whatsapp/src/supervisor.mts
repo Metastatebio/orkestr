@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { SessionState } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
+import type { SessionState } from '../../../checks/tests/contracts/whatsapp/v1/bindings.mjs';
 
 /** One open Core grant and browser session, as returned by `openWhatsAppWeb`. */
 export interface SupervisedSession {

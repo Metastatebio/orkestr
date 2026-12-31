@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
 import { parse } from "yaml";
-import { validateWorkflow } from "../../scripts/security/workflow-policy.mjs";
+import { validateWorkflow } from "../../security/workflow-policy.mjs";
 
-const source = await fs.readFile(new URL("../../.github/workflows/v2-image.yml", import.meta.url), "utf8");
+const source = await fs.readFile(new URL("../../../.github/workflows/v2-image.yml", import.meta.url), "utf8");
 const workflow = parse(source);
 
 test("native image cache jobs keep PR imports read only and exact-source checks", () => {

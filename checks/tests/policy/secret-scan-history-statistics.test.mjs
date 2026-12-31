@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {AdditionCounter, historyAdditions} from '../../scripts/security/secret-scan-statistics.mjs';
-import {resolveScope, scanEnvironment, scannerLogOptions} from '../../scripts/security/secret-scan-scope.mjs';
+import {AdditionCounter, historyAdditions} from '../../security/secret-scan-statistics.mjs';
+import {resolveScope, scanEnvironment, scannerLogOptions} from '../../security/secret-scan-scope.mjs';
 
 test('history metadata beyond one MiB is counted completely across bounded chunks', () => {
   const counter = new AdditionCounter();

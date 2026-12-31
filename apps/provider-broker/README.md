@@ -106,7 +106,7 @@ Synthetic verification:
 
 ```
 python3 -m unittest discover -s provider-broker -p 'test_*.py' -v
-python3 -m py_compile provider-broker/*.py
+python3 -m py_compile apps/provider-broker/*.py
 ```
 
 Tests start only an owned fake executable in disposable directories, including
@@ -203,7 +203,7 @@ run at a time. Core writes and reads stream-JSON on the socket itself, so no
 question or answer passes the manager. CI has no pinned Claude, so whoever
 releases a package runs as root: `ORKESTR_PINNED_CLAUDE=<path>
 ORKESTR_BROKER_PACKAGE=<package> PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B
-provider-broker/test_codex_service_managed_voice_ask.py`. Its API is a local fake.
+apps/provider-broker/test_codex_service_managed_voice_ask.py`. Its API is a local fake.
 
 ### Session roles
 

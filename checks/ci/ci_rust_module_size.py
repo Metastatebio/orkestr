@@ -10,8 +10,8 @@ import sys
 
 LIMIT = 25
 ROOTS = ("apps/", "core/", "crates/", "ui/")
-SCANNER = "tools/ci_rust_module_size.py"
-ALLOWLIST = "tools/rust-module-sizes.json"
+SCANNER = "checks/ci/ci_rust_module_size.py"
+ALLOWLIST = "checks/ci/rust-module-sizes.json"
 
 
 def git(*args):

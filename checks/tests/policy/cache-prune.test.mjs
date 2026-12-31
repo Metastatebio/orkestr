@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 
-const workflow = parse(fs.readFileSync(new URL("../../.github/workflows/cache-prune.yml", import.meta.url), "utf8"));
+const workflow = parse(fs.readFileSync(new URL("../../../.github/workflows/cache-prune.yml", import.meta.url), "utf8"));
 const script = workflow.jobs.prune.steps[0].run;
 const gb = 1024 ** 3;
 const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString();

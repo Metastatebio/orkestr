@@ -16,11 +16,11 @@ import uuid
 import threading
 import queue
 
-ROOT=Path(__file__).resolve().parents[2]
+ROOT=Path(__file__).resolve().parents[4]
 
 
 def publisher_module():
-    path=ROOT/'provider-broker';sys.path.insert(0,str(path))
+    path=ROOT / 'apps/provider-broker';sys.path.insert(0,str(path))
     try:
         from codex_service import manager_service_peer
         return manager_service_peer

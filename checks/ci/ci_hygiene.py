@@ -13,8 +13,8 @@ import subprocess
 import sys
 
 
-POLICY = "ci/hygiene"
-SCANNER = "tools/ci_hygiene.py"
+POLICY = "checks/ci/hygiene"
+SCANNER = "checks/ci/ci_hygiene.py"
 EXTENSIONS = {
     ".rs": "rust", ".py": "python", ".pyi": "python", ".pyw": "python",
     ".ts": "web", ".tsx": "web", ".mts": "web", ".cts": "web",
@@ -26,7 +26,8 @@ RETIRED = (
     "apps/cli", "apps/ios", "apps/launcher", "apps/web", "charts",
     "crates/orkestr-demo", "examples", "packages", "schemas", "test", "v2",
     "angular.json", ".puppeteerrc.cjs", "README.v1.md", "tsconfig.server.json",
-    "docker-entrypoint.sh", "ci/ios-simulator.yml.proposed",
+    "docker-entrypoint.sh", "ci", "compat", "migration", "provider-broker", "scripts",
+    "skills", "tests", "tools", "transports",
 )
 DATE_STAMP = re.compile(r"(?<![0-9])[0-9]{8}(?![0-9])")
 BACKUP = re.compile(r"\.(?:bak|orig|before(?:-[^/]*)?)$", re.IGNORECASE)
@@ -229,7 +230,7 @@ def main():
         # On the adoption PR and its integration push, derive the allowance
         # from the pre-hygiene tree and start from the strict Rust CI baseline.
         original = regular_blobs(base)
-        before_allowlist = findings(original, original, placement)
+        before_allowlist = follow_renames(findings(original, original, placement), renamed_paths(base, head))
         before_lint = dict.fromkeys(LINTERS, 0)
 
     changed = {os.fsdecode(path) for path in git(

@@ -6,7 +6,7 @@ import unittest
 from protocol import CLIPPED_NOTE, MAX_OUTPUT_FRAME, MAX_REPLY_BYTES, Refused, clip_utf8, encode
 from test_protocol import opened, ready, request, turn
 
-RUNTIME_TEXTS = (pathlib.Path(__file__).resolve().parent.parent
+RUNTIME_TEXTS = (pathlib.Path(__file__).resolve().parents[2]
                  / "crates/contracts/src/conversation_settings.rs")
 
 

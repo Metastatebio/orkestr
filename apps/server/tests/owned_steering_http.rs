@@ -5,7 +5,7 @@ fn steering_is_scoped_durable_and_never_replayed_after_uncertainty() {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/owned_steering_http.py"
+            "/../../checks/tests/owned_steering_http.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .env_clear()

@@ -10,9 +10,11 @@ import unittest
 import uuid
 import shutil
 
-from v2.compat.v1_runtime.rust_client import ClientError
-from v2.compat.v1_runtime.service_session_cache import ServiceSessionCache
-from v2.compat.v1_runtime.tests.test_provision_service_credential import Peer, OWNER, SOURCE, SECRET
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from runtime.rust_client import ClientError
+from runtime.service_session_cache import ServiceSessionCache
+from test_provision_service_credential import Peer, OWNER, SOURCE, SECRET
 
 
 @unittest.skipUnless(os.geteuid()==0,"Root-published service peer fixture")
@@ -24,7 +26,7 @@ class CacheTests(unittest.TestCase):
         self.key.write_text(json.dumps({"service_token": SECRET}))
         self.key.chmod(0o600)
         self.cache = self.private / "cache.json"
-        from v2.compat.tests.peer_test_fixture import CorePeer
+        from peer_test_fixture import CorePeer
         self.server=CorePeer(self.root,Peer)
         descriptor=self.server.publish()
         self.options = dict(origin="https://example.test",

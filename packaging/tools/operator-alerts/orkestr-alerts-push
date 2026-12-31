@@ -5,8 +5,9 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from compat.operator_alerts_client import REQUEST_MAX, push
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "service-client")]
+from operator_alerts_client import REQUEST_MAX, push
 
 
 def main():

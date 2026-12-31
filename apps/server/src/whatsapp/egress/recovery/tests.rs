@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../../tests/contracts/whatsapp/v1/egress/recovery.json"
+        "../../../../../../checks/tests/contracts/whatsapp/v1/egress/recovery.json"
     ))
     .expect("recovery fixture")
 }

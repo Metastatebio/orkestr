@@ -27,7 +27,8 @@ const ACCOUNT: &str = "synthetic-account";
 const PEER: &str = "synthetic-peer";
 pub(super) const OWNER: &str = "owner-sender";
 const MEMBER: &str = "member-sender";
-const FIXTURE: &str = include_str!("../../../../tests/contracts/whatsapp/v1/egress/ingress.json");
+const FIXTURE: &str =
+    include_str!("../../../../checks/tests/contracts/whatsapp/v1/egress/ingress.json");
 
 fn relay() -> RelaySettings {
     RelaySettings {

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 #[test]
 fn send_and_media_frames_follow_frozen_exchange() {
     let fixture: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../../../tests/contracts/whatsapp/v1/exchange.json"
+        "../../../../../checks/tests/contracts/whatsapp/v1/exchange.json"
     ))
     .unwrap();
     let mut sends = 0;

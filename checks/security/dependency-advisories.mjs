@@ -16,7 +16,7 @@ export async function verifySnapshot(root, commit, policyCommit) {
     if (!(await fs.lstat(path.join(root, file))).isFile()) throw new Error("scan_regular_file_required");
     git(root, ["diff", "--no-ext-diff", "--no-textconv", "--exit-code", commit, "--", file]);
   }
-  if (git(policyRoot, ["status", "--porcelain", "--", "scripts/security/dependency-*"])) throw new Error("dirty_scanner_policy");
+  if (git(policyRoot, ["status", "--porcelain", "--", "checks/security/dependency-*"])) throw new Error("dirty_scanner_policy");
 }
 
 export async function osvJson(route, body, { fetchImpl = fetch, timeoutMs = 20000 } = {}) {

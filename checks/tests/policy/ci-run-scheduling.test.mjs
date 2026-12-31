@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 
-const load = (name) => parse(fs.readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8"));
+const load = (name) => parse(fs.readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8"));
 
 // Subset of the GitHub Actions expression language used by these workflows:
 // literals, property paths, ! == != && || and parentheses, format() and the

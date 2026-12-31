@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import type { GroupMember } from '../../../tests/contracts/whatsapp/v1/group-bindings.mjs';
+import type { GroupMember } from '../../../checks/tests/contracts/whatsapp/v1/group-bindings.mjs';
 import { record, stableId, wireId } from './wire.mjs';
 
 export const GROUP_JOURNAL_FORMAT = 'orkestr-whatsapp-group-journal-v1';

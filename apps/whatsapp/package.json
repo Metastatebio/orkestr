@@ -6,7 +6,7 @@
   "exports": "./dist/transports/whatsapp-web/src/index.mjs",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "tsc && node patch-library.mjs",
+    "build": "rm -rf dist && tsc && mkdir dist/transports && mv dist/apps/whatsapp dist/transports/whatsapp-web && node patch-library.mjs",
     "test": "node --test --test-timeout=120000 dist/transports/whatsapp-web/tests/*.test.mjs",
     "start": "node dist/transports/whatsapp-web/src/main.mjs"
   },

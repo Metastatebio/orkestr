@@ -182,7 +182,7 @@ mod tests {
     use std::path::Path;
 
     const FIXTURE: &str =
-        include_str!("../../../../tests/contracts/whatsapp/v1/group-exchange.json");
+        include_str!("../../../../checks/tests/contracts/whatsapp/v1/group-exchange.json");
 
     #[test]
     fn whatsapp_group_schema_matches_rust() {

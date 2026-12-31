@@ -8,16 +8,14 @@ and placement rules from the base commit.
 
 ## Placement
 
-The map in [placement.json](placement.json) combines the targets from
-[ADR 0002](../../docs/architecture/0002-language-policy.md) with the current
-paths identified by `git ls-tree -d --name-only HEAD` and
-`git ls-files '*.rs' '*.py' '*.pyi' '*.ts' '*.tsx' '*.js' '*.mjs' '*.cjs'`.
+[placement.json](placement.json) says where source files of a language may be, following
+[ADR 0002](../../../docs/architecture/0002-language-policy.md).
 
-| Language | Current paths retained during migration |
+| Language | Folders |
 | --- | --- |
-| Rust | `apps/` and `crates/` for the workspace that is moving into `core/` and `ui/` |
-| Python | `provider-broker/` for the broker, `compat/` for the adapter, `tools/` for CLI tools, `packaging/` for distribution, `migration/` for release operations, and `checks/` and `tests/` for test harnesses |
-| TypeScript and JavaScript | Test harnesses under `apps/ui/tests/`, `checks/`, `ci/`, and `tests/`. The product leaf is `transports/whatsapp-web/`. It had no source in the adoption tree. |
+| Rust | `apps/` and `crates/` |
+| Python | `apps/provider-broker/`, `packaging/` with its tools, and `checks/` |
+| TypeScript and JavaScript | `apps/whatsapp/`, the desk page and tests of `apps/ui/`, and `checks/` |
 
 The guard also checks the 50-line shell limit, dated path segments, backups,
 generated output and retired paths. It flags
@@ -45,7 +43,7 @@ Run the check locally with committed changes, using the integration commit
 that your candidate is based on.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B tools/ci_hygiene.py origin/integration HEAD
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B checks/ci/ci_hygiene.py origin/integration HEAD
 ```
 
 Omit the candidate commit to print the full inventory for the specified
@@ -60,7 +58,7 @@ aggregate check. The repository has no configured Ruff or Pyflakes check.
 
 ## Header history
 
-`tools/ci_doc_history.py` reads the leading header block of every tracked
+`checks/ci/ci_doc_history.py` reads the leading header block of every tracked
 source file outside `vendor/`, `docs/`, test and fixture paths. A header
 states what the file does now. It does not carry ticket or pull request ids,
 dates, `POC`, `parallel run`, `temporary`, `interim`, `shim`, `phase N`,
@@ -74,4 +72,4 @@ appear.
 may only shrink. An entry whose header no longer matches the rule, or whose
 header text changed while it still matches, fails the check. New files get no
 entry. Run the check from the repository root with
-`python3 -I -S -B tools/ci_doc_history.py`.
+`python3 -I -S -B checks/ci/ci_doc_history.py`.

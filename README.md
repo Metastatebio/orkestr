@@ -19,22 +19,18 @@ The [setup guide](docs/v2/local-docker-account-setup.md) has the details.
 
 ## How it is built up
 
-| Part | Folder | What it does |
-|---|---|---|
-| Core | [apps/server](apps/server), [crates](crates) | Rust server. Holds all state in SQLite and makes the decisions. |
-| Web app | [apps/ui](apps/ui) | Browser interface, served by Core. |
-| Provider broker | [provider-broker](provider-broker) | Python service. Starts Codex and Claude in isolation. |
-| WhatsApp | [transports](transports) | Node service. Connects WhatsApp to Core. |
-| Packaging | [packaging](packaging) | Docker image and native bundles. |
-| Tools | [tools](tools) | Command line tools that agents use on a host, and a few CI scripts. |
-| Service client | [compat](compat) | Python client with which host tools call Core. |
-| Tests | [tests](tests), [ci](ci), [checks](checks) | Whole-system tests, browser checks, and shared sample data. |
-| Scans | [scripts](scripts) | Security scans that CI runs. |
-| Docs | [docs](docs) | Guides and design notes. |
-
-[vendor](vendor) holds one patched SQLite driver, [skills](skills) one skill for
-agents, and [migration](migration) the old timer import from the first version.
-The folders are being sorted into fewer, clearer ones.
+| Folder | What is in it |
+|---|---|
+| [apps/server](apps/server) | Core, the Rust server. Holds all state in SQLite and makes the decisions. |
+| [apps/ui](apps/ui) | The web app, served by Core. |
+| [apps/provider-broker](apps/provider-broker) | Python service that starts Codex and Claude in isolation. |
+| [apps/whatsapp](apps/whatsapp) | Node service that connects WhatsApp to Core. |
+| [crates](crates) | Rust libraries of Core: contracts, storage, runtime, mail. |
+| [packaging](packaging) | Docker image, packages, and the command line tools for a host. |
+| [checks](checks) | Tests of the whole system, browser checks and security scans. |
+| [docs](docs) | Guides and design notes. |
+| [vendor](vendor) | One patched SQLite driver. |
+| [.github](.github) | CI workflows, contributing and security notes. |
 
 More: [contributing](.github/CONTRIBUTING.md), [security](.github/SECURITY.md),
 [docs](docs/README.md).

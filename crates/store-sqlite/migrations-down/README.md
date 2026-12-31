@@ -51,5 +51,5 @@ A human reviews both directions and the guards, including where the application
 records use of the new feature. The checksum proves byte identity. The release
 train separately verifies rollback safety against the checkpoint and live
 database. The worked [0128 fixture](
-../../../tools/tests/fixtures/migration_pins/0128_ledger_run_plans.down.sql)
+../../../packaging/tools/tests/fixtures/migration_pins/0128_ledger_run_plans.down.sql)
 uses an empty-table guard and stays outside the release inventory.

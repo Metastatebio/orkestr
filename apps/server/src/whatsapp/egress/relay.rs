@@ -759,7 +759,7 @@ mod tests {
     use serde_json::{json, Value};
 
     const FIXTURE: &str =
-        include_str!("../../../../../tests/contracts/whatsapp/v1/egress/relay.json");
+        include_str!("../../../../../checks/tests/contracts/whatsapp/v1/egress/relay.json");
 
     /// A fixture text: a literal, a list of parts, or `{"repeat": spec, "times": n}`.
     fn expand(spec: &Value) -> String {

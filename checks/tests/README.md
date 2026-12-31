@@ -6,7 +6,6 @@ Cross-component Python tests (execution, identity, intake, boundaries), policy t
 
 ## Entry points
 
-- `run_adapter_tests.py` (adapter runner)
 - `check_boundaries.py`
 - `contracts/`, `policy/`
 
@@ -21,4 +20,4 @@ Depends on: Python standard library, Node 22. Used by: CI.
 
 ## How to test
 
-`python3 tests/check_boundaries.py` and `python3 -I -S -B -m unittest discover -s tests`
+`python3 checks/tests/check_boundaries.py` and `python3 -I -S -B -m unittest discover -s checks/tests`

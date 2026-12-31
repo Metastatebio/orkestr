@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { validateWorkflow, actionPins, awsRunnerSelections, checkWorkflows, publishRunAllowed } from "../../scripts/security/workflow-policy.mjs";
+import { validateWorkflow, actionPins, awsRunnerSelections, checkWorkflows, publishRunAllowed } from "../../security/workflow-policy.mjs";
 
 const fixture = `on: [pull_request, push]
 permissions: {contents: read}
@@ -174,7 +174,7 @@ test("publish run allowlist accepts docker/builtins only", () => {
 });
 
 test("the image gate depends on the native candidates and publishing remains tag-only", async () => {
-  const read = async name => parse(await fs.readFile(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8"));
+  const read = async name => parse(await fs.readFile(new URL(`../../../.github/workflows/${name}`, import.meta.url), "utf8"));
   const image = await read("v2-image.yml");
   assert.deepEqual(image.jobs.image.needs, ["queue", "linux-image-amd64", "linux-image-arm64"]);
   assert.match(image.jobs.image.steps[0].run, /test "\$AMD64" = success/);
@@ -186,7 +186,7 @@ test("the image gate depends on the native candidates and publishing remains tag
 });
 
 test("both native image jobs preview the same dependency layers they publish", async () => {
-  const image = parse(await fs.readFile(new URL("../../.github/workflows/v2-image.yml", import.meta.url), "utf8"));
+  const image = parse(await fs.readFile(new URL("../../../.github/workflows/v2-image.yml", import.meta.url), "utf8"));
   for (const name of ["linux-image-amd64", "linux-image-arm64"]) {
     const steps = image.jobs[name].steps;
     const preview = steps.find(step => step.with?.["cache-to"]?.startsWith("type=local,"));
@@ -202,16 +202,16 @@ test("both native image jobs preview the same dependency layers they publish", a
 });
 
 test("all repository workflows satisfy policy and retain readable version annotations", async () => {
-  const directory = new URL("../../.github/workflows/", import.meta.url);
+  const directory = new URL("../../../.github/workflows/", import.meta.url);
   assert.equal((await checkWorkflows(fileURLToPath(directory))).ok, true);
   const ci = await fs.readFile(new URL("ci.yml", directory), "utf8");
   for (const line of ci.split("\n").filter(line => /uses:/.test(line))) assert.match(line, /@[a-f0-9]{40} # v\d+\.\d+\.\d+/);
-  assert.match(ci, /run: node scripts\/security\/workflow-policy\.mjs/);
+  assert.match(ci, /run: node checks\/security\/workflow-policy\.mjs/);
 });
 
 test("proposed landing contract preserves scans and requires durable evidence gates", async () => {
-  const contract = JSON.parse(await fs.readFile(new URL("../../.github/dependency-required-checks.json", import.meta.url), "utf8"));
-  const workflow = parse(await fs.readFile(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"));
+  const contract = JSON.parse(await fs.readFile(new URL("../../../.github/dependency-required-checks.json", import.meta.url), "utf8"));
+  const workflow = parse(await fs.readFile(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8"));
   assert.equal(contract.state, "proposed-not-applied", "a repository file cannot attest live enforcement");
   for (const check of ["secret-scan", "secret-policy", "dependency-policy"]) {
     assert.ok(contract.requiredChecks.includes(check));
@@ -251,12 +251,12 @@ test("proposed landing contract preserves scans and requires durable evidence ga
     assert.equal(publisher.if, "${{ always() }}");
     assert.equal(publisher.with["if-no-files-found"], "error");
   }
-  for (const file of ["ci/browser-dependencies/package.json", "ci/browser-dependencies/package-lock.json", "transports/whatsapp-web/package.json", "transports/whatsapp-web/package-lock.json", "Cargo.lock", ".github/workflows/**", "scripts/security/**"])
+  for (const file of ["checks/ci/browser-dependencies/package.json", "checks/ci/browser-dependencies/package-lock.json", "apps/whatsapp/package.json", "apps/whatsapp/package-lock.json", "Cargo.lock", ".github/workflows/**", "checks/security/**"])
     assert.ok(contract.protectedPolicyPaths.includes(file));
 });
 
 test("secret scanning executes immutable base policy, not candidate scanner or suppressions", async () => {
-  const source = await fs.readFile(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const source = await fs.readFile(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const job = parse(source).jobs["secret-scan"];
   assert.equal(job.env.POLICY_REF, "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}");
   assert.equal(job.env.SCAN_BASE, "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}");
@@ -267,10 +267,11 @@ test("secret scanning executes immutable base policy, not candidate scanner or s
   assert.equal(checkout.with["persist-credentials"], false);
   const run = job.steps.find(step => step.name === "Pinned redacted secret scan").run;
   assert.ok(job.steps.indexOf(checkout) < job.steps.findIndex(step => step.run === run));
-  assert.match(run, /node \.secret-policy\/scripts\/security\/secret-scan\.mjs/);
+  assert.match(run, /security=\.secret-policy\/checks\/security\n/);
+  assert.match(run, /node "\$security\/secret-scan\.mjs"/);
   assert.match(run, /--repository "\$GITHUB_WORKSPACE"/);
   assert.match(run, /--target-ref HEAD --expected-commit "\$SCAN_COMMIT"/);
-  assert.doesNotMatch(run, /node scripts\/security\/secret-scan|\|\||continue-on-error/);
+  assert.doesNotMatch(run, /node (?:scripts|checks)\/security\/secret-scan|\|\||continue-on-error/);
   assert.match(run, /sha256sum --check --status/);
 });
 

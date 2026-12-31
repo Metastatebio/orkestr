@@ -1,7 +1,11 @@
-# scripts
+# security
 
-- `security/`: dependency, secret and workflow checks. CI runs them, and they fail closed.
+Scans for secrets, vulnerable dependencies and unsafe workflows. CI runs them, and they fail closed.
+A pull request is checked with the scanner of its base commit, never with its own.
+
+- `secret-scan.mjs`: secrets in new commits, with `gitleaks.toml` and the reviewed findings.
+- `dependency-*.mjs`, `cargo-*.mjs`: known vulnerabilities in npm and Cargo lock files.
+- `workflow-policy.mjs`: what a GitHub workflow may do.
 - `oss-boundary-check.mjs`: rejects secrets and private paths in the public tree.
-- `resource-lifecycle-watchdog.mjs`: memory and idle-desk policy, with its installer.
 
-Test with `node --test tests/policy/*.test.mjs` and `node scripts/security/workflow-policy.mjs`.
+Test with `node --test checks/tests/policy/*.test.mjs`.

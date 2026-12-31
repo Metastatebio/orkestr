@@ -1,4 +1,4 @@
-//! Files a running Deep turn attaches to its own reply (agent tool `tools/reply_attach.py`).
+//! Files a running Deep turn attaches to its own reply (agent tool `packaging/tools/reply_attach.py`).
 //! Routes are relative to the API root.
 
 // Grant holder (header `x-orkestr-agent-timer-grant`, the conversation's agent grant; machine

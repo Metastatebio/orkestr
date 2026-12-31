@@ -2,7 +2,7 @@
 from pathlib import Path
 import tomllib
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 allowed = {
     "contracts": {"serde", "uuid"},
     "application": {"orkestr-v2-contracts", "async-trait"},

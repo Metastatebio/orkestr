@@ -6,7 +6,7 @@ import socket
 import threading
 import time
 
-from . import service_client
+import service_client
 
 CONFIG = "/etc/orkestr-operator-alerts/client.json"
 CREDENTIAL = "/etc/orkestr-operator-alerts/credential.json"

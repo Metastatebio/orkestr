@@ -2,7 +2,7 @@ name: Repository hygiene
 
 on:
   pull_request:
-    branches: [integration, 'ork-921/w4-02-mail-acceptance']
+    branches: [integration]
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
@@ -34,7 +34,7 @@ jobs:
       - name: Check changed paths and baseline files
         run: |
           git merge-base --is-ancestor "$DIFF_BASE" "$CANDIDATE"
-          scanner=tools/ci_hygiene.py
+          scanner=checks/ci/ci_hygiene.py
           if git cat-file -e "$DIFF_BASE:$scanner" 2>/dev/null; then
             git show "$DIFF_BASE:$scanner" > "$RUNNER_TEMP/ci_hygiene.py"
           else
@@ -46,7 +46,7 @@ jobs:
         run: python3 -I -S -B -m unittest discover -s checks/acceptance -p test_ci_hygiene.py -v
       - name: Limit Rust module directory size
         run: |
-          scanner=tools/ci_rust_module_size.py
+          scanner=checks/ci/ci_rust_module_size.py
           if git cat-file -e "$DIFF_BASE:$scanner" 2>/dev/null; then
             git show "$DIFF_BASE:$scanner" > "$RUNNER_TEMP/ci_rust_module_size.py"
           else
@@ -55,7 +55,7 @@ jobs:
           python3 -I -S -B "$RUNNER_TEMP/ci_rust_module_size.py" "$DIFF_BASE" "$CANDIDATE"
       - name: Check file headers describe current purpose
         run: |
-          scanner=tools/ci_doc_history.py
+          scanner=checks/ci/ci_doc_history.py
           if git cat-file -e "$DIFF_BASE:$scanner" 2>/dev/null; then
             git show "$DIFF_BASE:$scanner" > "$RUNNER_TEMP/ci_doc_history.py"
           else

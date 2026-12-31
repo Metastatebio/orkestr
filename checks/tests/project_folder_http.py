@@ -24,8 +24,8 @@ import threading
 from types import SimpleNamespace
 import urllib.request
 
-TREE = Path(os.environ.get('ORKESTR_PROJECT_TREE') or Path(__file__).resolve().parents[1])
-sys.path.insert(0, str(TREE / 'tests'))
+TREE = Path(os.environ.get('ORKESTR_PROJECT_TREE') or Path(__file__).resolve().parents[2])
+sys.path.insert(0, str(TREE / 'checks/tests'))
 import identity_split_host_http as host
 from identity_split_service_http import GID, UID, Rehearsal, wait
 from codex_bounded.trust import digest
@@ -205,7 +205,7 @@ class ProjectRehearsal(host.HostRehearsal):
             os.chown(root / folder, 0, GID)
         for name in names:
             folder, file = name.split('/')
-            source = TREE / 'provider-broker' / ('' if folder == 'broker' else folder) / file
+            source = TREE / 'apps/provider-broker' / ('' if folder == 'broker' else folder) / file
             shutil.copyfile(source, root / name)
             (root / name).chmod(0o550 if file == 'supervisor.py' else 0o440); os.chown(root / name, 0, GID)
         (root / 'server').unlink(); shutil.copyfile(self.binary, root / 'server')

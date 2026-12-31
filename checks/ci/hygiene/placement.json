@@ -1,33 +1,20 @@
 {
   "rust": [
     "apps",
-    "core",
     "crates"
   ],
   "python": [
-    "acceptance",
-    "broker",
+    "apps/provider-broker",
+    "apps/server/src/whatsapp/tables",
     "checks",
-    "cli",
-    "compat",
-    "core/crates/orkestr-runtime/src/containment/tests",
-    "core/crates/orkestr-runtime/src/execution/claude_pump/control/tests",
     "crates/orkestr-runtime/src/containment/tests",
     "crates/orkestr-runtime/src/execution/claude_pump/control/tests",
-    "distribution",
-    "migration",
-    "packaging",
-    "provider-broker",
-    "release",
-    "tests",
-    "tools"
+    "packaging"
   ],
   "web": [
     "apps/ui/assets",
     "apps/ui/tests",
-    "checks",
-    "ci",
-    "tests",
-    "transports/whatsapp-web"
+    "apps/whatsapp",
+    "checks"
   ]
 }

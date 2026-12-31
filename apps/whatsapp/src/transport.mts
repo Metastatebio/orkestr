@@ -3,10 +3,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type {
   Attachment, DispatchState, EnvelopeV1Failure, EnvelopeV1InboundEvent, EnvelopeV1Receipt,
   EnvelopeV1Send, EnvelopeV1Session, FailureCode, MediaKind, Quote, Scope, SessionState, SkippedAttachment,
-} from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
+} from '../../../checks/tests/contracts/whatsapp/v1/bindings.mjs';
 import type {
   GroupEnvelopeV1GroupCommand, GroupEnvelopeV1GroupResult, GroupResult,
-} from '../../../tests/contracts/whatsapp/v1/group-bindings.mjs';
+} from '../../../checks/tests/contracts/whatsapp/v1/group-bindings.mjs';
 import type { AckCorrelations, SendCorrelation } from './ack-correlations.mjs';
 import type { CorePort } from './core-peer.mjs';
 import type { GroupJournal } from './group-journal.mjs';

@@ -39,8 +39,8 @@ and the Python compatibility adapter retires.
 | Files | Target directories |
 |---|---|
 | Rust | `core/`, `ui/`, including their Rust tests |
-| Python | `broker/`, `cli/`, `release/`. In `distribution/` and `tests/`, Python supports release, CLI or cross-component test work |
-| TypeScript | `transports/whatsapp-web/`, including its tests |
+| Python | `broker/`, `cli/`, `release/`. In `distribution/` and `checks/tests/`, Python supports release, CLI or cross-component test work |
+| TypeScript | `apps/whatsapp/`, including its tests |
 | JavaScript modules | Cross-component test harnesses for new files. Existing browser and build glue stays limited to interop during migration |
 | Shell | Glue of at most 50 lines for new scripts. Substantial tooling belongs in the relevant Python or Rust area |
 

@@ -4,7 +4,7 @@
 Only the leading comment or docstring block of tracked source files is read.
 A header may mention a retiring file's past only on a line that starts with
 `Retires: W<n>-<nn>`. Existing exceptions live in
-ci/hygiene/doc-history-allowlist.json as sorted [path, header sha256] pairs and
+checks/ci/hygiene/doc-history-allowlist.json as sorted [path, header sha256] pairs and
 may only shrink: an entry whose header no longer matches the rule, or whose
 header text changed, fails until it is removed.
 """
@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import PurePosixPath
 
-ALLOWLIST = "ci/hygiene/doc-history-allowlist.json"
+ALLOWLIST = "checks/ci/hygiene/doc-history-allowlist.json"
 SUFFIXES = {".rs", ".py", ".pyi", ".mjs", ".js", ".cjs", ".ts", ".tsx", ".sh"}
 SKIPPED_DIRS = {"vendor", "docs", "test", "tests", "fixtures", "acceptance"}
 RETIRES = re.compile(r"^Retires: W[0-9]-[0-9]{2}(?:/W[0-9]-[0-9]{2})*\b")

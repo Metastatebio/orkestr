@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../../tests/contracts/whatsapp/v1/egress/inrun.json"
+        "../../../../../../checks/tests/contracts/whatsapp/v1/egress/inrun.json"
     ))
     .expect("inrun fixture")
 }

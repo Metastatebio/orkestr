@@ -10,8 +10,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from v1_runtime.rust_client import RustSession, ClientError
-from v1_runtime.service_peer import Binding
+from runtime.rust_client import RustSession, ClientError
+from runtime.service_peer import Binding
 from peer_test_fixture import CorePeer
 from test_service_client import OWNER
 

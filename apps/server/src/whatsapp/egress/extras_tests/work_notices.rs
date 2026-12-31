@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 const FIXTURE: &str =
-    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/work_notices.json");
+    include_str!("../../../../../../checks/tests/contracts/whatsapp/v1/egress/work_notices.json");
 
 fn page(conversation: &str, rows: &Value) -> Value {
     json!({"conversation_id": conversation, "rows": rows})

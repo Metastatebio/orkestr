@@ -4,8 +4,8 @@ import { isAbsolute } from 'node:path';
 import { connect, type ConnectionOptions, type TLSSocket } from 'node:tls';
 import { TextDecoder } from 'node:util';
 import { groupCommand, MAX_CONTROL_BYTES, MAX_MEDIA_BYTES, record, validateEnvelope } from './wire.mjs';
-import type { EnvelopeV1Send } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
-import type { GroupEnvelopeV1GroupCommand } from '../../../tests/contracts/whatsapp/v1/group-bindings.mjs';
+import type { EnvelopeV1Send } from '../../../checks/tests/contracts/whatsapp/v1/bindings.mjs';
+import type { GroupEnvelopeV1GroupCommand } from '../../../checks/tests/contracts/whatsapp/v1/group-bindings.mjs';
 
 /** A frame Core writes without expecting a response: a v1 `send` or a `group_command`. */
 export type CoreCommand = EnvelopeV1Send | GroupEnvelopeV1GroupCommand;

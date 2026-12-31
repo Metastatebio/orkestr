@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn footer_quota_lines_match_the_legacy_relay() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../tests/contracts/whatsapp/v1/rendering-baseline.json"
+            "../../../../checks/tests/contracts/whatsapp/v1/rendering-baseline.json"
         ))
         .unwrap();
         let snapshot: Snapshot =

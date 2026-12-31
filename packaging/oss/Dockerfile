@@ -50,7 +50,7 @@ FROM tooling AS dependencies
 ENV RUSTUP_TOOLCHAIN=1.99.1
 COPY --from=dependency-inputs /dependency-inputs /dependencies
 RUN cd /dependencies && cargo fetch --locked \
-    && npm --prefix /dependencies/ci/browser-dependencies ci --ignore-scripts --no-audit --no-fund
+    && npm --prefix /dependencies/checks/ci/browser-dependencies ci --ignore-scripts --no-audit --no-fund
 
 # Compile every locked registry and vendored dependency once, from stub workspace
 # sources, with the exact cargo invocations build.py and bundle.sh use later. The
@@ -79,7 +79,7 @@ RUN find /src -path /src/vendor -prune -o -type f \( -name main.rs -o -name buil
 FROM dependencies AS build
 COPY --from=dependency-build /build/target /build/target
 COPY --from=source /src /src
-RUN cp -a /dependencies/ci/browser-dependencies/node_modules /src/node_modules \
+RUN cp -a /dependencies/checks/ci/browser-dependencies/node_modules /src/node_modules \
     && python3 -I -S -B /src/packaging/oss/build.py \
     && rm -rf /src/node_modules /build/target
 

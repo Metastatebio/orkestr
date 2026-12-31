@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { scannerLogOptions } from "../../scripts/security/secret-scan.mjs";
+import { scannerLogOptions } from "../../security/secret-scan.mjs";
 
 const marker = "EXAMPLE_MERGE_ONLY_NO_SECRET";
 

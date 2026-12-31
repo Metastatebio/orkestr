@@ -105,7 +105,7 @@ class BoundedImportClosureTests(unittest.TestCase):
 
     def test_bounded_packages_import_with_only_their_shipped_modules(self):
         source = Path(__file__).resolve().parent
-        with patch.object(sys, "path", [str(source.parent / "packaging"), *sys.path]):
+        with patch.object(sys, "path", [str(source.parents[1] / "packaging"), *sys.path]):
             from selected_codex import entrypoint
             from selected_codex_roles import launcher
 

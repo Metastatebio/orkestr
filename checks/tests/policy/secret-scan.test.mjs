@@ -6,8 +6,8 @@ import { writeFileSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { minimizeFindings, scannerRelease, scanRepository, applyReviewedFindings } from "../../scripts/security/secret-scan.mjs";
-import { createEvidence } from "../../scripts/security/secret-scan-evidence.mjs";
+import { minimizeFindings, scannerRelease, scanRepository, applyReviewedFindings } from "../../security/secret-scan.mjs";
+import { createEvidence } from "../../security/secret-scan-evidence.mjs";
 
 test("secret evidence excludes matches, values, messages, authors and original fingerprints", () => {
   const finding = { Commit: "a".repeat(40), File: "example.js", RuleID: "example-rule", StartLine: 2,

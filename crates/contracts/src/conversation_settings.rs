@@ -21,7 +21,7 @@ pub const NO_FINAL_NOTE: &str = "(Ended without a final answer; last update:)";
 /// same way that asks nothing (`send_message_to_user_async`) is not repeated.
 pub const OPEN_QUESTIONS_HEADING: &str = "\u{2753} Questions asked during this turn:";
 /// Ends a reply cut at the progress bound. The provider broker appends the
-/// same text to a cut Claude reply (`provider-broker/protocol.py`).
+/// same text to a cut Claude reply (`apps/provider-broker/protocol.py`).
 pub const CLIPPED_NOTE: &str =
     "\n\n(Reply cut at the 32 KB message limit; the rest was not delivered. Ask for it as a file.)";
 

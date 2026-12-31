@@ -7,7 +7,7 @@ are changed by this control, and it never invokes `npm audit fix`.
 
 ## Scanner and evidence
 
-The zero-dependency Node scanner is versioned in `scripts/security/`. It uses
+The zero-dependency Node scanner is versioned in `checks/security/`. It uses
 only the [OSV v1 API](https://google.github.io/osv.dev/post-v1-querybatch/),
 querying exact public npm names/versions in batches and fetching advisory details
 by ID. Pagination is exhaustive or fails closed. Network errors, unexpected
@@ -51,7 +51,7 @@ disable credential persistence; workflow permissions are read-only.
   no wildcards, indefinite grants or automatic extension. Expired/invalid
   entries fail the entire gate. Critical exceptions should be limited to
   24 hours and require explicit risk acceptance. Initial exception set is empty.
-- Exceptions for Rust crates (`scripts/security/cargo-policy.json`) follow the
+- Exceptions for Rust crates (`checks/security/cargo-policy.json`) follow the
   same rules with a maximum of 30 days. They wait for an upstream release or a
   port, and a weekly date only renewed the same decision. A new advisory has no
   entry and still blocks at once.

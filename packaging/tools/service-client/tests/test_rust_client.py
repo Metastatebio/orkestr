@@ -11,8 +11,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from v2.compat.v1_runtime import rust_client as client_module
-from v2.compat.v1_runtime.rust_client import ClientError, RustClient, RustSession
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from runtime import rust_client as client_module
+from runtime.rust_client import ClientError, RustClient, RustSession
 
 OWNER = "00000000-0000-4000-8000-000000000001"
 CONVERSATION = "00000000-0000-4000-8000-000000000002"

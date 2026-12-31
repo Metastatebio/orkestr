@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 
 TOOLS = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('operator_alert_pins', TOOLS / 'operator-alerts/pins.py')
+SPEC = importlib.util.spec_from_file_location('operator_alert_pins', TOOLS / 'pins.py')
 PINS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PINS)
 

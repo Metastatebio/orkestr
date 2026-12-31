@@ -49,7 +49,7 @@ class ServiceOnlyTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree,self.root)
         self.runtime=self.root/'runtime';self.runtime.mkdir(mode=0o700);pins={}
         for name in m.RUNTIME_FILES:
-            target=self.runtime/name;shutil.copyfile(ROOT/'v1_runtime'/name,target);target.chmod(0o400)
+            target=self.runtime/name;shutil.copyfile(ROOT/'runtime'/name,target);target.chmod(0o400)
             pins[name]=hashlib.sha256(target.read_bytes()).hexdigest()
         self.key=self.root/'key';self.key.write_text(json.dumps({'service_token':'c'*64}));self.key.chmod(0o600)
         from peer_test_fixture import CorePeer

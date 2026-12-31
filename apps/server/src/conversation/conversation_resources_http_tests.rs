@@ -15,7 +15,7 @@ const ORIGIN: &str = "http://127.0.0.1:19882";
 #[tokio::test]
 async fn whatsapp_rendering_baseline_preserves_settings_render_outcomes() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/contracts/whatsapp/v1/rendering-baseline.json"
+        "../../../../checks/tests/contracts/whatsapp/v1/rendering-baseline.json"
     ))
     .unwrap();
     let case = case().await;

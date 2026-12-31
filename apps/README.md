@@ -2,16 +2,18 @@
 
 ## Purpose
 
-Deployable Rust applications: Core (`server`) and the web app (`ui`). Shared libraries live in `crates/`.
+The programs of Orkestr. Shared Rust libraries live in `crates/`.
 
 ## Entry points
 
 - `server/` (binary `orkestr-v2-server`)
 - `ui/` (binary `orkestr-v2-ui`, WebAssembly bundle)
+- `provider-broker/` (Python, starts Codex and Claude in isolation)
+- `whatsapp/` (Node, connects WhatsApp to Core)
 
 ## Depends on / used by
 
-Depends on: `crates/*`. Used by: `packaging/`, `checks/`, `ci/`.
+Depends on: `crates/*`. Used by: `packaging/`, `checks/`.
 
 ## Invariants
 
@@ -20,4 +22,4 @@ Depends on: `crates/*`. Used by: `packaging/`, `checks/`, `ci/`.
 
 ## How to test
 
-`cargo test --locked -p orkestr-v2-server -p orkestr-v2-ui`
+`cargo test --locked -p orkestr-v2-server -p orkestr-v2-ui`; the other two name their tests in their README

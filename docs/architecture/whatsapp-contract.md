@@ -11,7 +11,7 @@ Orkestr-authored text.
 
 [`contracts::whatsapp_transport`](../../crates/contracts/src/whatsapp_transport/)
 defines the five envelope kinds. The [generated JSON Schema](../../crates/contracts/schema/whatsapp-transport-v1.json)
-and [TypeScript and Python bindings](../../tests/contracts/whatsapp/v1/) travel
+and [TypeScript and Python bindings](../../checks/tests/contracts/whatsapp/v1/) travel
 with the same synthetic exchange. V1 is a closed contract. Unknown versions,
 kinds and fields fail validation. An incompatible contract change gets a new
 version and a parallel reader for consumers still on the previous version.
@@ -83,9 +83,9 @@ Regenerate the schema and bindings from the repository root.
 
 ```sh
 ORKESTR_GENERATE_WHATSAPP_SCHEMA=1 cargo test --locked -p orkestr-v2-contracts --lib whatsapp_transport
-python3 -I -S -B tests/contracts/whatsapp/v1/generate_bindings.py
-python3 -I -S -B tests/contracts/whatsapp/v1/check_exchange.py
-node tests/contracts/whatsapp/v1/check_exchange.mts
+python3 -I -S -B checks/tests/contracts/whatsapp/v1/generate_bindings.py
+python3 -I -S -B checks/tests/contracts/whatsapp/v1/check_exchange.py
+node checks/tests/contracts/whatsapp/v1/check_exchange.mts
 ```
 
 ## Group commands
@@ -202,10 +202,10 @@ package/distribution pins all count as dependencies.
 
 | Path rule | Class | Files |
 | --- | --- | ---: |
-| `compat/` outside `compat/v1_runtime/`, including all `compat/tests/` | Shared retention | 13 |
-| `compat/v1_runtime/` files `__init__.py`, `instructions.py`, `internal_context.py`, `provision_service_credential.py`, `rust_client.py`, `service_peer.py`, `service_session_cache.py` | Shared retention | 7 |
-| `compat/v1_runtime/tests/` files `test_provision_service_credential.py`, `test_rust_client.py`, `test_service_session_cache.py` | Shared retention | 3 |
-| Every other `compat/v1_runtime/` implementation, document and test | WA retirement | 156 |
+| `packaging/tools/service-client/` outside `packaging/tools/service-client/runtime/`, including all `packaging/tools/service-client/tests/` | Shared retention | 13 |
+| `packaging/tools/service-client/runtime/` files `__init__.py`, `instructions.py`, `internal_context.py`, `provision_service_credential.py`, `rust_client.py`, `service_peer.py`, `service_session_cache.py` | Shared retention | 7 |
+| `packaging/tools/service-client/tests/` files `test_provision_service_credential.py`, `test_rust_client.py`, `test_service_session_cache.py` | Shared retention | 3 |
+| Every other `packaging/tools/service-client/runtime/` implementation, document and test | WA retirement | 156 |
 
 WA retirement means port exercised behavior and remove consumers before
 removing the legacy path. It includes the adapter's server, binding registry,

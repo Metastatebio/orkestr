@@ -10,8 +10,10 @@ import unittest
 import uuid
 import shutil
 
-from v2.compat.v1_runtime.provision_service_credential import provision
-from v2.compat.v1_runtime.rust_client import ClientError, credentials
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from runtime.provision_service_credential import provision
+from runtime.rust_client import ClientError, credentials
 
 OWNER = "00000000-0000-4000-8000-000000000001"
 KEY = "00000000-0000-4000-8000-000000000002"
@@ -94,7 +96,7 @@ class ProvisionTests(unittest.TestCase):
         self.owner.write_text(self.owner_raw)
         self.owner.chmod(0o600)
         self.output = self.private / "adapter.json"
-        from v2.compat.tests.peer_test_fixture import CorePeer
+        from peer_test_fixture import CorePeer
         self.server=CorePeer(self.root,Peer)
         descriptor=self.server.publish()
         self.options = dict(origin="https://example.test",

@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import type {
   GroupCommand, GroupCommandCreateGroup, GroupEnvelopeV1GroupCommand, GroupResult,
-} from '../../../tests/contracts/whatsapp/v1/group-bindings.mjs';
+} from '../../../checks/tests/contracts/whatsapp/v1/group-bindings.mjs';
 import { AckCorrelations } from '../src/ack-correlations.mjs';
 import type { CorePort, Frame } from '../src/core-peer.mjs';
 import { GROUP_JOURNAL_FORMAT, GroupJournal, type GroupRecord } from '../src/group-journal.mjs';

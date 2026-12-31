@@ -1,7 +1,7 @@
 # Core WhatsApp route
 
 Core owns a physical WhatsApp account and all its bound chats. The
-[Web leaf](../../transports/whatsapp-web/README.md) behind the Core listener
+[Web leaf](../../apps/whatsapp/README.md) behind the Core listener
 carries it. Core takes an account once, and there is no way back to an earlier
 sender: a failed release is answered with the previous Core release.
 

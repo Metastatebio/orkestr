@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { blocksCargoRelease, minimizeCargoAdvisory, validateCargoPolicy } from "../../scripts/security/cargo-policy.mjs";
+import { blocksCargoRelease, minimizeCargoAdvisory, validateCargoPolicy } from "../../security/cargo-policy.mjs";
 
 const day = 86400000, now = Date.parse("2026-06-15T12:00:00Z");
 const pkg = { package: "sample-crate", version: "1.2.3" };
@@ -29,6 +29,6 @@ test("an exception covers only its own advisory; a new one blocks at once", () =
 });
 
 test("the checked-in policy keeps to the rules on the day it was approved", () => {
-  const checkedIn = JSON.parse(fs.readFileSync(new URL("../../scripts/security/cargo-policy.json", import.meta.url)));
+  const checkedIn = JSON.parse(fs.readFileSync(new URL("../../security/cargo-policy.json", import.meta.url)));
   validateCargoPolicy(checkedIn, Math.max(0, ...checkedIn.exceptions.map(row => Date.parse(row.approvedAt))));
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import type { SessionState } from '../../../tests/contracts/whatsapp/v1/bindings.mjs';
+import type { SessionState } from '../../../checks/tests/contracts/whatsapp/v1/bindings.mjs';
 import { BACKOFF_MS, FAILURE_DETAIL_LIMIT, failureDetail, supervise, type SupervisedSession } from '../src/supervisor.mjs';
 
 // Each fake session ends after `lifetimeMs` unless a plan entry says otherwise.
