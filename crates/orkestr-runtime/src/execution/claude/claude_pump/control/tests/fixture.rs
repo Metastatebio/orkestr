@@ -39,7 +39,11 @@ impl Case {
         }
         std::fs::write(root.join("workspace/mode"), mode).unwrap();
         let native = root.join("native");
-        std::fs::write(&native, include_str!("native.py")).unwrap();
+        std::fs::write(
+            &native,
+            include_str!("../../../../../../../../checks/tests/process/claude_control_peer.py"),
+        )
+        .unwrap();
         std::fs::set_permissions(&native, std::fs::Permissions::from_mode(0o700)).unwrap();
         let config = root.join("config.json");
         std::fs::write(&config, serde_json::json!({"executable":native,"account":root.join("account"),
