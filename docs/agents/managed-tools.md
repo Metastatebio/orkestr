@@ -138,7 +138,7 @@ separate production qualification blocker, even when direct sudo is denied.
 ## Admission limits
 
 Root admits a new claim only within three window bounds and paces each
-original native's HTTP requests (`codex_service/managed_budget.py`). An exact
+original native's HTTP requests (`codex_service/managed/managed_budget.py`). An exact
 retry finds its existing claim and is never refused by the window bounds.
 
 | Bound | Default | Refusal |

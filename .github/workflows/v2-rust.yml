@@ -231,7 +231,8 @@ jobs:
             test_codex_service_roles.py \
             test_codex_service_password_recovery.py \
             test_codex_service_identity.py \
-            test_codex_service_orphans.py
+            test_codex_service_orphans.py \
+            test_launch_diagnostics.py
       - name: Protected browser target kernel proof
         run: |
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B apps/provider-broker/tests/run.py \

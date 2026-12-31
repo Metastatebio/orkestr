@@ -45,7 +45,11 @@ def authority(repository, commit):
                     all(p not in ('','..','.') for p in name.split('/')),'regular Git source required')
             blob=git(repository,'cat-file','blob',oid.decode());total+=len(blob)
             require(total<=16*1024*1024,'source closure bound')
-            path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(blob)
+            # The source groups codex_service by topic; a package keeps it in one folder.
+            folder,_,rest=name.partition('/')
+            if folder=='codex_service':name=folder+'/'+rest.rsplit('/',1)[-1]
+            path=root/name;require(not path.exists(),'module name used twice')
+            path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(blob)
         sys.path.insert(0,str(root))
         try:
             module=importlib.import_module('codex_service.package')

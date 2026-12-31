@@ -173,7 +173,7 @@ ordinary HTTP composition are separate Runtime gates, not claimed here.
 Owner-only web routes (`/api/v2/provider-sign-in`, cookie session plus the usual
 Origin and CSRF checks; a Bearer service or chat credential is refused) forward
 five closed operations to the Root manager over the existing control socket.
-`codex_service/provider_login.py` holds them; each sign-in runs under a
+`codex_service/accounts/provider_login.py` holds them; each sign-in runs under a
 per-operation Root anchor (`provider_login_anchor.py`) that starts the installed
 CLI as the executor (no supplementary groups, `no_new_privs`) with a private
 temporary home, so nothing touches the working credential until the CLI has
@@ -257,4 +257,4 @@ fails until it is re-verified:
 3. Confirm that exec-policy `allow` rules and config are still read only from
    `CODEX_HOME`, `/etc/codex` and trusted project `.codex` folders
    (`prepare_fast_home` guards exactly these).
-4. Update `FAST_FEATURES_VERIFIED_FOR` in `codex_service/profile.py`.
+4. Update `FAST_FEATURES_VERIFIED_FOR` in `codex_service/sessions/profile.py`.
