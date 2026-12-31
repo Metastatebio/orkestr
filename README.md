@@ -26,10 +26,15 @@ The [setup guide](docs/v2/local-docker-account-setup.md) has the details.
 | Provider broker | [provider-broker](provider-broker) | Python service. Starts Codex and Claude in isolation. |
 | WhatsApp | [transports](transports) | Node service. Connects WhatsApp to Core. |
 | Packaging | [packaging](packaging) | Docker image and native bundles. |
-| Checks | [checks](checks) | Checks that CI runs across several parts, and their sample data. |
+| Tools | [tools](tools) | Command line tools that agents use on a host, and a few CI scripts. |
+| Service client | [compat](compat) | Python client with which host tools call Core. |
+| Tests | [tests](tests), [ci](ci), [checks](checks) | Whole-system tests, browser checks, and shared sample data. |
+| Scans | [scripts](scripts) | Security scans that CI runs. |
+| Docs | [docs](docs) | Guides and design notes. |
 
-`compat` and `migration` serve installations that still move over from the first
-version. They go away when that is done. The other folders hold checks and tools.
+[vendor](vendor) holds one patched SQLite driver, [skills](skills) one skill for
+agents, and [migration](migration) the old timer import from the first version.
+The folders are being sorted into fewer, clearer ones.
 
 More: [contributing](.github/CONTRIBUTING.md), [security](.github/SECURITY.md),
 [docs](docs/README.md).
