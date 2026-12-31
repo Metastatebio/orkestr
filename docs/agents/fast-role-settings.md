@@ -76,7 +76,7 @@ host full access:
   disabled. The broker refuses to launch Fast if an `allow` rule or an operator
   layer under `/etc/codex` is still reachable. Apps/connectors, plugins, hooks,
   browser and desktop control, sub-agents, memories, goals, worktrees and
-  dependency installs are also disabled (`codex_service/profile.py`).
+  dependency installs are also disabled (`codex_service/sessions/profile.py`).
 - A Claude Fast session gets only `Read`, `Grep`, `Glob` and `WebSearch`, no MCP
   server, no settings sources and no hooks (`claude_connector.FAST_TOOLS`).
 - Every Fast turn starts with the reply contract `FAST_TURN_NOTE`

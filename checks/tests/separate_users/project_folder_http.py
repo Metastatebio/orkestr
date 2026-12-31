@@ -206,6 +206,7 @@ class ProjectRehearsal(host.HostRehearsal):
         for name in names:
             folder, file = name.split('/')
             source = TREE / 'apps/provider-broker' / ('' if folder == 'broker' else folder) / file
+            if folder == 'codex_service': source, = source.parent.rglob(file)  # In topic folders here.
             shutil.copyfile(source, root / name)
             (root / name).chmod(0o550 if file == 'supervisor.py' else 0o440); os.chown(root / name, 0, GID)
         (root / 'server').unlink(); shutil.copyfile(self.binary, root / 'server')

@@ -36,6 +36,8 @@ class ServiceFixture(Fixture):
                 os.chown(root / directory, 0, GID)
             for name in names:
                 selected = source / ("" if directory == "broker" else directory) / name
+                if directory == "codex_service":  # In topic folders here, in one folder in a package.
+                    selected, = (source / directory).rglob(name)
                 packager.write(root / directory / name, selected.read_bytes(), GID,
                                0o550 if name == "supervisor.py" else 0o440)
         self._server()
