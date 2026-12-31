@@ -581,7 +581,7 @@ class Channel:
             require(identity["role"] in ("fast", "deep", "worker"))
             require(not self.tool_enabled or identity["role"] == ('deep' if self.desk_login else 'worker'))
             # The read-only (Fast) service broker also serves a read-only
-            # parallel Deep slot (docs/agents/parallel-turns.md): same sandbox,
+            # parallel Deep slot (docs/v2/parallel-deep.md): same sandbox,
             # same native profile without MCP servers, apps or hooks.
             require(not self.fast_only or identity["role"] in ("fast", "deep"))
             self.role = identity["role"]
