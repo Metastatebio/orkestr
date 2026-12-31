@@ -3,12 +3,12 @@
 All external actions use reviewed immutable commits with adjacent version
 comments. Checkout explicitly disables credential persistence. The workflow
 and jobs inherit only `contents: read`: no write or OIDC permission is needed.
-The inventory in `scripts/security/workflow-policy.mjs` is deliberately narrow:
+The inventory in `checks/security/workflow-policy.mjs` is deliberately narrow:
 official checkout v6.1.0, setup-node v6.5.0, upload-artifact v4.6.2 and
 download-artifact v4.3.0. Tag refs were resolved through the official GitHub
 `actions/*` repository API, not a third-party mirror.
 
-`node scripts/security/workflow-policy.mjs` parses every workflow with pinned YAML 2.9.1 and
+`node checks/security/workflow-policy.mjs` parses every workflow with pinned YAML 2.9.1 and
 rejects duplicate keys, aliases/anchors/tags, mutable or unreviewed actions,
 credential persistence, elevated permissions, privileged triggers, self-hosted
 or dynamic runners (except the two exact AWS runner selections described
@@ -28,13 +28,13 @@ would not help: the worker sandbox runs `/usr/bin/python3` from root-owned
 paths, never a tool-cache Python. The Rust dependency cache key also does not
 include the Ubuntu release, so mixed images would share build outputs. Move to
 a newer release deliberately, together with the production host: change the
-labels here, in `scripts/security/workflow-policy.mjs` and in the AWS image.
+labels here, in `checks/security/workflow-policy.mjs` and in the AWS image.
 
 ## Replacing superseded checks
 
 GitHub-hosted runners are shared, and most of a run's time is spent waiting
 for one. Runs whose result nobody will use are therefore cancelled or skipped.
-`tests/policy/ci-run-scheduling.test.mjs` evaluates the rules below from the workflow
+`checks/tests/policy/ci-run-scheduling.test.mjs` evaluates the rules below from the workflow
 files for every event type.
 
 Each pull request has one concurrency group per workflow (`ci.yml`,
@@ -142,7 +142,7 @@ Jobs already queued with AWS labels keep those labels.
 The runner image mirrors the hosted Ubuntu 24.04 paths (user `runner`,
 `/home/runner/work`, `/home/runner/.cargo`), so the Rust dependency caches
 are shared with GitHub-hosted runs. It ships the per-executable Bubblewrap
-user-namespace profile that `tests/ci_lifetime_namespace.py` loads on
+user-namespace profile that `checks/tests/ci_lifetime_namespace.py` loads on
 hosted runners. On a self-hosted runner that script only verifies the
 prerequisite and never changes the host.
 
@@ -153,7 +153,7 @@ prerequisite and never changes the host.
    an annotated tag object if present). Review the commit/diff and permissions.
 2. Update the inventory and every corresponding workflow SHA and version comment
    together. Do not substitute a moving tag, local action or permission exception.
-3. Run `node scripts/security/workflow-policy.mjs` and the workflow/secret/dependency security
+3. Run `node checks/security/workflow-policy.mjs` and the workflow/secret/dependency security
    tests. Run the exact candidate's CI before requesting integration.
 4. Revert through a reviewed commit restoring the previous known-good pin and
    inventory together. Do not bypass failures by granting write credentials.

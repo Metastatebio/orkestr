@@ -8,7 +8,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 const CONTRACT: &str =
-    include_str!("../../../../tests/contracts/whatsapp/v1/adapter-core-routes.json");
+    include_str!("../../../../checks/tests/contracts/whatsapp/v1/adapter-core-routes.json");
 
 #[tokio::test]
 async fn core_refuses_malformed_adapter_post_bodies() {

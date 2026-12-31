@@ -484,7 +484,7 @@ async fn whatsapp_footer_requires_adapter_credentials_and_enrollment() {
     let (status, value) = read().await;
     assert_eq!(status, 200);
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../tests/contracts/whatsapp/v1/rendering-baseline.json"
+        "../../../../checks/tests/contracts/whatsapp/v1/rendering-baseline.json"
     ))
     .unwrap();
     let expected = &fixture["adapter"]["ledger_footer"];

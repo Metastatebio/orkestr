@@ -14,7 +14,7 @@ Depends on: `serde`, `uuid` only. Used by: every other crate, `apps/server`, `ap
 
 ## Invariants
 
-- No storage, provider or privileged dependencies (enforced by `tests/check_boundaries.py`).
+- No storage, provider or privileged dependencies (enforced by `checks/tests/check_boundaries.py`).
 - Wire shapes stay compatible with the committed JSON Schemas; the generation test fails when they drift.
 
 ## How to test

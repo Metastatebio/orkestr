@@ -30,7 +30,7 @@ new cleanup work while existing code moves.
 - Keep at most 25 Rust source files directly in each first-party directory
   under `apps/`, `core/`, `crates/`, and `ui/`. Use submodules to group
   related implementation and test files. The counts in
-  [the allowlist](../../tools/rust-module-sizes.json) record existing
+  [the allowlist](../../checks/ci/rust-module-sizes.json) record existing
   exceptions and must fall as those directories shrink. Remove an entry
   when its directory reaches the limit. A directory moved as a whole keeps
   its count under the new path; a split or partial move starts at the limit.

@@ -157,7 +157,7 @@ async fn cookie_csrf_accept_requires_committed_completion() {
             std::process::Command::new("python3")
                 .arg(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../tests/execution_accept.py"
+                    "/../../checks/tests/execution_accept.py"
                 ))
                 .arg(&command_origin)
                 .arg(command_conversation)

@@ -2,7 +2,7 @@
 //! and Deep/Fast role evidence, in the shape the connected assistant already
 //! reads for threads whose work runs in Core. `remote-status.json` holds the
 //! expected answers, generated from the pinned older bridge
-//! (`thread-bridge-remote-status.js`) by `tests/v1_remote_status_oracle.mjs`.
+//! (`thread-bridge-remote-status.js`) by `checks/tests/v1_remote_status_oracle.mjs`.
 use orkestr_v2_contracts::{ExecutionFailureClass, ExecutionPhase, ExecutionStatus};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};

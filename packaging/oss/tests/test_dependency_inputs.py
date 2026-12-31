@@ -23,8 +23,8 @@ class DependencyInputsTests(unittest.TestCase):
                            (self.root / 'Cargo.lock', 'version = 4'),
                            (self.manifest, '[package]\nname="example"'),
                            (self.target, 'pub fn original() {}'),
-                           (self.root / 'ci/browser-dependencies/package.json', '{"name":"example"}'),
-                           (self.root / 'ci/browser-dependencies/package-lock.json', '{"lockfileVersion":3}')):
+                           (self.root / 'checks/ci/browser-dependencies/package.json', '{"name":"example"}'),
+                           (self.root / 'checks/ci/browser-dependencies/package-lock.json', '{"lockfileVersion":3}')):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(data)
         self.metadata = {'workspace_root': str(self.root), 'packages': [
@@ -51,7 +51,7 @@ class DependencyInputsTests(unittest.TestCase):
         before = self.snapshot('before')
         for index, name in enumerate(('Cargo.toml', 'Cargo.lock',
                                       'crates/example/Cargo.toml',
-                                      'ci/browser-dependencies/package.json', 'ci/browser-dependencies/package-lock.json')):
+                                      'checks/ci/browser-dependencies/package.json', 'checks/ci/browser-dependencies/package-lock.json')):
             path = self.root / name
             path.write_text(path.read_text() + '\n')
             after = self.snapshot('changed-' + str(index))

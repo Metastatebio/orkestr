@@ -1,8 +1,9 @@
 use super::*;
 use serde_json::{json, Value};
 
-const FIXTURE: &str =
-    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/acknowledgement.json");
+const FIXTURE: &str = include_str!(
+    "../../../../../../checks/tests/contracts/whatsapp/v1/egress/acknowledgement.json"
+);
 
 fn fixture() -> Value {
     serde_json::from_str(FIXTURE).unwrap()

@@ -61,13 +61,13 @@ does not replay the failed mutation or turn an uncertain outcome into success.
 
 ### Provision a consumer's private credential
 
-From the pinned source checkout, run the helper as the account that will own the
+In `packaging/tools/service-client` of the pinned source checkout, run the helper as the account that will own the
 consumer's file. Supply the reviewed origin, loopback address, owner UUID and full
 deployed source commit. The output directory must already be private (0700) with
 trusted parents; the output file must not exist.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -B -m v2.compat.v1_runtime.provision_service_credential \
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m runtime.provision_service_credential \
   --origin https://example.test --loopback-url http://127.0.0.1:19822 \
   --expected-owner OWNER_UUID --expected-source FULL_DEPLOYED_COMMIT \
   --credentials-path /private/operator/owner.json \
@@ -87,7 +87,7 @@ Change each consumer's reference through its normal deployment process and
 verify it independently. Renew service credentials before the thirty-day expiry.
 
 Short-lived helpers can opt in to `ServiceSessionCache` from
-`v2.compat.v1_runtime.service_session_cache`. Its caller-owned 0700 directory
+`runtime.service_session_cache` of the same folder. Its caller-owned 0700 directory
 contains a 0600 secret cookie cache and lock. Keep it in private runtime state,
 outside source and sealed release directories. The helper holds the lock through
 one operation, rechecks source/owner/session and persists login state before
@@ -143,7 +143,7 @@ helper does not change a stored human-password file or automatically restart a
 service. An unknown recovery outcome requires checking the new password before
 any retry. Implementation alone does not migrate consumers or qualify live
 recovery; disposable end-to-end acceptance remains required before deployment.
-`tests/operator_password_recovery_http.py` exercises the actual authority
+`checks/tests/operator_password_recovery_http.py` exercises the actual authority
 process, Root socket, inherited manager lock and durable transaction. Its unit
 and cgroup metadata are synthetic; it never stops a live service. It checks
 unprivileged-parent, owner and lock refusals, browser revocation, new login and

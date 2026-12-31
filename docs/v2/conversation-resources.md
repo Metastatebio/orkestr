@@ -40,7 +40,7 @@ Claude execution path), selecting Claude is refused with
 `{"outcome":"deliver","text":...}` or `{"outcome":"suppressed","reason":"no_reply"|"empty"}`
 plus `settings_revision`, so any delivering adapter applies the same canonical
 rules (`ConversationSettings::render_reply`). The multi-chat WhatsApp adapter
-(`compat/v1_runtime`) renders every exported final reply, including timer
+(`packaging/tools/service-client/runtime`) renders every exported final reply, including timer
 replies, through it: suppressed answers are exported as V1's silent
 `NO_REPLY`; prefix and footer are applied once. Intermediate progress keeps
 only the `NO_REPLY` rule. Against a server without the route (404) the adapter
@@ -76,7 +76,7 @@ or CDP port.
    `ORKESTR_V2_DESKTOP_GRANT` (operator/credential additions), never in a repo.
    The grant authorizes only this conversation's lease routes; it is not owner
    authority and is refused together with a cookie, Authorization or Origin.
-4. Worker: `python3 tools/desktop_lease.py --v2-url … --conversation … hold
+4. Worker: `python3 packaging/tools/desktop_lease.py --v2-url … --conversation … hold
    SLUG --ttl-ms 1800000 -- COMMAND`. It acquires, exports
    `ORKESTR_DESKTOP_SLUG`, `ORKESTR_DESKTOP_THREAD_ID`,
    `ORKESTR_DESKTOP_FENCING_TOKEN` and `ORKESTR_DESKTOP_FENCING_VERSION` to the

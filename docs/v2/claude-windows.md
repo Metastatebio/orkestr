@@ -61,7 +61,7 @@ selection in conversation settings (`with_claude_turns`).
 
 ## Validation
 
-`tests/service_claude_window_http.py` (root) drives the real service package,
+`checks/tests/service_claude_window_http.py` (root) drives the real service package,
 root manager and HTTP server: settings selection, fresh turn, same-window
 follow-up (`--resume`), Stop in the window, successor window resume. CI runs it
 with a synthetic native; with `--executable`/`--account` and the service

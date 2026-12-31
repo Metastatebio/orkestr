@@ -30,10 +30,11 @@ def authority(repository, commit):
     require(not any(n in sys.modules for n in ('codex_service','codex_bounded')), 'fresh isolated packager process required')
     with tempfile.TemporaryDirectory(prefix='service-source-',dir=Path.home()) as scratch:
         root=Path(scratch);total=0
-        # Previously accepted source commits retain the pre-hoist layout.
-        source_path = 'provider-broker'
-        if not git(repository, 'ls-tree', commit, '--', source_path):
-            source_path = 'v2/provider-broker'
+        # Previously accepted source commits keep the folder where it was then.
+        places = [path for path in ('apps/provider-broker', 'provider-broker', 'v2/provider-broker')
+                  if git(repository, 'ls-tree', commit, '--', path)]
+        require(len(places) == 1, 'one broker source folder required')
+        source_path = places[0]
         listing=git(repository,'ls-tree','-rz',commit+':'+source_path)
         for row in listing.split(b'\0'):
             if not row:continue

@@ -2,7 +2,7 @@ use super::*;
 
 /// The adapter's goal command sequence, shared with its own contract tests.
 const CONTRACT: &str =
-    include_str!("../../../../tests/contracts/whatsapp/v1/adapter-core-routes.json");
+    include_str!("../../../../checks/tests/contracts/whatsapp/v1/adapter-core-routes.json");
 const SOURCES: &str = "/ledger/whatsapp/goals/sources";
 
 async fn register(case: &Case, session: &[String], body: &Value) -> (u16, Value) {

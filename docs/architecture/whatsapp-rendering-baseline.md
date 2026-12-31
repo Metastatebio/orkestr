@@ -31,7 +31,7 @@ renderer against the same inputs.
 
 ## Verify the renderer
 
-The [fixtures](../../tests/contracts/whatsapp/v1/rendering-baseline.json)
+The [fixtures](../../checks/tests/contracts/whatsapp/v1/rendering-baseline.json)
 use synthetic text, chat IDs, and a fixed quota and telemetry snapshot.
 The focused Core tests check byte and audience parity, settings, and the
 silent receipt.

@@ -1,6 +1,6 @@
 //! The Files panel's folder routes through the canonical router and guard:
 //! with a fake reader (Core's own checks), and end to end with the real
-//! workspace reader (`tools/workspace_reader.py`) on a temporary folder.
+//! workspace reader (`packaging/tools/workspace_reader.py`) on a temporary folder.
 //! Synthetic folders and ids only.
 use super::reader::{Listing, Read, Reader, ReaderError, ReaderFuture, Request};
 use super::*;

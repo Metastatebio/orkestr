@@ -11,7 +11,7 @@ Orkestr-authored text.
 
 [`contracts::whatsapp_transport`](../../crates/contracts/src/whatsapp_transport/)
 defines the five envelope kinds. The [generated JSON Schema](../../crates/contracts/schema/whatsapp-transport-v1.json)
-and [TypeScript and Python bindings](../../tests/contracts/whatsapp/v1/) travel
+and [TypeScript and Python bindings](../../checks/tests/contracts/whatsapp/v1/) travel
 with the same synthetic exchange. V1 is a closed contract. Unknown versions,
 kinds and fields fail validation. An incompatible contract change gets a new
 version and a parallel reader for consumers still on the previous version.

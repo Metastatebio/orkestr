@@ -3,7 +3,7 @@ use serde_json::Value;
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../../tests/contracts/whatsapp/v1/egress/adapter_exports.json"
+        "../../../../../../checks/tests/contracts/whatsapp/v1/egress/adapter_exports.json"
     ))
     .unwrap()
 }

@@ -10,12 +10,12 @@
     ".github/workflows/**",
     ".github/CODEOWNERS",
     ".github/dependency-required-checks.json",
-    "ci/browser-dependencies/package.json",
-    "ci/browser-dependencies/package-lock.json",
-    "transports/whatsapp-web/package.json",
-    "transports/whatsapp-web/package-lock.json",
+    "checks/ci/browser-dependencies/package.json",
+    "checks/ci/browser-dependencies/package-lock.json",
+    "apps/whatsapp/package.json",
+    "apps/whatsapp/package-lock.json",
     "Cargo.lock",
-    "scripts/security/**"
+    "checks/security/**"
   ],
   "activationPrerequisites": [
     "Owner approves ORK-478 ruleset including no silent bypass and trusted policy review.",

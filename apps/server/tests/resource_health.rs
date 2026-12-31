@@ -4,7 +4,7 @@ fn resource_health_http() {
     let result = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/resource_health_process.py"
+            "/../../checks/tests/resource_health_process.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .status()

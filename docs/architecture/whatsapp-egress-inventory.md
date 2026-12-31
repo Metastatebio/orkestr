@@ -211,19 +211,19 @@ are gone. They are fixed now: Core tests load them and compare bytes.
 
 | Fixture | Core module |
 | --- | --- |
-| `tests/contracts/whatsapp/v1/egress/adapter_exports.json` | `egress::adapter_exports` |
-| `tests/contracts/whatsapp/v1/egress/notices.json` | `egress::notices` |
-| `tests/contracts/whatsapp/v1/egress/inrun.json` | `egress::inrun`, `observer::inrun` |
-| `tests/contracts/whatsapp/v1/egress/recovery.json` | `egress::recovery` |
-| `tests/contracts/whatsapp/v1/egress/commands.json` | `egress::commands` |
-| `tests/contracts/whatsapp/v1/egress/answers.json` | `egress::observer::answers` |
-| `tests/contracts/whatsapp/v1/egress/relay.json` | `egress::relay` |
-| `tests/contracts/whatsapp/v1/egress/ingress.json` | store `whatsapp::ingress`, `egress::refusals`, `egress::command_answers` |
-| `tests/contracts/whatsapp/v1/rendering-baseline.json` | `rendering` |
-| `tests/contracts/whatsapp/v1/egress/reply_files.json` | `egress::reply_files` |
-| `tests/contracts/whatsapp/v1/egress/local_reply_mirror.json` | `egress::local_reply_mirror` |
-| `tests/contracts/whatsapp/v1/egress/work_notices.json` | `egress::work_notices` |
-| `tests/contracts/whatsapp/v1/egress/acknowledgement.json` | `egress::acknowledgement` |
+| `checks/tests/contracts/whatsapp/v1/egress/adapter_exports.json` | `egress::adapter_exports` |
+| `checks/tests/contracts/whatsapp/v1/egress/notices.json` | `egress::notices` |
+| `checks/tests/contracts/whatsapp/v1/egress/inrun.json` | `egress::inrun`, `observer::inrun` |
+| `checks/tests/contracts/whatsapp/v1/egress/recovery.json` | `egress::recovery` |
+| `checks/tests/contracts/whatsapp/v1/egress/commands.json` | `egress::commands` |
+| `checks/tests/contracts/whatsapp/v1/egress/answers.json` | `egress::observer::answers` |
+| `checks/tests/contracts/whatsapp/v1/egress/relay.json` | `egress::relay` |
+| `checks/tests/contracts/whatsapp/v1/egress/ingress.json` | store `whatsapp::ingress`, `egress::refusals`, `egress::command_answers` |
+| `checks/tests/contracts/whatsapp/v1/rendering-baseline.json` | `rendering` |
+| `checks/tests/contracts/whatsapp/v1/egress/reply_files.json` | `egress::reply_files` |
+| `checks/tests/contracts/whatsapp/v1/egress/local_reply_mirror.json` | `egress::local_reply_mirror` |
+| `checks/tests/contracts/whatsapp/v1/egress/work_notices.json` | `egress::work_notices` |
+| `checks/tests/contracts/whatsapp/v1/egress/acknowledgement.json` | `egress::acknowledgement` |
 
 ```sh
 cargo test --locked -p orkestr-v2-server --lib whatsapp::

@@ -2,11 +2,11 @@
 
 // Conversations created in the web app have no WhatsApp binding, so no chat rules line
 // reaches them. Such a Deep turn starts with a note: no links to host paths, the
-// conversation's reply attachment command (`tools/reply_attach.py`) and the scoped
+// conversation's reply attachment command (`packaging/tools/reply_attach.py`) and the scoped
 // timer tool. Turns that carry chat rules, Fast and Worker turns are unchanged; the
 // note is added only while the whole turn fits the providers' 32 KiB input bound.
 
-// The adapter's chat rules line (`compat/v1_runtime/instructions.py`), and a
+// The chat rules line, and a
 // read-only parallel Deep slot (`parallel_deep_turns::SLOT_NOTE`): it defers
 // every action to the main turn, so it gets no attach command.
 use orkestr_v2_contracts::{CHAT_RULES_MARK as CHAT_RULES, READ_ONLY_TURN_MARK as READ_ONLY_SLOT};
@@ -29,7 +29,7 @@ pub struct DeepHouseRules {
     /// `<grant_dir>/<conversation>.local-files.grant`, sits beside the agent
     /// grant. `None` leaves the local folder bullets out.
     pub local_files_tool: Option<String>,
-    /// The installed task ledger tool (`tools/ledger.py`, ORK-887). It
+    /// The installed task ledger tool (`packaging/tools/ledger.py`, ORK-887). It
     /// uses the agent grant. It reaches only Deep turns of conversations
     /// enrolled in the ledger at dispatch ([`deep_text`]), with or without
     /// chat rules, and never the file rules of a new chat. `None` (the

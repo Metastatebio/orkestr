@@ -148,7 +148,7 @@ async fn cookie_scoped_progress_read_and_csrf_removal() {
             std::process::Command::new("python3")
                 .arg(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../tests/provider_payload.py"
+                    "/../../checks/tests/provider_payload.py"
                 ))
                 .arg(&command_origin)
                 .arg(command_conversation)

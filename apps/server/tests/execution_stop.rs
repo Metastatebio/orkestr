@@ -145,7 +145,7 @@ async fn cookie_csrf_stop_replays_original_durable_receipt() {
             std::process::Command::new("python3")
                 .arg(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../tests/execution_stop.py"
+                    "/../../checks/tests/execution_stop.py"
                 ))
                 .arg(&command_origin)
                 .arg(command_conversation)

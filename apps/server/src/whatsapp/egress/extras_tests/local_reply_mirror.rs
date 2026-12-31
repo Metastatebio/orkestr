@@ -1,8 +1,9 @@
 use super::*;
 use serde_json::{json, Value};
 
-const FIXTURE: &str =
-    include_str!("../../../../../../tests/contracts/whatsapp/v1/egress/local_reply_mirror.json");
+const FIXTURE: &str = include_str!(
+    "../../../../../../checks/tests/contracts/whatsapp/v1/egress/local_reply_mirror.json"
+);
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value[key].as_str()

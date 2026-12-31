@@ -1,4 +1,4 @@
-//! End to end with the real workspace reader (`tools/workspace_reader.py`):
+//! End to end with the real workspace reader (`packaging/tools/workspace_reader.py`):
 //! the traversal, symlink escape, deny list and size caps are enforced by
 //! the reader and must reach the browser as fixed refusals.
 use super::super::reader::SocketReader;
@@ -38,7 +38,7 @@ async fn real_reader(root: &FsPath, conversation: &ConversationId) -> RealReader
     let socket = root.join("reader.sock");
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tools/workspace_reader.py"
+        "/../../packaging/tools/workspace_reader.py"
     );
     let child = std::process::Command::new("python3")
         .args(["-I", "-S", "-B", script, "serve", "--plan"])

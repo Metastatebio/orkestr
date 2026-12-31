@@ -8,8 +8,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SCANNER = ROOT / 'tools/ci_hygiene.py'
-MODULE_SIZE = ROOT / 'tools/ci_rust_module_size.py'
+SCANNER = ROOT / 'checks/ci/ci_hygiene.py'
+MODULE_SIZE = ROOT / 'checks/ci/ci_rust_module_size.py'
 
 
 class RepositoryHygieneTests(unittest.TestCase):
@@ -20,10 +20,10 @@ class RepositoryHygieneTests(unittest.TestCase):
         self.git('init', '--quiet')
         self.git('config', 'user.name', 'Fixture author')
         self.git('config', 'user.email', 'fixture@example.invalid')
-        self.write('tools/ci_hygiene.py', SCANNER.read_text())
-        self.write('ci/hygiene/placement.json', (ROOT / 'ci/hygiene/placement.json').read_text())
-        self.write('ci/hygiene/allowlist.json', '[]')
-        self.write('ci/hygiene/lint-baseline.json', '{"clippy":0,"rustfmt":0}')
+        self.write('checks/ci/ci_hygiene.py', SCANNER.read_text())
+        self.write('checks/ci/hygiene/placement.json', (ROOT / 'checks/ci/hygiene/placement.json').read_text())
+        self.write('checks/ci/hygiene/allowlist.json', '[]')
+        self.write('checks/ci/hygiene/lint-baseline.json', '{"clippy":0,"rustfmt":0}')
         self.base = self.commit()
 
     def git(self, *args):
@@ -48,13 +48,13 @@ class RepositoryHygieneTests(unittest.TestCase):
     def test_each_policy_rejects_a_tracked_violation(self):
         fixtures = {
             'dated-path': ('docs/20261217/notes.md', 'dated'),
-            'generated': ('tools/dist/output.txt', 'generated'),
+            'generated': ('packaging/dist/output.txt', 'generated'),
             'backup': ('docs/report.md.bak', 'backup'),
-            'retired-path': ('charts/Chart.yaml', 'retired'),
+            'retired-path': ('tools/helper.txt', 'retired'),
             'rust-placement': ('docs/worker.rs', 'fn example() {}'),
             'python-placement': ('docs/worker.py', 'pass'),
             'web-placement': ('docs/worker.mjs', 'export {};'),
-            'sqlite-open': ('tools/main.py', 'sqlite3.connect("fixture.sqlite")'),
+            'sqlite-open': ('packaging/main.py', 'sqlite3.connect("fixture.sqlite")'),
         }
         for rule, (path, content) in fixtures.items():
             with self.subTest(rule=rule):
@@ -74,20 +74,20 @@ class RepositoryHygieneTests(unittest.TestCase):
 
     def test_existing_exception_follows_a_renamed_file(self):
         self.write('docs/report.md.bak', 'backup')
-        self.write('ci/hygiene/allowlist.json', json.dumps([['backup', 'docs/report.md.bak']]))
+        self.write('checks/ci/hygiene/allowlist.json', json.dumps([['backup', 'docs/report.md.bak']]))
         self.base = self.commit()
         (self.repo / 'archive').mkdir()
         self.git('mv', 'docs/report.md.bak', 'archive/report.md.bak')
-        self.write('ci/hygiene/allowlist.json', json.dumps([['backup', 'archive/report.md.bak']]))
+        self.write('checks/ci/hygiene/allowlist.json', json.dumps([['backup', 'archive/report.md.bak']]))
         result = self.check_tree(self.commit())
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_copied_file_does_not_inherit_an_exception(self):
         self.write('docs/report.md.bak', 'backup')
-        self.write('ci/hygiene/allowlist.json', json.dumps([['backup', 'docs/report.md.bak']]))
+        self.write('checks/ci/hygiene/allowlist.json', json.dumps([['backup', 'docs/report.md.bak']]))
         self.base = self.commit()
         self.write('archive/report.md.bak', 'backup')
-        self.write('ci/hygiene/allowlist.json', json.dumps(
+        self.write('checks/ci/hygiene/allowlist.json', json.dumps(
             [['backup', 'archive/report.md.bak'], ['backup', 'docs/report.md.bak']]))
         result = self.check_tree(self.commit())
         self.assertEqual(result.returncode, 1)
@@ -96,14 +96,14 @@ class RepositoryHygieneTests(unittest.TestCase):
     def test_candidate_cannot_allowlist_a_new_violation(self):
         path = 'docs/report.md.bak'
         self.write(path, 'backup')
-        self.write('ci/hygiene/allowlist.json', json.dumps([['backup', path]]))
+        self.write('checks/ci/hygiene/allowlist.json', json.dumps([['backup', path]]))
         result = self.check_tree(self.commit())
         self.assertEqual(result.returncode, 1)
         self.assertIn(f'allowlist grew: backup {path!r}', result.stderr)
 
     def test_valid_date_lookalike_and_isolated_sqlite_fixture_pass(self):
         self.write('docs/20260230-not-a-date.md', 'documentation')
-        self.write('tests/test_fixture.py', 'sqlite3.connect(":memory:")')
+        self.write('checks/tests/test_fixture.py', 'sqlite3.connect(":memory:")')
         self.write('crates/store-sqlite/src/synthetic.rs', 'Connection::open("fixture.sqlite");')
         result = self.check_tree(self.commit())
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -120,7 +120,7 @@ class RustModuleSizeTests(unittest.TestCase):
         self.git('init', '--quiet')
         self.git('config', 'user.name', 'Fixture author')
         self.git('config', 'user.email', 'fixture@example.invalid')
-        self.write('tools/ci_rust_module_size.py', MODULE_SIZE.read_text())
+        self.write('checks/ci/ci_rust_module_size.py', MODULE_SIZE.read_text())
         for index in range(27):
             self.write(f'crates/big/src/item_{index}.rs', f'pub fn item_{index}() {{}}\n')
         self.allow({'crates/big/src': 27})
@@ -135,7 +135,7 @@ class RustModuleSizeTests(unittest.TestCase):
         path.write_text(contents)
 
     def allow(self, counts):
-        self.write('tools/rust-module-sizes.json', json.dumps(counts, indent=2) + '\n')
+        self.write('checks/ci/rust-module-sizes.json', json.dumps(counts, indent=2) + '\n')
 
     def commit(self):
         self.git('add', '--all')

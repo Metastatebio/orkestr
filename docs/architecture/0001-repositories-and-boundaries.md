@@ -37,11 +37,11 @@ layout below one area per PR after that mechanical move. Keep each PR buildable.
 | `core/` | Rust server, store, contracts and runtime |
 | `ui/` | Rust web app compiled to WebAssembly |
 | `broker/` | Provider processes, isolation and MCP gateway |
-| `transports/` | Transport adapters, including WhatsApp Web |
+| `apps/` | Transport adapters, including WhatsApp Web |
 | `cli/` | Thin command-line clients |
 | `release/` | Release packaging and train tooling |
 | `distribution/` | Public images, Docker and local installation |
-| `tests/` | Cross-component and browser acceptance tests |
+| `checks/tests/` | Cross-component and browser acceptance tests |
 | `docs/` | Current product documentation and ADRs |
 
 Feature PRs go through the required checks and merge queue on `integration`.

@@ -10,13 +10,12 @@ Builds and verifies release artifacts: directory package, OSS Docker image, desk
 - `oss/build.py`, `oss/compose.yaml`
 - `candidate/receipt.py` (binds a server binary and a web build to one source commit)
 - `service/` (service package)
+- `tools/` (command line tools for agents and operators), `skills/` (agent skills)
 
 ## Depends on / used by
 
 Depends on: built binaries from `apps/`. Used by: CI release jobs and the release train.
 A push to `integration` that changes this directory runs the image, browser and Rust workflows that release preparation requires for the exact source commit.
-The W3 cut release (N′) uses the integration source marked by this update (2026-12-23).
-The W3 attempt-6 cut release (N″, 2026-12-23) uses the integration source marked by this update and includes the leaf `--no-sandbox` fix ([#205](https://github.com/Metastatebio/orkestr/pull/205)).
 
 ## Invariants
 

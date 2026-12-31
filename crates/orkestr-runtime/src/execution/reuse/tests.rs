@@ -72,7 +72,11 @@ impl Case {
             .canonicalize()
             .unwrap();
         let native = self.root.join("synthetic-native");
-        std::fs::copy(repository.join("tests/owned_execution_peer.py"), &native).unwrap();
+        std::fs::copy(
+            repository.join("checks/tests/owned_execution_peer.py"),
+            &native,
+        )
+        .unwrap();
         std::fs::set_permissions(&native, std::fs::Permissions::from_mode(0o700)).unwrap();
         let config = self.root.join("synthetic-private.json");
         std::fs::write(
@@ -85,7 +89,7 @@ impl Case {
         .unwrap();
         let launcher = self.root.join("synthetic-launcher");
         std::fs::write(&launcher, format!("#!/usr/bin/python3\nimport sys\nsys.path.insert(0,{})\nfrom server import main\nraise SystemExit(main({}))\n",
-            serde_json::to_string(&repository.join("provider-broker")).unwrap(), serde_json::to_string(&config).unwrap())).unwrap();
+            serde_json::to_string(&repository.join("apps/provider-broker")).unwrap(), serde_json::to_string(&config).unwrap())).unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
         let binding = self
             .bound

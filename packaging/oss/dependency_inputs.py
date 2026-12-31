@@ -61,7 +61,7 @@ def create(root, output):
             path = parent / name
             if path.exists() or path.is_symlink():
                 manifests.add(relative(path))
-    manifests.update(relative(root / 'ci/browser-dependencies' / name) for name in ('package.json', 'package-lock.json'))
+    manifests.update(relative(root / 'checks/ci/browser-dependencies' / name) for name in ('package.json', 'package-lock.json'))
     if manifests & targets:
         raise ValueError('Cargo target overlaps a dependency manifest')
 

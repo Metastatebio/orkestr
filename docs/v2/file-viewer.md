@@ -79,6 +79,6 @@ A content policy in front of the app needs `script-src 'self' 'wasm-unsafe-eval'
 ## Packages
 
 `pdfjs-dist` 6.5.438 (Apache-2.0, with fonts, character maps, a colour profile and decoders under their own
-licences) and `marked` 18.4.4 (MIT), pinned in `ci/browser-dependencies`. They are part of
+licences) and `marked` 18.4.4 (MIT), pinned in `checks/ci/browser-dependencies`. They are part of
 the bundle, loaded when a file needs them, and never fetched from elsewhere. The licence
 texts are in the bundle as `file_preview_licenses.html`.

@@ -16,7 +16,7 @@ def retain_manager_git(checkout: Path, source: str) -> None:
     """Keep the original ancestry and the current provider-broker Git objects."""
     commits = git(checkout, 'rev-list', source)
     root_tree = git(checkout, 'rev-parse', source + '^{tree}')
-    entries = git(checkout, 'ls-tree', '-rtz', source, '--', 'provider-broker')
+    entries = git(checkout, 'ls-tree', '-rtz', source, '--', 'apps/provider-broker')
     objects = [entry.split(b'\t', 1)[0].split()[2] for entry in entries.split(b'\0') if entry]
     with TemporaryDirectory(prefix='orkestr-manager-git-', dir=checkout.parent) as temp:
         git_dir = Path(temp) / '.git'

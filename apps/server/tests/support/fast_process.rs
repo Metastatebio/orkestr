@@ -72,14 +72,18 @@ impl Case {
             .canonicalize()
             .unwrap();
         let native = root.join("synthetic-native");
-        std::fs::copy(repository.join("tests/fast_persistent_peer.py"), &native).unwrap();
+        std::fs::copy(
+            repository.join("checks/tests/fast_persistent_peer.py"),
+            &native,
+        )
+        .unwrap();
         std::fs::set_permissions(&native, std::fs::Permissions::from_mode(0o700)).unwrap();
         let config = root.join("synthetic-private.json");
         std::fs::write(&config, json!({"codex_executable":native,"codex_home":root.join("home"),
             "home":root.join("home"),"temporary":root.join("tmp"),"workspace":root.join("workspace")}).to_string()).unwrap();
         let launcher = root.join("launcher");
         std::fs::write(&launcher, format!("#!/usr/bin/python3\nimport sys\nsys.path.insert(0,{})\nfrom server import main\nraise SystemExit(main({}))\n",
-            serde_json::to_string(&repository.join("provider-broker")).unwrap(), serde_json::to_string(&config).unwrap())).unwrap();
+            serde_json::to_string(&repository.join("apps/provider-broker")).unwrap(), serde_json::to_string(&config).unwrap())).unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
         Self {
             root,

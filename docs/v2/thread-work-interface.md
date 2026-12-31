@@ -47,7 +47,7 @@ controls, and Execution details retain the existing run and worker controls.
 Automatic-follow-up settings and limits remain under Chat settings.
 
 In the web UI the owner can pause and resume a goal. It is read-only for creating,
-editing, reordering and undoing goals and tasks. Agents use the [ledger helper](../../tools/ledger.py) for scoped commands.
+editing, reordering and undoing goals and tasks. Agents use the [ledger helper](../../packaging/tools/ledger.py) for scoped commands.
 Authorized integrations can use `POST /api/v2/ledger/commands` for supported owner
 commands and `GET /api/v2/ledger/tasks` to read tasks. The “Not a task” undo still
 works through the agent helper’s `task-not-a-task` command for an eligible owner

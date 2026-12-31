@@ -401,7 +401,7 @@ async fn whatsapp_ingress_peer_retries_a_full_binding_on_the_same_session() {
     };
     let expect_backpressure: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/contracts/whatsapp/v1/ingress-backpressure.json"
+        "/../../checks/tests/contracts/whatsapp/v1/ingress-backpressure.json"
     )))
     .unwrap();
     for index in 1..=8 {

@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../tests/contracts/whatsapp/v1/rendering-baseline.json"
+        "../../../../../checks/tests/contracts/whatsapp/v1/rendering-baseline.json"
     ))
     .unwrap()
 }
@@ -363,7 +363,7 @@ fn expand(spec: &Value) -> String {
 #[test]
 fn whatsapp_rendering_strips_debug_footers_like_the_relay() {
     let relay: Value = serde_json::from_str(include_str!(
-        "../../../../../tests/contracts/whatsapp/v1/egress/relay.json"
+        "../../../../../checks/tests/contracts/whatsapp/v1/egress/relay.json"
     ))
     .unwrap();
     let fixture = fixture();
