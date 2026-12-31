@@ -82,7 +82,7 @@ def initialize():
     for name in ('data', 'provider-home'):
         private_directory(STATE / 'home' / name)
     private_directory(SETUP)
-    for role in ('deep', 'fast', 'worker-0', 'worker-1', 'worker-2', 'worker-3', 'claude'):
+    for role in ('deep', 'fast', 'claude'):
         private_directory(STATE / 'native' / role)
         private_directory(STATE / 'workspaces' / role)
     private_directory(STATE / 'releases', 0, 0o755)
@@ -272,7 +272,7 @@ def prepare(owner):
         return output
     roles = {role: {'workspace': str(STATE / 'workspaces' / role),
                     'state_root': str(STATE / 'native' / role)}
-             for role in ('deep', 'fast', 'worker-0', 'worker-1', 'worker-2', 'worker-3')}
+             for role in ('deep', 'fast')}
     digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     plan = {'format': 'orkestr-v2-selected-service-plan-v1', 'output': str(output),
             'source_repository': str(SOURCE), 'pair': str(ROOT / 'paired-artifacts.json'),
@@ -287,7 +287,7 @@ def prepare(owner):
             'trusted_loopback_proxy': True,
             # The proxy listens on PORT + 1 (19823), the server's default metrics port.
             'metrics_port': METRICS_PORT,
-            'roles': {'fast': roles['fast'], 'workers': [roles[f'worker-{i}'] for i in range(4)]},
+            'roles': {'fast': roles['fast']},
             'host_full_access': {'providers': True, 'environment': dropped_environment()},
             'code_mode_host': str(ROOT / 'providers/codex-code-mode-host'),
             'code_mode_host_sha256': digest(ROOT / 'providers/codex-code-mode-host'),

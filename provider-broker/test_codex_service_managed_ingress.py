@@ -201,9 +201,9 @@ class RootCallerTests(unittest.TestCase):
         stranger=self.caller()
         with self.assertRaisesRegex(Refused,'managed_caller_lineage'):source(self.manager,stranger.pid,65534)
 
-    def test_fast_worker_standalone_or_nnp_disabled_cannot_borrow_deep_authority(self):
+    def test_fast_standalone_or_nnp_disabled_cannot_borrow_deep_authority(self):
         child=self.caller()
-        for role,setup_role in [('fast','deep'),('worker-0','worker'),('claude','fast')]:
+        for role,setup_role in [('fast','deep'),('claude','fast')]:
             self.bind(child,role,setup_role)
             with self.assertRaisesRegex(Refused,'managed_caller_role'):source(self.manager,child.pid,65534)
         uncontained=self.caller(nnp=False);self.bind(uncontained)

@@ -87,7 +87,7 @@ class ContextTests(unittest.TestCase):
         rules['rules'].clear()
         self.assertTrue(managed_context.instructions()['rules'])
 
-    def test_existing_provider_routing_supports_resume_without_enabling_fast_or_workers(self):
+    def test_existing_provider_routing_supports_resume_without_enabling_fast(self):
         package = SimpleNamespace(runtime={'managed_operations': True}, identity_split=True, beta={'managed_host': {}})
         for role, options in (('deep', codex_options), ('claude', claude_options)):
             for resumed in (False, True):
@@ -97,9 +97,8 @@ class ContextTests(unittest.TestCase):
                     context['setup'].update(native_session_id='synthetic-native', resume_setup_id='synthetic-setup')
                 with patch('codex_service.identity.launch_context', return_value=context):
                     self.assertTrue(options(package))
-                    for denied in ('fast', 'worker-0'):
-                        context['role'] = denied
-                        self.assertEqual(options(package), ())
+                    context['role'] = 'fast'
+                    self.assertEqual(options(package), ())
 
 
 if __name__ == '__main__':

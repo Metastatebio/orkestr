@@ -115,23 +115,23 @@ class Rehearsal:
         beta_path=package/'beta.json';beta=json.loads(beta_path.read_text())
         manifest_path=package/'manifest.json';manifest=json.loads(manifest_path.read_text())
         roles={};self.role_workspaces={'deep':self.fixture.workspace};self.role_accounts={'deep':self.fixture.account}
-        for role in ('fast','worker-0','worker-1','worker-2','worker-3'):
-            paths={}
-            for key in ('workspace','state_root'):
-                path=self.fixture.root/(role+'-'+key);path.mkdir(mode=0o700);os.chown(path,UID,GID)
-                paths[key]=str(path)
-            for name,value in [('role',role),('mode','complete')]:
-                path=Path(paths['workspace'])/name;path.write_text(value);path.chmod(0o600);os.chown(path,UID,GID)
-            self.role_workspaces[role]=Path(paths['workspace']);self.role_accounts[role]=Path(paths['state_root'])
-            profile=package/('profile-'+role+'.json');profile.write_text(json.dumps({**base,**paths}))
-            profile.chmod(0o440);os.chown(profile,0,GID)
-            launcher=package/('launcher-'+role+'.py')
-            launcher.write_text('#!/bin/sh\nexec '+str(Path('/usr/bin/python3').resolve())+
-                ' -I -S -B "$(dirname -- "$0")/codex_service/entry.py" broker-'+role+' "$@"\n')
-            launcher.chmod(0o550);os.chown(launcher,0,GID)
-            roles[role]={'launcher':str(launcher),'launcher_sha256':digest(launcher),'workspace':paths['workspace']}
-            for path in (profile,launcher):manifest['files'][path.name]=digest(path)
-        beta['roles']={'fast':roles['fast'],'workers':[roles['worker-'+str(i)] for i in range(4)]}
+        role='fast'
+        paths={}
+        for key in ('workspace','state_root'):
+            path=self.fixture.root/(role+'-'+key);path.mkdir(mode=0o700);os.chown(path,UID,GID)
+            paths[key]=str(path)
+        for name,value in [('role',role),('mode','complete')]:
+            path=Path(paths['workspace'])/name;path.write_text(value);path.chmod(0o600);os.chown(path,UID,GID)
+        self.role_workspaces[role]=Path(paths['workspace']);self.role_accounts[role]=Path(paths['state_root'])
+        profile=package/('profile-'+role+'.json');profile.write_text(json.dumps({**base,**paths}))
+        profile.chmod(0o440);os.chown(profile,0,GID)
+        launcher=package/('launcher-'+role+'.py')
+        launcher.write_text('#!/bin/sh\nexec '+str(Path('/usr/bin/python3').resolve())+
+            ' -I -S -B "$(dirname -- "$0")/codex_service/entry.py" broker-'+role+' "$@"\n')
+        launcher.chmod(0o550);os.chown(launcher,0,GID)
+        roles[role]={'launcher':str(launcher),'launcher_sha256':digest(launcher),'workspace':paths['workspace']}
+        for path in (profile,launcher):manifest['files'][path.name]=digest(path)
+        beta['roles']=roles
         beta['legacy_companions']=True  # Historical companion fixture.
         beta_path.write_text(json.dumps(beta));manifest_path.write_text(json.dumps(manifest))
 

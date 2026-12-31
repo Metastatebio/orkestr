@@ -254,7 +254,7 @@ jobs:
         run: |
           python3 -I -S -B -m unittest discover -s packaging/service/tests -v
           sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/packaging/service/tests" -p test_selected.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/packaging/service/tests" -p test_selected_managed.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/packaging/service/tests" -p test_selected_split.py -v
           sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/packaging/service/tests" -p test_artifact_boundary.py -v
           sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/packaging/service/tests" -p test_release.py -v
       - name: Kernel-bound service credentials and cache
@@ -374,7 +374,9 @@ jobs:
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider codex --report "$RUNNER_TEMP/v2-single-agent-codex.json"
           sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider claude --report "$RUNNER_TEMP/v2-single-agent-claude.json"
       - name: Chat with a project folder of another user over real HTTP
-        run: sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/project_folder_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-project-folder.json"
+        run: |
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/project_folder_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-project-folder.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/project_folder_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider claude --report "$RUNNER_TEMP/v2-project-folder-claude.json"
       - name: Owner auto-accept of Deep and Fast without a browser session over real HTTP
         run: |
           sudo /usr/bin/python3 -B tests/service_auto_accept_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-auto-accept.json"

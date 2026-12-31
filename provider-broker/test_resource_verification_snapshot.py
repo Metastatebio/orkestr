@@ -24,9 +24,10 @@ class VerificationSnapshotTests(unittest.TestCase):
                 resource_receipt.options(42, mounts=mounts)
 
     def test_next_verification_observes_revoked_mount_flags(self):
-        row = dict(path='/project', project_id='project', device=1, inode=2,
+        row = dict(path='/project', conversation_id='chat', device=1, inode=2,
                    uid=62002, mount_id=41)
-        ctx = dict(projects=[dict(project_id='project')], authority_uid=62001)
+        ctx = dict(native_workspaces=[dict(conversation_id='chat', workspace='/project')], authority_uid=62001,
+                   executor_uid=62002)
         safe = {41: ('/project', frozenset({'rw', 'nosuid', 'nodev'}))}
         revoked = {41: ('/project', frozenset({'rw', 'nosuid'}))}
         with patch('os.geteuid', return_value=62001), patch.object(

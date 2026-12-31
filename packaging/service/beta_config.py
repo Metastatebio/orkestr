@@ -16,7 +16,6 @@ FIELDS = {'schema_version', 'owner_id', 'conversation_id', 'manager_socket',
 # Room for many per-conversation command profiles (each conversation with its
 # own workspace); the server, packager and manager share these bounds.
 MAX_BETA_CONFIG_BYTES = 262144
-MAX_ADDITIONAL_WORKSPACE_EXEC = 128
 
 
 def codex_default_model(value):
@@ -71,41 +70,9 @@ def provider_routing(value):
                     and not any(ord(c) < 32 or ord(c) == 127 for c in text), 'bounded routing term required')
             require(type(term['weight']) is int and 1 <= term['weight'] <= 1024, 'bounded routing weight required')
 
-TRUSTED_FLAGS = {'network', 'host_toolchain', 'host_privileged'}
-TRUSTED_PATHS = {'workspace_target', 'home'}
-TRUSTED_PATH_LISTS = {'path', 'toolchain_mounts', 'cache_mounts', 'credential_mounts',
-                      'credential_env_files', 'skill_mounts'}
-TRUSTED_NUMBERS = {'command_timeout_ms', 'command_output_bytes', 'job_timeout_ms',
-                   'job_output_bytes', 'max_jobs', 'worker_run_ms', 'memory_bytes', 'pids',
-                   'cpus', 'tmp_bytes', 'home_bytes', 'file_bytes', 'open_files'}
-
-
 def absolute(path):
     return (type(path) is str and 0 < len(path.encode()) <= 4096 and '\x00' not in path and
             Path(path).is_absolute() and Path(path) != Path('/') and '..' not in Path(path).parts)
-
-
-def trusted(value):
-    """Shape only. Runtime owns overlap, ceiling and credential-default checks."""
-    fields = TRUSTED_FLAGS | TRUSTED_PATHS | TRUSTED_PATH_LISTS | TRUSTED_NUMBERS | {'environment', 'managed_executor'}
-    require(type(value) is dict and set(value) <= fields, 'closed trusted command profile required')
-    for key in TRUSTED_FLAGS & set(value):
-        require(type(value[key]) is bool, 'trusted profile flag required')
-    for key in TRUSTED_PATHS & set(value):
-        require(absolute(value[key]), 'trusted profile path required')
-    for key in TRUSTED_PATH_LISTS & set(value):
-        require(type(value[key]) is list and len(value[key]) <= 64 and
-                all(absolute(path) for path in value[key]), 'trusted profile path list required')
-    for key in TRUSTED_NUMBERS & set(value):
-        require(type(value[key]) is int and value[key] > 0, 'trusted profile number required')
-    environment = value.get('environment', {})
-    require(type(environment) is dict and len(environment) <= 64 and all(
-        type(k) is str and re.fullmatch(r'[A-Z_][A-Z0-9_]{0,127}', k) and type(v) is str
-        and '\x00' not in v for k, v in environment.items()), 'trusted profile environment required')
-    if 'managed_executor' in value:
-        from selected_managed import shape
-        shape(value['managed_executor'])
-    return value
 
 
 def host_full_access(value):
@@ -128,37 +95,6 @@ def host_full_access(value):
     return value
 
 
-def workspace_exec(value):
-    fields = {'conversation_id', 'project_id', 'workspace', 'allowed_roots',
-              'protected_roots', 'cgroup_root', 'toolchain_root'}
-    require(type(value) is dict and set(value) - {'trusted', 'project_owner_uid'} == fields,
-            'closed workspace execution profile required')
-    if 'project_owner_uid' in value:
-        require(type(value['project_owner_uid']) is int and 0 < value['project_owner_uid'] < 2**31,
-                'project owner UID required')
-    if 'trusted' in value:
-        trusted(value['trusted'])
-    for key in ('conversation_id', 'project_id'):
-        try:
-            require(type(value[key]) is str and uuid.UUID(value[key]).int != 0,
-                    'workspace execution UUID required')
-        except ValueError:
-            raise RuntimeError('workspace execution UUID required') from None
-    require(value['allowed_roots'] == [value['workspace']], 'one exact workspace root required')
-    protected = value['protected_roots']
-    require(type(protected) is list and 1 <= len(protected) <= 55, 'bounded protected roots required')
-    paths = [value[k] for k in ('workspace', 'cgroup_root', 'toolchain_root')]
-    for path in [*paths, *protected]:
-        require(type(path) is str and 0 < len(path.encode()) <= 4096 and '\x00' not in path and
-                Path(path).is_absolute() and Path(path) != Path('/') and '..' not in Path(path).parts,
-                'absolute bounded workspace profile path required')
-    for index, path in enumerate(map(Path, paths)):
-        for other in map(Path, paths[index + 1:]):
-            require(path != other and path not in other.parents and other not in path.parents,
-                    'workspace command roots must be separate')
-    return value
-
-
 def unique(pairs):
     value = {}
     for key, item in pairs:
@@ -171,7 +107,7 @@ def validate(raw):
     require(type(raw) is bytes and len(raw) <= MAX_BETA_CONFIG_BYTES, 'bounded beta config required')
     value = json.loads(raw.decode('utf-8'), object_pairs_hook=unique,
                        parse_constant=lambda _: (_ for _ in ()).throw(RuntimeError('invalid beta number')))
-    require(type(value) is dict and set(value) - {'roles', 'workspace_exec', 'additional_workspace_exec', 'max_active_windows', 'host_full_access', 'claude', 'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing', 'codex_default_model', 'identity_split', 'managed_host', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir'} == FIELDS, 'closed beta config fields required')
+    require(type(value) is dict and set(value) - {'roles', 'max_active_windows', 'host_full_access', 'claude', 'window_max_minutes', 'conversation_window_max_minutes', 'conversation_workspaces', 'provider_routing', 'codex_default_model', 'identity_split', 'managed_host', 'deploy_maintenance_marker', 'release_interruption_dir', 'native_attach_dir'} == FIELDS, 'closed beta config fields required')
     require(type(value['schema_version']) is int and value['schema_version'] == 1, 'beta schema version')
     for name in ('owner_id', 'conversation_id'):
         text = value[name]
@@ -207,12 +143,11 @@ def validate(raw):
         require(type(identity) is dict and set(identity)=={'authority_uid','executor_uid','shared_gid'}
                 and all(type(identity[k]) is int and 0<identity[k]<2**31 for k in identity)
                 and identity['authority_uid']!=identity['executor_uid'],'closed split service identity required')
+        require('host_full_access' not in value,'split legacy privileged mode refused')
     if 'roles' in value:
         roles=value['roles']
-        require(type(roles) is dict and set(roles)=={'fast','workers'},'closed beta roles required')
-        require(type(roles['workers']) is list and len(roles['workers'])==4,'four beta worker slots required')
-        launchers=set()
-        for role in [roles['fast'],*roles['workers']]:
+        require(type(roles) is dict and set(roles)=={'fast'},'closed beta roles required')
+        for role in roles.values():
             require(type(role) is dict and set(role)=={'launcher','launcher_sha256','workspace'},
                     'closed beta role fields required')
             for key in ('launcher','workspace'):
@@ -220,8 +155,7 @@ def validate(raw):
                         'absolute beta role path required')
             require(type(role['launcher_sha256']) is str and re.fullmatch('[0-9a-f]{64}',role['launcher_sha256']),
                     'beta role launcher digest required')
-            launchers.add(role['launcher'])
-        require(len(launchers)==5 and value['launcher'] not in launchers,'distinct beta role launchers required')
+            require(role['launcher']!=value['launcher'],'distinct beta role launchers required')
     if 'max_active_windows' in value:
         capacity = value['max_active_windows']
         require(type(capacity) is int and 1 <= capacity <= 12, 'bounded beta window capacity required')
@@ -244,15 +178,6 @@ def validate(raw):
                 and type(selected['default']) is bool and type(selected.get('fast', False)) is bool
                 and selected['launcher'] != value['launcher'] and ('host_full_access' in value or 'identity_split' in value),
                 'closed Claude window configuration requires host_full_access')
-    if 'workspace_exec' in value:
-        require('roles' in value, 'workspace execution requires configured Worker roles')
-        workspace_exec(value['workspace_exec'])
-        require(value['workspace_exec'].get('trusted', {}).get('host_privileged') is not True
-                or 'host_full_access' in value, 'host-privileged commands require host_full_access')
-    if 'additional_workspace_exec' in value:
-        additional_workspace_exec(value)
-    from selected_managed import modes
-    modes(value, 'identity_split' in value)
     return value
 
 
@@ -298,26 +223,3 @@ def conversation_workspaces(value):
                 and all(part not in ('', '.', '..') for part in path.split('/')[1:]),
                 'conversation workspace path')
     return value
-
-
-def additional_workspace_exec(value):
-    """Further conversations, each its own project and workspace, all of the
-    primary profile's kind (trusted or not; one Worker tool schema)."""
-    extra = value['additional_workspace_exec']
-    primary = value.get('workspace_exec')
-    require(type(extra) is list and 0 < len(extra) <= MAX_ADDITIONAL_WORKSPACE_EXEC and type(primary) is dict,
-            'additional workspace execution requires workspace_exec')
-    profiles = [primary]
-    for profile in extra:
-        workspace_exec(profile)
-        require(('trusted' in profile) == ('trusted' in primary), 'workspace profiles of one kind required')
-        require(profile.get('trusted', {}).get('host_privileged') is not True or 'host_full_access' in value,
-                'host-privileged commands require host_full_access')
-        for other in profiles:
-            a, b = Path(profile['workspace']), Path(other['workspace'])
-            require(profile['conversation_id'] != other['conversation_id']
-                    and profile['project_id'] != other['project_id']
-                    and a != b and a not in b.parents and b not in a.parents,
-                    'workspace execution profiles overlap')
-        profiles.append(profile)
-    return extra

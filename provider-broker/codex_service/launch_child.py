@@ -45,7 +45,7 @@ def main(package, arguments):
     require(all(v.isdigit() for v in (provider, capsule, resume, parent, start)), 'launch_descriptor_fields')
     provider, capsule, resume, parent, start = map(int, (provider, capsule, resume, parent, start))
     require(mode in ('fresh','resume') and ((resume==0) if mode=='fresh' else
-            resume>6 and resume not in (provider,capsule) and not role.startswith('worker-')),'launch_resume_descriptor')
+            resume>6 and resume not in (provider,capsule)),'launch_resume_descriptor')
     require(provider > 6 and capsule > 6 and provider != capsule and (role in package.role_profiles or role=='claude' and package.claude is not None),
             'launch_descriptor_scope')
     identity = process(parent)

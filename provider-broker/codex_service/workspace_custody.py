@@ -1,17 +1,10 @@
-"""Root-only exact project/Git custody for explicit managed command profiles.
-
-Core may retain these three directory FDs without traversing executor-private
-ancestors. Every later use requires a fresh Root check; paths/UUIDs from a
-native, browser or command never select an installation.
-"""
+"""Root-only exact custody of a chat's working directory and its Git directories."""
 import os
 from pathlib import Path
 import stat
 
-from .contract import require, identifier
-from codex_bounded.trust import metadata
-from .workspace_environment import definition
-from .workspace_acl import check as check_acl, owner as project_owner
+from .contract import require
+from .workspace_acl import check as check_acl
 
 
 def canonical(raw):
@@ -27,11 +20,6 @@ def normalized(base, relative):
     # Git's own relative .git/commondir format can legitimately contain '..'.
     # Normalize lexically, then reopen every component without following links.
     return canonical(os.path.normpath(str(base / relative)))
-
-
-def identity(fd):
-    meta = os.fstat(fd)
-    return (meta.st_dev, meta.st_ino, meta.st_uid)
 
 
 def open_checked(path, owner, directory=True, executor=None, executor_gid=None, ancestry=(), selected_writers=(), writer_roots=()):
@@ -105,69 +93,3 @@ def association(workspace, owner, executor=None,executor_gid=None,ancestry=(),se
     try: common = normalized(git, small(git / 'commondir', owner,executor,executor_gid,ancestry,selected_writers,writer_roots))
     except FileNotFoundError: common = git
     return git, common
-
-
-class Installation:
-    """Retained Root-issued handles, never a JSON-reconstructed grant."""
-    def __init__(self, package, profile):
-        require(os.geteuid() == 0 and package.identity_split, 'workspace_root_split')
-        require(type(profile) is dict and type(profile.get('trusted')) is dict and
-                type(profile['trusted'].get('managed_executor')) is dict and
-                profile['trusted'].get('host_privileged', False) is False and
-                profile['trusted'].get('environment', {}) == {} and
-                profile['trusted'].get('credential_env_files', []) == [], 'workspace_explicit_managed_executor')
-        definition(profile['trusted']['managed_executor'])
-        identifier(profile['conversation_id']); identifier(profile['project_id'])
-        self.executor = package.executor_uid
-        self.executor_gid=getattr(package,'executor_gid',self.executor)
-        self.owner = project_owner(profile,self.executor)
-        require(self.owner != getattr(package,'authority_uid',None),'workspace_project_authority_owner')
-        self.workspace = canonical(profile['workspace'])
-        require(profile['allowed_roots'] == [str(self.workspace)], 'workspace_exact_root')
-        self.protected = [canonical(str(package.home)), canonical(str(package.ledger_directory)),
-                          canonical(str(package.provider_home)), canonical(str(package.root))]
-        bootstrap = getattr(package, 'runtime', {}).get('bootstrap_file')
-        if bootstrap is not None: self.protected.append(canonical(bootstrap))
-        # Account/native-state roots may be outside provider_home. A project
-        # cannot redirect its mutable Git pointer into any such installation.
-        for selected in getattr(package, 'role_profiles', {}).values():
-            value = metadata(selected, 32768)
-            self.protected.extend(canonical(value[k]) for k in ('state_root', 'auth_file', 'workspace'))
-        host = getattr(package, 'beta', {}).get('managed_host')
-        if host is not None:
-            environment = host['environment']
-            account = environment.get('CODEX_HOME', str(Path(environment['HOME']) / '.codex'))
-            self.protected.append(canonical(account))
-            self.protected.extend(canonical(path) for path in host.get('environment_files', []))
-        if getattr(package, 'claude', None) is not None:
-            claude = metadata(package.root / 'claude-private.json', 32768)
-            self.protected.extend(canonical(claude[k]) for k in ('account', 'home', 'temporary', 'workspace'))
-        self.credential_protected = tuple(self.protected)
-        self.protected.extend([*[canonical(p) for p in profile['protected_roots']],
-                               canonical(profile['cgroup_root']), canonical(profile['toolchain_root'])])
-        self.paths = (self.workspace, *association(self.workspace, self.owner,self.executor,self.executor_gid))
-        for path in self.paths:
-            require(all(path != other and path not in other.parents and other not in path.parents
-                        for other in self.protected), 'workspace_managed_overlap')
-        self.fds = []
-        try:
-            for path in self.paths:self.fds.append(open_checked(path,self.owner,executor=self.executor,executor_gid=self.executor_gid))
-            self.identities = tuple(identity(fd) for fd in self.fds)
-            self.check()
-        except BaseException:
-            self.close(); raise
-
-    def check(self):
-        require(len(self.fds) == 3, 'workspace_installation_closed')
-        require((self.workspace, *association(self.workspace, self.owner,self.executor,self.executor_gid)) == self.paths,
-                'workspace_git_association_changed')
-        for index, path in enumerate(self.paths):
-            fd = open_checked(path,self.owner,executor=self.executor,executor_gid=self.executor_gid)
-            try:
-                require(identity(fd) == self.identities[index] == identity(self.fds[index]),
-                        'workspace_managed_replaced')
-            finally: os.close(fd)
-
-    def close(self):
-        for fd in self.fds: os.close(fd)
-        self.fds = []

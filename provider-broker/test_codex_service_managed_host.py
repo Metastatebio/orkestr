@@ -38,14 +38,13 @@ class ManagedHostTests(SplitPackageTests):
         package, workspace = self.prepare()
         context = {'owner_id': package.owner, 'conversation_id': package.conversation}
         with patch('codex_service.identity.launch_context', return_value=context):
-            self.assertEqual(selected_workspace(package, '/fallback', 'deep'), str(workspace))
-            self.assertEqual(selected_workspace(package, '/fallback', 'worker-0'), '/fallback')
+            self.assertEqual(selected_workspace(package, '/fallback'), str(workspace))
             context['conversation_id'] = '99999999-9999-4999-8999-999999999999'
-            self.assertEqual(selected_workspace(package, '/fallback', 'deep'), '/fallback')
+            self.assertEqual(selected_workspace(package, '/fallback'), '/fallback')
             context['owner_id'] = context['conversation_id']
-            with self.assertRaises(Refused): selected_workspace(package, '/fallback', 'deep')
+            with self.assertRaises(Refused): selected_workspace(package, '/fallback')
         with patch('codex_service.identity.launch_context', return_value=None):
-            with self.assertRaises(Refused): selected_workspace(package, '/fallback', 'deep')
+            with self.assertRaises(Refused): selected_workspace(package, '/fallback')
 
     def test_foreign_directory_and_legacy_full_access_cannot_be_smuggled(self):
         package, workspace = self.prepare()

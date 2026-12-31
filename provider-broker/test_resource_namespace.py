@@ -13,6 +13,7 @@ from codex_service.resource_namespace import Activation
 from codex_service.resource_receipt import verify,ns
 
 OLD,EXEC,CORE=62003,62002,62001
+WORKTREE_CHAT='11111111-2222-4333-8444-666666666666'
 
 
 @unittest.skipUnless(os.geteuid()==0,'Root namespace kernel fixture')
@@ -208,18 +209,15 @@ class ResourceNamespaceTests(unittest.TestCase):
         hidden=home/'operator-private';hidden.write_text('synthetic-unselected');hidden.chmod(0o600);os.chown(hidden,ancestor,ancestor)
         h=home.stat();self.doc['source_homes'].append(dict(path=str(home),device=h.st_dev,inode=h.st_ino,
                                                        uid=ancestor,gid=ancestor))
-        self.beta['workspace_exec']=dict(project_id='11111111-2222-4333-8444-555555555555',
-            conversation_id='11111111-2222-4333-8444-666666666666',workspace=str(worktree),
-            project_owner_uid=OLD,allowed_roots=[str(worktree)],protected_roots=[str(self.core)],
-            cgroup_root=str(self.root/'cgroup'),toolchain_root=str(self.tool),trusted={
-            'host_privileged':False,'environment':{},'credential_env_files':[],
-            'managed_executor':{'environment':{'HOME':str(self.provider),'PATH':'/usr/bin:/bin'}}})
+        self.beta['conversation_workspaces']={WORKTREE_CHAT:{'path':str(worktree),'shared':True}}
         self.ctx=context(self.runtime,self.beta,self.profile,self.claude_config)
         self.save();return home,repo,worktree,hidden
 
     def test_private_different_owner_home_git_worktree_keeps_original_absolute_paths(self):
         import subprocess
         from types import SimpleNamespace
+        from unittest.mock import patch
+        from codex_service import identity
         from codex_service.resource_projects import git_environment
         from codex_service.resource_receipt import original_source
         home,repo,worktree,hidden=self.private_worktree()
@@ -243,9 +241,11 @@ class ResourceNamespaceTests(unittest.TestCase):
             fd=original_source(self.doc['resources'][0],receipt['home_lookups'],receipt['creator'],self.doc['source_homes'])
             try:self.assertEqual(os.fstat(fd).st_uid,OLD)
             finally:os.close(fd)
-            package=SimpleNamespace(runtime={'resource_namespace':self.selected},beta=self.beta)
-            env=git_environment(package,{'PATH':'/usr/bin:/bin','HOME':str(self.provider),
-                'GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_TERMINAL_PROMPT':'0'})
+            owner=self.runtime['owner_id']
+            package=SimpleNamespace(runtime={'resource_namespace':self.selected},beta=self.beta,owner=owner)
+            with patch.object(identity,'_CONTEXT',dict(owner_id=owner,conversation_id=WORKTREE_CHAT,role='deep')):
+                env=git_environment(package,{'PATH':'/usr/bin:/bin','HOME':str(self.provider),
+                    'GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null','GIT_TERMINAL_PROMPT':'0'})
             def run(*args):
                 r=subprocess.run(['/usr/bin/setpriv','--no-new-privs','--reuid='+str(EXEC),
                     '--regid='+str(EXEC),'--clear-groups',*map(str,args)],cwd=str(worktree),

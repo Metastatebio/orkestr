@@ -1,21 +1,12 @@
-"""Fixed companion/worker profiles; requests never select executable paths."""
+"""The fixed companion profile; requests never select executable paths."""
 import re
 
 from codex_bounded.configuration import HOSTS
 from codex_bounded.trust import digest, metadata, private
 from .contract import require
 
-ROLE_NAMES = ("fast", "worker-0", "worker-1", "worker-2", "worker-3")
-ROLE_FILES = {name for role in ROLE_NAMES for name in
-              (f"launcher-{role}.py", f"profile-{role}.json")}
-
-
-def entries(roles):
-    require(type(roles) is dict and set(roles) == {"fast", "workers"}, "roles_format")
-    require(type(roles["workers"]) is list and len(roles["workers"]) == 4,
-            "worker_slot_inventory")
-    return [("fast", roles["fast"]), *[(f"worker-{i}", value)
-            for i, value in enumerate(roles["workers"])]]
+ROLE_NAMES = ("fast",)
+ROLE_FILES = {"launcher-fast.py", "profile-fast.json"}
 
 
 def bind(package):
@@ -25,10 +16,11 @@ def bind(package):
         require(not (ROLE_FILES & set(package.manifest["files"])), "unexpected_role_files")
         return
     require(ROLE_FILES <= set(package.manifest["files"]), "missing_role_files")
+    require(type(roles) is dict and set(roles) == set(ROLE_NAMES), "roles_format")
     state_paths = [package.private(package.profile["state_root"], package.uid, True)]
     shared_auth = package.profile["auth_file"]
     workspaces = [package.private(package.profile["workspace"], package.uid, True)]
-    for role, value in entries(roles):
+    for role, value in roles.items():
         require(type(value) is dict and set(value) ==
                 {"launcher", "launcher_sha256", "workspace"}, "role_configuration")
         launcher = package.root / f"launcher-{role}.py"
@@ -54,7 +46,7 @@ def bind(package):
             require(workspace != other and workspace not in other.parents and
                     other not in workspace.parents, "role_workspace_scope_overlap")
     # Workspaces are read-only and may intentionally be shared. Writable native
-    # homes are disjoint across every role/slot, auth and application state.
+    # homes are disjoint across every role, auth and application state.
     for index, state in enumerate(state_paths):
         for other in [*state_paths[index + 1:], *workspaces, auth, package.home,
                       package.ledger_directory, package.control.parent]:

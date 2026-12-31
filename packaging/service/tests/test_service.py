@@ -185,14 +185,6 @@ print(prepare.canonical_origin('http://127.0.0.1:8080'))
                     dict(access, extra=True)):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 optional({'host_full_access': bad, **host})
-        profile = {'conversation_id': '33333333-3333-4333-8333-333333333333',
-                   'project_id': '44444444-4444-4444-8444-444444444444', 'workspace': '/srv/project',
-                   'allowed_roots': ['/srv/project'], 'protected_roots': ['/srv/private'],
-                   'cgroup_root': '/sys/fs/cgroup/example', 'toolchain_root': '/opt/image',
-                   'trusted': {'host_privileged': True}}
-        with self.assertRaisesRegex(RuntimeError, 'require host_full_access'):
-            optional({'roles': {}, 'workspace_exec': profile})
-        optional({'roles': {}, 'workspace_exec': profile, 'host_full_access': access, **host})
 
     def test_host_natives_require_exactly_one_pinned_code_mode_host(self):
         from selected import OPTIONAL, optional
@@ -213,57 +205,7 @@ print(prepare.canonical_origin('http://127.0.0.1:8080'))
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 optional({'host_full_access': access, **bad})
 
-    def test_workspace_exec_profile_is_explicit_exact_and_never_browser_authority(self):
-        from beta_config import validate, workspace_exec
-        profile={'conversation_id':'11111111-1111-4111-8111-111111111111',
-                 'project_id':'22222222-2222-4222-8222-222222222222',
-                 'workspace':'/srv/project','allowed_roots':['/srv/project'],
-                 'protected_roots':['/srv/provider-account'],
-                 'cgroup_root':'/sys/fs/cgroup/commands','toolchain_root':'/opt/command-image'}
-        self.assertEqual(workspace_exec(profile),profile)
-        for key,value in [
-            ('allowed_roots',['/srv/project','/srv/other']), ('workspace','/srv/other'),
-            ('project_id','00000000-0000-0000-0000-000000000000'),
-            ('protected_roots',[]), ('protected_roots',['/srv/account']*56),
-            ('toolchain_root','/srv/project/image'), ('cgroup_root','/opt/command-image/cgroup'),
-            ('workspace','/'), ('cgroup_root','/sys/../tmp'), ('toolchain_root','relative')
-        ]:
-            with self.subTest(key=key),self.assertRaises(RuntimeError):
-                workspace_exec(dict(profile,**{key:value}))
-        for field in ('command','environment','network','owner_id','max_run_ms'):
-            with self.subTest(field=field),self.assertRaises(RuntimeError):
-                workspace_exec(dict(profile,**{field:'untrusted'}))
-        base={'schema_version':1,'owner_id':'11111111-1111-4111-8111-111111111111',
-              'conversation_id':'33333333-3333-4333-8333-333333333333',
-              'manager_socket':'/run/example/control.sock','launcher':'/opt/example/launcher',
-              'launcher_sha256':'a'*64,'workspace':'/srv/native-readonly',
-              'namespace':'synthetic','supervisor_key':'synthetic.deep','workspace_exec':profile}
-        with self.assertRaisesRegex(RuntimeError,'Worker roles'):validate(json.dumps(base).encode())
-        role=lambda name:{'launcher':'/opt/example/'+name,'launcher_sha256':'b'*64,
-                          'workspace':'/srv/native-readonly'}
-        base['roles']={'fast':role('fast'),'workers':[role('w'+str(i)) for i in range(4)]}
-        self.assertEqual(validate(json.dumps(base).encode())['workspace_exec'],profile)
-        # Further conversations: their own conversation, project and workspace.
-        other=dict(profile,conversation_id='55555555-5555-4555-8555-555555555555',
-                   project_id='66666666-6666-4666-8666-666666666666',
-                   workspace='/srv/second-project',allowed_roots=['/srv/second-project'])
-        base['additional_workspace_exec']=[other]
-        self.assertEqual(validate(json.dumps(base).encode())['additional_workspace_exec'],[other])
-        for key,bad in (('conversation_id',profile['conversation_id']),('project_id',profile['project_id']),
-                        ('workspace',profile['workspace']+'/nested')):
-            clash=dict(other,**{key:bad})
-            if key=='workspace':clash['allowed_roots']=[bad]
-            base['additional_workspace_exec']=[clash]
-            with self.subTest(key=key),self.assertRaisesRegex(RuntimeError,'overlap'):
-                validate(json.dumps(base).encode())
-        mixed=dict(other,trusted={'network':True}) if 'trusted' not in profile else {
-            k:v for k,v in other.items() if k!='trusted'}
-        base['additional_workspace_exec']=[mixed]
-        with self.assertRaisesRegex(RuntimeError,'one kind'):validate(json.dumps(base).encode())
-        alone=dict(base);alone.pop('workspace_exec');alone['additional_workspace_exec']=[other]
-        with self.assertRaises(RuntimeError):validate(json.dumps(alone).encode())
-
-    def test_host_full_access_is_explicit_and_required_by_host_privileged(self):
+    def test_host_full_access_is_explicit_and_removed_settings_are_refused(self):
         from beta_config import validate, host_full_access
         access={'environment':{'HOME':'/home/example','PATH':'/usr/bin:/bin'}}
         self.assertEqual(host_full_access(access),access)
@@ -277,34 +219,15 @@ print(prepare.canonical_origin('http://127.0.0.1:8080'))
               'manager_socket':'/run/example/control.sock','launcher':'/opt/example/launcher',
               'launcher_sha256':'a'*64,'workspace':'/srv/native-readonly',
               'namespace':'synthetic','supervisor_key':'synthetic.deep',
-              'roles':{'fast':role('fast'),'workers':[role('w'+str(i)) for i in range(4)]},
-              'workspace_exec':{'conversation_id':'33333333-3333-4333-8333-333333333333',
-                 'project_id':'22222222-2222-4222-8222-222222222222',
-                 'workspace':'/srv/project','allowed_roots':['/srv/project'],
-                 'protected_roots':['/srv/provider-account'],
-                 'cgroup_root':'/sys/fs/cgroup/commands','toolchain_root':'/opt/command-image',
-                 'trusted':{'host_privileged':True}}}
-        with self.assertRaisesRegex(RuntimeError,'host_full_access'):validate(json.dumps(base).encode())
-        base['host_full_access']=access
+              'roles':{'fast':role('fast')},'host_full_access':access}
         self.assertEqual(validate(json.dumps(base).encode())['host_full_access'],access)
-
-    def test_trusted_workspace_profile_is_closed_shape_with_empty_default_credentials(self):
-        from beta_config import workspace_exec
-        profile={'conversation_id':'11111111-1111-4111-8111-111111111111',
-                 'project_id':'22222222-2222-4222-8222-222222222222',
-                 'workspace':'/srv/project','allowed_roots':['/srv/project'],
-                 'protected_roots':['/srv/provider-account'],
-                 'cgroup_root':'/sys/fs/cgroup/commands','toolchain_root':'/opt/command-image'}
-        trusted={'network':True,'host_toolchain':True,'cache_mounts':['/var/cache/example'],
-                 'environment':{'CARGO_HOME':'/var/cache/example/cargo'},'job_timeout_ms':1800000}
-        self.assertEqual(workspace_exec(dict(profile,trusted=trusted))['trusted'],trusted)
-        self.assertEqual(workspace_exec(dict(profile,trusted={}))['trusted'],{})
-        for key,value in [('network','yes'),('credential_mounts',['relative']),
-                          ('skill_mounts','/not/a/list'),('job_timeout_ms',-1),
-                          ('environment',{'lower':'x'}),('owner_id','x'),('command','x'),
-                          ('cache_mounts',['/srv/../etc'])]:
-            with self.subTest(key=key),self.assertRaises(RuntimeError):
-                workspace_exec(dict(profile,trusted=dict(trusted,**{key:value})))
+        for removed in ({'workspace_exec':{}},{'additional_workspace_exec':[]},
+                        {'roles':{'fast':role('fast'),'workers':[]}}):
+            with self.subTest(removed=removed),self.assertRaisesRegex(RuntimeError,'closed beta'):
+                validate(json.dumps(base|removed).encode())
+        split={'authority_uid':1,'executor_uid':2,'shared_gid':2}
+        with self.assertRaisesRegex(RuntimeError,'split legacy'):
+            validate(json.dumps(base|{'identity_split':split}).encode())
 
     def test_window_capacity_is_optional_and_bounded(self):
         from beta_config import validate

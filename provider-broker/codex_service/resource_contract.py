@@ -69,7 +69,6 @@ def context(runtime,beta,profile,claude=None,package_root=None):
         provider_home=path(identity['provider_home']),endpoint=path(runtime['endpoint_directory']),
         auth=path(profile['auth_file']),claude=path(claude['account']) if claude else None,
         artifacts=[path(runtime[k]) for k in ('server','ui','native','pair','code_mode_host') if k in runtime],
-        projects=([beta['workspace_exec']] if 'workspace_exec' in beta else [])+beta.get('additional_workspace_exec',[]),
         beta=beta)
     native=beta.get('conversation_workspaces',{})
     require(type(native) is dict and len(native)<=128,'resource_native_workspaces')
@@ -85,9 +84,6 @@ def context(runtime,beta,profile,claude=None,package_root=None):
     if package_root is not None:result['protected'].append(path(str(package_root)))
     environments=[]
     if type(beta.get('managed_host')) is dict:environments.append(beta['managed_host']['environment'])
-    for project in result['projects']:
-        env=project.get('trusted',{}).get('managed_executor',{}).get('environment')
-        if env is not None:environments.append(env)
     if claude and type(claude.get('managed_host')) is dict:
         environments.append(claude['managed_host']['environment'])
     result['environments']=environments

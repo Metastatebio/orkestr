@@ -71,8 +71,8 @@ def workspace_custody(package, entry):
     return raw
 
 
-def selected_workspace(package, fallback, role):
-    if not getattr(package, 'identity_split', False) or role.startswith('worker-'):
+def selected_workspace(package, fallback):
+    if not getattr(package, 'identity_split', False):
         return fallback
     from .identity import launch_context
     context = launch_context()

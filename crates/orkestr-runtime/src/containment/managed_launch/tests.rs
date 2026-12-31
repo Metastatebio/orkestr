@@ -47,7 +47,7 @@ fn setup_fence_comes_from_bound_metadata_and_cannot_change_provider_role_or_repe
         owner_id: serde_json::from_str::<OwnerId>(id).unwrap(),
         conversation_id: serde_json::from_str::<ConversationId>(id).unwrap(),
         session_id: serde_json::from_str::<SessionId>(id).unwrap(),
-        role: Role::Worker,
+        role: Role::Fast,
         provider_kind: ProviderKind::Unconfigured,
         native_session_id: None,
         parent_session_id: None,
@@ -57,7 +57,7 @@ fn setup_fence_comes_from_bound_metadata_and_cannot_change_provider_role_or_repe
     let (provider, _) = UnixStream::pair().unwrap();
     let mut transfer = prepare(
         Configuration {
-            role: "worker-0".into(),
+            role: "fast".into(),
         },
         &provider,
     )
@@ -74,6 +74,15 @@ fn setup_fence_comes_from_bound_metadata_and_cannot_change_provider_role_or_repe
         )
         .is_err());
     binding.role = Role::Worker;
+    assert!(transfer
+        .attest_setup(
+            &binding,
+            "synthetic-core-incarnation",
+            ProviderKind::Codex,
+            None
+        )
+        .is_err());
+    binding.role = Role::Fast;
     transfer
         .attest_setup(
             &binding,
@@ -208,13 +217,4 @@ fn resume_attests_only_exact_ready_role_native_and_provider_with_fifth_descripto
             Some("22222222-2222-4222-8222-222222222222")
         )
         .is_err());
-    let mut worker = prepare(
-        Configuration {
-            role: "worker-0".into(),
-        },
-        &provider,
-    )
-    .unwrap()
-    .transfer;
-    assert!(worker.attach_resume(&bootstrap).is_err());
 }

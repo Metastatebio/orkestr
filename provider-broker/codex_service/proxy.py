@@ -16,8 +16,7 @@ def main(package,role,arguments):
     require(package.identity_split and os.geteuid()==package.authority_uid and
             (role in package.role_profiles or role=='claude' and package.claude is not None)
             and arguments in [['open-owned-session','--protocol','orkestr-v2-provider-broker-v1'],
-                              ['resume-owned-session','--protocol','orkestr-v2-provider-broker-v1']]
-            and (arguments[0]!='resume-owned-session' or not role.startswith('worker-')),
+                              ['resume-owned-session','--protocol','orkestr-v2-provider-broker-v1']],
             'split_proxy_mode')
     enforce_no_new_privs()
     with socket.socket(fileno=6) as lifecycle:

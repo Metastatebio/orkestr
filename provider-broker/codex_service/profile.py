@@ -17,9 +17,8 @@ class Configuration:
         require(role in package.role_profiles, "unconfigured_role")
         self.role = role
         self.profile = SelectedCodexProfile(package.role_profiles[role])
-        self.workspace_descriptor = None
         from .managed_host import selected_workspace
-        self.workspace = selected_workspace(package, self.profile.workspace, role)
+        self.workspace = selected_workspace(package, self.profile.workspace)
         self.issued = False
         access = package.beta.get("managed_host", package.beta.get("host_full_access"))
         # Operator instance opt-in: run the pinned native directly on the host
