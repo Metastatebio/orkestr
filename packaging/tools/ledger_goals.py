@@ -6,7 +6,7 @@ ACTIONS = ('goals-on', 'goal-update', 'goal-propose', 'goal-event')
 
 INSTRUCTIONS = """
 Goals
-- Every chat with real work has one to three goals. Each says what is reached (--target, for example "50 per week") by its last day (--due YYYY-MM-DD). Take both from what the owner already said and record them yourself, without a question or an approval. When he changes a goal in any words, change it at once. A target or date of a recorded goal needs --expected-revision from snapshot. On a conflict read the goal again; a newer change by the owner stays. Leave out a target or date he never said; Core lists a goal without a date for him.
+- Every chat with real work has one to three goals. Each says what is reached (--target, for example "50 per week") by its last day (--due YYYY-MM-DD). Take both from what the owner already said; where he said nothing, choose realistic ones yourself and never say that they are his. Record them without a question or an approval. When he changes a goal in any words, change it at once. A target or date of a recorded goal needs --expected-revision from snapshot. On a conflict read the goal again; a newer change by the owner stays.
 - A new goal needs a new UUID, --title and --status active. A fourth open goal is refused: finish or merge one. A chat for tests or notices needs no goal.
 - Give every new task its goal with task-set-goal, and link or close every open task without one.
 - Core works on the active goals of a chat with its timer "Work on goals", once a day. When the owner wants another rhythm, change that timer with agent_timer.py upsert and the same label. A goal whose --next-check date (work-fields) has not come is passed over; clear the date when the wait ends earlier.

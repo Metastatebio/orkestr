@@ -17,8 +17,9 @@ Core. [What is planned](../roadmap.md) for goals: a target, a date and a weekly 
 | `/goal N target <text>`, `/goal N by <date>` | Set what is reached and by when. `none` clears it. |
 | `/goal N pause`, `/goal N resume`, `/goal N done`, `/goal N first` | Pause, resume, complete, or move goal N to priority 1. |
 
-Plain words work too: the chat takes target and date from what you say, records them
-without asking, and changes them when you say so. It also gives its tasks a goal.
+Plain words work too: the chat takes target and date from what you say, chooses realistic
+ones where you said nothing, records them without asking, and changes them when you say
+so. It also gives its tasks a goal.
 
 A date is written `31.01.2027` or `2027-01-31` and is the last day of the goal. The
 list says for each active goal "on time", "late" (the last day is over, Europe/Berlin)
