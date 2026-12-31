@@ -31,8 +31,8 @@ Three layers keep it read-only, each on its own:
 2. The broker forces `FAST_SANDBOX` and starts the process without MCP servers,
    apps, hooks or plugins. An MCP tool would run outside the sandbox. It never
    resumes such a session.
-3. Core gives it only messages the owner wrote in the chat: no timers, no notes of
-   other agents, no steering.
+3. Core gives it only messages that the owner or a group member wrote in the chat:
+   no timers, no notes of other agents, no steering.
 
 The turn sees a short history up to its own message and a note that it can only
 read. It uses the owner's model, else the Codex default model. It may read a file
