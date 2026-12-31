@@ -136,7 +136,7 @@ async fn with_several_open_questions_a_go_answers_only_the_last_one() {
     );
     // A message after that finds one question.
     a_moment().await;
-    let next = said(&lab, "next", "Do that one too").await;
+    let next = said(&lab, "next", "OK, go ahead please").await;
     let bound = lab.agent("b5", bind(first.id, 1, pick("b"), next)).await;
     assert!(bound.unwrap().applied);
     lab.finish().await;
@@ -165,18 +165,105 @@ async fn an_older_question_is_answered_by_its_number_or_its_quote() {
             }
             None => said(&lab, "m", words).await,
         };
-        if words.starts_with("R-") || quote.is_some_and(|quote| quote.starts_with("R-")) {
-            assert_eq!(
-                lab.agent("b1", bind(second.id, 1, pick("b"), message))
-                    .await,
-                refused("ledger_binding_ambiguous"),
-                "{words} {quote:?}"
-            );
-        }
+        assert_eq!(
+            lab.agent("b1", bind(second.id, 1, pick("b"), message))
+                .await,
+            refused("ledger_binding_ambiguous"),
+            "{words} {quote:?}"
+        );
         let bound = lab.agent("b2", bind(first.id, 1, pick("b"), message)).await;
         assert!(bound.unwrap().applied, "{words} {quote:?}");
         lab.finish().await;
     }
+}
+
+#[tokio::test]
+async fn an_answer_with_content_counts_for_an_older_question_too() {
+    let mut lab = Lab::new().await;
+    let street = asked(&lab, "ask-1", ask("address", None)).await;
+    let focus = asked(&lab, "ask-2", recommended("focus", None)).await;
+    let format = asked(&lab, "ask-3", choice("format", None)).await;
+    shown(&mut lab, "seen").await;
+    let both = said(&lab, "both", "Main street 1, and go with b").await;
+    for (key, request, value) in [
+        ("b1", &street, text("the agent's reading")),
+        ("b2", &focus, pick("b")),
+    ] {
+        let mut command = bind(request.id, 1, value, both);
+        if let LedgerCommand::RequestBindMessage(bind) = &mut command {
+            bind.covers_several = true;
+        }
+        assert!(lab.agent(key, command).await.unwrap().applied, "{key}");
+    }
+    let last = asked(&lab, "ask-4", ask("day", None)).await;
+    a_moment().await;
+    shown(&mut lab, "again").await;
+    let label = said(&lab, "label", "Benchmark").await;
+    let bound = lab.agent("b3", bind(format.id, 1, pick("a"), label)).await;
+    assert!(bound.unwrap().applied);
+    assert_eq!(open_requests(&lab).await, 1);
+    let day = said(&lab, "day", "1 day").await;
+    let bound = lab.agent("b4", bind(last.id, 1, text("1 day"), day)).await;
+    assert!(
+        bound.unwrap().applied,
+        "a number in an answer is no reference"
+    );
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn an_option_said_in_any_sentence_is_the_answer() {
+    let stop = RequestOpen {
+        options: vec![
+            RequestOption {
+                key: "wait".into(),
+                label: "Keep waiting".into(),
+            },
+            RequestOption {
+                key: "stop".into(),
+                label: "Stop".into(),
+            },
+        ],
+        recommended: Some("stop".into()),
+        ..choice("search", None)
+    };
+    for (draft, words, option) in [
+        (stop.clone(), "No, stop.", "stop"),
+        (stop.clone(), "No, don't keep waiting, stop", "stop"),
+        (recommended("focus", None), "No, take b", "b"),
+        (recommended("focus", None), "Can you take b?", "b"),
+        (recommended("focus", None), "R-1@1 choose: b", "b"),
+    ] {
+        let mut lab = Lab::new().await;
+        let request = asked(&lab, "ask", draft).await;
+        shown(&mut lab, "seen").await;
+        let message = said(&lab, "m", words).await;
+        let bound = lab
+            .agent("b1", bind(request.id, 1, pick(option), message))
+            .await;
+        assert!(bound.unwrap().applied, "{words}");
+        lab.finish().await;
+    }
+    let mut lab = Lab::new().await;
+    let request = asked(&lab, "ask", stop).await;
+    shown(&mut lab, "seen").await;
+    for (n, words) in [
+        "No, that is a bad idea",
+        "Stop or keep waiting?",
+        "R-1@1 choose: wait",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let message = said(&lab, &format!("m{n}"), words).await;
+        assert_eq!(
+            lab.agent(&format!("b{n}"), bind(request.id, 1, pick("stop"), message))
+                .await,
+            refused("ledger_binding_unsupported"),
+            "{words}"
+        );
+    }
+    lab.finish().await;
 }
 
 #[tokio::test]

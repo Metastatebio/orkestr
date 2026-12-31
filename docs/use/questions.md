@@ -203,5 +203,5 @@ message must stand in the chat that asked. For a choice the agent names the
 option, and the card shows it with the owner's words; Core refuses when the
 message is only a question back, only the name of another option, or a refusal
 where the agent read the recommended option. With several open questions, a
-message that names or quotes none of them, such as "Go", answers only the one
-asked last. Core's own questions do not count here.
+bare "Go" or "yes" that names or quotes none of them answers only the one asked
+last. Core's own questions do not count here.

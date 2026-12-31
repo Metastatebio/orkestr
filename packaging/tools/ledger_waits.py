@@ -105,10 +105,9 @@ Rules
   bind REQUEST_ID --revision N --message MESSAGE_ID, for a choice with
   --choice KEY. You name the option the owner meant ("Go" after your
   recommendation means the recommended one); the server keeps his words.
-  With several open questions a message that names none ("Go") answers only
-  the one you asked last. For another one ask once which he means, unless his
-  words make it clear: then note the message in the task and use
-  request-cancel with that as the reason. An unanswered request stays open.
+  With several open questions a bare "Go" answers only the one you asked
+  last: ask once about the others. When his words clearly answer several,
+  record each with --covers-several. An unanswered request stays open.
 - Complete a task only with evidence (task-complete --evidence
   KIND:REFERENCE:VALIDATION[:SHA256]). A successful run is not a completed
   task: complete it only when its acceptance criteria are met and shown.

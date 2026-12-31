@@ -15,8 +15,8 @@
 //! that asked, which then gets the answer as an input of its own.
 //!
 //! Any other question needs an answer in its own chat. With several questions
-//! open there, a message that points to none of them ("Go") answers only the
-//! one that the chat asked last.
+//! open there, a bare "Go" that points to none of them answers only the one
+//! that the chat asked last.
 use super::bind::{names_request, Recorder};
 use super::binding_text::{
     after_leading_ref, approval_decision, owner_words, request_numbers, unclipped_quote,
@@ -80,22 +80,31 @@ pub(super) async fn check(
     if received <= revised || !shown(c, ctx, request, &home, &input, received, revised).await? {
         return Err(too_old);
     }
-    let words = input.words().trim();
+    let mut words = input.words().trim();
     let number = parse_request_ref(&request.short_ref).ok_or(ResourceError::Unavailable)?;
     // The explicit web form says which text it answers.
-    if let Some((named, revision, operation, value)) = super::binding_web::form(words) {
-        if named == number {
-            let said = match operation {
-                "approve" => Some(ApprovalDecision::Approve),
-                "decline" => Some(ApprovalDecision::Decline),
-                _ => None,
-            };
-            if revision != request.revision || approval.is_some_and(|(_, digest)| value != digest) {
-                return Err(too_old);
+    let form = super::binding_web::form(words).filter(|(named, ..)| *named == number);
+    if let Some((_, revision, operation, said)) = form {
+        if revision != request.revision || approval.is_some_and(|(_, digest)| said != digest) {
+            return Err(too_old);
+        }
+        let same = match (super::binding_web::value(request, operation, said), value) {
+            (
+                Some(ResponseValue::Approval { decision: said, .. }),
+                ResponseValue::Approval { decision, .. },
+            ) => said == *decision,
+            (
+                Some(ResponseValue::Choice { option: said, .. }),
+                ResponseValue::Choice { option, .. },
+            ) => said == *option,
+            (Some(ResponseValue::Text { .. }), ResponseValue::Text { .. }) => {
+                words = said;
+                true
             }
-            if said != approval.map(|(decision, _)| decision) {
-                return Err(unsupported);
-            }
+            _ => false,
+        };
+        if !same {
+            return Err(unsupported);
         }
     }
     let exact = decision_of(words, number);
@@ -105,7 +114,7 @@ pub(super) async fn check(
                 || contradicts(words, number, decision)
                 || (decision == ApprovalDecision::Approve && refuses(words, number))
         }
-        None => says_otherwise(request, value, words, number),
+        None => form.is_none() && says_otherwise(request, value, words, number),
     };
     if otherwise {
         return Err(unsupported);
@@ -116,10 +125,10 @@ pub(super) async fn check(
         .as_ref()
         .and_then(ReplyContext::quote_ref)
         .filter(|quote| quote.is_own_reply && !quote.unavailable);
-    let mut points_here = false;
+    let mut points_here = form.is_some();
     if let Some(quote) = quote {
         let quoted = quoted_question(c, ctx, request, quote, revised).await?;
-        points_here = quoted == Quoted::This;
+        points_here |= quoted == Quoted::This;
         if quoted == Quoted::Older {
             return Err(too_old);
         }
@@ -134,25 +143,41 @@ pub(super) async fn check(
         .map_or("", |quote| unclipped_quote(&quote.text));
     let mut named = named_requests(c, request, &home, words, quoted, received).await?;
     if approval.is_none() {
-        // "3" may be the answer itself: a plain number names only this
-        // question, and only as the first word ("118 go").
-        let leads = words.starts_with(&number.to_string())
-            && plain_numbers(words).first() == Some(&number)
-            && words.contains(char::is_whitespace);
+        // "3 days" may be the answer itself: a plain number names a question
+        // only in front of other words, and another one only for a choice
+        // whose options do not have it ("118 go").
+        let mut said = lower_words(words);
+        let first = (said.len() > 1).then(|| said.swap_remove(0));
+        let first = first.and_then(|word| word.parse::<i64>().ok());
+        let in_answer = |name: i64| match value {
+            ResponseValue::Choice { .. } => request.options.iter().any(|of| {
+                plain_numbers(&of.key).contains(&name) || plain_numbers(&of.label).contains(&name)
+            }),
+            _ => true,
+        };
+        let leads = |name: i64| first == Some(name) && (name == number || !in_answer(name));
         let refs = [request_numbers(words), request_numbers(quoted)].concat();
-        named.retain(|name| refs.contains(name) || (leads && *name == number));
+        named.retain(|name| refs.contains(name) || leads(*name));
     }
     if !named.is_empty() && !named.contains(&number) && !covers_several {
         return Err(ResourceError::Conflict("ledger_binding_ambiguous"));
     }
-    let points_here = named == [number]
-        || (points_here && named.len() < 2)
-        || request_numbers(words).contains(&number);
-    if approval.is_none()
-        && !points_here
-        && !asked_last(c, ctx, request, &home, &input, received).await?
-    {
-        return Err(ResourceError::Conflict("ledger_binding_ambiguous"));
+    if approval.is_none() {
+        let open = open_at(c, ctx, request, &home, received).await?;
+        let mut others = open.iter().filter(|other| other.id != request.id);
+        let quotes_other = others.any(|other| quotes(quoted, other));
+        if quotes_other && !points_here && !named.contains(&number) && !covers_several {
+            return Err(ResourceError::Conflict("ledger_binding_ambiguous"));
+        }
+        let points_here = named == [number]
+            || (points_here && named.len() < 2 && !quotes_other)
+            || request_numbers(words).contains(&number);
+        if !points_here
+            && is_bare(words)
+            && !asked_last(c, ctx, request, &open, &input, received).await?
+        {
+            return Err(ResourceError::Conflict("ledger_binding_ambiguous"));
+        }
     }
     // A message settles one request, unless the agent says that it clearly
     // covers several.
@@ -470,7 +495,7 @@ async fn quoted_question(
         });
     }
     let text = unclipped_quote(&quote.text);
-    let current = if shows(text, request) {
+    let current = if quotes(text, request) {
         Quoted::This
     } else {
         Quoted::Unknown
@@ -515,18 +540,25 @@ async fn quoted_question(
     Ok(Quoted::Unknown)
 }
 
-/// Whether this question was the last one that the owner had seen in its chat
-/// at `received`, of those still open then. Core's own questions do not count.
-async fn asked_last(
+/// Whether the quoted text is this question, also when the quote is clipped.
+fn quotes(quoted: &str, request: &LedgerRequest) -> bool {
+    let words = question_words(quoted);
+    shows(quoted, request)
+        || (words.split_whitespace().count() > 2
+            && question_words(&request.question).contains(&words))
+}
+
+/// The questions of the chat that were open at `received`, the last one first.
+/// Core's own questions do not count.
+async fn open_at(
     c: &mut Conn,
     ctx: &Ctx<'_>,
     request: &LedgerRequest,
     home: &str,
-    input: &OwnerInput,
     received: i64,
-) -> Result<bool> {
-    let open: Vec<(String, String)> = sqlx::query_as(
-        "SELECT r.id,r.request_key FROM ledger_requests r
+) -> Result<Vec<LedgerRequest>> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT r.id FROM ledger_requests r
          JOIN ledger_events e ON e.sequence=(SELECT v.sequence FROM ledger_events v
            WHERE v.entity='request' AND v.entity_id=r.id AND v.occurred_ms<?3
              AND v.event IN ('request.opened','request.revised','request.responded','request.satisfied','request.declined',
@@ -542,24 +574,115 @@ async fn asked_last(
     .fetch_all(&mut *c)
     .await
     .map_err(unavailable)?;
-    let this = request.id.to_string();
-    for (id, key) in open {
-        if id == this {
-            return Ok(true);
-        }
-        if super::system_limits::chat_decides(&key) {
-            continue;
-        }
+    let mut open = Vec::new();
+    for id in ids {
         let id = Uuid::parse_str(&id).map_err(unavailable)?;
-        let newer = load_request(c, &ctx.owner, id).await?;
-        let revised = revised_ms(c, &ctx.owner, &newer).await?;
+        let found = load_request(c, &ctx.owner, id).await?;
+        if found.id == request.id || !super::system_limits::chat_decides(&found.request_key) {
+            open.push(found);
+        }
+    }
+    Ok(open)
+}
+
+/// Whether this question was the last one that the owner had seen in its chat
+/// at `received`, of those still `open` then.
+async fn asked_last(
+    c: &mut Conn,
+    ctx: &Ctx<'_>,
+    request: &LedgerRequest,
+    open: &[LedgerRequest],
+    input: &OwnerInput,
+    received: i64,
+) -> Result<bool> {
+    let home = request.conversation_id.to_string();
+    for newer in open.iter().take_while(|other| other.id != request.id) {
+        let revised = revised_ms(c, &ctx.owner, newer).await?;
         // A text changed since then is no longer known: it counts as seen.
-        if received <= revised || shown(c, ctx, &newer, home, input, received, revised).await? {
+        if received <= revised || shown(c, ctx, newer, &home, input, received, revised).await? {
             return Ok(false);
         }
     }
-    // Closed before the answer: its state decides.
     Ok(true)
+}
+
+/// Words that only agree or refuse, and say nothing of the matter ("Go").
+const BARE: [&str; 50] = [
+    "ahead",
+    "alles",
+    "alright",
+    "approve",
+    "approved",
+    "continue",
+    "correct",
+    "das",
+    "decline",
+    "declined",
+    "devam",
+    "do",
+    "es",
+    "et",
+    "evet",
+    "fine",
+    "genehmigt",
+    "gerne",
+    "go",
+    "good",
+    "great",
+    "gut",
+    "hayır",
+    "it",
+    "ja",
+    "klar",
+    "los",
+    "mach",
+    "nein",
+    "no",
+    "ok",
+    "okay",
+    "olur",
+    "onay",
+    "passt",
+    "peki",
+    "perfect",
+    "proceed",
+    "reject",
+    "so",
+    "start",
+    "sure",
+    "tamam",
+    "that",
+    "this",
+    "yap",
+    "yeah",
+    "yep",
+    "yes",
+    "yok",
+];
+
+fn is_bare(words: &str) -> bool {
+    lower_words(words)
+        .iter()
+        .all(|word| BARE.contains(&word.as_str()) || POLITE.contains(&word.as_str()))
+}
+
+/// Whether `text` has the option's label or key as whole words. A key of one
+/// letter counts only at the end of a clause ("take b"): "a" is also a word.
+fn mentions(text: &str, option: &RequestOption) -> bool {
+    let has = |phrase: &str| {
+        let (text, phrase) = (lower_words(text), lower_words(phrase));
+        !phrase.is_empty() && text.windows(phrase.len()).any(|part| part == phrase)
+    };
+    if option.key.chars().count() > 1 {
+        return has(&option.key) || has(&option.label);
+    }
+    let key = option.key.to_lowercase();
+    has(&option.label)
+        || text.split(['.', ',', ';', '!', '?', '\n']).any(|clause| {
+            let mut clause = lower_words(clause);
+            clause.retain(|word| !POLITE.contains(&word.as_str()));
+            clause.last() == Some(&key)
+        })
 }
 
 /// Whether the words cannot be this answer: only a question back, only the
@@ -584,18 +707,18 @@ fn says_otherwise(
     };
     let said = plain(words);
     let names = |of: &RequestOption| said == plain(&of.key) || said == plain(&of.label);
-    if request
-        .options
-        .iter()
-        .any(|of| &of.key == option && names(of))
-    {
-        return false;
+    let (mut chosen, mut other) = (false, false);
+    for of in &request.options {
+        if mentions(words, of) {
+            chosen |= &of.key == option;
+            other |= &of.key != option;
+        }
     }
     let refused =
         decision_of(words, number) == Some(ApprovalDecision::Decline) || refuses(words, number);
-    asks_back
-        || request.options.iter().any(names)
-        || (refused && request.recommended.as_ref() == Some(option))
+    (asks_back && (other || !chosen))
+        || (!chosen && request.options.iter().any(names))
+        || (!chosen && refused && request.recommended.as_ref() == Some(option))
 }
 
 async fn answered_other(
