@@ -3,7 +3,7 @@ import json,os,select,shutil,socket,subprocess,sys,tempfile,time,unittest
 from types import SimpleNamespace
 from pathlib import Path
 sys.dont_write_bytecode=True
-sys.path.insert(0,str(Path(__file__).resolve().parent))
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from codex_bounded.trust import process,exists,belongs
 from codex_bounded.configuration import HELPERS
 from codex_bounded.peer import authenticate

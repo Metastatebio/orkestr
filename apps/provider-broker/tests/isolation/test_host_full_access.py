@@ -267,7 +267,7 @@ class HostSessionBusTests(unittest.TestCase):
     def reproduce(self, mode):
         import json, subprocess, sys
         result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", SESSION_BUS_REPRODUCTION,
-                                 str(Path(__file__).resolve().parent), str(self.CALLS), mode],
+                                 str(Path(__file__).resolve().parents[2]), str(self.CALLS), mode],
                                 capture_output=True, text=True, timeout=120,
                                 env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(result.returncode, 0, result.stderr)

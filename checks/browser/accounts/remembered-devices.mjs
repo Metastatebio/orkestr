@@ -2,7 +2,7 @@
 // against the workspace harness (app lane A2). Runs last on its page: it
 // signs this browser out.
 import assert from 'node:assert/strict';
-import { CURRENT_DEVICE, OTHER_DEVICE } from './headless-devices-mock.mjs';
+import { CURRENT_DEVICE, OTHER_DEVICE } from '../mocks/devices-mock.mjs';
 
 async function openSettings(page) {
   await page.$eval('.global-settings', button => button.click());

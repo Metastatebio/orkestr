@@ -1,6 +1,6 @@
 // Synthetic workspace state and response helpers shared by the headless mock.
-import { deviceState } from './headless-devices-mock.mjs';
-import { pushMockState } from './headless-push-mock.mjs';
+import { deviceState } from './devices-mock.mjs';
+import { pushMockState } from './push-mock.mjs';
 
 export const A = '00000000-0000-4000-8000-00000000000a';
 export const B = '00000000-0000-4000-8000-00000000000b';

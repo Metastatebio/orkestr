@@ -6,8 +6,8 @@ import {createServer} from 'node:http';
 import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {CSP} from './headless-ui-release-fixture.mjs';
-import {office,pdf,png,zip} from './headless-file-preview-files.mjs';
+import {CSP} from '../mocks/ui-release-fixture.mjs';
+import {office,pdf,png,zip} from './file-preview-files.mjs';
 
 // FOREIGN is replaced by the address of a second local server that counts requests.
 const HOSTILE='<img src=x onerror="window.top.hacked=1"><script>window.top.hacked=1;window.hacked=1</script><a href="FOREIGN/link">leave</a><img src="FOREIGN/pixel.png"><meta http-equiv="refresh" content="0;url=FOREIGN/refresh"><style>@import "FOREIGN/import.css";p{background:url(FOREIGN/background.png)}</style><svg><a xlink:href="FOREIGN/drawing"><set attributeName="href" to="FOREIGN/set"/><text y="20">drawn link</text></a></svg><p><template shadowrootmode="open"><a href="FOREIGN/shadow">hidden link</a></template></p>';
@@ -51,7 +51,7 @@ export async function serve(bundle,list,policy=CSP){
   const foreign=[],elsewhere=createServer((req,res)=>{foreign.push(req.url);res.writeHead(404).end();});
   await new Promise(resolve=>elsewhere.listen(0,'127.0.0.1',resolve));
   const address=`http://127.0.0.1:${elsewhere.address().port}`,own=data=>data.length<1e5&&data.includes('FOREIGN')?data.toString().replaceAll('FOREIGN',address):data;
-  const style=await readFile(new URL('../../apps/ui/src/style/style.css',import.meta.url),'utf8'),requests=[];
+  const style=await readFile(new URL('../../../apps/ui/src/style/style.css',import.meta.url),'utf8'),requests=[];
   const page=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Viewer</title><link rel="icon" href="data:,"><style>${style}</style><body><p>Chat behind the viewer</p><script type="module">
     import {openViewer} from '/file_preview.js';
     window.workers=0;const Native=Worker;window.Worker=class extends Native{constructor(...args){super(...args);window.workers++;}terminate(){if(!this.ended)window.workers--;this.ended=true;super.terminate();}};

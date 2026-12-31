@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { LIMITS, uuid } from './headless-workspace-fixtures.mjs';
-import { installIntakeCapture } from './headless-receipt-capture.mjs';
+import { LIMITS, uuid } from '../mocks/workspace-fixtures.mjs';
+import { installIntakeCapture } from '../files/receipt-capture.mjs';
 
 function seedQuestion(home, thread, number, question, { blocking = true, quotable = false } = {}) {
   const db = new DatabaseSync(join(home, 'core.sqlite3'));

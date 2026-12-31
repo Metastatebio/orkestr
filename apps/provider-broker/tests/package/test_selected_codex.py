@@ -281,7 +281,7 @@ class BootstrapTests(unittest.TestCase):
         import types
         with patch.dict(sys.modules, {"protocol": types.SimpleNamespace(__file__="/unrelated/protocol.py")}):
             with self.assertRaisesRegex(Refused, "import_origin"):
-                modules(Path(__file__).parent)
+                modules(Path(__file__).resolve().parents[2])
 
 
 if __name__ == "__main__":

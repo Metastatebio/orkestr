@@ -146,7 +146,7 @@ class ClaudeControlTests(unittest.TestCase):
         import subprocess
         import sys
         import tempfile
-        root=Path(__file__).parent
+        root=Path(__file__).resolve().parents[2]
         manifest=json.loads((root/'claude-package.json').read_text())
         with tempfile.TemporaryDirectory(prefix='claude-control-inventory-') as directory:
             stage=Path(directory)

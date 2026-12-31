@@ -22,8 +22,8 @@ import threading
 import urllib.error
 import urllib.request
 
-ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT / 'apps/provider-broker'))
+ROOT=Path(__file__).resolve().parents[3]
+sys.path[:0]=[str(ROOT / 'apps/provider-broker' / name) for name in ('','tests/package','tests/custody')]
 from codex_service_fixture import ServiceFixture,UID,GID
 from test_codex_service_identity import SplitPackageTests
 from codex_bounded.trust import digest,process,exists
@@ -101,8 +101,8 @@ class Rehearsal:
                         '-DORKESTR_TEST_AUTHORITY_CORE='+json.dumps(str(self.package.data/'core.sqlite3')),
                         *(['-DORKESTR_TEST_ATTACHMENT=1','-DORKESTR_TEST_OTHER_ATTACHMENT='+
                            json.dumps(str(self.other_export/'fixture.txt'))] if attachment_export else []),
-                        str(ROOT/('checks/tests/service_roles_native.c' if provider=='roles' else
-                                  'checks/tests/selected_codex_roles_native.c')),'-o',str(self.package.root/'native')],
+                        str(ROOT/('checks/tests/service_roles/service_roles_native.c' if provider=='roles' else
+                                  'checks/tests/service_roles/selected_codex_roles_native.c')),'-o',str(self.package.root/'native')],
                        check=True,capture_output=True,env={'PATH':'/usr/bin:/bin'})
         os.chown(self.package.root/'native',0,GID);(self.package.root/'native').chmod(0o550)
         if provider=='claude':self.configure_claude()
@@ -157,7 +157,7 @@ while not (Path('fault-child').exists() and Path('fault-grandchild').exists()):t
 Path('fault-ready').write_text(str(os.getpid()))
 while True:time.sleep(1)
 '''
-        native=(ROOT/'checks/tests/service_claude_native.py').read_text()
+        native=(ROOT/'checks/tests/service_roles/service_claude_native.py').read_text()
         executable.write_text(native.replace('import json',proof+'\nimport json',1));executable.chmod(0o555)
         package=self.package.root
         interpreter=str(Path('/usr/bin/python3').resolve())

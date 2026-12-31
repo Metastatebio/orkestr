@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import puppeteer from 'puppeteer';
-import { request } from './headless-needs-you.mjs';
-import { uuid } from './headless-workspace-fixtures.mjs';
-import { A, createState, startMock } from './headless-workspace-mock.mjs';
+import { request } from '../tasks/needs-you.mjs';
+import { uuid } from '../mocks/workspace-fixtures.mjs';
+import { A, createState, startMock } from '../mocks/workspace-mock.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only in isolated CI');
 assert.ok(process.env.UI_BUNDLE_DIR, 'UI_BUNDLE_DIR is required');

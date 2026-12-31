@@ -492,7 +492,7 @@ l.reserve(r['window_id'],1,str(uuid.uuid4()),'bytes',16384)
 os._exit(0)
 """
         result = subprocess.run([sys.executable, "-B", "-c", code, self.path, self.owner, self.conversation],
-            cwd=Path(__file__).resolve().parent, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+            cwd=Path(__file__).resolve().parents[2], env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
             stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
         self.ledger = Ledger(self.path, self.owner, self.conversation, clock=self.clock)

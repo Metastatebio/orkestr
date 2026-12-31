@@ -1,4 +1,4 @@
-import { uuid } from './headless-workspace-fixtures.mjs';
+import { uuid } from './workspace-fixtures.mjs';
 
 const lifecycle = task => ({ done: 'completed', dropped: 'cancelled', planned: 'planned' })[task.owner_status] ?? 'active';
 

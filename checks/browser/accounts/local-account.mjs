@@ -2,7 +2,7 @@
 // gateway and first-owner transaction are covered by per-architecture image CI.
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer';
-import {startMock, A} from './headless-workspace-mock.mjs';
+import {startMock, A} from '../mocks/workspace-mock.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only in isolated CI');
 const {server, origin} = await startMock(process.env.UI_BUNDLE_DIR);

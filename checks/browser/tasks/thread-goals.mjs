@@ -1,7 +1,7 @@
 // Ordinary conversation stays clean; current work is an on-demand read.
 import assert from 'node:assert/strict';
-import { A } from './headless-workspace-mock.mjs';
-import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
+import { A } from '../mocks/workspace-mock.mjs';
+import { createLive, pushChanged } from '../mocks/live-channel-mock.mjs';
 
 export async function currentWork({ page, state, origin, phone }) {
   const goal = { id: '00000000-0000-4000-8000-000000000081', title: 'Publish reliable sample coverage',

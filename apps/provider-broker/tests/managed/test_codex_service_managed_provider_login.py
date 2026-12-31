@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from codex_service import provider_login as login
 from codex_service import provider_login_anchor as anchor
@@ -389,7 +389,7 @@ class OperationsTests(Fixture):
     def spawn(self, fd):
         name = self.configured_name
         driver = subprocess.Popen(
-            [sys.executable, '-I', '-S', '-B', '-c', DRIVER, str(Path(__file__).resolve().parent), str(fd),
+            [sys.executable, '-I', '-S', '-B', '-c', DRIVER, str(Path(__file__).resolve().parents[2]), str(fd),
              json.dumps(self.config_for(None, name)), str(self.temp)],
             pass_fds=(fd,), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return driver

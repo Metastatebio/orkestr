@@ -1,8 +1,8 @@
 // Background-work controls stay discoverable without mounting a dashboard.
 import assert from 'node:assert/strict';
-import { A } from './headless-workspace-mock.mjs';
-import { createLive } from './headless-live-channel-mock.mjs';
-import { visibleClick } from './headless-request-answer-layout.mjs';
+import { A } from '../mocks/workspace-mock.mjs';
+import { createLive } from '../mocks/live-channel-mock.mjs';
+import { visibleClick } from '../chats/request-answer-layout.mjs';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 

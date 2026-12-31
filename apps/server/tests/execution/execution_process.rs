@@ -4,7 +4,7 @@ fn authenticated_execution_projection() {
     let result = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/tests/execution_process.py"
+            "/../../checks/tests/process/execution_process.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .status()

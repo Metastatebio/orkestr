@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix='synthetic-thread-child-') as directory:
   owned.close()
 '''
         result = subprocess.run(
-            [sys.executable, '-I', '-S', '-B', '-c', script, str(Path(__file__).parent)],
+            [sys.executable, '-I', '-S', '-B', '-c', script, str(Path(__file__).resolve().parents[2])],
             capture_output=True, text=True, timeout=15,
             env={'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1'},
         )

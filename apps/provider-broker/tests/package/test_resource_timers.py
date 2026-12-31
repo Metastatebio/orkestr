@@ -115,7 +115,7 @@ class TimerGrantNamespaceTests(unittest.TestCase):
         # This byte-exact helper copy comes from the tested immutable source;
         # synthetic actors need no access to that source's private export parent.
         tool = self.root / 'agent_timer.py'
-        shutil.copyfile(Path(__file__).resolve().parents[2] / 'packaging/tools/agent_timer.py', tool)
+        shutil.copyfile(Path(__file__).resolve().parents[4] / 'packaging/tools/agent_timer.py', tool)
         tool.chmod(0o444)
         script = (
             'import importlib.util,os,sys;from pathlib import Path;'

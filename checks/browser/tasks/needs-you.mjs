@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import {visibleClick} from './headless-request-answer-layout.mjs';
-import { A, B, C } from './headless-workspace-mock.mjs';
-import { uuid } from './headless-workspace-fixtures.mjs';
-import { createLive, pushChanged, pushChangedAndWait } from './headless-live-channel-mock.mjs';
-import { operatorAlerts } from './headless-operator-alerts.mjs';
+import {visibleClick} from '../chats/request-answer-layout.mjs';
+import { A, B, C } from '../mocks/workspace-mock.mjs';
+import { uuid } from '../mocks/workspace-fixtures.mjs';
+import { createLive, pushChanged, pushChangedAndWait } from '../mocks/live-channel-mock.mjs';
+import { operatorAlerts } from './operator-alerts.mjs';
 
 const APPROVAL_DIGEST = 'd'.repeat(64);
 const requestId = n => `00000000-0000-4000-8000-${String(900 + n).padStart(12, '0')}`;

@@ -1,4 +1,4 @@
-// Published sites in the real WASM bundle against the synthetic API (headless-sites-mock.mjs). A chat
+// Published sites in the real WASM bundle against the synthetic API (sites-mock.mjs). A chat
 // with a live site links its newest one in its header and counts the rest; another chat shows no link.
 // The Sites page lists one row per site with its chat by name, kind, last publish and an Open link.
 
@@ -6,7 +6,7 @@
 // or that count and never shows an id; a disabled site has no Open link. Phones get one card per site.
 
 import assert from 'node:assert/strict';
-import { sitesState } from './headless-sites-mock.mjs';
+import { sitesState } from '../mocks/sites-mock.mjs';
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const C = '00000000-0000-4000-8000-00000000000c';

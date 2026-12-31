@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { A, C } from './headless-workspace-mock.mjs';
-import { uuid } from './headless-workspace-fixtures.mjs';
-import { request } from './headless-needs-you.mjs';
-import { answerInList, startOrDrop } from './headless-answer-in-list.mjs';
-import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
+import { A, C } from '../mocks/workspace-mock.mjs';
+import { uuid } from '../mocks/workspace-fixtures.mjs';
+import { request } from './needs-you.mjs';
+import { answerInList, startOrDrop } from '../chats/answer-in-list.mjs';
+import { createLive, pushChanged } from '../mocks/live-channel-mock.mjs';
 
 const COUNTERS = '/api/v2/task-center/counters';
 

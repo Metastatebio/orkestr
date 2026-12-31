@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { A, C, GROUP } from './headless-workspace-mock.mjs';
-import { providerHandoff } from './headless-provider-handoff.mjs';
-import { virtualDesksAndAccountSettings } from './headless-virtual-desks-settings.mjs';
-import { credentialsPage } from './headless-credentials.mjs';
-import { sitesPage } from './headless-sites.mjs';
-import { appsPage } from './headless-apps.mjs';
-import { providerSignIn } from './headless-provider-sign-in.mjs';
-import { chatModelSettings } from './headless-chat-settings.mjs';
+import { A, C, GROUP } from '../mocks/workspace-mock.mjs';
+import { providerHandoff } from '../accounts/provider-handoff.mjs';
+import { virtualDesksAndAccountSettings } from './virtual-desks-settings.mjs';
+import { credentialsPage } from '../accounts/credentials.mjs';
+import { sitesPage } from '../shell/sites.mjs';
+import { appsPage } from '../shell/apps.mjs';
+import { providerSignIn } from '../accounts/provider-sign-in.mjs';
+import { chatModelSettings } from '../chats/chat-settings.mjs';
 
 export function controlsScenarios({ page, state, origin, text, waitText, clickText, openDrawer, rowText, choose, screenshot, clickWithin, noHorizontalScroll }) {
   return [

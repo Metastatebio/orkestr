@@ -2,7 +2,7 @@
 
 No production configuration, global sysctl, root test execution or test skipping.
 A self-hosted runner is only verified, never changed: its image must already
-carry the same per-executable attachment (the ORK-774 AWS runner image does).
+carry the same per-executable attachment.
 Ubuntu documents per-executable userns attachment profiles here:
 https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions
 """

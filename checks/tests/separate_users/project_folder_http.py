@@ -24,8 +24,8 @@ import threading
 from types import SimpleNamespace
 import urllib.request
 
-TREE = Path(os.environ.get('ORKESTR_PROJECT_TREE') or Path(__file__).resolve().parents[2])
-sys.path.insert(0, str(TREE / 'checks/tests'))
+TREE = Path(os.environ.get('ORKESTR_PROJECT_TREE') or Path(__file__).resolve().parents[3])
+sys.path.insert(0, str(TREE / 'checks/tests/separate_users'))
 import identity_split_host_http as host
 from identity_split_service_http import GID, UID, Rehearsal, wait
 from codex_bounded.trust import digest

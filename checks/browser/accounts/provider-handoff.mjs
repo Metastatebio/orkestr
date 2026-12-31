@@ -1,6 +1,6 @@
 // CI-only form and lost-response check against synthetic browser responses.
 import assert from 'node:assert/strict';
-import { A } from './headless-workspace-mock.mjs';
+import { A } from '../mocks/workspace-mock.mjs';
 
 export async function providerHandoff({ page, state, label, openDrawer, choose, clickText, waitText, screenshot, noHorizontalScroll }) {
   const prior = { settings: structuredClone(state.settings), window: structuredClone(state.window[A]) };

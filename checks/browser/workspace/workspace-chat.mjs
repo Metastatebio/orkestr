@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { A } from './headless-workspace-mock.mjs';
-import { webQuote } from './headless-web-quote.mjs';
+import { A } from '../mocks/workspace-mock.mjs';
+import { webQuote } from '../chats/web-quote.mjs';
 
 export function chatScenarios({ page, state, text, waitText, clickText, openDrawer, screenshot, clickWithin, until, composerValue, noHorizontalScroll, transcript }) {
   return [

@@ -5,10 +5,10 @@ import {cp,mkdir,mkdtemp,readFile,realpath,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import puppeteer from 'puppeteer';
-import {createManifest,prepareSnapshot} from '../../apps/ui/scripts/ui_release.mjs';
-import {A,startMock} from './headless-workspace-mock.mjs';
-import {INSTALL_FILES,latch,proxyFixture} from './headless-ui-release-fixture.mjs';
-import {uiBuildNotice} from './headless-ui-build-notice.mjs';
+import {createManifest,prepareSnapshot} from '../../../apps/ui/scripts/ui_release.mjs';
+import {A,startMock} from '../mocks/workspace-mock.mjs';
+import {INSTALL_FILES,latch,proxyFixture} from '../mocks/ui-release-fixture.mjs';
+import {uiBuildNotice} from './ui-build-notice.mjs';
 
 assert.equal(process.env.CI,'true','Synthetic browser acceptance only');
 assert.ok(process.env.UI_BUNDLE_DIR,'UI_BUNDLE_DIR required');

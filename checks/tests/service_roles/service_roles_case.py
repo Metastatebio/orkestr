@@ -18,8 +18,8 @@ import owned_execution_http as ordinary
 from owned_native_probe import descendants, process_start
 from selected_codex_roles_case import SelectedNativeProbe
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "apps/provider-broker"))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path[:0] = [str(ROOT / "apps/provider-broker"), str(ROOT / "apps/provider-broker/tests/package")]
 from codex_service_fixture import ServiceFixture, UID, GID, packager
 from codex_service.package import Package, ROLE_FILES
 from codex_bounded.trust import digest

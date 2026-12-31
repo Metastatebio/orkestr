@@ -1,8 +1,8 @@
 // Goal proposals retain exact request semantics without becoming a dashboard.
 import assert from 'node:assert/strict';
-import { A, B, C } from './headless-workspace-mock.mjs';
-import { createLive } from './headless-live-channel-mock.mjs';
-import { request } from './headless-needs-you.mjs';
+import { A, B, C } from '../mocks/workspace-mock.mjs';
+import { createLive } from '../mocks/live-channel-mock.mjs';
+import { request } from './needs-you.mjs';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const goal = (n, fields) => ({

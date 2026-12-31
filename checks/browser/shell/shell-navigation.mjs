@@ -8,12 +8,12 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer from 'puppeteer';
-import { A, createState, startMock } from './headless-workspace-mock.mjs';
-import { needsYou, needsYouTablet } from './headless-needs-you.mjs';
-import { ledgerToday } from './headless-ledger-today.mjs';
-import { taskCenter } from './headless-task-center.mjs';
-import { currentWork } from './headless-thread-goals.mjs';
-import { sidebarDesktop, sidebarRows } from './headless-shell-sidebar.mjs';
+import { A, createState, startMock } from '../mocks/workspace-mock.mjs';
+import { needsYou, needsYouTablet } from '../tasks/needs-you.mjs';
+import { ledgerToday } from '../tasks/ledger-today.mjs';
+import { taskCenter } from '../tasks/task-center.mjs';
+import { currentWork } from '../tasks/thread-goals.mjs';
+import { sidebarDesktop, sidebarRows } from './shell-sidebar.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only in isolated CI');
 assert.ok(process.env.UI_BUNDLE_DIR, 'UI_BUNDLE_DIR is required');

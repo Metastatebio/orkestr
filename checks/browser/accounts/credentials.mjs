@@ -1,11 +1,11 @@
 // The Credentials page in the real WASM bundle against the synthetic API
-// (headless-credentials-mock.mjs), opened from Orkestr settings: a table with chat names (never ids),
+// (credentials-mock.mjs), opened from Orkestr settings: a table with chat names (never ids),
 // last use and status; search, type filter, add, edit and delete after a confirmation.
 
 // Add takes type-specific fields and a chat picker; a value goes to the server once and never shows.
 
 import assert from 'node:assert/strict';
-import { SECRET, credentialsState } from './headless-credentials-mock.mjs';
+import { SECRET, credentialsState } from '../mocks/credentials-mock.mjs';
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';

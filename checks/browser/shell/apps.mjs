@@ -1,13 +1,13 @@
 // The Apps page in the real WASM bundle against the synthetic API
-// (headless-apps-mock.mjs and headless-sites-mock.mjs): the header's Apps
+// (apps-mock.mjs and sites-mock.mjs): the header's Apps
 // button opens one global page with the host's links under its own headings
 // (the vault first, with how to sign in there) and then the live published
 // sites. Every link opens in a new tab with no opener; a disabled site is not
 // linked. An empty, refused or missing list says so in plain words and the
 // sites stay. Phones get one column.
 import assert from 'node:assert/strict';
-import { appLinksState } from './headless-apps-mock.mjs';
-import { sitesState } from './headless-sites-mock.mjs';
+import { appLinksState } from '../mocks/apps-mock.mjs';
+import { sitesState } from '../mocks/sites-mock.mjs';
 
 const cards = page => page.$$eval('.apps-page .app-card', nodes => nodes.map(card => {
   const link = card.querySelector('a.app-link');

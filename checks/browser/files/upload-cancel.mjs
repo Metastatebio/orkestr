@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {A} from './headless-workspace-mock.mjs';
+import {A} from '../mocks/workspace-mock.mjs';
 
 const until=async(check,what,timeout=20000)=>{
   const end=Date.now()+timeout;

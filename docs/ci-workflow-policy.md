@@ -142,7 +142,7 @@ Jobs already queued with AWS labels keep those labels.
 The runner image mirrors the hosted Ubuntu 24.04 paths (user `runner`,
 `/home/runner/work`, `/home/runner/.cargo`), so the Rust dependency caches
 are shared with GitHub-hosted runs. It ships the per-executable Bubblewrap
-user-namespace profile that `checks/tests/ci_lifetime_namespace.py` loads on
+user-namespace profile that `checks/ci/ci_lifetime_namespace.py` loads on
 hosted runners. On a self-hosted runner that script only verifies the
 prerequisite and never changes the host.
 

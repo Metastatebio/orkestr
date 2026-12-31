@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { discoveryMode } from './headless-beta.mjs';
+import { discoveryMode } from './beta.mjs';
 const blocked = { code: 'beta_unconfigured', message: 'Beta execution is not configured', request_id: 'synthetic', retryable: false };
 const configured = { schema_version: 1, provider: 'codex', role: 'deep', conversation_id: '00000000-0000-4000-8000-000000000002', controls: {stop:false,steer:false,accept:false}, limits: {duration_ms:900000,attempts:32,bytes:67108864,cleanup_ms:30000,cleanup_attempts:4,cleanup_bytes:1048576},window:null };
 test('only exact structured unconfigured response permits blocked-shell checks', () => {

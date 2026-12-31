@@ -340,7 +340,7 @@ quarantines the window, and release waits for actual broker and owned-tree reap
 proof. Lost delivery remains unknown. No caller-supplied executable, environment
 or path crosses the launch protocol.
 
-The root-only `checks/tests/identity_split_service_http.py <ordinary-server-binary>
+The root-only `checks/tests/separate_users/identity_split_service_http.py <ordinary-server-binary>
 --report <private-report-path>` rehearsal exercises actual ordinary HTTP setup,
 Core/window admission, four-FD transfer, namespace/native startup, one synthetic
 completion accepted into Core and successful manager shutdown. All accounts,

@@ -5,8 +5,8 @@ import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import puppeteer from 'puppeteer';
-import {A,startMock} from './headless-workspace-mock.mjs';
-import {uploadCancel} from './headless-upload-cancel.mjs';
+import {A,startMock} from '../mocks/workspace-mock.mjs';
+import {uploadCancel} from './upload-cancel.mjs';
 
 assert.equal(process.env.CI,'true','Run only against the isolated synthetic API');
 assert.ok(process.env.UI_BUNDLE_DIR,'UI_BUNDLE_DIR is required');

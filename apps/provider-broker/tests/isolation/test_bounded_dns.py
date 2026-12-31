@@ -27,7 +27,7 @@ class ResolverTests(unittest.TestCase):
 
     def helper(self, body):
         path = Path(self.temp.name) / "resolver.py"
-        directory = str(Path(__file__).parent / "isolation")
+        directory = str(Path(__file__).resolve().parents[2] / "isolation")
         path.write_text("import sys,os,time,socket\nsys.path.insert(0," + repr(directory) + ")\n"
             "import bounded_dns\n" + body + "\n")
         return path
@@ -95,7 +95,7 @@ class ResolverTests(unittest.TestCase):
         helper=self.helper("socket.getaddrinfo=lambda *a,**kw:time.sleep(30)\n"
             "raise SystemExit(bounded_dns.child_main())")
         receipt=Path(self.temp.name)/'child-pid'
-        code=("import sys,socket;from pathlib import Path;sys.path.insert(0,"+repr(str(Path(__file__).parent))+");"
+        code=("import sys,socket;from pathlib import Path;sys.path.insert(0,"+repr(str(Path(__file__).resolve().parents[2]))+");"
             "from isolation.bounded_budget import Budget,Context;from isolation.bounded_dns import resolve;"
             "a,b=socket.socketpair();resolve(Context(a,Budget()),'fixture.example',"+repr(str(helper))+","
             "lambda p:Path("+repr(str(receipt))+").write_text(str(p.pid)))")

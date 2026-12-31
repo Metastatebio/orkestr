@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { B } from './headless-workspace-mock.mjs';
+import { B } from '../mocks/workspace-mock.mjs';
 
 // Bookmarks expose the retained owner input without admitting work or marking
 // its conversation as read. A changed identity must remount its history read.

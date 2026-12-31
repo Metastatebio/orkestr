@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {installIntakeCapture} from './headless-receipt-capture.mjs';
+import {installIntakeCapture} from './receipt-capture.mjs';
 const path='/api/v2/conversations/synthetic/messages';
 async function complete(target){
  for(let i=0;i<100;i++){

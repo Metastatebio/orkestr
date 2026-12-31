@@ -4,7 +4,7 @@ fn stop_and_clean_restart_admit_only_fresh_eligible_intent() {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/tests/owned_execution_recovery.py"
+            "/../../checks/tests/owned/owned_execution_recovery.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .env_clear()

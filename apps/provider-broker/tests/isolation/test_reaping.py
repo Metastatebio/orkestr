@@ -22,7 +22,7 @@ if ESCAPE:
   except ChildProcessError: break
 '''.replace('ESCAPE', repr(escape))
         result = subprocess.run([sys.executable, '-c', source],
-                                cwd=Path(__file__).parent, capture_output=True, timeout=3)
+                                cwd=Path(__file__).resolve().parents[2], capture_output=True, timeout=3)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_abrupt_broker_death_closes_escaped_native_tree(self):
@@ -55,7 +55,7 @@ while True:
   __import__('time').sleep(.005)
 broker.stdout.close();broker.stderr.close()
 '''
-        result=subprocess.run([sys.executable,'-c',source],cwd=Path(__file__).parent,
+        result=subprocess.run([sys.executable,'-c',source],cwd=Path(__file__).resolve().parents[2],
                               capture_output=True,timeout=8)
         self.assertEqual(result.returncode,0,result.stderr)
 

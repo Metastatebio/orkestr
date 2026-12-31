@@ -21,7 +21,7 @@ Depends on: Python standard library, installed Codex/Claude CLIs. Used by: `crat
 
 ## How to test
 
-`python3 -I -S -B -m unittest discover -s provider-broker -p 'test_*.py'` (CI runs selected files; some need root, see `.github/workflows/v2-rust.yml`)
+`python3 -I -S -B apps/provider-broker/tests/run.py` runs all tests, `run.py 'test_claude_*.py'` a part. Some need root and skip without it; `.github/workflows/v2-rust.yml` runs those with root. The tests are in topic folders below `tests/`.
 
 ## Details
 
@@ -105,7 +105,7 @@ open release work. Environment clearing does not close these gaps.
 Synthetic verification:
 
 ```
-python3 -m unittest discover -s provider-broker -p 'test_*.py' -v
+python3 -I -S -B apps/provider-broker/tests/run.py
 python3 -m py_compile apps/provider-broker/*.py
 ```
 
@@ -203,7 +203,7 @@ run at a time. Core writes and reads stream-JSON on the socket itself, so no
 question or answer passes the manager. CI has no pinned Claude, so whoever
 releases a package runs as root: `ORKESTR_PINNED_CLAUDE=<path>
 ORKESTR_BROKER_PACKAGE=<package> PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B
-apps/provider-broker/test_codex_service_managed_voice_ask.py`. Its API is a local fake.
+apps/provider-broker/tests/managed/test_codex_service_managed_voice_ask.py`. Its API is a local fake.
 
 ### Session roles
 
@@ -248,8 +248,7 @@ Fast's read-only enforcement names features of the pinned native. When
 `test_fast_read_only.FastCodexToolTests.test_disabled_feature_list_is_verified_for_the_pinned_native`
 fails until it is re-verified:
 
-1. Run `ORKESTR_TEST_CODEX_NATIVE=<new native> python3 -B -m unittest test_fast_read_only`
-   from `provider-broker`. This checks every name in `FAST_DISABLED_FEATURES`
+1. Run `ORKESTR_TEST_CODEX_NATIVE=<new native> python3 -I -S -B apps/provider-broker/tests/run.py test_fast_read_only.py`. This checks every name in `FAST_DISABLED_FEATURES`
    against `features list` (an unknown name makes the native refuse to start).
    It also checks that the Fast-only `CODEX_HOME` leaves a workspace's
    `.codex` config, rules and hooks disabled.

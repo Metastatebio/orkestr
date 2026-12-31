@@ -1,9 +1,11 @@
 """Assignment and coverage decisions only: no cargo, no test binary."""
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ci_test_shards as shards
 
 LISTING = """\
@@ -100,7 +102,7 @@ class CommandTests(unittest.TestCase):
                     shards.load_weights(path)
 
     def test_the_checked_in_weights_keep_the_store_property_tests_apart_on_six_shards(self):
-        default, weights = shards.load_weights(Path(__file__).with_name("ci_test_weights.json"))
+        default, weights = shards.load_weights(Path(__file__).resolve().parents[1] / "ci_test_weights.json")
         names = [*weights, *(f"suite::case_{n}" for n in range(1950))]
         groups, loads = shards.assign(names, 6, default, weights)
         property_tests = [sum("::stranded::failures::property::" in name for name in group) for group in groups]
@@ -122,7 +124,7 @@ class CommandTests(unittest.TestCase):
             "claude_stop_requires_terminal_reap_and_preserves_held_inputs": 34,
             "http_and_crash_recovery": 24,
         }
-        _, weights = shards.load_weights(Path(__file__).with_name("ci_test_weights.json"))
+        _, weights = shards.load_weights(Path(__file__).resolve().parents[1] / "ci_test_weights.json")
         for name, seconds in measured.items():
             self.assertGreaterEqual(weights.get(name, 0), 0.8 * seconds, name)
 

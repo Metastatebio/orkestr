@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { A, B, C } from './headless-workspace-mock.mjs';
-import { request } from './headless-needs-you.mjs';
-import { pushChanged } from './headless-live-channel-mock.mjs';
+import { A, B, C } from '../mocks/workspace-mock.mjs';
+import { request } from '../tasks/needs-you.mjs';
+import { pushChanged } from '../mocks/live-channel-mock.mjs';
 
 const WATCH = '/api/v2/ledger/needs-you';
 

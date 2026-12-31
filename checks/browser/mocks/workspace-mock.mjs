@@ -1,25 +1,25 @@
 // Synthetic same-origin API for rendering the configured beta workspace in CI.
 // Fake IDs and text only; no provider, credential or real server is involved.
 import { createServer } from 'node:http';
-import { liveChannelMock, snapshotTag } from './headless-live-channel-mock.mjs';
+import { liveChannelMock, snapshotTag } from './live-channel-mock.mjs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
-import { encryptedUploadMock } from './headless-encrypted-uploads.mjs';
-import { localFilesMock } from './headless-local-files-mock.mjs';
-import { credentialsApi } from './headless-credentials-mock.mjs';
-import { devicesApi } from './headless-devices-mock.mjs';
-import { pushApi } from './headless-push-mock.mjs';
-import { sitesApi } from './headless-sites-mock.mjs';
-import { appLinksApi } from './headless-apps-mock.mjs';
+import { encryptedUploadMock } from '../files/encrypted-uploads.mjs';
+import { localFilesMock } from './local-files-mock.mjs';
+import { credentialsApi } from './credentials-mock.mjs';
+import { devicesApi } from './devices-mock.mjs';
+import { pushApi } from './push-mock.mjs';
+import { sitesApi } from './sites-mock.mjs';
+import { appLinksApi } from './apps-mock.mjs';
 import {
   A, B, C, GROUP, WORKER, HOST_STEPS, LIMITS, names, uuid, createState, hostSummary, hostConsumers, hostDisks, hostHistory, json,
   missing, body, liveMap, V1_INSTANCE_REF, V1_LINKS, sidebar,
-} from './headless-workspace-fixtures.mjs';
-import { taskCenterApi } from './headless-task-center-mock.mjs';
-import { ownerTasksApi } from './headless-owner-tasks-mock.mjs';
-import { conversationApi } from './headless-workspace-conversation-mock.mjs';
+} from './workspace-fixtures.mjs';
+import { taskCenterApi } from './task-center-mock.mjs';
+import { ownerTasksApi } from './owner-tasks-mock.mjs';
+import { conversationApi } from './workspace-conversation-mock.mjs';
 
-export { A, B, C, GROUP, WORKER, V1_INSTANCE_REF, V1_LINKS, FORMATTED, createState } from './headless-workspace-fixtures.mjs';
+export { A, B, C, GROUP, WORKER, V1_INSTANCE_REF, V1_LINKS, FORMATTED, createState } from './workspace-fixtures.mjs';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css' };
 
 async function api(state, req, res, url) {

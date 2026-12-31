@@ -70,7 +70,7 @@ time.sleep(60)
    if child.poll() is None:child.kill()
    child.wait(timeout=3)
 '''
-        result=subprocess.run([sys.executable,'-I','-S','-B','-c',script,str(Path(__file__).parent),str(actor_uid),
+        result=subprocess.run([sys.executable,'-I','-S','-B','-c',script,str(Path(__file__).resolve().parents[2]),str(actor_uid),
                                'closed' if closed_stderr else 'open'],
             capture_output=True,text=True,timeout=20,
             env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'})
@@ -171,7 +171,7 @@ os.waitpid(child,0);time.sleep(60)
   try:os.kill(pid,signal.SIGKILL)
   except (NameError,ProcessLookupError):pass
 '''
-        result=subprocess.run([sys.executable,'-I','-S','-B','-c',script,str(Path(__file__).parent),order],
+        result=subprocess.run([sys.executable,'-I','-S','-B','-c',script,str(Path(__file__).resolve().parents[2]),order],
             capture_output=True,text=True,timeout=30,env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'})
         self.assertEqual(result.returncode,0,result.stderr)
         return json.loads(result.stdout)

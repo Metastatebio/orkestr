@@ -306,7 +306,7 @@ child=subprocess.Popen([sys.executable,'-c',code],process_group=0)
 time.sleep(.3)
 assert reap_uncontained(child,timeout=3) is True
 """
-        result = subprocess.run([sys.executable, "-c", source], cwd=Path(__file__).parent,
+        result = subprocess.run([sys.executable, "-c", source], cwd=Path(__file__).resolve().parents[2],
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 

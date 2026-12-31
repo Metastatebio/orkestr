@@ -121,6 +121,6 @@ in between.
   `sites_v1`).
 - UI: `apps/ui/tests/sites/sites.rs`, `tests/route.rs`, `tests/request.test.mjs`,
   `tests/selected_conversation.test.mjs`.
-- Browser: `checks/ci/headless-sites.mjs` with `headless-sites-mock.mjs`, run by
-  `headless-workspace.mjs` at desktop and phone widths (screenshots
+- Browser: `checks/browser/shell/sites.mjs` with `sites-mock.mjs`, run by
+  `workspace.mjs` at desktop and phone widths (screenshots
   `*-sites-header.png`, `*-sites.png`, `*-sites-empty.png`).

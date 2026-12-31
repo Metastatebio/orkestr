@@ -4,7 +4,7 @@ fn independent_conversation_controls_and_joined_shutdown() {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/tests/owned_execution_group.py"
+            "/../../checks/tests/owned/owned_execution_group.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .env_clear()

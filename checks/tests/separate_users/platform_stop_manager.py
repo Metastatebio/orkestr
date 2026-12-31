@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps/provider-broker"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/provider-broker"))
 from codex_service.ledger import Ledger
 
 

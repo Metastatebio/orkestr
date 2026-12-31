@@ -3,8 +3,8 @@
 // page marks it degraded and reads on the slow fallback timer; when the server answers it is live.
 import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer';
-import { A, createState, startMock } from './headless-workspace-mock.mjs';
-import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
+import { A, createState, startMock } from '../mocks/workspace-mock.mjs';
+import { createLive, pushChanged } from '../mocks/live-channel-mock.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only in isolated CI');
 assert.ok(process.env.UI_BUNDLE_DIR, 'UI_BUNDLE_DIR is required');

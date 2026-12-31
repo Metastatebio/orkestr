@@ -14,8 +14,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import sys
 import time
 
+sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "owned"))
 from owned_execution_http import wait_for
 from service_roles_case import ServiceRolesCase
 from service_roles_http import accept, expect, intake, path, ready, status, window_request

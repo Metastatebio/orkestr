@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { A, B } from './headless-workspace-mock.mjs';
-import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
+import { A, B } from '../mocks/workspace-mock.mjs';
+import { createLive, pushChanged } from '../mocks/live-channel-mock.mjs';
 
 const PATH = '/api/v2/operator-alerts';
 const title = '<img src=x onerror="globalThis.syntheticAlertExecuted=true">';

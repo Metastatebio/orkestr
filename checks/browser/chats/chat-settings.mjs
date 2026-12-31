@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { A } from './headless-workspace-fixtures.mjs';
+import { A } from '../mocks/workspace-fixtures.mjs';
 
 export async function chatModelSettings({ page, state, origin }) {
   const path = `/api/v2/conversations/${A}/settings`;

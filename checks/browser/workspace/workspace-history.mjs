@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { A, B, C, WORKER, V1_INSTANCE_REF, V1_LINKS } from './headless-workspace-mock.mjs';
-import { silentReplies } from './headless-silent-replies.mjs';
-import { answerLoading } from './headless-answer-loading.mjs';
-import { liveAnswer } from './headless-live-answer.mjs';
-import { messageRevisions } from './headless-message-revisions.mjs';
-import { agentAttachments } from './headless-agent-attachments.mjs';
-import { messageRetries } from './headless-message-retries.mjs';
-import { messageMenu, readableColumn, runStates, unavailableFiles } from './headless-conversation-pane.mjs';
+import { A, B, C, WORKER, V1_INSTANCE_REF, V1_LINKS } from '../mocks/workspace-mock.mjs';
+import { silentReplies } from '../chats/silent-replies.mjs';
+import { answerLoading } from '../chats/answer-loading.mjs';
+import { liveAnswer } from '../chats/live-answer.mjs';
+import { messageRevisions } from '../chats/message-revisions.mjs';
+import { agentAttachments } from '../files/agent-attachments.mjs';
+import { messageRetries } from '../chats/message-retries.mjs';
+import { messageMenu, readableColumn, runStates, unavailableFiles } from '../chats/conversation-pane.mjs';
 
 export function historyScenarios({ page, state, origin, text, waitText, clickText, screenshot, noHorizontalScroll, transcript }) {
   return [

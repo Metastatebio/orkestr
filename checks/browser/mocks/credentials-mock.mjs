@@ -2,7 +2,7 @@
 // only; it behaves like the credential store: values go in and never come back, every change
 // names the revision it saw.
 
-// The synthetic chats of headless-workspace-mock.mjs (Assistant, Research notes, Queued errands)
+// The synthetic chats of workspace-mock.mjs (Assistant, Research notes, Queued errands)
 // are repeated here so the two mocks do not import each other.
 
 const A = '00000000-0000-4000-8000-00000000000a';

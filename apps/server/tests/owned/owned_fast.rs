@@ -4,7 +4,7 @@ fn ordinary_fast_presentation_continuation_stop_restart_and_revocation() {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/tests/owned_fast_http.py"
+            "/../../checks/tests/owned/owned_fast_http.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .env_clear()

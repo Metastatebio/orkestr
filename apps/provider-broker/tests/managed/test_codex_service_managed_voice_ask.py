@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, os.environ.get('ORKESTR_BROKER_PACKAGE') or str(Path(__file__).resolve().parent))
+sys.path.insert(0, os.environ.get('ORKESTR_BROKER_PACKAGE') or str(Path(__file__).resolve().parents[2]))
 
 from codex_bounded.trust import process
 from codex_service import voice_ask

@@ -41,7 +41,7 @@ except Exception:
         process=None
         try:
             process=subprocess.Popen([sys.executable,"-I","-c",source,
-                str(Path(__file__).parent.resolve()),str(child.fileno()),inner],
+                str(Path(__file__).resolve().parents[2]),str(child.fileno()),inner],
                 pass_fds=(child.fileno(),),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             child.close()
             parent.sendall(record);parent.shutdown(socket.SHUT_WR)

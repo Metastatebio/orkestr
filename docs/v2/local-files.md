@@ -290,9 +290,9 @@ private overlay has a one-off update for them.
   session, 1 MiB write route limit, unprepared uploads refused)
   and `note_sha256_reads_the_materialized_receipt_format`.
 - Browser worker: `apps/ui/src/files/local_files/*.test.mjs` with the synthetic
-  directory handle `checks/ci/local-files-fake-directory.mjs`.
-- Headless: `checks/ci/headless-local-files.mjs` runs the real UI bundle against
-  the synthetic API (`headless-local-files-mock.mjs`). Chromium in CI cannot
+  directory handle `checks/browser/mocks/local-files-fake-directory.mjs`.
+- Headless: `checks/browser/files/local-files.mjs` runs the real UI bundle against
+  the synthetic API (`local-files-mock.mjs`). Chromium in CI cannot
   show a picker, so the test replaces `window.showDirectoryPicker` before the
   page loads; the UI bundle contains no test hook, which the test checks.
   It checks that Connect asks once for read and write, that writes (a batch

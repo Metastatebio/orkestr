@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { submitLogout } from './headless-logout.mjs';
+import { submitLogout } from './logout.mjs';
 
 function fixture(statuses, sessionStatus = 200, unknown = false) {
   const calls = [];

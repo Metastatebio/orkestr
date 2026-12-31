@@ -1,13 +1,13 @@
 // The one list and exact answers in the real WASM bundle.
 import assert from 'node:assert/strict';
-import { A, B, C } from './headless-workspace-mock.mjs';
-import { createLive, pushChanged } from './headless-live-channel-mock.mjs';
-import { request } from './headless-needs-you.mjs';
-import { taskCenterGoals } from './headless-task-center-goals.mjs';
-import { currentWork } from './headless-thread-goals.mjs';
-import { backgroundWork } from './headless-background-work.mjs';
-import { answerLayout, visibleClick } from './headless-request-answer-layout.mjs';
-import { unassignedInput } from './headless-unassigned-input.mjs';
+import { A, B, C } from '../mocks/workspace-mock.mjs';
+import { createLive, pushChanged } from '../mocks/live-channel-mock.mjs';
+import { request } from './needs-you.mjs';
+import { taskCenterGoals } from './task-center-goals.mjs';
+import { currentWork } from './thread-goals.mjs';
+import { backgroundWork } from './background-work.mjs';
+import { answerLayout, visibleClick } from '../chats/request-answer-layout.mjs';
+import { unassignedInput } from '../chats/unassigned-input.mjs';
 
 const WATCH = '/api/v2/ledger/needs-you';
 const COUNTERS = '/api/v2/task-center/counters';

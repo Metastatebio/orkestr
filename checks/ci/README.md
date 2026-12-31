@@ -1,30 +1,14 @@
-# ci
+# CI helpers
 
-## Purpose
+- `ci_hygiene.py`, `hygiene/`: which file types may be where. The list of exceptions only shrinks.
+- `ci_rust_module_size.py`, `binary_size_budget.py`: at most 25 Rust files in a folder; size of the server program.
+- `ci_doc_history.py`: no change history in documents.
+- `check_boundaries.py`: which crate may use which.
+- `ci_test_shards.py`, `ci_test_weights.json`: split of the Rust tests over the runners.
+- `ci_lifetime_namespace.py`, `probe_lifetime_namespaces.py`: let the test runner contain agent processes.
+- `browser-dependencies/`: pinned npm packages, installed without their scripts.
 
-Headless browser rendering suites for the UI, the pinned browser tooling and CI hygiene policy files.
+The push paths of the browser workflow cover the same files as the image and
+Rust workflows, so a commit chosen for a release has every required run.
 
-## Entry points
-
-- `headless-*.mjs` (one suite per UI area)
-- `hygiene/` (placement map, allowlist, lint baseline)
-- `browser-dependencies/` (pinned npm tooling)
-
-## Depends on / used by
-
-Depends on: built UI bundle, Node 22. Used by: `.github/workflows/`.
-
-## Invariants
-
-- The hygiene allowlist only shrinks.
-- Browser tooling is installed pinned and without lifecycle scripts.
-
-## Push path coverage
-
-The browser workflow's push paths cover the same release-producer paths as the image and intake
-workflows. A commit selected as an exact train source therefore has all required push runs,
-including when it only changes `apps/provider-broker/` or `packaging/service/`.
-
-## How to test
-
-`npm ci --prefix checks/ci/browser-dependencies --ignore-scripts && node --test checks/ci/*.test.mjs`
+Test: `python3 -B -m unittest discover -s checks/ci/tests`

@@ -2,7 +2,7 @@
 // the workspace harness (app lane A3d). The page's Notification and
 // PushManager are synthetic: no permission prompt and no push service.
 import assert from 'node:assert/strict';
-import { PUSH_PUBLIC_KEY } from './headless-push-mock.mjs';
+import { PUSH_PUBLIC_KEY } from '../mocks/push-mock.mjs';
 
 // Leave Settings the way a person does; the next opening mounts it afresh.
 async function backToChat(page) {

@@ -11,7 +11,7 @@ import tempfile
 from codex_bounded.configuration import BROKER, ISOLATION, MODULES, ROLE_MODULES
 from codex_bounded.trust import digest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location("selected_codex_packager", ROOT / "packaging/selected_codex.py")
 packager = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(packager)

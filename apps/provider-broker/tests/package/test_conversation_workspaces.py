@@ -6,7 +6,7 @@ import unittest
 from codex_service.package import conversation_workspace_paths
 from codex_service.contract import Refused
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'packaging/service'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'packaging/service'))
 from beta_config import conversation_workspaces
 
 CID = '11111111-1111-4111-8111-111111111111'

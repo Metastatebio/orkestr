@@ -15,7 +15,7 @@ from owned_fast_case import FastCase
 from owned_execution_http import binary, wait_for
 from owned_native_probe import OwnedNativeProbe, descendants, process_start
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'apps/provider-broker'))
 from codex_bounded.controller import Runtime
 from codex_bounded.trust import exists, process
@@ -161,7 +161,7 @@ class SelectedRolesCase(FastCase):
         assert self.receipt is None, 'one fixed package per case'
         native = self.root / 'synthetic-native'
         subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror',
-                        str(ROOT / 'checks/tests/selected_codex_roles_native.c'),'-o',str(native)],
+                        str(ROOT / 'checks/tests/service_roles/selected_codex_roles_native.c'),'-o',str(native)],
                        env={'PATH':'/usr/bin:/bin'}, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         native.chmod(0o555)
         self.private(self.state / 'machine.token', self.machine.encode())

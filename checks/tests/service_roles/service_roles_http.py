@@ -9,8 +9,10 @@ import json
 import os
 from pathlib import Path
 import signal
+import sys
 import time
 
+sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "owned"))
 from owned_execution_http import wait_for
 from owned_native_probe import process_start
 from service_roles_case import ServiceRolesCase

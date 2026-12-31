@@ -133,7 +133,7 @@ class FastCodexSandboxTests(unittest.TestCase):
 
 
 NATIVE_ENV = "ORKESTR_TEST_CODEX_NATIVE"
-REPO_V2 = Path(__file__).resolve().parents[2]
+REPO_V2 = Path(__file__).resolve().parents[4]
 
 
 class FastCodexToolTests(unittest.TestCase):

@@ -1,8 +1,8 @@
 // Conversation-scoped routes for the synthetic workspace API.
-import { liveAnswerApi } from './headless-live-answer.mjs';
-import { agentAttachmentApi, markedPayload } from './headless-agent-attachments.mjs';
-import { workspaceFilesApi } from './headless-workspace-files-mock.mjs';
-import { A, B, C, LIMITS, FORMATTED, WORKER, body, json, missing, names, uuid } from './headless-workspace-fixtures.mjs';
+import { liveAnswerApi } from '../chats/live-answer.mjs';
+import { agentAttachmentApi, markedPayload } from '../files/agent-attachments.mjs';
+import { workspaceFilesApi } from './workspace-files-mock.mjs';
+import { A, B, C, LIMITS, FORMATTED, WORKER, body, json, missing, names, uuid } from './workspace-fixtures.mjs';
 
 async function intake(state, req, res, id) {
   if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf', message: 'CSRF required' });

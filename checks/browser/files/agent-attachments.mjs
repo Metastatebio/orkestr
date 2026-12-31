@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { pdf, zip } from './headless-file-preview-files.mjs';
+import { pdf, zip } from './file-preview-files.mjs';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const OWNER = id(9701), MANIFEST = id(9702), REFERENCE = id(9703);

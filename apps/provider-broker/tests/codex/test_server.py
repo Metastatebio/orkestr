@@ -49,7 +49,7 @@ class ServerTests(unittest.TestCase):
             root = Path(root).resolve()
             for name in ["configuration.py", "protocol.py", "plan_projection.py",
                          "transport.py", "server.py", "reaping.py"]:
-                shutil.copy(Path(__file__).with_name(name), root / name)
+                shutil.copy(Path(__file__).resolve().parents[2] / name, root / name)
             for name in ["account", "workspace", "home", "tmp"]:
                 (root / name).mkdir()
             fake = root / "fake-codex"

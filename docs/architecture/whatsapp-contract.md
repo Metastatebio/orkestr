@@ -83,9 +83,9 @@ Regenerate the schema and bindings from the repository root.
 
 ```sh
 ORKESTR_GENERATE_WHATSAPP_SCHEMA=1 cargo test --locked -p orkestr-v2-contracts --lib whatsapp_transport
-python3 -I -S -B tests/contracts/whatsapp/v1/generate_bindings.py
-python3 -I -S -B tests/contracts/whatsapp/v1/check_exchange.py
-node tests/contracts/whatsapp/v1/check_exchange.mts
+python3 -I -S -B checks/tests/contracts/whatsapp/v1/generate_bindings.py
+python3 -I -S -B checks/tests/contracts/whatsapp/v1/check_exchange.py
+node checks/tests/contracts/whatsapp/v1/check_exchange.mts
 ```
 
 ## Group commands

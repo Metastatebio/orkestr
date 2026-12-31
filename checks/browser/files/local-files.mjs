@@ -9,8 +9,8 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import puppeteer from 'puppeteer';
-import {A, B, startMock} from './headless-workspace-mock.mjs';
-import {fakeDirectory} from './local-files-fake-directory.mjs';
+import {A, B, startMock} from '../mocks/workspace-mock.mjs';
+import {fakeDirectory} from '../mocks/local-files-fake-directory.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only against the isolated synthetic API');
 assert.ok(process.env.UI_BUNDLE_DIR, 'UI_BUNDLE_DIR is required');

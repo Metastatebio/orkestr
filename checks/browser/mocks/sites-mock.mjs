@@ -1,6 +1,6 @@
 // Synthetic sites answer for the CI browser tests: the catalog the host's publishing tool writes,
 // with example hosts only. Nothing is served at those hosts and the tests never open them.
-// The synthetic chats of headless-workspace-mock.mjs are repeated here so the mocks stay independent.
+// The synthetic chats of workspace-mock.mjs are repeated here so the mocks stay independent.
 
 // Repeated chats: Assistant, Research notes, Queued errands.
 

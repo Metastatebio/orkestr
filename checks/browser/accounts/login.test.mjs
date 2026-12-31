@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { submitLogin } from './headless-login.mjs';
+import { submitLogin } from './login.mjs';
 function fixture(status = 200) {
   const pending = [];
   const calls = [];

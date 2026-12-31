@@ -1,4 +1,4 @@
-"""Run from a clean checkout: python3 -B checks/tests/test_first_turn_timer_discovery.py.
+"""Run from a clean checkout: python3 -B checks/tests/process/test_first_turn_timer_discovery.py.
 
 Needs rustc, a Linux shell and Python's standard library. The fixture runs
 the real prompt renderer and timer CLI against a disposable loopback endpoint.
@@ -16,7 +16,7 @@ import threading
 import unittest
 
 
-V2 = Path(__file__).resolve().parents[2]
+V2 = Path(__file__).resolve().parents[3]
 CONVERSATION = '00000000-0000-4000-8000-00000000000a'
 INPUT = 'Can you schedule a regular check in this conversation?'
 DRIVER = '''

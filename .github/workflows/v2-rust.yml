@@ -175,10 +175,10 @@ jobs:
           fi
       - name: Qualify hosted-runner lifetime namespace policy
         run: |
-          python3 -B -m unittest discover -s checks/tests -p test_ci_lifetime_namespace.py -v
-          python3 checks/tests/ci_lifetime_namespace.py
+          python3 -B -m unittest discover -s checks/ci/tests -p test_ci_lifetime_namespace.py -v
+          python3 checks/ci/ci_lifetime_namespace.py
       - name: Probe unprivileged provider lifetime namespaces
-        run: python3 checks/tests/probe_lifetime_namespaces.py
+        run: python3 checks/ci/probe_lifetime_namespaces.py
       - name: Install pinned Rust
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - name: Restore Rust dependency cache
@@ -188,68 +188,77 @@ jobs:
           # Only the integration branch saves; PRs restore its dependency build.
           save-if: ${{ github.ref == 'refs/heads/integration' }}
       - name: Architecture boundaries
-        run: python3 checks/tests/check_boundaries.py
+        run: python3 checks/ci/check_boundaries.py
       - name: Workspace test split regressions
-        run: python3 -B -m unittest discover -s checks/tests -p test_ci_test_shards.py -v
+        run: python3 -B -m unittest discover -s checks/ci/tests -p test_ci_test_shards.py -v
       - name: Persistent manager ledger and owned-process regressions
         run: |
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_ledger.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_launch_retention.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_conversations.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_readmission.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_windows.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_clock.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_process.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_ownership_scale.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_thread_children.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_manager_busy.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_core_environment.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_boundaries.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_bind_deadline.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_observation_deadline.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_native_state.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_service_exit_diagnostics.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_startup_diagnostics.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_output_items.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_protocol.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_model_observation.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_steer.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_codex_quota.py -v
+          python3 -I -S -B apps/provider-broker/tests/run.py \
+            test_codex_service_ledger.py \
+            test_codex_service_launch_retention.py \
+            test_codex_service_conversations.py \
+            test_codex_service_readmission.py \
+            test_codex_service_windows.py \
+            test_codex_service_clock.py \
+            test_codex_service_process.py \
+            test_codex_service_ownership_scale.py \
+            test_codex_service_thread_children.py \
+            test_codex_service_manager_busy.py \
+            test_codex_service_core_environment.py \
+            test_codex_service_boundaries.py \
+            test_codex_service_bind_deadline.py \
+            test_codex_service_observation_deadline.py \
+            test_codex_service_native_state.py \
+            test_codex_service_exit_diagnostics.py \
+            test_startup_diagnostics.py \
+            test_codex_output_items.py \
+            test_protocol.py \
+            test_model_observation.py \
+            test_steer.py \
+            test_codex_quota.py
       - name: Claude broker codec, full-access and owned-cleanup regressions
         run: |
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p 'test_claude_*.py' -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_reaping.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_host_full_access.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_fast_read_only.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_conversation_workspaces.py -v
+          python3 -I -S -B apps/provider-broker/tests/run.py \
+            'test_claude_*.py' \
+            test_reaping.py \
+            test_host_full_access.py \
+            test_fast_read_only.py \
+            test_conversation_workspaces.py
       - name: Protected synthetic manager package regressions
         run: |
-          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_package.py -v
-          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_package_inventory.py -v
-          sudo /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_roles.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_password_recovery.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_identity.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_orphans.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B apps/provider-broker/tests/run.py \
+            test_codex_service_package.py \
+            test_package_inventory.py \
+            test_codex_service_roles.py \
+            test_codex_service_password_recovery.py \
+            test_codex_service_identity.py \
+            test_codex_service_orphans.py
       - name: Protected browser target kernel proof
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_privileged_browser_target.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B apps/provider-broker/tests/run.py \
+            test_privileged_browser_target.py
       - name: Managed native capabilities and scoped helper regressions
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p 'test_codex_service_managed_*.py' -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_desk.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_launch.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B apps/provider-broker/tests/run.py \
+            'test_codex_service_managed_*.py' \
+            test_codex_service_desk.py \
+            test_codex_service_launch.py
           # The same custody check the manager applies, on root-owned files.
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_launch_retention.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_claude_custody.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_codex_service_fast_sampler.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p 'test_workspace_*.py' -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_split_qualification.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_resource_namespace.py -v
-          python3 -I -S -B -m unittest discover -s apps/provider-broker -p test_resource_verification_snapshot.py -v
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_resource_timers.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B apps/provider-broker/tests/run.py \
+            test_codex_service_launch_retention.py \
+            test_codex_service_claude_custody.py \
+            test_codex_service_fast_sampler.py \
+            'test_workspace_*.py' \
+            test_split_qualification.py \
+            test_resource_namespace.py
+          python3 -I -S -B apps/provider-broker/tests/run.py \
+            test_resource_verification_snapshot.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B apps/provider-broker/tests/run.py \
+            test_resource_timers.py
       - name: Native conversation workspace projection kernel regressions
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B -m unittest discover -s "$PWD/apps/provider-broker" -p test_resource_native_workspaces.py -v
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B apps/provider-broker/tests/run.py \
+            test_resource_native_workspaces.py
       - name: Service packager and passive quota inventory
         run: |
           python3 -I -S -B -m unittest discover -s packaging/service/tests -v
@@ -329,10 +338,10 @@ jobs:
           fi
       - name: Qualify hosted-runner lifetime namespace policy
         run: |
-          python3 -B -m unittest discover -s checks/tests -p test_ci_lifetime_namespace.py -v
-          python3 checks/tests/ci_lifetime_namespace.py
+          python3 -B -m unittest discover -s checks/ci/tests -p test_ci_lifetime_namespace.py -v
+          python3 checks/ci/ci_lifetime_namespace.py
       - name: Probe unprivileged provider lifetime namespaces
-        run: python3 checks/tests/probe_lifetime_namespaces.py
+        run: python3 checks/ci/probe_lifetime_namespaces.py
       - name: Install pinned Rust
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - name: Restore Rust dependency cache
@@ -347,42 +356,42 @@ jobs:
         run: |
           version=$(python3 -I -S -B -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           ORKESTR_V2_BUILD_IDENTITY="ORKESTR_V2_BUILD_IDENTITY_V1|server|$version|$(git rev-parse HEAD)|END" cargo +1.99.1 build --locked -p orkestr-v2-server
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/operator_password_recovery_http.py --server "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source-commit "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-password-recovery.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/separate_users/operator_password_recovery_http.py --server "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source-commit "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-password-recovery.json"
       - name: Persistent Root maintenance over actual HTTP and restart
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/maintenance_restart_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source-commit "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-maintenance-restart.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/separate_users/maintenance_restart_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source-commit "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-maintenance-restart.json"
       - name: Shared Fast and Deep windows over real HTTP
         run: |
-          sudo /usr/bin/python3 -B checks/tests/service_roles_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-service-roles.json"
+          sudo /usr/bin/python3 -B checks/tests/service_roles/service_roles_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-service-roles.json"
       - name: Abandoned Fast preserves the original Root-managed Deep
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/identity_split_fast_abandonment_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --expected-source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-fast-abandonment.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/separate_users/identity_split_fast_abandonment_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --expected-source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-fast-abandonment.json"
       - name: Stop leaves no process, file or text of the turn behind
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/identity_split_stop_leaves_nothing_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-stop-leaves-nothing.json"
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/identity_split_stop_leaves_nothing_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --companion --report "$RUNNER_TEMP/v2-stop-leaves-nothing-companion.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/separate_users/identity_split_stop_leaves_nothing_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-stop-leaves-nothing.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -I -S -B checks/tests/separate_users/identity_split_stop_leaves_nothing_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --companion --report "$RUNNER_TEMP/v2-stop-leaves-nothing-companion.json"
       - name: Managed package owner-bound quota projection over real HTTP
-        run: sudo /usr/bin/python3 -B checks/tests/identity_split_provider_quota_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-provider-quota-package.json"
+        run: sudo /usr/bin/python3 -B checks/tests/separate_users/identity_split_provider_quota_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-provider-quota-package.json"
       - name: Default single-agent fresh and resumed windows for both providers
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B checks/tests/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider codex --report "$RUNNER_TEMP/v2-single-agent-codex.json"
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B checks/tests/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider claude --report "$RUNNER_TEMP/v2-single-agent-claude.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B checks/tests/separate_users/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider codex --report "$RUNNER_TEMP/v2-single-agent-codex.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B checks/tests/separate_users/identity_split_single_agent_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider claude --report "$RUNNER_TEMP/v2-single-agent-claude.json"
       - name: Chat with a project folder of another user over real HTTP
         run: |
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B checks/tests/project_folder_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-project-folder.json"
-          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B checks/tests/project_folder_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider claude --report "$RUNNER_TEMP/v2-project-folder-claude.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B checks/tests/separate_users/project_folder_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --report "$RUNNER_TEMP/v2-project-folder.json"
+          sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B checks/tests/separate_users/project_folder_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --provider claude --report "$RUNNER_TEMP/v2-project-folder-claude.json"
       - name: Owner auto-accept of Deep and Fast without a browser session over real HTTP
         run: |
-          sudo /usr/bin/python3 -B checks/tests/service_auto_accept_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-auto-accept.json"
+          sudo /usr/bin/python3 -B checks/tests/service_roles/service_auto_accept_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-auto-accept.json"
       - name: Claude Deep in execution windows over real HTTP (synthetic native)
         run: |
-          sudo /usr/bin/python3 -B checks/tests/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window.json"
-          sudo /usr/bin/python3 -B checks/tests/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-fast-lost.json" --scenario fast-lost
-          sudo /usr/bin/python3 -B checks/tests/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-policy.json" --scenario policy
-          sudo /usr/bin/python3 -B checks/tests/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-signed-out.json" --scenario signed-out
+          sudo /usr/bin/python3 -B checks/tests/service_roles/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window.json"
+          sudo /usr/bin/python3 -B checks/tests/service_roles/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-fast-lost.json" --scenario fast-lost
+          sudo /usr/bin/python3 -B checks/tests/service_roles/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-policy.json" --scenario policy
+          sudo /usr/bin/python3 -B checks/tests/service_roles/service_claude_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-claude-window-signed-out.json" --scenario signed-out
       - name: Stranded window restart reconciliation over real HTTP
         run: |
-          sudo /usr/bin/python3 -B checks/tests/stranded_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-stranded-window.json"
+          sudo /usr/bin/python3 -B checks/tests/service_roles/stranded_window_http.py "$CARGO_TARGET_DIR/debug/orkestr-v2-server" --source "$(git rev-parse HEAD)" --report "$RUNNER_TEMP/v2-stranded-window.json"
       - name: Make shared-window synthetic evidence readable
         if: ${{ always() }}
         run: |
@@ -444,7 +453,7 @@ jobs:
       matrix:
         # The two store property tests run in different shards: together in one
         # process they took twelve minutes, apart four. All tests are balanced
-        # over the shards by checks/tests/ci_test_weights.json.
+        # over the shards by checks/ci/ci_test_weights.json.
         # Each shard first builds the whole workspace (about 5 minutes), so fewer
         # shards cost clearly fewer runner minutes for about the same waiting.
         shard: [1, 2, 3, 4, 5, 6]
@@ -471,10 +480,10 @@ jobs:
           fi
       - name: Qualify hosted-runner lifetime namespace policy
         run: |
-          python3 -B -m unittest discover -s checks/tests -p test_ci_lifetime_namespace.py -v
-          python3 checks/tests/ci_lifetime_namespace.py
+          python3 -B -m unittest discover -s checks/ci/tests -p test_ci_lifetime_namespace.py -v
+          python3 checks/ci/ci_lifetime_namespace.py
       - name: Probe unprivileged provider lifetime namespaces
-        run: python3 checks/tests/probe_lifetime_namespaces.py
+        run: python3 checks/ci/probe_lifetime_namespaces.py
       - name: Install pinned Rust
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - name: Restore Rust dependency cache
@@ -488,13 +497,13 @@ jobs:
         run: cargo +1.99.1 test --locked --workspace --no-run
       - name: Select this shard's tests
         run: >
-          python3 checks/tests/ci_test_shards.py plan --shards ${{ strategy.job-total }} --index ${{ matrix.shard }}
-          --weights checks/tests/ci_test_weights.json
+          python3 checks/ci/ci_test_shards.py plan --shards ${{ strategy.job-total }} --index ${{ matrix.shard }}
+          --weights checks/ci/ci_test_weights.json
           --out "$RUNNER_TEMP/v2-evidence/shards/plan-${{ matrix.shard }}.json"
           -- cargo +1.99.1 test --locked --workspace
       - name: Unit and HTTP process-failure tests (requires Python 3)
         run: >
-          python3 checks/tests/ci_test_shards.py run
+          python3 checks/ci/ci_test_shards.py run
           --plan "$RUNNER_TEMP/v2-evidence/shards/plan-${{ matrix.shard }}.json"
           -- cargo +1.99.1 test --locked --workspace
       - name: Retain shard plan
@@ -565,7 +574,7 @@ jobs:
           retention-days: 7
       - name: Prove the workspace tests were split without gaps or repeats
         if: ${{ needs.changes.outputs.documents-only != 'true' && needs.changes.outputs.queue-tested != 'true' }}
-        run: python3 checks/tests/ci_test_shards.py verify "$RUNNER_TEMP"/v2-evidence/shards/plan-*.json
+        run: python3 checks/ci/ci_test_shards.py verify "$RUNNER_TEMP"/v2-evidence/shards/plan-*.json
 
   cargo-advisories:
     runs-on: >-

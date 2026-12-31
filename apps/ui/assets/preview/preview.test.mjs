@@ -13,7 +13,7 @@ import {tree} from './xml.mjs';
 import {letters,parseSheet,sharedStrings,sheetSource} from './sheet.mjs';
 import {numeric} from './views/view_table.mjs';
 import {blocksOf,decode,findAll} from './views/view_text.mjs';
-import {zip} from '../../../../checks/ci/headless-file-preview-files.mjs';
+import {zip} from '../../../../checks/browser/files/file-preview-files.mjs';
 
 const head=text=>new TextEncoder().encode(text);
 test('content decides the viewer before name and declared type',()=>{

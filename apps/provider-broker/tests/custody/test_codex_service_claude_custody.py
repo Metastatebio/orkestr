@@ -32,7 +32,7 @@ class ClaudeCustodyTests(identity_tests.SplitPackageTests):
             'workspace':directories['workspace'],'default':True,'fast':True}
         for name in CLAUDE_BROKER:
             path=package.root/'broker'/name
-            shutil.copyfile(Path(__file__).parent/name,path)
+            shutil.copyfile(Path(__file__).resolve().parents[2]/name,path)
             path.chmod(0o440)
         for name in CLAUDE_FILES:os.chown(package.root/name,0,self.gid)
         beta=package.root/'beta.json';beta.write_text(json.dumps(package.beta))

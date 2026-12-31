@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import puppeteer from 'puppeteer';
-import { submitLogin } from './headless-login.mjs';
-import { submitLogout } from './headless-logout.mjs';
-import { discoveryMode } from './headless-beta.mjs';
-import { verifyIntake } from './headless-intake.mjs';
-import { installIntakeCapture } from './headless-receipt-capture.mjs';
-import { needsYouAfterChat } from './headless-needs-you-after-chat.mjs';
+import { submitLogin } from '../accounts/login.mjs';
+import { submitLogout } from '../accounts/logout.mjs';
+import { discoveryMode } from './beta.mjs';
+import { verifyIntake } from '../chats/intake.mjs';
+import { installIntakeCapture } from '../files/receipt-capture.mjs';
+import { needsYouAfterChat } from '../tasks/needs-you-after-chat.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only in isolated CI');
 const home = await mkdtemp(join(tmpdir(), 'orkestr-v2-browser-'));
