@@ -286,6 +286,8 @@ async fn the_agent_receives_notes_but_cannot_bind_them_as_owner_answers() {
         assert_eq!(responses(&lab, message).await, 0);
     }
     let genuine = post(&lab, lab.case.adapter(), "adapter", "Main street 1", None).await;
+    // The former adapter's session is no proof; Core's own intake is.
+    super::tests_bind_approval::native(&lab, genuine).await;
     lab.next_turn("turn-adapter").await;
     assert!(
         lab.agent(

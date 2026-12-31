@@ -126,6 +126,7 @@ async fn with_several_open_questions_a_go_answers_only_the_last_one() {
             "{key}"
         );
     }
+    a_moment().await;
     let bound = lab.agent("b3", bind(second.id, 1, pick("b"), go)).await;
     assert!(bound.unwrap().applied);
     // Closing the later question does not turn the old words to the first.
@@ -164,7 +165,7 @@ async fn an_older_question_is_answered_by_its_number_or_its_quote() {
             }
             None => said(&lab, "m", words).await,
         };
-        if quote.is_none_or(|quote| quote.starts_with("R-")) {
+        if words.starts_with("R-") || quote.is_some_and(|quote| quote.starts_with("R-")) {
             assert_eq!(
                 lab.agent("b1", bind(second.id, 1, pick("b"), message))
                     .await,

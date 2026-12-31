@@ -181,9 +181,9 @@ async fn the_pass_then_the_agent_binding_the_same_message_is_one_answer() {
     let mut lab = Lab::new().await;
     let task = lab.task("report").await;
     let r = lab.open("ask-1", ask("address", Some(task))).await;
-    let said = lab
-        .message("m1", "R-1: Main street 1", Some(InputAuthor::Owner))
-        .await;
+    super::tests_bind_approval::shown(&mut lab, "seen").await;
+    pass(lab.store()).await;
+    let said = super::tests_bind_approval::said(&lab, "m1", "R-1: Main street 1").await;
     lab.next_turn("turn-2").await;
     assert_eq!(pass(lab.store()).await, 1);
     let (_, _, response) = link(lab.store(), said).await.unwrap();

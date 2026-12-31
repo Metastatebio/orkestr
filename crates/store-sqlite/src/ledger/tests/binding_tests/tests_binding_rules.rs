@@ -196,9 +196,10 @@ async fn the_owner_answers_the_revision_they_saw_and_agent_bindings_stay() {
     assert_eq!(link(lab.store(), old).await.unwrap().0, "explicit_ref");
     // The agent bound the next message (an input of its new turn) before the
     // pass saw it.
-    let said = lab
-        .message("said", "It is Main street 2 (R-1)", owner)
-        .await;
+    super::tests_bind_approval::shown(&mut lab, "seen").await;
+    pass(lab.store()).await;
+    let words = "It is Main street 2 (R-1)";
+    let said = super::tests_bind_approval::said(&lab, "said", words).await;
     lab.next_turn("turn-2").await;
     let bound = lab
         .agent("bind-1", bind(r.id, 2, text("Main street 2"), said))
