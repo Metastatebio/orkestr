@@ -73,7 +73,7 @@ impl Case {
             .unwrap();
         let native = root.join("synthetic-native");
         std::fs::copy(
-            repository.join("checks/tests/fast_persistent_peer.py"),
+            repository.join("checks/tests/process/fast_persistent_peer.py"),
             &native,
         )
         .unwrap();

@@ -3,7 +3,7 @@ fn check(args: &[&str], cases: usize) {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/tests/owned_execution_budget.py"
+            "/../../checks/tests/owned/owned_execution_budget.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .args(args)

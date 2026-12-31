@@ -9,7 +9,7 @@ and placement rules from the base commit.
 ## Placement
 
 [placement.json](placement.json) says where source files of a language may be, following
-[ADR 0002](../../../docs/architecture/0002-language-policy.md).
+[where code belongs](../../../.github/CONTRIBUTING.md#where-code-belongs).
 
 | Language | Folders |
 | --- | --- |
@@ -22,12 +22,12 @@ generated output and retired paths. It flags
 `sqlite3.connect` and `Connection::open*` outside the Store, excluding
 test directories and files named for tests. Use those test paths for direct
 fixture access. This check is lexical and does not resolve imported aliases.
-Review footer and other user-visible templates against ADR 0002 because file
+Review footer and other user-visible templates against the same rule because file
 paths and text matching cannot reliably distinguish product copy from
 diagnostic and provider output.
 
 Python fixture tooling may live in the declared Rust test directories for
-mail generation, containment readiness and Claude control. Keeping these
+table and containment tests. Keeping these
 fixtures beside their Rust consumers preserves relative `include_str!` paths.
 
 ## Ratchets

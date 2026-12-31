@@ -83,15 +83,15 @@ use the V1 timer API (/api/threads/.../timers, api-client.js, deltimers.mjs):
 V1 no longer runs this thread and refuses changes to its timers.
 
   agent_timer.py list
-  agent_timer.py create --label "Biocytogen 12:15" --at 2026-10-27T12:00:00+01:00 \\
-      --text "Remind the owner: Biocytogen meeting at 12:15, booth B12."
+  agent_timer.py create --label "Conference 12:15" --at 2026-10-27T12:00:00+01:00 \\
+      --text "Remind the owner: Conference meeting at 12:15, booth B12."
   agent_timer.py create --label "CHECK 08:00" --daily 08:00 --timezone Europe/Berlin --text "..."
   agent_timer.py create --label "Inbox check" --every 10 --from 08:00 --to 20:00 \\
       --timezone Europe/Berlin --text "..."     # every 10 minutes, 08:00-20:00
   agent_timer.py create --label "Bank answers" --mail "Mailbox name" \\
       --sender bank.example --subject "loan" --text "The bank answered: ..."
   agent_timer.py upsert --label "Watcher" --at 2026-10-27T15:00:00+01:00 --text "Check X again."
-  agent_timer.py cancel "Biocytogen 12:15"      # meeting cancelled
+  agent_timer.py cancel "Conference 12:15"      # meeting cancelled
   agent_timer.py pause "CHECK 08:00" --until 2026-11-03T08:00:00+01:00
   agent_timer.py resume "CHECK 08:00"
   agent_timer.py skip-next "CHECK 08:00"

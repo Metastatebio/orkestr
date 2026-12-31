@@ -15,7 +15,7 @@ ORKESTR_SOURCE_COMMIT=$(git rev-parse HEAD) docker compose -f packaging/oss/comp
 ```
 
 Open <http://127.0.0.1:19822/>, create your account and connect a provider.
-The [setup guide](docs/v2/local-docker-account-setup.md) has the details.
+The [setup guide](docs/install/docker.md) has the details.
 
 ## How it is built up
 

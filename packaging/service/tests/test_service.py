@@ -67,7 +67,7 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):prepare.settings(self.root/'home','https://example.invalid',19822,0,self.out)
 
     def test_every_documented_public_address_is_accepted_after_setup(self):
-        # docs/v2/public-address.md: the configured plan must accept every form
+        # docs/install/public-address.md: the configured plan must accept every form
         # ORKESTR_PUBLIC_URL accepts at first start, in browser-canonical form.
         for origin in ('http://127.0.0.1:19822','http://127.0.0.1:8080','https://orkestr.example.test',
                        'https://orkestr.example.test:8443'):

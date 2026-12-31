@@ -28,7 +28,7 @@ struct FileConfig {
     agent_timers: Option<AgentTimers>,
 }
 
-/// Agent timer tool of a new chat (TASK-52, `docs/v2/agent-timers.md`).
+/// Agent timer tool of a new chat (TASK-52, `docs/use/agent-timers.md`).
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AgentTimers {

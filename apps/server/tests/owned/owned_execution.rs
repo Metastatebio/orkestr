@@ -4,7 +4,7 @@ fn ordinary_http_dispatch_progress_acceptance_and_revocation() {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/tests/owned_execution_http.py"
+            "/../../checks/tests/owned/owned_execution_http.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .env_clear()

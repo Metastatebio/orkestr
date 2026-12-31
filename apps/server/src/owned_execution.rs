@@ -132,7 +132,7 @@ pub struct ConfiguredExecution {
     /// heartbeats the same supervisor context.
     supervisor_lease: std::sync::Arc<supervisor_lease::SupervisorLease>,
     fast_factory: Option<Box<ConfiguredExecution>>,
-    /// Read-only parallel Deep slots of this window (docs/v2/parallel-deep.md):
+    /// Read-only parallel Deep slots of this window (docs/agents/parallel-turns.md):
     /// shared by the writer (which waits for them before window close) and
     /// the slot pool.
     deep_slots: Option<std::sync::Arc<deep_slots::DeepSlots>>,

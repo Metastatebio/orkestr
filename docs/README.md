@@ -1,50 +1,46 @@
 # Docs
 
-New here? Start with [Set up with Docker](v2/local-docker-account-setup.md).
-Want to change code? Read [Contributing](../.github/CONTRIBUTING.md) and the
-[architecture decisions](architecture/README.md).
+New here? Start with [Set up with Docker](install/docker.md).
+Want to change code? Read [Contributing](../.github/CONTRIBUTING.md).
 What is planned: [task list, goals, automation](roadmap.md).
 
 ## Install and run
 
-- [Set up with Docker](v2/local-docker-account-setup.md), [Docker helper](v2/local-docker-installer.md)
-- [Install without Docker](v2/local-install-product.md)
-- [Open it at another address](v2/public-address.md), [listen inside a container](v2/container-bind.md)
-- [Install as an app on your device](v2/installable-web-app.md)
-- [Owner password and service credentials](v2/owner-credential-lifecycle.md)
-- [Public and private parts](oss-managed-boundary.md)
+- [Set up with Docker](install/docker.md), [Docker helper](install/docker-helper.md)
+- [Install without Docker](install/without-docker.md)
+- [Open it at another address](install/public-address.md), [listen inside a container](install/container-bind.md)
+- [Install as an app on your device](install/installable-web-app.md)
+- [Owner password and service credentials](install/owner-password.md)
 
 ## Use it
 
-- Chats: [sidebar](v2/conversation-sidebar.md), [settings and desktops of a chat](v2/conversation-resources.md), [posts](v2/conversation-posts.md)
-- Goals and tasks: [task ledger](v2/task-ledger-architecture.md), [where the work of a chat is shown](v2/thread-work-interface.md), [questions to you](v2/thread-native-decisions.md)
-- Timers: [calendar timers](v2/calendar-timers.md), [timers an agent sets](v2/agent-timers.md), [timers in the web app](v2/ui-timers.md)
-- Files: [files panel](v2/workspace-files.md), [viewer](v2/file-viewer.md), [folder on your computer](v2/local-files.md), [encrypted uploads](v2/encrypted-browser-uploads.md), [encryption at rest](v2/attachment-encryption.md)
-- Logins: [credentials](v2/credentials.md), [vault](v2/vault.md)
-- [Inbox and alerts](v2/operator-alerts.md), [apps page](v2/app-links.md), [sites](v2/sites.md)
+- Chats: [sidebar](use/conversation-sidebar.md), [settings and desktops of a chat](use/conversation-resources.md), [posts](use/conversation-posts.md)
+- Goals and tasks: [task ledger](use/task-ledger.md), [where the work of a chat is shown](use/work-of-a-chat.md), [questions to you](use/questions.md)
+- Timers: [calendar timers](use/calendar-timers.md), [timers an agent sets](use/agent-timers.md), [timers in the web app](use/timers-in-the-web-app.md), [how a timer runs](use/how-a-timer-runs.md)
+- Files: [files panel](use/workspace-files.md), [viewer](use/file-viewer.md), [folder on your computer](use/local-files.md), [encrypted uploads](use/encrypted-uploads.md), [encryption at rest](use/attachment-encryption.md)
+- Logins: [credentials](use/credentials.md), [vault](use/vault.md)
+- [Inbox and alerts](use/inbox-and-alerts.md), [apps page](use/apps-page.md), [sites](use/sites.md)
 
 ## WhatsApp
 
-- [New chat](v2/new-whatsapp-chat.md), [goals and tasks](whatsapp-goals-tasks.md), [read receipts and "typing"](whatsapp-read-receipts.md)
-- How it works: [contract](architecture/whatsapp-contract.md), [incoming](architecture/whatsapp-ingress.md), [outgoing](architecture/whatsapp-egress.md), [how messages look](architecture/whatsapp-rendering-baseline.md)
+- [New chat](whatsapp/new-chat.md), [goals and tasks](whatsapp/goals-and-tasks.md), [read receipts and "typing"](whatsapp/read-receipts.md)
+- How it works: [contract](whatsapp/contract.md), [incoming](whatsapp/incoming.md), [outgoing](whatsapp/outgoing.md), [how messages look](whatsapp/how-messages-look.md), [who serves an account](whatsapp/route.md)
 
 ## Agents and providers
 
-- [One agent per chat](v2/single-agent-windows.md), [parallel turns](v2/parallel-deep.md), [what an agent knows about current work](v2/agent-work-context.md)
-- [Claude in a chat](v2/claude-windows.md), [installed Claude CLI](v2/claude-installed-cli.md), [start a fresh Claude session](v2/claude-native-reset.md), [Codex Fast settings](v2/fast-role-settings.md)
-- [Change the provider](v2/provider-handoff.md), [provider routing](v2/provider-routing.md), [refusals](v2/provider-model-evidence.md)
-- Limits: [time limits](v2/execution-budgets.md), [quota in the top bar](v2/top-resource-provider-quotas.md), [quota from Claude sessions](v2/passive-provider-quota.md), [host load](v2/resource-health.md)
-- [Host full access and project folders](v2/host-full-access.md)
-- Tools: [managed tools](v2/managed-capability-ingress.md), [desktop tools](v2/managed-desk-capability.md), [control a desktop](v2/native-desktop-control.md)
+- [One agent per chat](agents/one-agent-per-chat.md), [parallel turns](agents/parallel-turns.md), [what an agent knows about current work](agents/agent-work-context.md)
+- [Claude in a chat](agents/claude-in-a-chat.md), [how Core reads the Claude CLI](agents/claude-installed-cli.md), [start a fresh Claude session](agents/fresh-claude-session.md), [Codex Fast settings](agents/fast-role-settings.md)
+- [Change the provider](agents/change-the-provider.md), [provider routing](agents/provider-routing.md), [refusals](agents/refusals.md)
+- Limits: [time limits](agents/time-limits.md), [quota in the top bar](agents/quota-in-the-top-bar.md), [quota from Claude sessions](agents/quota-from-claude.md), [host load](agents/host-load.md)
+- [Host full access and project folders](agents/host-full-access.md)
+- Tools: [managed tools](agents/managed-tools.md), [desktop tools](agents/desktop-tools.md), [control a desktop](agents/control-a-desktop.md), [files handed to an agent](agents/attachment-exports.md)
 
 ## How Core behaves
 
-- [Live updates in the browser](v2/live-channel.md), [where a message came from](v2/message-authentication-provenance.md)
-- [Stop and waiting messages](v2/stop-held-inputs.md), [remove a waiting message](v2/owner-input-retirement.md)
-- [Retry a start](v2/window-intent-retries.md), [end of a turn](v2/work-turn-dispositions.md), [next task after a goal step](v2/goal-completion-recovery.md)
+- [Live updates in the browser](core/live-updates.md), [where a message came from](core/message-origin.md)
+- [Stop and waiting messages](core/stop-held-inputs.md), [remove a waiting message](core/remove-a-waiting-message.md)
+- [Retry a start](core/retry-a-start.md), [end of a turn](core/end-of-a-turn.md), [next task after a goal step](core/next-task-after-a-goal-step.md)
 
 ## Checks
 
-- [Workflow rules](ci-workflow-policy.md), [dependency advisories](dependency-advisory-policy.md), [browser checks](v2/ci-headless-rendering.md)
-
-Documents about moving from the first version are not listed. They leave with it.
+- [Workflow rules](development/workflow-rules.md), [dependency advisories](development/dependency-advisories.md), [browser checks](development/browser-checks.md)

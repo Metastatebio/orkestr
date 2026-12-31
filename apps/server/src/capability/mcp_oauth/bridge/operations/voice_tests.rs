@@ -375,11 +375,14 @@ async fn no_note_goes_to_a_closed_chat_or_after_reading_or_past_the_limit() {
         .contains("note_limit"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_answer_comes_later_and_a_silent_model_is_ended() {
-    let lab = lab(|round, content| match round {
+    // The model holds this answer until the test has been told to wait.
+    let (answer_now, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let lab = lab(move |round, content| match round {
         0 if content.ends_with("Slow") => {
-            std::thread::sleep(WAIT);
+            tokio::task::block_in_place(|| held.lock().unwrap().recv()).ok()?;
             say("Late answer.")
         }
         0 if content.ends_with("Loop") => read(content, "Fixture"),
@@ -417,8 +420,15 @@ async fn a_slow_answer_comes_later_and_a_silent_model_is_ended() {
 
     let key = lab.key("Watch").await;
     assert_eq!(lab.ask(&key, "slow", "Slow").await.1["status"], "working");
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let (_, latest) = call(&lab.app, &key, LATEST, None).await;
+    answer_now.send(()).unwrap();
+    let mut latest = Value::Null;
+    for _ in 0..100 {
+        latest = call(&lab.app, &key, LATEST, None).await.1;
+        if latest["spoken"] == "Late answer." {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert_eq!(latest["spoken"], "Late answer.");
 }
 

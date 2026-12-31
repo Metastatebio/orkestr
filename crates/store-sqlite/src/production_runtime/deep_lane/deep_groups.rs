@@ -162,7 +162,7 @@ pub(super) async fn form(
 ) -> Result<usize> {
     let conversation = conversation.to_string();
     // A read-only parallel Deep slot answers exactly its own input: only the
-    // canonical writer ever groups (docs/v2/parallel-deep.md).
+    // canonical writer ever groups (docs/agents/parallel-turns.md).
     let session: String = sqlx::query_scalar("SELECT session_id FROM production_runs WHERE id=?")
         .bind(run)
         .fetch_one(&mut *tx)

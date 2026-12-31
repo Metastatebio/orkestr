@@ -279,7 +279,7 @@ async fn platform_stop_retirement_dispatches_only_inputs_that_never_joined() {
         .arg("-B")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/tests/platform_stop_manager.py"
+            "/../../checks/tests/separate_users/platform_stop_manager.py"
         ))
         .arg(w.f.root.join("platform-stop-manager.sqlite3"))
         .arg(

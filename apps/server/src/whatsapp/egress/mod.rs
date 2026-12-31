@@ -2,9 +2,8 @@
 //!
 //! Each output kind renders its text exactly as the adapter export plus the
 //! scoped group relay would, registers one automatic reply input under the adapter's
-//! export identity and queues the parts into the Core egress store. See
-//! `docs/architecture/whatsapp-egress-inventory.md` for the inventory and the
-//! kinds that still stay on the adapter.
+//! export identity and queues the parts into the Core egress store. `kinds` lists
+//! them all.
 
 pub mod acknowledgement;
 pub mod adapter_exports;

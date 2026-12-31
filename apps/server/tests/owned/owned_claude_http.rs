@@ -4,7 +4,7 @@ fn ordinary_claude_http_initialization_observation_acceptance_and_refusal() {
     let output = std::process::Command::new("python3")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../checks/tests/owned_claude_http.py"
+            "/../../checks/tests/owned/owned_claude_http.py"
         ))
         .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
         .env_clear()

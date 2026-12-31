@@ -21,8 +21,7 @@ grant, and native admission checks the same bearer and thread in the write
 transaction. An authorized send creates a Core input with delegated authorship.
 The wait operation follows that input's own run within 45 seconds of receiving
 the request, including body extraction and OAuth checks. The
-message and its answer are shown in the thread's WhatsApp group
-([inventory](../../../../../../docs/architecture/whatsapp-egress-inventory.md)):
+message and its answer are shown in the thread's WhatsApp group:
 in full in the owner's own group, as one line without the text in a group with
 other people, unless the owner named that group for the full text. The field
 `deliver_to_whatsapp` is still accepted and changes nothing.
@@ -190,8 +189,5 @@ Core does not own now, reports
 `known: false`, `complete: false` and null times. The answer can still list
 older messages that Core received under an earlier cut.
 
-To compare both complete discovery arrays again (the file tools and the description of
-`send_message` differ), run
-`node checks/tests/check_v1_mcp_schemas.mjs /path/to/legacy-checkout`
-with dependencies installed from that checkout's lockfile. Tests use synthetic
+Tests use synthetic
 bearers and do not require a Legacy service, vault, provider or WhatsApp login.

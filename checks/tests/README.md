@@ -1,23 +1,12 @@
-# tests
+# Tests of several programs together
 
-## Purpose
+They start real programs with synthetic data and no network. Most need a built
+server and are started by the Rust tests in `apps/server/tests` or by
+`.github/workflows/v2-rust.yml`.
 
-Cross-component Python tests (execution, identity, intake, boundaries), policy tests in Node and contract fixtures.
-
-## Entry points
-
-- `check_boundaries.py`
-- `contracts/`, `policy/`
-
-## Depends on / used by
-
-Depends on: Python standard library, Node 22. Used by: CI.
-
-## Invariants
-
-- Crate dependency boundaries stay enforced.
-- Tests use synthetic fixtures and isolated state.
-
-## How to test
-
-`python3 checks/tests/check_boundaries.py` and `python3 -I -S -B -m unittest discover -s checks/tests`
+- `owned/`: Core with one broker session it owns: start, steer, stop, recovery.
+- `service_roles/`: Core with the session manager and its Deep, Fast and Claude roles.
+- `separate_users/`: the installed package, with Core, manager and agents as different system users. Needs root.
+- `process/`: single server processes: intake, execution, health.
+- `contracts/`: JSON schemas and samples of the WhatsApp service.
+- `policy/`: Node tests of the workflows and security scans: `node --test checks/tests/policy/*.test.mjs`.

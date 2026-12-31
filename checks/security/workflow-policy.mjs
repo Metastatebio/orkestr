@@ -90,10 +90,10 @@ const publishDockerCommands = new Set(["load", "login", "logout", "tag", "push"]
 // Both name the production host's Ubuntu release. A floating label such as
 // ubuntu-latest moves to a new release (Python, Bubblewrap, libffi, glibc)
 // without a change in this repository, and rust-cache keys do not include
-// the release, so every hosted image is pinned (docs/ci-workflow-policy.md).
+// the release, so every hosted image is pinned (docs/development/workflow-rules.md).
 const githubHostedRunners = new Set(["ubuntu-24.04", "ubuntu-24.04-arm"]);
 // Accept the reviewed routing expressions only in read-only CI jobs.
-// See docs/ci-workflow-policy.md for the runner-side admission requirement.
+// See docs/development/workflow-rules.md for the runner-side admission requirement.
 const awsBranches = `fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]')`;
 const awsTrustedEvent = "vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' && " +
   `((github.event_name == 'push' && contains(${awsBranches}, github.ref)) || ` +

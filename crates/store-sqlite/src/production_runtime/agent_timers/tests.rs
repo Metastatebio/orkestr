@@ -175,14 +175,14 @@ async fn create_runs_only_in_the_grant_conversation_and_replays() {
     let due = now_ms() + DAY;
     let created = f
         .store
-        .create_agent_timer(&g, &c, &once("biocytogen", due))
+        .create_agent_timer(&g, &c, &once("conference", due))
         .await
         .unwrap();
     assert!(created.changed);
     assert_eq!(created.timer.state, "enabled");
     assert_eq!(created.timer.next_due_ms, Some(due));
     assert!(created.timer.created_by_agent);
-    assert_eq!(created.timer.label.as_deref(), Some("Reminder biocytogen"));
+    assert_eq!(created.timer.label.as_deref(), Some("Reminder conference"));
     // Mapped to the grant's conversation only, with an attributed instruction.
     let mine = f
         .store
@@ -208,19 +208,19 @@ async fn create_runs_only_in_the_grant_conversation_and_replays() {
             .await
             .unwrap();
     assert!(instruction
-        .starts_with("[Orkestr timer \"Reminder biocytogen\", set by this thread's agent"));
-    assert!(instruction.ends_with("Remind the owner about biocytogen."));
+        .starts_with("[Orkestr timer \"Reminder conference\", set by this thread's agent"));
+    assert!(instruction.ends_with("Remind the owner about conference."));
     // The same key and body replays; another body under the key conflicts.
     let replay = f
         .store
-        .create_agent_timer(&g, &c, &once("biocytogen", due))
+        .create_agent_timer(&g, &c, &once("conference", due))
         .await
         .unwrap();
     assert!(!replay.changed);
     assert_eq!(replay.timer.namespace, created.timer.namespace);
     assert_eq!(
         f.store
-            .create_agent_timer(&g, &c, &once("biocytogen", due + 60_000))
+            .create_agent_timer(&g, &c, &once("conference", due + 60_000))
             .await,
         refused("agent_timer_conflict")
     );

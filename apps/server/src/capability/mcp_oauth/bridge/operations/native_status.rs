@@ -1,8 +1,7 @@
 //! get_thread_status fields for native Core execution: state, failure class
 //! and Deep/Fast role evidence, in the shape the connected assistant already
 //! reads for threads whose work runs in Core. `remote-status.json` holds the
-//! expected answers, generated from the pinned older bridge
-//! (`thread-bridge-remote-status.js`) by `checks/tests/v1_remote_status_oracle.mjs`.
+//! expected answers, once generated from the older bridge.
 use orkestr_v2_contracts::{ExecutionFailureClass, ExecutionPhase, ExecutionStatus};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};

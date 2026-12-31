@@ -118,7 +118,7 @@ async fn run_scenario(scenario: &str) {
         std::process::Command::new("python3")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../checks/tests/timer_lifecycle_http.py"
+                "/../../checks/tests/owned/timer_lifecycle_http.py"
             ))
             .arg(env!("CARGO_BIN_EXE_orkestr-v2-server"))
             .arg(scenario)
