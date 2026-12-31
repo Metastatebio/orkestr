@@ -48,6 +48,8 @@ Rules
   suggestions nonblocking and continue independent permitted work.
   Choices need 2-8 --option KEY=LABEL; an approval needs
   --action-digest and --action-summary.
+- In a question or blocker write the date ("the list of 30 December"), not
+  "today", "yesterday" or "tomorrow": the owner may read it days later.
 - For a new blocking information or choice question on a task linked to an
   active goal, use request-open --in-thread with the task, exact question,
   context and after-answer. Place the exact R-n lines together in the first

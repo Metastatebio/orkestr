@@ -1,6 +1,6 @@
-use super::*;
+use super::{super::weekly::draft_weekly_overview, *};
 use crate::ledger::tests_fixture::*;
-use orkestr_v2_contracts::InputAuthor;
+use orkestr_v2_contracts::{InputAuthor, SidebarKey};
 use serde_json::json;
 
 const LINK: &str = "https://core.example.test/#ledger";
@@ -173,6 +173,16 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
     assert_eq!(open_items(&mut c, &owner, 0).await, 2);
     assert_eq!(open_items(&mut c, &owner, 1).await, 3);
     drop(c);
+
+    // A hidden chat is in neither list: no question, no blocker, no goal.
+    hide(&lab, true).await;
+    let monday = zoned::next("Europe/Berlin", Some(1), 480, now_ms()).unwrap();
+    let mut c = lab.store().pool.acquire().await.unwrap();
+    assert_eq!(open_items(&mut c, &owner, 1).await, 0);
+    let week = draft_weekly_overview(&mut c, lab.case.owner(), &setting, LINK, monday);
+    let (_, text) = week.await.unwrap().unwrap();
+    assert!(text.contains("No active goals.\nNothing needs you.\n"));
+    drop(c);
     lab.finish().await;
 }
 
@@ -192,6 +202,9 @@ async fn a_chat_stopped_by_its_limit_is_listed_until_the_owner_writes() {
     let line = stopped_line(last.await);
     // Two checks were stopped and Core asked its question: one line, not the question.
     assert_eq!(texts(&lab).await, [line.as_str()]);
+    hide(&lab, true).await;
+    assert_eq!(texts(&lab).await, [""; 0]);
+    hide(&lab, false).await;
 
     // Limits of 0 that nobody chose still start a few tasks and stop. Those of the owner are off.
     for (chosen, listed) in [(0, 1), (now_ms() * 2, 0)] {
@@ -220,6 +233,15 @@ async fn a_chat_stopped_by_its_limit_is_listed_until_the_owner_writes() {
     assert_eq!((tick.admitted, tick.closed), (1, 0));
     assert_eq!(texts(&lab).await, [""; 0]);
     lab.finish().await;
+}
+
+async fn hide(lab: &Lab, hidden: bool) {
+    let (browser, owner) = (lab.case.browser(), lab.case.owner());
+    let key = SidebarKey::V2(lab.c.clone());
+    let set = lab
+        .store()
+        .set_sidebar_hidden(browser, owner, &key, hidden, None);
+    assert!(set.await.unwrap());
 }
 
 async fn open_items(c: &mut Conn, owner: &str, days: i64) -> usize {

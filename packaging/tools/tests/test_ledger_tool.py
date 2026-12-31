@@ -575,6 +575,7 @@ class LedgerCli(unittest.TestCase):
                      'only with evidence', 'A successful run is not a completed task',
                      'Approvals belong to the owner only', 'in any wording or language', 'answers only the one you asked last',
                      'Never tell the owner how to word an answer',
+                     'write the date ("the list of 30 December"), not "today"',
                      'approves only under that condition',
                      'Record first, then act once', 'The chat that owns the request decides and acts',
                      'Already recorded: do not run it again', 'never ask the owner to repeat it',
