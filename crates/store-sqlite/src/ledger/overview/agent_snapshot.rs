@@ -12,7 +12,7 @@ pub(super) fn named_numbers(text: &str) -> Vec<i64> {
         .collect();
     let mut numbers = super::binding_text::request_numbers(&known.join("\n\n"));
     let words = super::binding_text::body(text);
-    numbers.extend(super::bind_approval::plain_numbers(words));
+    numbers.extend(super::bind_answer::plain_numbers(words));
     numbers
 }
 

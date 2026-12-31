@@ -1,215 +1,243 @@
-//! `request.bind_message`: an agent binds only the owner's own message that
-//! its running turn serves; choices are judged as of the message's arrival.
-//! Approvals: `tests_bind_approval.rs`.
-use super::bind::{mentions, names_request};
+//! `request.bind_message` for a choice or information question: the owner's
+//! answer counts in any wording, as an approval does
+//! (`tests_bind_approval.rs`), but only in the chat that asked.
+use super::bind::names_request;
 use super::binding_text::owner_words;
+use super::tests_bind_approval::{a_moment, native, refused, said, shown, OWNER};
+use super::tests_binding::choice;
 use super::tests_fixture::*;
+use super::tests_request_sources::publish;
 use super::*;
 use orkestr_v2_contracts::InputAuthor;
 
 fn pick(option: &str) -> ResponseValue {
     ResponseValue::Choice {
         option: option.into(),
-        note: None,
+        note: Some("the agent's reading".into()),
     }
 }
 
-fn choice(key: &str, task: LedgerTaskId) -> RequestOpen {
+/// Asked in the chat with a recommendation, as the agents ask today.
+async fn asked(lab: &Lab, key: &str, draft: RequestOpen) -> RequestRef {
+    let receipt = lab.agent(key, publish(draft)).await.unwrap();
+    receipt.request.unwrap()
+}
+
+fn recommended(key: &str, task: Option<LedgerTaskId>) -> RequestOpen {
     RequestOpen {
-        request_kind: RequestKind::Choice,
-        options: vec![
-            RequestOption {
-                key: "a".into(),
-                label: "Benchmark".into(),
-            },
-            RequestOption {
-                key: "b".into(),
-                label: "Robustness".into(),
-            },
-        ],
-        ..ask(key, Some(task))
+        recommended: Some("b".into()),
+        ..choice(key, task)
     }
+}
+
+async fn open_requests(lab: &Lab) -> i64 {
+    lab.count("SELECT count(*) FROM ledger_requests WHERE state='open'")
+        .await
 }
 
 #[tokio::test]
-async fn an_agent_binds_only_an_owner_message_of_its_current_turn() {
+async fn a_go_after_a_recommendation_settles_a_choice_asked_in_the_chat() {
     let mut lab = Lab::new().await;
-    let task = lab.task("report").await;
-    let r = lab.open("ask-1", ask("address", Some(task))).await;
-    let answer = |message| bind(r.id, 1, text("Main street 1"), message);
-    // The turn's own input predates the request.
-    assert_eq!(
-        lab.agent("b0", answer(lab.input)).await,
-        Err(ResourceError::Conflict("ledger_source_too_old"))
-    );
-    // A newer owner message that no turn serves yet cannot be cited.
-    let said = lab
-        .message("o1", "It is Main street 1", Some(InputAuthor::Owner))
-        .await;
-    assert_eq!(
-        lab.agent("b1", answer(said)).await,
-        Err(ResourceError::Conflict("ledger_source_not_current"))
-    );
-    lab.next_turn("turn-2").await;
-    assert_eq!(lab.input, said);
-    // Messages of anyone but the owner never bind.
-    for (key, author) in [
-        ("m1", Some(InputAuthor::Member)),
-        ("m2", Some(InputAuthor::V1Agent)),
-        ("m3", Some(InputAuthor::V1Owner)),
-        ("m4", None),
-    ] {
-        let message = lab.message(key, "Main street 1", author).await;
-        assert_eq!(
-            lab.agent(&format!("b-{key}"), answer(message)).await,
-            Err(ResourceError::Conflict("ledger_source_not_owner")),
-            "{key}"
-        );
-    }
-    let bound = lab.agent("b2", answer(said)).await.unwrap();
+    let task = lab.task("study").await;
+    let request = asked(&lab, "ask", recommended("focus", Some(task))).await;
+    shown(&mut lab, "seen").await;
+    let words = "[WhatsApp: Owner]\n\nOwner: Go";
+    let go = said(&lab, "go", words).await;
+    // Core's own reader leaves these words to the agent and asks nothing.
+    super::tests_binding::pass(lab.store()).await;
+    assert_eq!(open_requests(&lab).await, 1);
+    lab.next_turn("turn-go").await;
+    let bound = lab.agent("b1", bind(request.id, 1, pick("b"), go)).await;
+    let bound = bound.unwrap();
     assert!(bound.applied);
     let continuation = bound.continuation.unwrap();
     assert_eq!(
         (continuation.state, continuation.message_id),
-        (ContinuationState::Carried, Some(said))
+        (ContinuationState::Carried, Some(go))
     );
-    let response = &lab.detail(task).await.responses[0];
+    let detail = lab.detail(task).await;
+    assert_eq!(detail.requests[0].state, RequestState::Satisfied);
+    let response = &detail.responses[0];
     assert_eq!(
-        (response.actor, response.channel),
-        (LedgerActor::Owner, LedgerChannel::Whatsapp)
+        (response.actor, response.channel, response.binding),
+        (
+            LedgerActor::Owner,
+            LedgerChannel::Whatsapp,
+            Some(MessageBinding::AgentProposed)
+        )
     );
-    // The recorded answer is the owner's own words.
-    assert_eq!(response.value, text("It is Main street 1"));
+    assert_eq!(response.source_message_id, Some(go));
+    // The option the agent named, with the owner's words, not the agent's.
     assert_eq!(
-        (response.binding, response.source_message_id),
-        (Some(MessageBinding::AgentProposed), Some(said))
+        response.value,
+        ResponseValue::Choice {
+            option: "b".into(),
+            note: Some("Go".into())
+        }
     );
     lab.finish().await;
 }
 
 #[tokio::test]
-async fn a_choice_binds_by_reference_or_as_the_only_request_open_on_arrival() {
+async fn an_answer_that_nobody_recorded_in_time_still_counts() {
     let mut lab = Lab::new().await;
-    let task = lab.task("study").await;
-    let c1 = lab.open("ask-1", choice("focus", task)).await;
-    let c2 = lab.open("ask-2", choice("format", task)).await;
-    let vague = lab
-        .message("o1", "b please", Some(InputAuthor::Owner))
-        .await;
-    lab.next_turn("turn-2").await;
-    let ambiguous = Err(ResourceError::Conflict("ledger_binding_ambiguous"));
-    assert_eq!(
-        lab.agent("b1", bind(c1.id, 1, pick("b"), vague)).await,
-        ambiguous
-    );
-    // Two choices were open when it arrived; resolving one later does not
-    // make the old message unambiguous.
-    lab.owner("w1", respond(c2.id, 1, pick("a"))).await.unwrap();
-    assert_eq!(
-        lab.agent("b2", bind(c1.id, 1, pick("b"), vague)).await,
-        ambiguous
-    );
-    // A message naming the request binds.
-    let named = lab
-        .message("o2", "R-1: b, please", Some(InputAuthor::Owner))
-        .await;
-    lab.next_turn("turn-3").await;
-    assert!(
-        lab.agent("b3", bind(c1.id, 1, pick("b"), named))
-            .await
-            .unwrap()
-            .applied
-    );
-    // A plain message that arrived while only one choice was open binds.
-    let c3 = lab.open("ask-3", choice("tone", task)).await;
-    let plain = lab.message("o3", "a", Some(InputAuthor::Owner)).await;
-    lab.next_turn("turn-4").await;
-    assert!(
-        lab.agent("b4", bind(c3.id, 1, pick("a"), plain))
-            .await
-            .unwrap()
-            .applied
-    );
-    lab.finish().await;
-}
-
-#[tokio::test]
-async fn a_bound_text_answer_is_the_owners_own_words() {
-    let mut lab = Lab::new().await;
-    let task = lab.task("budget").await;
-    let r = lab.open("ask-1", ask("budget", Some(task))).await;
-    let thanks = lab
-        .message("o1", "  thanks  ", Some(InputAuthor::Owner))
-        .await;
-    lab.next_turn("turn-2").await;
-    let bound = lab
-        .agent("b1", bind(r.id, 1, text("Budget is 10000 EUR"), thanks))
+    let request = asked(&lab, "ask", ask("address", None)).await;
+    shown(&mut lab, "seen").await;
+    let answer = said(&lab, "answer", "  Main street 1  ").await;
+    shown(&mut lab, "later").await;
+    let command = bind(request.id, 1, text("Another street"), answer);
+    let bound = lab.agent("b1", command).await.unwrap();
+    assert!(bound.applied);
+    // The running turn carries on; the owner's own words are the answer.
+    assert_eq!(bound.continuation.unwrap().message_id, Some(lab.input));
+    let value: String = sqlx::query_scalar("SELECT value FROM ledger_responses")
+        .fetch_one(&lab.store().pool)
         .await
         .unwrap();
-    assert!(bound.applied);
-    let detail = lab.detail(task).await;
-    assert_eq!(detail.responses[0].value, text("thanks"));
     assert_eq!(
-        detail.requests[0].answer.as_ref().unwrap().value,
-        text("thanks")
+        serde_json::from_str::<ResponseValue>(&value).unwrap(),
+        text("Main street 1")
     );
     lab.finish().await;
 }
 
 #[tokio::test]
-async fn every_kind_needs_its_reference_when_several_requests_are_open() {
+async fn with_several_open_questions_a_go_answers_only_the_last_one() {
     let mut lab = Lab::new().await;
-    let task = lab.task("report").await;
-    let r1 = lab.open("ask-1", ask("address", Some(task))).await;
-    lab.open("ask-2", ask("vat", Some(task))).await;
-    let answer = |message| bind(r1.id, 1, text("Main street 1"), message);
-    let plain = lab
-        .message("o1", "Main street 1", Some(InputAuthor::Owner))
-        .await;
-    lab.next_turn("turn-2").await;
+    let first = asked(&lab, "ask-1", recommended("focus", None)).await;
+    let second = asked(&lab, "ask-2", recommended("format", None)).await;
+    // Core's own question is not one that the chat asked.
+    let own = lab.open("ask-3", ask("limit", None)).await;
+    sqlx::query("UPDATE ledger_requests SET request_key='system-hop:synthetic' WHERE id=?")
+        .bind(own.id.to_string())
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    shown(&mut lab, "seen").await;
+    let go = said(&lab, "go", "Go").await;
+    let mut covering = bind(first.id, 1, pick("b"), go);
+    if let LedgerCommand::RequestBindMessage(bind) = &mut covering {
+        bind.covers_several = true;
+    }
+    for (key, command) in [("b1", bind(first.id, 1, pick("b"), go)), ("b2", covering)] {
+        assert_eq!(
+            lab.agent(key, command).await,
+            refused("ledger_binding_ambiguous"),
+            "{key}"
+        );
+    }
+    let bound = lab.agent("b3", bind(second.id, 1, pick("b"), go)).await;
+    assert!(bound.unwrap().applied);
+    // Closing the later question does not turn the old words to the first.
     assert_eq!(
-        lab.agent("b1", answer(plain)).await,
-        Err(ResourceError::Conflict("ledger_binding_ambiguous"))
+        lab.agent("b4", bind(first.id, 1, pick("b"), go)).await,
+        refused("ledger_binding_ambiguous")
     );
-    let named = lab
-        .message("o2", "r-1 is Main street 1", Some(InputAuthor::Owner))
-        .await;
-    lab.next_turn("turn-3").await;
-    let bound = lab.agent("b2", answer(named)).await.unwrap();
-    assert!(bound.applied);
+    // A message after that finds one question.
+    a_moment().await;
+    let next = said(&lab, "next", "Do that one too").await;
+    let bound = lab.agent("b5", bind(first.id, 1, pick("b"), next)).await;
+    assert!(bound.unwrap().applied);
     lab.finish().await;
 }
 
 #[tokio::test]
-async fn a_choice_must_be_named_in_the_owners_message() {
+async fn an_older_question_is_answered_by_its_number_or_its_quote() {
+    for (words, quote) in [
+        ("R-1 go", None),
+        ("1 go", None),
+        ("Go", Some("R-1: Which value for focus?")),
+        ("Go", Some("Which value for focus?")),
+    ] {
+        let mut lab = Lab::new().await;
+        let first = asked(&lab, "ask-1", recommended("focus", None)).await;
+        let second = asked(&lab, "ask-2", recommended("format", None)).await;
+        shown(&mut lab, "seen").await;
+        let message = match quote {
+            Some(quote) => {
+                let message = super::tests_binding::quoting(&lab, "m", words, quote, true).await;
+                native(&lab, message).await;
+                // As Core's intake stores the quote of one of its messages.
+                sqlx::query("UPDATE message_reply_to SET reply_to=json_remove(reply_to,'$.message_id') WHERE message_id=?")
+                    .bind(message.to_string()).execute(&lab.store().pool).await.unwrap();
+                message
+            }
+            None => said(&lab, "m", words).await,
+        };
+        if quote.is_none_or(|quote| quote.starts_with("R-")) {
+            assert_eq!(
+                lab.agent("b1", bind(second.id, 1, pick("b"), message))
+                    .await,
+                refused("ledger_binding_ambiguous"),
+                "{words} {quote:?}"
+            );
+        }
+        let bound = lab.agent("b2", bind(first.id, 1, pick("b"), message)).await;
+        assert!(bound.unwrap().applied, "{words} {quote:?}");
+        lab.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn what_is_not_the_owners_answer_settles_no_choice() {
     let mut lab = Lab::new().await;
-    let task = lab.task("study").await;
-    let c1 = lab.open("ask-1", choice("focus", task)).await;
-    let said = lab
-        .message("o1", "Robustness, please", Some(InputAuthor::Owner))
-        .await;
-    lab.next_turn("turn-2").await;
-    // The message names option b (by its label); option a is refused.
+    let early = said(&lab, "early", "Go").await;
+    a_moment().await;
+    let request = asked(&lab, "ask", recommended("focus", None)).await;
+    let answer = |option, message| bind(request.id, 1, pick(option), message);
     assert_eq!(
-        lab.agent("b1", bind(c1.id, 1, pick("a"), said)).await,
-        Err(ResourceError::Conflict("ledger_binding_unsupported"))
+        lab.agent("b-early", answer("b", early)).await,
+        refused("ledger_source_too_old")
     );
-    assert!(
-        lab.agent("b2", bind(c1.id, 1, pick("b"), said))
-            .await
-            .unwrap()
-            .applied
+    shown(&mut lab, "seen").await;
+    for (key, author) in [
+        ("member", Some(InputAuthor::Member)),
+        ("relay", Some(InputAuthor::V1Agent)),
+        ("unknown", None),
+        // A connector with its own service session.
+        ("connector", OWNER),
+    ] {
+        let message = lab.message(key, "Go", author).await;
+        assert_eq!(
+            lab.agent(&format!("b-{key}"), answer("b", message)).await,
+            refused("ledger_source_not_owner"),
+            "{key}"
+        );
+    }
+    let other = lab.case.conversation("Other").await;
+    let there = lab.case.message(&other, "there", "Go", OWNER, true).await;
+    native(&lab, there).await;
+    assert_eq!(
+        lab.agent("b-there", answer("b", there)).await,
+        refused("ledger_source_unknown")
     );
+    for (n, (words, option)) in [
+        ("What would you do then?", "b"),
+        ("Robustness, please", "a"),
+        ("No, leave it.", "b"),
+        ("nein danke", "b"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let message = said(&lab, &format!("w{n}"), words).await;
+        assert_eq!(
+            lab.agent(&format!("b{n}"), answer(option, message)).await,
+            refused("ledger_binding_unsupported"),
+            "{words}"
+        );
+    }
+    assert_eq!(lab.count("SELECT count(*) FROM ledger_responses").await, 0);
+    assert_eq!(open_requests(&lab).await, 1);
+    // A "no" to the recommendation can choose the other option.
+    let no = said(&lab, "no", "No, the other one. Can you start today?").await;
+    let bound = lab.agent("b-no", answer("a", no)).await.unwrap();
+    assert!(bound.applied);
     lab.finish().await;
 }
 
 #[test]
-fn options_and_owner_words_are_read_strictly() {
-    assert!(mentions("Robustness, please", "robustness"));
-    assert!(mentions("option B.", "b"));
-    assert!(mentions("go with the deep dive", "Deep dive"));
-    assert!(!mentions("benchmarks", "benchmark"));
-    assert!(!mentions("abc", "b"));
+fn owner_words_are_cut_to_the_limit() {
     assert_eq!(owner_words("  thanks \n", None), Some("thanks".into()));
     assert_eq!(owner_words("   ", None), None);
     let long = "\u{e9}".repeat(LEDGER_TEXT_MAX);

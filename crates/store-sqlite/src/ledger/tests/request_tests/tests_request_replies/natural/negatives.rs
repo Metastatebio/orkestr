@@ -145,12 +145,11 @@ async fn one_quote_with_two_canonical_questions_is_not_disambiguated_by_closing_
         context(&lab, first.id).await.item.request.state,
         RequestState::Open
     );
-    assert_eq!(clarifications(&lab).await, 1);
+    assert_eq!(clarifications(&lab).await, 0);
     assert_eq!(
         admit(&lab, lab.case.browser(), input).await,
         (message, true)
     );
-    assert_eq!(clarifications(&lab).await, 1);
     assert_eq!(
         lab.count("SELECT count(*) FROM ledger_continuations").await,
         0

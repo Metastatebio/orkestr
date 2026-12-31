@@ -573,7 +573,7 @@ class LedgerCli(unittest.TestCase):
         for text in ('task-create --register', 'task-not-a-task',
                      'task-link-message', 'R-4', 'never claim one without a message that the owner typed',
                      'only with evidence', 'A successful run is not a completed task',
-                     'Approvals belong to the owner only', 'in any wording or language', 'serving in this turn',
+                     'Approvals belong to the owner only', 'in any wording or language', 'For another one ask once which he means',
                      'Never tell the owner how to word an answer',
                      'approves only under that condition',
                      'Record first, then act once', 'The chat that owns the request decides and acts',

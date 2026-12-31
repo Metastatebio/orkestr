@@ -14,8 +14,8 @@ pub(crate) mod agent_snapshot;
 mod answer_notice;
 #[path = "bindings/bind.rs"]
 mod bind;
-#[path = "bindings/bind_approval.rs"]
-mod bind_approval;
+#[path = "bindings/bind_answer.rs"]
+mod bind_answer;
 #[path = "bindings/binding.rs"]
 mod binding;
 #[path = "bindings/binding_pass.rs"]
