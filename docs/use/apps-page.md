@@ -3,7 +3,7 @@
 The web app has an **Apps** button in its header. It opens one page with
 links to the web apps the host runs beside Orkestr, for example the credential
 store's own UI or an ops dashboard, followed by the live sites the owner's
-chats published (`sites.md`). Every link opens in a new tab.
+chats published ([sites](sites.md)). Every link opens in a new tab.
 
 The host keeps the list in one small file that the V2 server reads. A new
 link shows the next time the page opens, with no release of the web app and

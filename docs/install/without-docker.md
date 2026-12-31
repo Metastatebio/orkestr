@@ -15,8 +15,7 @@ separate work. Web comes first; iOS is deferred.
 
 Requires an unprivileged POSIX account, Python 3.11+, and an existing compatible
 server executable. It needs Linux and a folder on ext2, ext3, ext4, xfs, tmpfs or ramfs; others are refused.
-macOS filesystem identity support and acceptance are pending; other platforms
-are unsupported by this launcher. The packaging tool records the host OS/CPU;
+The packaging tool records the host OS/CPU;
 assemble natively, not around a cross-compiled executable. A directory package
 is deliberately simple: no archive extraction, symlinks or root installation.
 

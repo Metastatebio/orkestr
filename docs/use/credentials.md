@@ -32,7 +32,7 @@ The page is one API (`/api/v2/credentials`) over a store chosen at startup:
 
 | Store | Selected by | Chats | Showing a value |
 | --- | --- | --- | --- |
-| The built-in vault (`vault.md`) | Default, no configuration | V1 thread grants | This browser opens the sealed login with its own key; the vault records `owner_reveal` |
+| The built-in vault ([vault](vault.md)) | Default, no configuration | V1 thread grants | This browser opens the sealed login with its own key; the vault records `owner_reveal` |
 | [OpenBao](https://openbao.org) KV v2 | `credentials-backend.json` | V2 conversation ids and `owner-desks` | A link to the item in OpenBao's own UI, where the owner signs in and OpenBao records the read |
 
 The answer's `capabilities` tell the page what the store allows

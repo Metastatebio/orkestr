@@ -27,7 +27,7 @@ paths and text matching cannot reliably distinguish product copy from
 diagnostic and provider output.
 
 Python fixture tooling may live in the declared Rust test directories for
-mail generation, containment readiness and Claude control. Keeping these
+table and containment tests. Keeping these
 fixtures beside their Rust consumers preserves relative `include_str!` paths.
 
 ## Ratchets

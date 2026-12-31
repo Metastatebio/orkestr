@@ -163,7 +163,7 @@ canvas when the narrow font is unavailable. Other chats keep their initials.
   Enter never sends while an input method is composing (`isComposing`, or
   keyCode 229) or while the composer is busy.
 - **Attach.** Opens the file picker: up to 8 files, 1 GB each, sent encrypted
-  (`encrypted-browser-uploads.md`).
+  ([encrypted uploads](encrypted-uploads.md)).
 - **Paste text.** Opens a box for long text, which is attached as
   `pasted-text-<time>.txt`. Files upload at once and show as removable chips
   until the message is sent.

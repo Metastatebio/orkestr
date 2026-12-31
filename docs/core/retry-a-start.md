@@ -73,7 +73,7 @@ It never replaces keys or opens a successor from that refusal.
 
 `409 provider_policy_handoff_blocked` is definite but refuses nothing: the
 input is already queued behind a standing operator provider switch that waits
-for earlier work in its conversation (see `provider-routing.md`). The adapter
+for earlier work in its conversation (see [provider routing](../agents/provider-routing.md)). The adapter
 keeps waiting and retries the same frozen request, which then reports the
 queue row.
 

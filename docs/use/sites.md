@@ -60,7 +60,7 @@ two entries share a slug, the first one wins.
 ## 2. Endpoint
 
 `GET /api/v2/sites` needs the owner's password-signed-in browser session,
-exactly like the Credentials page (`credentials.md`): a machine bearer token,
+exactly like the Credentials page ([credentials](credentials.md)): a machine bearer token,
 a service session, or a bearer beside the cookie is refused with `401`. The
 answer is never cached (`Cache-Control: no-store`). Sites are sorted by
 `published_at_ms`, newest first:
@@ -98,7 +98,7 @@ in between.
   route, or when the list could not be read.
 - **Sites page** (`#sites`). Opened from Orkestr settings ("Open sites"),
   from a chat's **+N**, or from the Apps page ("All sites and versions",
-  `app-links.md`), which also links every live site. One row per site: title (or slug) and address, the
+  [apps page](apps-page.md)), which also links every live site. One row per site: title (or slug) and address, the
   chat by name (from the conversation list; "No chat" for `null`, "Chat not
   in your list" for an id the list does not show), kind (Static site or App),
   last publish (relative, with the exact UTC time as a tooltip), version, and

@@ -1,6 +1,6 @@
 # Vault: stored logins
 
-The owner manages these items on the Credentials page (`credentials.md`),
+The owner manages these items on the Credentials page ([credentials](credentials.md)),
 which can also use OpenBao as the store instead of this vault.
 
 Rules that hold throughout: a secret value never reaches a chat, a thread
@@ -26,7 +26,7 @@ metadata and can be edited alone.
 
 ## Encryption at rest
 
-The vault reuses the attachment model (`attachment-encryption.md`): age
+The vault reuses the attachment model ([attachment encryption](attachment-encryption.md)): age
 (X25519) ciphertext, and **the server holds no identity that opens it**.
 
 Each login is sealed, inside its write transaction, to:
@@ -70,7 +70,7 @@ All owner routes accept **only a password-signed-in browser session** (session
 kind `browser`). Machine Bearer sessions and service-credential sessions (the
 adapter's) are refused with 401. Every mutation goes through the router's
 Origin, Host and `x-orkestr-csrf` guard. While the Credentials page uses another
-store (`credentials.md`), every change below answers `409 vault_read_only`; reads
+store ([credentials](credentials.md)), every change below answers `409 vault_read_only`; reads
 still work.
 
 | Method | Path | Notes |

@@ -137,13 +137,16 @@ export async function operatorAlerts({ page, state, origin, phone }) {
 
     // Send to chat fills that chat's message box and sends nothing. The list is
     // the sidebar's own: opening it reads nothing.
-    const sidebarReads = () => state.requests.filter(request => request.startsWith('GET /api/v2/sidebar')).length;
-    const priorSidebar = sidebarReads();
+    // The page's own refresh may fall in between; it reads the sidebar and Needs you together.
+    const reads = path => state.requests.filter(request => request === `GET ${path}`).length;
+    const extraReads = () => reads('/api/v2/sidebar') - reads('/api/v2/ledger/needs-you');
+    const priorExtra = extraReads();
     const posts = () => state.requests.filter(request => request.startsWith('POST ')).length;
     const priorPosts = posts();
     await page.$eval('.operator-alert-group .inbox-send', node => node.click());
     await page.waitForSelector('.inbox-chats li button', { visible: true });
-    assert.equal(sidebarReads(), priorSidebar);
+    for (let left = 40; left && extraReads() !== priorExtra; left--) await new Promise(done => setTimeout(done, 50));
+    assert.equal(extraReads(), priorExtra);
     assert.match(await page.$eval('.inbox-chats .inbox-chat-detail', node => node.textContent), /\S/);
     if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/inbox-${phone ? 'phone' : 'desktop'}.png` });
     await page.type('.inbox-chats input', 'research');
