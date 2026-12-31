@@ -44,7 +44,7 @@ fn ChatFileCards(
         session_scope,
     );
     rsx! {
-        style { "{include_str!(\"message_files.css\")}" }
+        style { "{include_str!(\"../style/message_files.css\")}" }
         div { id: "{root}", class: "message-files chat-files", "aria-label": "Files in this chat", "Loading files…" }
     }
 }

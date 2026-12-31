@@ -55,5 +55,5 @@ pub fn MessageFiles(
 ) -> Element {
     let root = format!("message-files-{message}");
     use_file_cards(root.clone(), conversation, json!(files), session_scope);
-    rsx! {style { "{include_str!(\"message_files.css\")}" } div{id:"{root}",class:"message-files","aria-label":"Message attachments", "Loading attachment controls…"}}
+    rsx! {style { "{include_str!(\"../style/message_files.css\")}" } div{id:"{root}",class:"message-files","aria-label":"Message attachments", "Loading attachment controls…"}}
 }

@@ -103,7 +103,7 @@ pub fn Apps(
     };
     rsx! {
         section { class: "apps-page", "aria-label": "Apps",
-            style { "{include_str!(\"apps.css\")}" }
+            style { "{include_str!(\"../style/apps.css\")}" }
             p { class: "apps-intro",
                 "Your tools and apps, and the sites your chats published. Each opens in a new tab; sign in there if it asks."
             }

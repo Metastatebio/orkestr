@@ -69,7 +69,7 @@ pub fn LocalFolder(
         }
     });
     rsx! {
-        style { "{include_str!(\"local_files.css\")}" }
+        style { "{include_str!(\"../style/local_files.css\")}" }
         div { id: "{container}", class: "local-folder", role: "group", "aria-label": "Your folder",
             span { class: "local-folder-state", "data-state": "checking", "Checking folder access…" }
         }

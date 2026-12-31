@@ -1,4 +1,4 @@
-// The page-wide live channel client (src/live_channel.js) against a scripted
+// The page-wide live channel client (src/client/live_channel.js) against a scripted
 // server: pushed changes end waits, matching ETags need no refetch, a stalled
 // channel falls back to the slow poll and reconnects over the other
 // transport, and a server without the channel keeps the old intervals.

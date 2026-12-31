@@ -64,7 +64,7 @@ pub fn UiBuildNotice() -> Element {
         return rsx! {};
     }
     rsx! {
-        style { "{include_str!(\"ui_build_notice.css\")}" }
+        style { "{include_str!(\"../style/ui_build_notice.css\")}" }
         aside { class: "ui-build-notice",
             span { role: "status", "New version available" }
             button { r#type: "button", class: "ui-build-reload",

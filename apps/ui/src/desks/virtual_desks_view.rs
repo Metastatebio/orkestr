@@ -92,7 +92,7 @@ pub fn VirtualDesks(
     let shared = sharing().is_some_and(|s| s.share_all_desks);
     rsx! {
         section { class: "settings-section", "aria-label": "Virtual desks",
-            style { "{include_str!(\"virtual_desks.css\")}" }
+            style { "{include_str!(\"../style/virtual_desks.css\")}" }
             h3 { "Virtual desks" }
             p { class: "field-help", "{DeskSharing::inventory_help(shared)}" }
             crate::desk_sharing_view::DeskSharingSwitch { sharing, csrf: csrf.clone(), session_scope, onexpired, onchanged: move |_| reload += 1 }

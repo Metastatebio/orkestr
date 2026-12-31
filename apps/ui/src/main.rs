@@ -383,13 +383,13 @@ fn App() -> Element {
         notice.set("Session expired. Sign in again; unsent drafts remain in this page.".into());
     };
     rsx! {
-        style { "{include_str!(\"style.css\")}" }
-        style { "{include_str!(\"host_metrics.css\")}" }
-        style { "{include_str!(\"shell_layout.css\")}" }
-        style { "{include_str!(\"message_marks.css\")}" }
-        style { "{include_str!(\"ledger.css\")}" }
-        style { "{include_str!(\"operator_alerts.css\")}" }
-        style { "{include_str!(\"task_center.css\")}" }
+        style { "{include_str!(\"style/style.css\")}" }
+        style { "{include_str!(\"style/host_metrics.css\")}" }
+        style { "{include_str!(\"style/shell_layout.css\")}" }
+        style { "{include_str!(\"style/message_marks.css\")}" }
+        style { "{include_str!(\"style/ledger.css\")}" }
+        style { "{include_str!(\"style/operator_alerts.css\")}" }
+        style { "{include_str!(\"style/task_center.css\")}" }
         main { class: "app-shell",
             // Global header: owner-wide resources only, never a conversation's views.
             header { class: "app-heading", h1 { class: "app-brand", "Orkestr" }

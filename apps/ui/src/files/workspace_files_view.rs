@@ -61,7 +61,7 @@ pub fn WorkspaceFiles(
     let shown = listing.read().clone().filter(|l| l.path == path());
     let now_ms = now();
     rsx! {
-        style { "{include_str!(\"workspace_files.css\")}" }
+        style { "{include_str!(\"../style/workspace_files.css\")}" }
         div { class: "workspace-files",
             if let Some(list) = shown {
                 {

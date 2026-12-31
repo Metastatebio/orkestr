@@ -334,7 +334,7 @@ pub fn Conversation(
     let escape_files = close_files;
     rsx! {
         section { class: "conversation-pane native-conversation", "aria-label": "Conversation", "data-files-open": "{files_open}", "data-stream-status": "{status}",
-            style { "{include_str!(\"conversation_layout.css\")}" }
+            style { "{include_str!(\"../style/conversation_layout.css\")}" }
             crate::execution_poll::ExecutionPoll { key: "{id}-{generation}", id: id.clone(), csrf: csrf.clone(), session_scope, execution, headless: true, clock: Some(now), onexpired }
             if !files_open {
                 crate::ledger_strip::NeedsYouStrip { thread: id.clone(), viewer, source_focused: question_anchor.is_some() }

@@ -28,7 +28,7 @@ wasm-bindgen "$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm-release/orkestr-v2-u
 node --input-type=module - "$ui_dir" "$UI_BUNDLE_DIR" <<'JAVASCRIPT'
 import {build} from 'esbuild';
 import path from 'node:path';
-await build({entryPoints:[path.join(process.argv[2],'src/attachments/encrypted_composer.mjs')],outfile:path.join(process.argv[3],'encrypted_upload.js'),bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true});
+await build({entryPoints:[path.join(process.argv[2],'src/files/attachments/encrypted_composer.mjs')],outfile:path.join(process.argv[3],'encrypted_upload.js'),bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true});
 JAVASCRIPT
 # The file viewer and its on-demand parts (PDF.js, Markdown), from the same locked packages.
 node "$ui_dir/assets/preview/bundle.mjs" "$UI_BUNDLE_DIR"
