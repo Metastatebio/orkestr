@@ -73,7 +73,11 @@ impl Case {
             .canonicalize()
             .unwrap();
         let native = self.root.join("synthetic-native");
-        std::fs::copy(repository.join("checks/tests/process/capacity_peer.py"), &native).unwrap();
+        std::fs::copy(
+            repository.join("checks/tests/process/capacity_peer.py"),
+            &native,
+        )
+        .unwrap();
         std::fs::set_permissions(&native, std::fs::Permissions::from_mode(0o700)).unwrap();
         let config = self.root.join("synthetic-private.json");
         std::fs::write(
