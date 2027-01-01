@@ -21,9 +21,9 @@ def load(name):
 service = load('setup_service')
 
 
-def parsed(provider, output):
+def parsed(output):
     login = object.__new__(service.Login)
-    login.provider, login.output, login.state, login.link, login.code = provider, output, 'starting', None, None
+    login.output, login.state, login.link, login.code = output, 'starting', None, None
     login.parse()
     return login
 
@@ -38,8 +38,8 @@ class FakeProcess:
 
 
 class FakeLogin:
-    def __init__(self, provider):
-        self.provider, self.state, self.process = provider, 'waiting', FakeProcess()
+    def __init__(self):
+        self.state, self.process = 'waiting', FakeProcess()
     def public(self):
         return {'state': self.state, 'link': 'https://auth.openai.com/codex/device', 'code': 'ABCD-EFGH1', 'expires_in': 900}
     def stop(self, state):
@@ -53,25 +53,18 @@ class LoginParsingTests(unittest.TestCase):
              '\x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94mABCD-EFGH1\x1b[0m\n')
 
     def test_codex_device_link_and_code(self):
-        login = parsed('codex', self.CODEX)
+        login = parsed(self.CODEX)
         self.assertEqual((login.link, login.code, login.state), ('https://auth.openai.com/codex/device', 'ABCD-EFGH1', 'waiting'))
 
     def test_codex_without_code_keeps_starting(self):
-        self.assertEqual(parsed('codex', self.CODEX.split('2.')[0]).state, 'starting')
+        self.assertEqual(parsed(self.CODEX.split('2.')[0]).state, 'starting')
 
     def test_foreign_links_are_never_surfaced(self):
-        login = parsed('codex', 'visit https://evil.example/codex/device code ABCD-EFGH\n')
+        login = parsed('visit https://evil.example/codex/device code ABCD-EFGH\n')
         self.assertIsNone(login.link)
-        login = parsed('claude', "visit: https://claude.com.evil.example/cai/oauth/authorize?x=1\n")
-        self.assertIsNone(login.link)
-
-    def test_claude_hyperlink_is_extracted_once(self):
-        url = 'https://claude.com/cai/oauth/authorize?code=true&client_id=abc&state=xyz'
-        login = parsed('claude', f"If the browser didn't open, visit: \x1b]8;;{url}\x1b\\{url}\x1b]8;;\x1b\\\nPaste code here if prompted >")
-        self.assertEqual((login.link, login.state), (url, 'waiting'))
 
     def test_public_view_has_only_state_link_code(self):
-        login = parsed('codex', self.CODEX + 'secret-looking-output sk-abc\n')
+        login = parsed(self.CODEX + 'secret-looking-output sk-abc\n')
         login.started = service.time.monotonic()
         login.process = FakeProcess()
         self.assertEqual(set(login.public()), {'state', 'link', 'code', 'expires_in'})
@@ -79,7 +72,7 @@ class LoginParsingTests(unittest.TestCase):
 
 
     def finished(self, output, returncode):
-        login = parsed('codex', '')
+        login = parsed('')
         login.started, login.reason = service.time.monotonic(), None
         login.process = FakeProcess()
         login.process.wait = lambda timeout=None: setattr(login.process, 'returncode', returncode)
@@ -107,27 +100,25 @@ class SetupTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_one_login_at_a_time_and_rate_limited(self):
-        self.assertEqual(self.setup.start('codex')[0], 202)
-        self.assertEqual(self.setup.start('codex'), (409, {'error': 'login_in_progress'}))
-        self.setup.cancel('codex')
-        self.assertEqual(self.setup.start('codex')[0], 429)
-        # Claude has its own budget.
-        self.assertEqual(self.setup.start('claude')[0], 202)
+        self.assertEqual(self.setup.start()[0], 202)
+        self.assertEqual(self.setup.start(), (409, {'error': 'login_in_progress'}))
+        self.setup.cancel()
+        self.assertEqual(self.setup.start()[0], 429)
 
     def test_hourly_cap(self):
         clock = [1000.0]
         with patch.object(service.time, 'monotonic', side_effect=lambda: clock[0]):
             for _ in range(service.STARTS_PER_HOUR):
-                self.assertEqual(self.setup.start('codex')[0], 202)
-                self.setup.cancel('codex')
+                self.assertEqual(self.setup.start()[0], 202)
+                self.setup.cancel()
                 clock[0] += service.START_INTERVAL + 1
-            self.assertEqual(self.setup.start('codex')[0], 429)
+            self.assertEqual(self.setup.start()[0], 429)
             clock[0] += 3600
-            self.assertEqual(self.setup.start('codex')[0], 202)
+            self.assertEqual(self.setup.start()[0], 202)
 
     def test_signed_in_provider_needs_no_new_login(self):
         self.signed.return_value = True
-        self.assertEqual(self.setup.start('codex'), (409, {'error': 'already_signed_in'}))
+        self.assertEqual(self.setup.start(), (409, {'error': 'already_signed_in'}))
 
     def test_configure_requires_codex_and_matching_owner(self):
         session = {'owner_id': '7c0b5a59-58b2-4f0e-9d55-3a6b0a8c2f11', 'global_conversation_id': 'c-1', 'csrf_token': 'x'}
@@ -152,7 +143,7 @@ class HandlerTests(unittest.TestCase):
         handler = object.__new__(service.Handler)
         handler.server = type('S', (), {'setup': service.Setup()})()
         handler.path, handler.headers = path, headers
-        handler.rfile, handler.wfile = io.BytesIO(body), io.BytesIO()
+        handler.rfile, handler.wfile = body if isinstance(body, io.BytesIO) else io.BytesIO(body), io.BytesIO()
         replies = []
         handler.reply = lambda status, value: replies.append((status, value))
         with tempfile.TemporaryDirectory() as scratch:
@@ -198,7 +189,23 @@ class HandlerTests(unittest.TestCase):
         status, value = self.handle('GET', '/api/v2/oss-setup/status', {}, session=self.SESSION)
         self.assertEqual(status, 200)
         self.assertEqual(set(value), {'configured', 'configuring', 'error', 'providers'})
-        self.assertEqual(value['providers']['codex'], {'signed_in': False, 'login': None})
+        self.assertEqual(value['providers'], {'codex': {'signed_in': False, 'login': None},
+                                              'claude': {'signed_in': False}})
+
+    def test_no_route_starts_a_claude_sign_in_or_reads_its_code(self):
+        code = json.dumps({'code': 'synthetic-claude-code'}).encode()
+        headers = {'Origin': service.ORIGIN, 'x-orkestr-csrf': 'csrf', 'Content-Length': str(len(code))}
+        for action in ('start', 'code', 'cancel'):
+            with self.subTest(action=action), patch.object(service.subprocess, 'Popen') as started:
+                body = io.BytesIO(code)
+                reply = self.handle('POST', '/api/v2/oss-setup/login/claude/' + action, headers, body, session=self.SESSION)
+                self.assertEqual(reply, (404, {'error': 'not_found'}))
+                self.assertEqual(body.tell(), 0)  # refused without reading what was sent
+                started.assert_not_called()
+        page = (HERE / 'setup/index.html').read_text() + (HERE / 'setup/setup.js').read_text()
+        self.assertIn('orkestr-beta login claude', page)
+        self.assertNotIn('login/claude', page)
+        self.assertNotIn('claude-code', page)
 
     def test_unknown_route_and_oversized_body(self):
         headers = {'Origin': service.ORIGIN, 'x-orkestr-csrf': 'csrf', 'Content-Length': '5000'}

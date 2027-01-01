@@ -127,6 +127,10 @@ jobs:
         run: node --test apps/ui/tests/settings/device_link.test.mjs apps/ui/tests/results/accepted_payload_request.test.mjs apps/ui/tests/chats/selected_conversation.test.mjs apps/ui/tests/client/request.test.mjs apps/ui/tests/settings/vault_reveal.test.mjs apps/ui/tests/settings/local_setup.test.mjs apps/ui/tests/settings/provider_quota.test.mjs apps/ui/tests/chats/sidebar_resize.test.mjs apps/ui/tests/client/live_channel.test.mjs apps/ui/tests/runs/execution_poll.test.mjs checks/browser/accounts/login.test.mjs checks/browser/accounts/logout.test.mjs
       - name: Local account first-run form and existing-owner sign-in
         run: node checks/browser/accounts/local-account.mjs
+      - name: First page without models and the setup page
+        env:
+          SCREENSHOT_DIR: ${{ runner.temp }}/v2-screenshots
+        run: node checks/browser/accounts/connect-models.mjs
       - name: MCP OAuth consent and callback in Chromium
         run: node checks/browser/accounts/mcp-oauth.mjs
       - name: Bounded encrypted upload and composer tests

@@ -31,6 +31,13 @@ impl Port for ManagerPort {
     }
 }
 
+/// Signing in from the browser belongs to an installation with separate users.
+/// The public container has none: there Claude is signed in by Anthropic's own
+/// program in the user's terminal, so Core never passes a sign-in code on.
+pub(crate) fn port(separate_users: bool, port: Arc<dyn Port>) -> Option<Arc<dyn Port>> {
+    separate_users.then_some(port)
+}
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v2/provider-sign-in", get(overview))

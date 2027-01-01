@@ -15,6 +15,38 @@ def docker(*args):
             **({'stderr': subprocess.STDOUT} if args[0] == 'logs' else {})).strip()
 
 
+def terminal(argv, wanted, seconds=300):
+    """Run a command in a real terminal until it shows `wanted`, then press Ctrl-C."""
+    import fcntl
+    import os
+    import pty
+    import select
+    import struct
+    import termios
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 200, 0, 0))
+    process = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+    os.close(slave)
+    shown, deadline, asked = b'', time.monotonic() + seconds, False
+    try:
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 1)[0]:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:  # the program ended
+                    break
+                shown += data
+            if wanted in shown and not asked:
+                asked, deadline = True, time.monotonic() + 20
+                os.write(master, b'\x03')
+        return shown
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        os.close(master)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--image', required=True)
@@ -43,6 +75,11 @@ def main():
                "assert not Path('/root/.codex/auth.json').exists(); "
                "assert not Path('/root/.claude/.credentials.json').exists()")
         passed('image has empty state/credential roots and no provider secret environment')
+        contents = docker('run', '--rm', '--network', 'none', '--entrypoint', '/bin/sh', a.image, '-c',
+                          'ls -1 /opt/orkestr/providers; echo --; find / -xdev -type f -name "claude" ; echo --; ls -1 /opt/orkestr/licenses')
+        assert contents.split('--\n') == ['codex\ncodex-code-mode-host\n', '',
+            'browser-packages.txt\ncodex-LICENSE\ncodex-NOTICE\norkestr-LICENSE\nrust-packages.txt'], contents
+        passed('image ships Codex and the licence files, and no Claude Code')
         necessity = '''
 import errno,os,subprocess
 p=subprocess.Popen(['/bin/sleep','10'],user=10001,group=10001,extra_groups=[])
@@ -223,9 +260,28 @@ print('root_observation_requires_added_capability')
             passed('browser setup: session+CSRF required, Codex device link+code shown, one login at a time, rate limited')
         native = docker('exec', name, '/opt/orkestr/providers/codex', '--version')
         assert '0.180.0' in native
-        native = docker('exec', name, '/opt/orkestr/providers/claude', '--version')
-        assert '2.1.295' in native
-        passed('pinned official CLI executables present; no login or inference')
+        passed('pinned Codex present; no login or inference')
+        for path in ('start', 'code'):
+            try:
+                request('/api/v2/oss-setup/login/claude/' + path, {'code': 'synthetic-claude-code'}, headers)
+                raise AssertionError('a web route took part in a Claude sign-in')
+            except urllib.error.HTTPError as error:
+                assert error.code == 404
+        # The documented command in a real terminal: fetch, check, start Anthropic's
+        # own program up to its sign-in link. Nobody signs in and no code is typed.
+        for flags, link in (([], b'https://claude.com/cai/oauth/authorize'), (['--console'], b'https://platform.claude.com/oauth/authorize')):
+            shown = terminal(['docker', 'exec', '-it', name, 'orkestr-beta', 'login', 'claude', *flags], link)
+            assert link in shown, 'Claude sign-in link not shown'
+            assert (b'Downloading Claude Code' in shown) is (not flags), 'Claude Code must be fetched exactly once'
+        find = "import sys;sys.path.insert(0,'/opt/orkestr/source/packaging/oss');from fetch_providers import claude_program;print(claude_program('/state'))"
+        program = docker('exec', name, '/usr/bin/python3', '-I', '-S', '-B', '-c', find).strip()
+        assert '2.1.295' in docker('exec', '--user', '10001:10001', '--env', 'HOME=/credentials/home',
+                                   '--env', 'CLAUDE_CONFIG_DIR=/credentials/claude', name, program, '--version')
+        status = request('/api/v2/oss-setup/status', headers={'Cookie': headers['Cookie']})
+        assert status['providers']['claude'] == {'signed_in': False}
+        logs = subprocess.run(['docker', 'logs', name], capture_output=True, text=True, timeout=30)
+        assert 'synthetic-claude-code' not in logs.stdout + logs.stderr and 'oauth/authorize' not in logs.stdout + logs.stderr
+        passed('Claude Code fetched in the user\'s container; both sign-in kinds reach Anthropic\'s own link in the terminal; web routes refuse')
         namespace = subprocess.run(['docker', 'exec', '--user', '10001:10001', name,
                     '/usr/bin/bwrap', '--unshare-user', '--unshare-pid', '--die-with-parent',
                     '--bind', '/', '/', '--proc', '/proc', '--', '/bin/true'],

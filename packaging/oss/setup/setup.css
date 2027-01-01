@@ -1,15 +1,27 @@
-:root { color-scheme: light dark; --fg: #1d1f23; --bg: #fafafa; --muted: #5d6470; --accent: #2457c5; --card: #ffffff; --line: #d9dce1; }
-@media (prefers-color-scheme: dark) { :root { --fg: #e7e9ec; --bg: #16181c; --muted: #9aa2ad; --accent: #7aa2ff; --card: #1f2227; --line: #343840; } }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
-section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px 16px 16px; margin: 16px 0; }
-h1 { font-size: 1.6rem; } h2 { font-size: 1.15rem; display: flex; gap: 8px; align-items: center; }
-a { color: var(--accent); word-break: break-all; }
-code { font-size: 1.4rem; letter-spacing: .08em; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; }
+/* Same colours, page width and card as the app's first page (apps/ui/src/style/style.css). */
+:root { color-scheme: light dark; --bg: #eef2f5; --surface: #ffffff; --surface-2: #f6f8fa; --text: #18242e; --muted: #5d6f7c; --border: #dbe3e9; --border-strong: #bccad4;
+  --accent: #1f6f5c; --accent-strong: #185a4b; --accent-contrast: #ffffff; --shadow: 0 1px 2px #10202a14, 0 6px 20px #10202a0f; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0e1418; --surface: #151d23; --surface-2: #1a242b; --text: #e3eaef; --muted: #9fb0bb; --border: #26333c; --border-strong: #35454f;
+  --accent: #3fae8f; --accent-strong: #5cc2a4; --accent-contrast: #06231b; --shadow: 0 1px 2px #0006, 0 8px 24px #0005; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; min-height: 3rem; padding: .3rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 1.05rem; font-weight: 700; letter-spacing: -.02em; }
+main { width: min(28rem, calc(100% - 2rem)); margin: 2rem auto; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 1.25rem; letter-spacing: -.01em; } h2 { font-size: 1.05rem; display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+main > p { margin-top: .7rem; }
+section { margin-top: 1rem; padding: 1.5rem; background: var(--surface); border: 1px solid var(--border); border-radius: .9rem; box-shadow: var(--shadow); }
+section p, section pre, section button { margin: .7rem 0 0; }
+a { color: var(--accent); overflow-wrap: anywhere; }
+code { font-size: 1.3rem; letter-spacing: .08em; padding: .1rem .5rem; border: 1px solid var(--border); border-radius: .55rem; }
+pre { padding: .65rem .85rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: .55rem; font: .85rem/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.word { font-family: ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; }
 .badge { font-size: .8rem; font-weight: 500; color: var(--muted); }
 .muted { color: var(--muted); font-size: .9rem; }
-label { display: block; margin-top: 10px; }
-input { box-sizing: border-box; width: 100%; padding: 8px; margin: 4px 0 8px; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
-button { font: inherit; padding: 8px 14px; margin: 8px 8px 0 0; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+label { display: block; margin-top: .7rem; font-weight: 600; font-size: .9rem; }
+input { width: 100%; margin-top: .3rem; padding: .65rem .85rem; font: inherit; border: 1px solid var(--border-strong); border-radius: .55rem; background: var(--surface); color: var(--text); }
+button { font: inherit; font-weight: 600; min-height: 2.75rem; padding: .45rem .85rem; border: 1px solid var(--accent); border-radius: .55rem; background: var(--accent); color: var(--accent-contrast); cursor: pointer; }
+button:hover:not(:disabled) { background: var(--accent-strong); }
 button.secondary { background: transparent; color: var(--accent); }
 button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

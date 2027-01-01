@@ -117,6 +117,9 @@ class BootstrapTests(unittest.TestCase):
             (root / 'providers').mkdir(parents=True)
             (state / 'releases').mkdir(parents=True)
             (root / 'paired-artifacts.json').write_text(json.dumps({'source_commit': 'a' * 40}))
+            program = runtime.claude_program(state)
+            program.parent.mkdir(parents=True)
+            program.write_bytes(b'synthetic')
             for name in ('codex', 'codex-code-mode-host'):
                 (root / 'providers' / name).write_bytes(b'synthetic')
             plans = {}
@@ -146,6 +149,34 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual((legacy['owner_id'], legacy['conversation_id']), ('o', 'c'))
         with self.assertRaisesRegex(RuntimeError, 'owner scope refused'):
             self.prepared_plan(runtime, {**scope, 'claude': 'yes'})
+
+    def test_claude_is_fetched_only_for_a_claude_sign_in(self):
+        runtime = load('runtime')
+        with tempfile.TemporaryDirectory() as scratch, patch.object(runtime, 'STATE', Path(scratch)), \
+                patch.object(runtime, 'initialize'), patch.object(runtime, 'drop_child_capabilities'), \
+                patch.object(runtime.subprocess, 'call', return_value=0) as call, \
+                patch('sys.stdout', new=io.StringIO()) as out, \
+                patch.object(runtime, 'install_claude') as install:
+            runtime.login('codex')
+            install.assert_not_called()
+            runtime.login('claude')
+            runtime.login('claude', console=True)
+            install.assert_called_with(Path(scratch))
+            program = str(runtime.claude_program(Path(scratch)))
+            self.assertEqual([c.args[0] for c in call.call_args_list[1:]],
+                             [[program, 'auth', 'login'], [program, 'auth', 'login', '--console']])
+            # Anthropic's program keeps the terminal: we neither pipe nor read it.
+            for made in call.call_args_list:
+                self.assertFalse({'stdin', 'stdout', 'stderr', 'input'} & set(made.kwargs))
+            self.assertIn('legal-and-compliance', out.getvalue())
+            install.side_effect = OSError('offline')
+            with self.assertRaisesRegex(RuntimeError, 'nothing was installed'):
+                runtime.login('claude')
+
+    def test_our_code_never_names_the_claude_sign_in_file(self):
+        for path in HERE.iterdir():
+            if path.suffix in ('.py', '.js', '') and path.is_file() and path.name not in ('fresh_install.py', 'accept_local_install_macos.py'):
+                self.assertNotIn('.credentials.json', path.read_text(), path.name)
 
     def test_inherited_credentials_never_reach_native(self):
         runtime = load('runtime')

@@ -96,6 +96,46 @@ class ProviderDownloadTests(unittest.TestCase):
                 self.assertEqual(providers.download(url), b'fixture')
                 self.assertEqual(opened.call_args.args, (url,))
 
+    def test_image_build_never_fetches_claude(self):
+        fetched = []
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / 'providers'
+            with patch.object(providers, 'Path', return_value=output), \
+                    patch.object(providers.platform, 'machine', return_value='x86_64'), \
+                    patch.object(providers, 'verified', side_effect=lambda row, _: fetched.append(row[0]) or b''):
+                providers.main()
+        self.assertEqual(fetched, ['codex', 'codex-code-mode-host'])
+
+    def test_claude_is_installed_once_checked_and_complete_or_not_at_all(self):
+        binary = b'\x7fELF\x02\x01' + bytes(12) + b'\x3e\x00' + b'synthetic claude'
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode='w:gz') as bundle:
+            for name, data in (('package/LICENSE.md', b'terms'), ('package/claude', binary)):
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                bundle.addfile(member, io.BytesIO(data))
+        payload = archive.getvalue()
+        good = hashlib.sha512(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as scratch, \
+                patch.object(providers.platform, 'machine', return_value='x86_64'):
+            root = Path(scratch) / 'providers'
+            (root / 'claude-0.0.1').mkdir(parents=True)
+            for digest, body in (('0' * 128, payload), (good, b'cut off')):
+                with patch.object(providers, 'assets', return_value=[('claude', 'https://example.test/c', 'sha512', digest)]), \
+                        patch.object(providers, 'fetch', return_value=body):
+                    with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                        providers.install_claude(scratch)
+                self.assertEqual([path.name for path in root.iterdir()], ['claude-0.0.1'])
+            with patch.object(providers, 'assets', return_value=[('claude', 'https://example.test/c', 'sha512', good)]), \
+                    patch.object(providers, 'fetch', return_value=payload) as fetch:
+                program = providers.install_claude(scratch)
+                self.assertEqual(providers.install_claude(scratch), program)
+                fetch.assert_called_once()
+            self.assertEqual(program, providers.claude_program(scratch))
+            self.assertEqual(program.read_bytes(), binary)
+            self.assertEqual(stat.S_IMODE(program.stat().st_mode), 0o555)
+            self.assertEqual(list(root.iterdir()), [program.parent])
+
     def test_permanent_api_refusal_is_not_retried_and_a_refused_fallback_still_fails(self):
         url = next(iter(providers.GITHUB_ASSET_IDS))
         failure = urllib.error.HTTPError('https://api.github.com/', 403, 'Forbidden', {}, None)

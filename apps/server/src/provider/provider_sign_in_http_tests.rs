@@ -295,3 +295,20 @@ fn every_reply_is_no_store() {
     let response = no_store(StatusCode::OK, SignInOverview::unavailable());
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 }
+
+#[tokio::test]
+async fn without_separate_users_no_sign_in_code_is_passed_on() {
+    for (separate_users, expected, passed_on) in [(false, 503, 0), (true, 202, 2)] {
+        let (mut owner, port) = owner()
+            .await
+            .with_port(vec![status("started"), status("accepted")]);
+        owner.case.state.provider_sign_in = super::port(separate_users, port.clone());
+        for (path, body) in [("start", ""), ("code", r#"{"code":"synthetic-code"}"#)] {
+            let path = format!("/api/v2/provider-sign-in/claude/{path}");
+            let (code, reply) = owner.post(&path, body).await;
+            assert_eq!(code, expected, "{path}");
+            assert!(!reply.to_string().contains("synthetic-code"));
+        }
+        assert_eq!(port.commands.lock().unwrap().len(), passed_on);
+    }
+}

@@ -5,8 +5,12 @@
 # must carry the signed-in owner's browser session; state-changing requests also
 # need the exact Origin and the session's CSRF token, verified against the local
 # server. Responses only ever contain booleans, a fixed state word, and for an
-# active provider login its official sign-in link and one-time device code: never
+# active Codex login its official sign-in link and one-time device code: never
 # provider tokens, the bootstrap token or CLI output.
+#
+# Claude is signed in only in the user's own terminal, by Anthropic's own program
+# (`orkestr-beta login claude`). This service has no route that starts that
+# sign-in or takes a code; it only asks the program whether someone is signed in.
 #
 # The optional /account route creates the first local owner without a pasted
 # token. Only the explicit loopback deployment opt-in enables it; local_account.py
@@ -31,28 +35,25 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_account import account
+from fetch_providers import claude_program
 from public_origin import public_origin
 
 STATE = Path('/state')
 SETUP = STATE / 'setup'
 SOCKET = SETUP / 'setup.sock'
-PROVIDERS = Path('/opt/orkestr/providers')
+CODEX = Path('/opt/orkestr/providers/codex')
 SERVER = 'http://127.0.0.1:19822'
 ORIGIN = public_origin(os.environ)  # ORKESTR_PUBLIC_URL, already validated by runtime.py
 PREFIX = '/api/v2/oss-setup/'
 LOGIN_SECONDS = 15 * 60
-START_INTERVAL = 30          # seconds between login starts, per provider
-STARTS_PER_HOUR = 6          # per provider
+START_INTERVAL = 30          # seconds between login starts
+STARTS_PER_HOUR = 6
 OUTPUT_LIMIT = 64 * 1024
 ANSI = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')
-LINKS = {
-    'codex': re.compile(r'https://auth\.openai\.com/[A-Za-z0-9/._-]{1,200}'),
-    'claude': re.compile(r'https://claude\.com/cai/oauth/authorize\?[A-Za-z0-9%&=_.+~-]{1,4000}'),
-}
+LINK = re.compile(r'https://auth\.openai\.com/[A-Za-z0-9/._-]{1,200}')
 DEVICE_CODE = re.compile(r'(?<![A-Z0-9-])[A-Z0-9]{4,8}-[A-Z0-9]{4,8}(?![A-Z0-9-])')
 # A refused sign-in is reported as one fixed reason word, never as CLI output.
 UPSTREAM_RATE_LIMITED = re.compile(r'\b429\b|too many requests|rate[ -]?limit', re.IGNORECASE)
-CLAUDE_CODE = re.compile(r'[A-Za-z0-9#_.~-]{8,1024}')
 
 
 def environment(provider):
@@ -64,7 +65,7 @@ def environment(provider):
 
 
 def signed_in(provider):
-    argv = [str(PROVIDERS / provider)] + (['login', 'status'] if provider == 'codex' else ['auth', 'status'])
+    argv = [str(CODEX), 'login', 'status'] if provider == 'codex' else [str(claude_program(STATE)), 'auth', 'status']
     try:
         result = subprocess.run(argv, env=environment(provider), cwd='/credentials/home',
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
@@ -81,34 +82,19 @@ def signed_in(provider):
 
 
 class Login:
-    """One official CLI sign-in. Holds output privately; exposes link + code only."""
+    """One official Codex sign-in. Holds output privately; exposes link + code only."""
 
-    def __init__(self, provider):
-        self.provider = provider
+    def __init__(self):
         self.started = time.monotonic()
         self.output = ''
         self.state = 'starting'
         self.link = None
         self.code = None
-        self.terminal = None
         self.reason = None
-        argv = [str(PROVIDERS / provider)] + (['login', '--device-auth'] if provider == 'codex' else ['auth', 'login'])
-        if provider == 'claude':
-            # Claude asks for the browser's code at a prompt: give it a private pty.
-            master, slave = os.openpty()
-            self.terminal = master
-            streams = {'stdin': slave, 'stdout': slave, 'stderr': slave}
-        else:
-            master = None
-            streams = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT}
-        try:
-            self.process = subprocess.Popen(argv, env=environment(provider), cwd='/credentials/home',
-                                            start_new_session=True, close_fds=True, **streams)
-        finally:
-            if provider == 'claude':
-                os.close(slave)
-        source = master if provider == 'claude' else self.process.stdout.fileno()
-        threading.Thread(target=self.read, args=(source,), daemon=True).start()
+        self.process = subprocess.Popen([str(CODEX), 'login', '--device-auth'], env=environment('codex'),
+                                        cwd='/credentials/home', start_new_session=True, close_fds=True,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Thread(target=self.read, args=(self.process.stdout.fileno(),), daemon=True).start()
 
     def read(self, fd):
         while True:
@@ -130,24 +116,16 @@ class Login:
     def parse(self):
         text = ANSI.sub(' ', self.output)
         if self.link is None:
-            match = LINKS[self.provider].search(text)
+            match = LINK.search(text)
             if match:
                 self.link = match.group(0)
-        if self.provider == 'codex' and self.code is None and self.link is not None:
+        if self.code is None and self.link is not None:
             after = text[text.find(self.link) + len(self.link):]
             match = DEVICE_CODE.search(after)
             if match:
                 self.code = match.group(0)
-        if self.link is not None and (self.provider == 'claude' or self.code is not None) \
-                and self.state == 'starting':
+        if self.link is not None and self.code is not None and self.state == 'starting':
             self.state = 'waiting'
-
-    def submit(self, code):
-        if self.provider != 'claude' or self.state != 'waiting' or not CLAUDE_CODE.fullmatch(code):
-            return False
-        os.write(self.terminal, code.encode() + b'\r')
-        self.state = 'verifying'
-        return True
 
     def stop(self, state):
         if self.process.poll() is None:
@@ -170,10 +148,8 @@ class Login:
         value = {'state': self.state}
         if self.state == 'failed' and self.reason:
             value['reason'] = self.reason
-        if self.state in ('waiting', 'verifying'):
-            value['link'] = self.link
-            if self.code is not None:
-                value['code'] = self.code
+        if self.state == 'waiting':
+            value.update(link=self.link, code=self.code)
             value['expires_in'] = max(0, int(LOGIN_SECONDS - (time.monotonic() - self.started)))
         return value
 
@@ -181,8 +157,8 @@ class Login:
 class Setup:
     def __init__(self):
         self.lock = threading.Lock()
-        self.logins = {}
-        self.starts = {'codex': [], 'claude': []}
+        self.login = None
+        self.starts = []
         self.signed = {}
         self.configuring = False
 
@@ -196,41 +172,30 @@ class Setup:
 
     def status(self):
         error = SETUP / 'configure-error'
-        value = {'configured': False, 'configuring': self.configuring,
-                 'error': error.read_text()[:200] if error.is_file() else None, 'providers': {}}
-        for provider in ('codex', 'claude'):
-            login = self.logins.get(provider)
-            active = login.public() if login else None
-            value['providers'][provider] = {'signed_in': self.is_signed_in(provider, bool(
-                active and active['state'] == 'finished')), 'login': active}
-        return value
+        active = self.login.public() if self.login else None
+        finished = bool(active and active['state'] == 'finished')
+        return {'configured': False, 'configuring': self.configuring,
+                'error': error.read_text()[:200] if error.is_file() else None,
+                'providers': {'codex': {'signed_in': self.is_signed_in('codex', finished), 'login': active},
+                              'claude': {'signed_in': self.is_signed_in('claude')}}}
 
-    def start(self, provider):
+    def start(self):
         with self.lock:
             now = time.monotonic()
-            current = self.logins.get(provider)
-            if current and current.process.poll() is None:
+            if self.login and self.login.process.poll() is None:
                 return 409, {'error': 'login_in_progress'}
-            recent = [t for t in self.starts[provider] if now - t < 3600]
-            self.starts[provider] = recent
-            if recent and now - recent[-1] < START_INTERVAL or len(recent) >= STARTS_PER_HOUR:
+            self.starts = [t for t in self.starts if now - t < 3600]
+            if self.starts and now - self.starts[-1] < START_INTERVAL or len(self.starts) >= STARTS_PER_HOUR:
                 return 429, {'error': 'rate_limited', 'retry_after': START_INTERVAL}
-            if self.is_signed_in(provider, True):
+            if self.is_signed_in('codex', True):
                 return 409, {'error': 'already_signed_in'}
-            recent.append(now)
-            self.logins[provider] = Login(provider)
-            return 202, {'login': self.logins[provider].public()}
+            self.starts.append(now)
+            self.login = Login()
+            return 202, {'login': self.login.public()}
 
-    def submit(self, code):
-        login = self.logins.get('claude')
-        if login is None or not isinstance(code, str) or not login.submit(code.strip()):
-            return 400, {'error': 'code_refused'}
-        return 202, {'login': login.public()}
-
-    def cancel(self, provider):
-        login = self.logins.get(provider)
-        if login:
-            login.stop('cancelled')
+    def cancel(self):
+        if self.login:
+            self.login.stop('cancelled')
         return 200, {'cancelled': True}
 
     def configure(self, session, body, host):
@@ -324,6 +289,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, setup.status()) if route == 'status' else self.reply(404, {'error': 'not_found'})
         if self.headers.get('Origin') != ORIGIN or self.headers.get('x-orkestr-csrf') != session['csrf_token']:
             return self.reply(403, {'error': 'csrf_rejected'})
+        if route not in ('login/codex/start', 'login/codex/cancel', 'configure'):
+            self.close_connection = True  # the body stays unread
+            return self.reply(404, {'error': 'not_found'})
         length = self.headers.get('Content-Length', '0')
         if not length.isdigit() or int(length) > 4096:
             return self.reply(413, {'error': 'body_too_large'})
@@ -336,15 +304,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if setup.configuring:
             return self.reply(409, {'error': 'configuring'})
         routes = {
-            'login/codex/start': lambda: setup.start('codex'),
-            'login/claude/start': lambda: setup.start('claude'),
-            'login/claude/code': lambda: setup.submit(body.get('code')),
-            'login/codex/cancel': lambda: setup.cancel('codex'),
-            'login/claude/cancel': lambda: setup.cancel('claude'),
+            'login/codex/start': setup.start,
+            'login/codex/cancel': setup.cancel,
             'configure': lambda: setup.configure(session, body, self.headers.get('Host')),
         }
-        if route not in routes:
-            return self.reply(404, {'error': 'not_found'})
         status, value = routes[route]()
         return self.reply(status, value)
 
