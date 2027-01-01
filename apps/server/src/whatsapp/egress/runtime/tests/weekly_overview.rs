@@ -68,3 +68,39 @@ async fn the_weekly_overview_waits_for_whatsapp_and_lapses() {
         route.shutdown().await;
     }
 }
+
+/// The binder finds a question's number in the sent text as Core wrote it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_daily_list_keeps_its_numbered_lines_on_whatsapp() {
+    let h = Harness::with_manifest_policy(true).await;
+    let route = h.start().await;
+    wait_authority(&route).await;
+    let (_, owner, conversation) = h
+        .store
+        .whatsapp_egress_route_scope(BINDING)
+        .await
+        .unwrap()
+        .expect("egress binding");
+    let list = "*Waiting for you*\n137 \u{b7} Synthetic chat: Which value? a) One / b) Two\n138 \u{b7} Other: _Why_ 5 * 3?\nAnswer here by number.";
+    sqlx::query(
+        "INSERT INTO conversation_posts
+         (id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
+         VALUES(?,?,?,'weekly-overview:needs-you:2027-01-01:'||(strftime('%s','now')*1000+100000000),'operator','Core',?,0,strftime('%s','now')*1000)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&owner)
+    .bind(&conversation)
+    .bind(list)
+    .execute(&mut h.db().await)
+    .await
+    .unwrap();
+    let (effect, text) = wait_send_text(&h, "Waiting for you").await;
+    assert!(
+        effect.starts_with("whatsapp-egress:post_weekly_overview:"),
+        "{effect}"
+    );
+    for start in ["137 \u{b7} Synthetic chat", "138 \u{b7} Other"] {
+        assert!(text.lines().any(|line| line.starts_with(start)), "{text}");
+    }
+    route.shutdown().await;
+}

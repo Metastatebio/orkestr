@@ -28,18 +28,27 @@ pub(super) struct Answer<'a> {
 /// Largest stored response value (the column's CHECK).
 const VALUE_MAX: usize = 8_192;
 
-/// The owner's other chat that `message` belongs to, if not to `conversation`.
-async fn message_elsewhere(
+/// The owner's other chat in which he answered a question of `conversation` by
+/// its number.
+pub(super) async fn answered_in(
     c: &mut Conn,
-    owner: &str,
-    message: Uuid,
+    ctx: &Ctx<'_>,
     conversation: &str,
 ) -> Result<Option<String>> {
+    let Caller::Owner {
+        source_message: Some(message),
+        channel: LedgerChannel::Whatsapp,
+        binding: Some(MessageBinding::ExplicitRef),
+        ..
+    } = ctx.caller
+    else {
+        return Ok(None);
+    };
     sqlx::query_scalar(
         "SELECT conversation_id FROM messages WHERE id=? AND owner_id=? AND conversation_id<>?",
     )
     .bind(message.to_string())
-    .bind(owner)
+    .bind(&ctx.owner)
     .bind(conversation)
     .fetch_optional(c)
     .await
@@ -56,15 +65,7 @@ pub(super) async fn respond(
     let elsewhere = answer.bound_message.is_some()
         && request.kind == RequestKind::Approval
         && ctx.outside(&conversation);
-    let answered_in = match ctx.caller {
-        Caller::Owner {
-            source_message: Some(message),
-            channel: LedgerChannel::Whatsapp,
-            binding: Some(MessageBinding::ExplicitRef),
-            ..
-        } => message_elsewhere(c, &ctx.owner, *message, &conversation).await?,
-        _ => None,
-    };
+    let answered_in = answered_in(c, ctx, &conversation).await?;
     if elsewhere {
         ctx.enter_answered(c, &conversation).await?;
     } else if let Some(home) = &answered_in {

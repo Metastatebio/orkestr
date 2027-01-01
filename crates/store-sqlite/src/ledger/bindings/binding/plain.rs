@@ -61,8 +61,7 @@ pub(super) async fn read(
         match (lead, question) {
             (Some(lead), Some(question)) => found.push((start, lead, question)),
             _ if found.is_empty() => return Ok(None),
-            // "12 people" goes on with the answer before it.
-            (Some(lead), None) if lead.bare => {}
+            // Also "12 people" below an answer: the agent reads what it means.
             _ => clear = false,
         }
     }
@@ -86,7 +85,9 @@ pub(super) async fn read(
         } = question;
         let end = ends.get(at).copied().unwrap_or(text.len());
         let begin = lead.words.as_ptr() as usize - text.as_ptr() as usize;
-        let mut said = said(&request, text[begin..end].trim(), lead.bare);
+        // A number alone on its line: its words would be those of the next line.
+        let words = text.get(begin..end).unwrap_or_default();
+        let mut said = said(&request, words.trim(), lead.bare);
         // "12 people" is a figure, "12 yes" an answer.
         if at == 0 && lead.bare && said.is_none() {
             return Ok(None);
@@ -165,9 +166,11 @@ async fn open(
     }))
 }
 
-/// The question `number` of another chat, if the daily list with its current
-/// text had reached this chat on WhatsApp before the message. Request numbers
-/// are unique for the owner, so the number means one question.
+/// The question `number` of another chat, if Core's own daily list with its
+/// current text had reached this chat on WhatsApp before the message. A text of
+/// an agent that looks like the list shows nothing: no one else can write a post
+/// with its key. Request numbers are unique for the owner, so the number means
+/// one question.
 async fn listed(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
@@ -192,27 +195,31 @@ async fn listed(
     };
     let request = load_request(tx, owner, found.0).await?;
     let revised = revised_ms(tx, owner, &request).await?;
-    let sent: Vec<Option<String>> = sqlx::query_scalar(
-        "SELECT json_extract(s.action_json,'$.text') FROM whatsapp_sends s
-         WHERE s.owner_id=?1 AND s.conversation_id=?2 AND s.created_ms BETWEEN ?3 AND ?4
-           AND EXISTS(SELECT 1 FROM whatsapp_send_attempts a JOIN whatsapp_send_evidence v ON v.attempt_id=a.attempt_id
-             WHERE a.send_id=s.send_id AND v.outcome IN ('accepted','delivered','read') AND v.observed_ms<=?4)
-         ORDER BY s.created_ms,s.sequence",
+    let line = format!("{number} · ");
+    // A long list goes out in parts. A send knows whole seconds only.
+    let lists: Vec<String> = sqlx::query_scalar(
+        "SELECT p.text FROM conversation_posts p
+         WHERE p.owner_id=?1 AND p.conversation_id=?2 AND p.created_ms BETWEEN ?3 AND ?4
+           AND p.request_key GLOB ?5
+           AND EXISTS(SELECT 1 FROM whatsapp_sends s
+             JOIN whatsapp_send_attempts a ON a.send_id=s.send_id
+             JOIN whatsapp_send_evidence v ON v.attempt_id=a.attempt_id
+             WHERE s.owner_id=?1 AND s.conversation_id=?2
+               AND s.source_effect_id GLOB 'whatsapp-egress:post_weekly_overview:*'
+               AND s.created_ms BETWEEN p.created_ms-999 AND ?4
+               AND instr(char(10)||json_extract(s.action_json,'$.text'),char(10)||?6)>0
+               AND v.outcome IN ('accepted','delivered','read') AND v.observed_ms<=?4)",
     )
     .bind(owner)
     .bind(here)
     .bind(revised)
     .bind(accepted)
+    .bind(goals::list_keys())
+    .bind(&line)
     .fetch_all(&mut **tx)
     .await
     .map_err(unavailable)?;
-    // A long list goes out in parts.
-    let sent: Vec<&str> = sent.iter().flatten().map(String::as_str).collect();
-    let line = format!("{number} · ");
-    let mut lines = sent
-        .iter()
-        .flat_map(|text| text.lines())
-        .skip_while(|line| *line != goals::LIST_HEADER);
+    let mut lines = lists.iter().flat_map(|text| text.lines());
     Ok(lines.any(|text| text.starts_with(&line)).then_some(found))
 }
 
@@ -331,11 +338,10 @@ pub(super) async fn close(
         return apply(tx, candidate, named, value).await;
     }
     let binding = MessageBinding::ExplicitRef;
-    let here = request.conversation_id.to_string() == candidate.conversation;
     let caller = Caller::Owner {
         owner: OwnerId(Uuid::parse_str(&candidate.owner).map_err(unavailable)?),
         channel: LedgerChannel::Whatsapp,
-        source_message: here.then_some(candidate.message),
+        source_message: Some(candidate.message),
         binding: Some(binding),
     };
     let envelope = LedgerCommandEnvelope {

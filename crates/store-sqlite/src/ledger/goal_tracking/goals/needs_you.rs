@@ -28,6 +28,11 @@ const NAMED: usize = 12;
 const AGAIN_MS: i64 = (3 * 24 - 2) * 60 * 60 * 1000;
 pub(crate) const HEADER: &str = "*Waiting for you*";
 
+/// The request keys of the posts with this list. Only Core writes them.
+pub(crate) fn list_keys() -> String {
+    format!("{WEEKLY_OVERVIEW_KEY}needs-you:*")
+}
+
 /// One wait of a chat.
 struct Item {
     question: bool,
@@ -70,7 +75,7 @@ pub(crate) async fn draft_needs_you(
          ORDER BY created_ms DESC LIMIT 1",
     )
     .bind(&owner)
-    .bind(format!("{WEEKLY_OVERVIEW_KEY}needs-you:*"))
+    .bind(list_keys())
     .fetch_optional(c)
     .await
     .map_err(unavailable)?;
@@ -161,8 +166,8 @@ fn compose(items: &[Item], list_link: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     let mut lines = vec![HEADER.to_owned()];
-    let named = items.iter().take(NAMED);
-    lines.extend(named.map(|item| {
+    let named = &items[..items.len().min(NAMED)];
+    lines.extend(named.iter().map(|item| {
         let number = item.number.map(|number| format!("{number} ·"));
         let mark = number.as_deref().unwrap_or("-");
         format!("{mark} {}: {}", short(&item.chat, 80), item.text)
@@ -170,7 +175,7 @@ fn compose(items: &[Item], list_link: &str) -> Result<Option<String>> {
     if items.len() > NAMED {
         lines.push(format!("+{} more", items.len() - NAMED));
     }
-    let numbered = items.iter().any(|item| item.number.is_some());
+    let numbered = named.iter().any(|item| item.number.is_some());
     let place = if numbered { "here by number, or " } else { "" };
     lines.push(format!(
         "Answer {place}in that chat in your own words. A clear yes is enough."

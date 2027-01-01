@@ -74,18 +74,22 @@ pub(crate) async fn answers_for_dispatch(
         // One message can answer several questions: its link names the first.
         let found: Vec<Found> = sqlx::query_as(
             "SELECT q.number,q.question,q.state,l.binding,
-               r.source_message_id=l.message_id AND r.channel='whatsapp' AND r.validation='accepted',
-               CASE WHEN q.conversation_id<>l.conversation_id THEN coalesce(d.name,'') END
+               max(r.source_message_id=l.message_id AND r.channel='whatsapp' AND r.validation='accepted'),
+               CASE WHEN q.conversation_id<>l.conversation_id THEN coalesce(d.name,'') END,
+               EXISTS(SELECT 1 FROM ledger_command_receipts c WHERE c.owner_id=?1 AND c.scope='message:'||?3
+                 AND json_extract(c.receipt,'$.request.id')=q.id
+                 AND json_extract(c.receipt,'$.continuation.state')='queued')
              FROM ledger_message_links l
-             JOIN ledger_requests q ON q.owner_id=l.owner_id AND (q.id=l.request_id
-               OR l.binding='explicit_ref' AND (
-                 q.id IN (SELECT x.request_id FROM ledger_responses x WHERE x.owner_id=l.owner_id AND x.source_message_id=l.message_id)
-                 OR q.id IN (SELECT e.entity_id FROM ledger_events e WHERE e.owner_id=l.owner_id AND e.entity_id=q.id
-                   AND e.event='request.cancelled' AND e.command_id='bind:'||q.id||':'||l.message_id)))
+             JOIN ledger_requests q ON q.owner_id=l.owner_id AND q.id IN (
+               SELECT x.request_id FROM ledger_message_links x WHERE x.owner_id=?1 AND x.message_id=?3
+               UNION SELECT x.request_id FROM ledger_responses x WHERE x.owner_id=?1 AND x.source_message_id=?3
+               UNION SELECT json_extract(c.receipt,'$.request.id') FROM ledger_command_receipts c
+                 WHERE c.owner_id=?1 AND c.scope='message:'||?3)
              LEFT JOIN conversation_directory d ON d.conversation_id=q.conversation_id AND d.owner_id=q.owner_id
              LEFT JOIN ledger_responses r ON r.request_id=q.id AND r.owner_id=l.owner_id
                AND (r.id=l.response_id OR r.source_message_id=l.message_id)
-             WHERE l.owner_id=? AND l.conversation_id=? AND l.message_id=?
+             WHERE l.owner_id=?1 AND l.conversation_id=?2 AND l.message_id=?3
+               AND (q.id=l.request_id OR l.binding='explicit_ref')
              GROUP BY q.id ORDER BY q.number",
         )
         .bind(owner)
@@ -102,17 +106,33 @@ pub(crate) async fn answers_for_dispatch(
     Ok(answers)
 }
 
-type Found = (i64, String, String, String, Option<bool>, Option<String>);
+type Found = (
+    i64,
+    String,
+    String,
+    String,
+    Option<bool>,
+    Option<String>,
+    bool,
+);
 
 /// What the agent reads about one question that the message names.
-fn note((number, question, state, binding, accepted, chat): &Found) -> Option<String> {
+fn note((number, question, state, binding, accepted, chat, queued): &Found) -> Option<String> {
     let elsewhere = chat.is_some();
     let (state, rest) = match (accepted, state.as_str(), binding.as_str()) {
-        (Some(true), ..) if elsewhere => (
+        (Some(true), ..) if elsewhere && *queued => (
             "answered",
             "The answer is recorded and that chat goes on with it: do not do its work here.",
         ),
+        (Some(true), ..) if elsewhere => (
+            "answered",
+            "The answer is recorded there, but that chat does not go on by itself now. Do not do its work here.",
+        ),
         (Some(true), ..) => return Some(answered(*number, question)),
+        (None, "cancelled", "explicit_ref") if elsewhere => (
+            "refused the question",
+            "It is closed: do not ask it again. That chat got no message about it.",
+        ),
         (None, "cancelled", "explicit_ref") => {
             ("refused the question", "It is closed: do not ask it again.")
         }

@@ -60,6 +60,13 @@ fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
     assert!(text.ends_with(&format!(
         "ä\n+2 more\nAnswer here by number, or in that chat in your own words. A clear yes is enough.\nList: {LINK}"
     )));
+    // No number is shown: the line about numbers goes too.
+    let mut items = items;
+    for item in &mut items[..12] {
+        item.number = None;
+    }
+    let text = compose(&items, LINK).unwrap().unwrap();
+    assert!(text.contains("\nAnswer in that chat in your own words."));
 }
 
 #[tokio::test]

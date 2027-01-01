@@ -327,16 +327,45 @@ async fn the_agent_reads_which_question_the_number_means() {
     lab.finish().await;
 }
 
-/// Another chat of the owner, in which the daily list arrived.
-async fn list_chat(lab: &Lab, list: &str) -> ConversationId {
+/// Another chat of the owner, in which a message arrived on WhatsApp.
+async fn other_chat(lab: &Lab, text: &str) -> ConversationId {
     let other = lab.case.conversation("Overview").await;
     lab.store()
         .ledger_enroll(lab.case.browser(), lab.case.owner(), &other, true)
         .await
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-    sent(lab, &other, list, Some(super::tests_fixture::lab_now())).await;
+    sent(lab, &other, text, Some(super::tests_fixture::lab_now())).await;
     other
+}
+
+/// Core's post with the daily list, and its send.
+async fn list_chat(lab: &Lab, list: &str) -> ConversationId {
+    let other = other_chat(lab, list).await;
+    let mut c = lab.store().pool.acquire().await.unwrap();
+    let (owner, chat) = (lab.case.owner().to_string(), other.to_string());
+    let posted = crate::conversation_posts::insert_core_alert_post(
+        &mut c,
+        &owner,
+        &chat,
+        "weekly-overview:needs-you:2027-01-01:1",
+        list,
+        now_ms(),
+    );
+    assert!(posted.await.unwrap());
+    sqlx::query("UPDATE whatsapp_sends SET source_effect_id='whatsapp-egress:post_weekly_overview:1' WHERE conversation_id=?")
+        .bind(other.to_string())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    other
+}
+
+/// The note of one owner message in the list chat.
+async fn note_there(lab: &Lab, words: &str) -> String {
+    let other = list_chat(lab, LIST).await;
+    said_in(lab, &other, words).await;
+    lab.case.start_turn_text(&other, "there").await
 }
 
 async fn said_in(lab: &Lab, chat: &ConversationId, words: &str) -> Uuid {
@@ -423,7 +452,6 @@ async fn a_number_answers_another_chat_only_where_its_list_arrived() {
             "*Waiting for you*\n136 \u{b7} Chat: Which value?",
             "137 - by train",
         ),
-        ("137 \u{b7} Chat: Which value?", "137 - by train"),
     ] {
         let lab = Lab::new().await;
         numbered(&lab, ask("journey", None)).await;
@@ -438,6 +466,18 @@ async fn a_number_answers_another_chat_only_where_its_list_arrived() {
         assert_eq!(outcome(&lab).await.0, "open");
         lab.finish().await;
     }
+    // A list that an agent wrote with other words approves nothing.
+    let lab = Lab::new().await;
+    numbered(&lab, approval("send", None, 'a')).await;
+    let other = other_chat(&lab, LIST).await;
+    let forged = said_in(&lab, &other, "137 yes").await;
+    pass(lab.store()).await;
+    assert_eq!(
+        link(lab.store(), forged).await.unwrap(),
+        ("none".into(), None, None)
+    );
+    assert_eq!(outcome(&lab).await.0, "open");
+    lab.finish().await;
     // A text changed after the list is not the one he read.
     let lab = Lab::new().await;
     let mut draft = ask("journey", None);
@@ -461,6 +501,33 @@ async fn the_agent_of_the_list_chat_leaves_the_work_to_the_chat_that_asked() {
     assert!(text.starts_with("137 - by train\n\n[Task ledger: This owner message answered R-137 (\u{201c}Which value for journey?\u{201d}) of the chat \u{201c}"), "{text}");
     assert!(text.ends_with("do not do its work here.]"), "{text}");
     lab.finish().await;
+    // The chat that asked got no input: the note does not say that it goes on.
+    for (draft, hold, words, note) in [
+        (
+            ask("journey", None),
+            true,
+            "137 - by train",
+            "does not go on by itself now.",
+        ),
+        (
+            choice("format", None),
+            false,
+            "137 - drop it",
+            "That chat got no message about it.]",
+        ),
+    ] {
+        let lab = Lab::new().await;
+        numbered(&lab, draft).await;
+        if hold {
+            sqlx::query("UPDATE ledger_requests SET opened_run_id=NULL WHERE number=137")
+                .execute(&lab.store().pool)
+                .await
+                .unwrap();
+        }
+        let text = note_there(&lab, words).await;
+        assert!(text.contains(note), "{text}");
+        lab.finish().await;
+    }
 }
 
 /// Three open questions with the numbers 137 to 139: an approval, a choice and a text.
@@ -492,6 +559,13 @@ async fn every_numbered_line_is_an_answer_of_its_own_or_none_is() {
         ("137 - yes\n140 - no", open),
         ("137 - yes\n2. Book the room", open),
         ("137 - yes\n137 - no", open),
+        // 140 is no open question, 12 no question at all.
+        ("139 - by train\n140 no", open),
+        ("139 - by train\n12 people come", open),
+        // A number alone on its line.
+        ("137\n  138 - b", open),
+        ("137:\n 138: b", open),
+        ("139:\n138: b", open),
         ("139 - by train\n138 - b\n139 - by bus", open),
         // His own list.
         ("1. Book the train\n2. Book the room", open),
