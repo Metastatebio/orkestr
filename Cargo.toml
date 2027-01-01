@@ -5,7 +5,7 @@ members = ["crates/contracts", "crates/application", "crates/store-sqlite", "app
 [workspace.package]
 edition = "2021"
 license = "MIT"
-version = "2.0.0-beta.6"
+version = "2.0.0-beta.7"
 
 [workspace.dependencies]
 serde = { version = "=1.0.228", features = ["derive"] }

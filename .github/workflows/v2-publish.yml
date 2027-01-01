@@ -45,6 +45,10 @@ jobs:
             --image orkestr-v2:amd64 --source "$GITHUB_SHA" --report "$RUNNER_TEMP/image/fresh-install-amd64.json"
           python3 -I -S -B packaging/oss/fresh_install.py --local-setup \
             --image orkestr-v2:amd64 --source "$GITHUB_SHA" --report "$RUNNER_TEMP/image/local-fresh-install-amd64.json"
+      - name: Upgrade from the last public version, backup and way back
+        run: |
+          python3 -I -S -B packaging/oss/upgrade_test.py --old ghcr.io/otcan/orkestr:v2.0.0-beta.6 \
+            --new orkestr-v2:amd64 --source "$GITHUB_SHA" --report "$RUNNER_TEMP/image/upgrade-amd64.json"
       - name: Export the tested image
         run: |
           set -euo pipefail
@@ -87,6 +91,10 @@ jobs:
             --image orkestr-v2:arm64 --source "$GITHUB_SHA" --report "$RUNNER_TEMP/image/fresh-install-arm64.json"
           python3 -I -S -B packaging/oss/fresh_install.py --local-setup \
             --image orkestr-v2:arm64 --source "$GITHUB_SHA" --report "$RUNNER_TEMP/image/local-fresh-install-arm64.json"
+      - name: Upgrade from the last public version, backup and way back
+        run: |
+          python3 -I -S -B packaging/oss/upgrade_test.py --old ghcr.io/otcan/orkestr:v2.0.0-beta.6 \
+            --new orkestr-v2:arm64 --source "$GITHUB_SHA" --report "$RUNNER_TEMP/image/upgrade-arm64.json"
       - name: Export the tested image
         run: |
           set -euo pipefail

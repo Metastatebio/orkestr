@@ -50,7 +50,7 @@ docker compose -f packaging/oss/compose.yaml up -d
 ```
 
 Your chats and sign-ins are in two Docker volumes, `state` and `credentials`.
-`down -v` deletes them for good.
+`down -v` deletes them for good. Before you change the version, [back them up](upgrade.md).
 
 ## Who can create the account
 
