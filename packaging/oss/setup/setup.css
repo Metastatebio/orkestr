@@ -1,10 +1,10 @@
 /* Same colours, page width and card as the app's first page (apps/ui/src/style/style.css). */
-:root { color-scheme: light dark; --bg: #eef2f5; --surface: #ffffff; --surface-2: #f6f8fa; --text: #18242e; --muted: #5d6f7c; --border: #dbe3e9; --border-strong: #bccad4;
+:root { font-size: 15px; color-scheme: light dark; --bg: #eef2f5; --surface: #ffffff; --surface-2: #f6f8fa; --text: #18242e; --muted: #5d6f7c; --border: #dbe3e9; --border-strong: #bccad4;
   --accent: #1f6f5c; --accent-strong: #185a4b; --accent-contrast: #ffffff; --shadow: 0 1px 2px #10202a14, 0 6px 20px #10202a0f; }
 @media (prefers-color-scheme: dark) { :root { --bg: #0e1418; --surface: #151d23; --surface-2: #1a242b; --text: #e3eaef; --muted: #9fb0bb; --border: #26333c; --border-strong: #35454f;
   --accent: #3fae8f; --accent-strong: #5cc2a4; --accent-contrast: #06231b; --shadow: 0 1px 2px #0006, 0 8px 24px #0005; } }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.5 "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 header { display: flex; align-items: center; min-height: 3rem; padding: .3rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 1.05rem; font-weight: 700; letter-spacing: -.02em; }
 main { width: min(28rem, calc(100% - 2rem)); margin: 2rem auto; }
 h1, h2, p { margin: 0; }
