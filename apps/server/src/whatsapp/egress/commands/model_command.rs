@@ -202,7 +202,18 @@ pub fn plan(text: &str, choices: &Choices) -> Result<ModelChange, String> {
     })
 }
 
-/// The one model that `words` name: its number, its name or a part of it.
+/// The version of a model of the family `name`: 6.3 of `gpt-6.3-astra` for
+/// "astra". Compared by its parts, so 6.10 is newer than 6.9.
+fn family_version(id: &str, name: &str) -> Option<Vec<u32>> {
+    let (version, family) = id.strip_prefix("gpt-")?.split_once('-')?;
+    if family != name {
+        return None;
+    }
+    version.split('.').map(|part| part.parse().ok()).collect()
+}
+
+/// The one model that `words` name: its number, its name, its family (the
+/// newest one of it) or a part of its name.
 fn pick<'a>(
     words: &[String],
     choices: &Choices,
@@ -230,8 +241,18 @@ fn pick<'a>(
         let provider = provider_name(model.provider).to_lowercase();
         model.id.is_some() && (plain(&model.shown).contains(&said) || provider == said)
     };
-    let found: Vec<_> = match all.iter().find(|(_, model)| exact(model)) {
-        Some(one) => vec![*one],
+    let newest = || {
+        let of_family = all.iter().filter_map(|(number, model)| {
+            let version = family_version(model.id.as_deref()?, &said)?;
+            Some((version, (*number, *model)))
+        });
+        of_family
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, model)| model)
+    };
+    let named = all.iter().find(|(_, model)| exact(model)).copied();
+    let found: Vec<_> = match named.or_else(newest) {
+        Some(one) => vec![one],
         // Two letters fit by chance.
         None if said.chars().count() < 3 => Vec::new(),
         None => all.iter().copied().filter(|(_, m)| part(m)).collect(),

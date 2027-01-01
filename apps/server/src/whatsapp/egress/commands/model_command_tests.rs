@@ -78,6 +78,9 @@ fn a_number_a_name_or_a_part_of_it_picks_the_model() {
         ("/model gpt-6-sol", "gpt-6-sol", None),
         ("/model 2", "gpt-6.2-sol", Some("xhigh")),
         ("/model high", "gpt-6.2-sol", Some("high")),
+        // A family name means its newest model.
+        ("/model sol", "gpt-6.2-sol", Some("xhigh")),
+        ("/MODEL  Sol low", "gpt-6.2-sol", Some("low")),
     ] {
         let expected = change(Codex, Some(model), effort);
         assert_eq!(plan(text, &choices()), Ok(expected), "{text}");
@@ -94,10 +97,13 @@ fn a_number_a_name_or_a_part_of_it_picks_the_model() {
 #[test]
 fn what_is_unclear_or_not_allowed_changes_nothing() {
     let refused = |text: &str| plan(text, &choices()).unwrap_err();
-    let several = refused("/model sol");
-    assert!(several
-        .starts_with("Several models fit \"sol\".\n\n2. gpt-6.2-sol (now)\n3. gpt-6-sol\n\n"));
-    assert!(!several.contains("Claude"), "{several}");
+    for part in ["gpt-6", "gpt"] {
+        let several = refused(&format!("/model {part}"));
+        assert!(several.starts_with(&format!(
+            "Several models fit \"{part}\".\n\n1. gpt-6.3-astra\n2. gpt-6.2-sol (now)\n"
+        )));
+        assert!(!several.contains("Claude"), "{several}");
+    }
     assert!(refused("/model claude").contains("\n\n4. claude opus\n5. claude sonnet\n\n"));
     assert!(refused("/model codex").contains("\n\n1. gpt-6.3-astra\n"));
     assert!(refused("/model banana").starts_with("No model fits \"banana\".\n\n1. "));
@@ -161,5 +167,37 @@ fn the_reply_names_the_model_and_when_it_counts() {
         ),
     ] {
         assert_eq!(changed(&change, "gpt-6.2-sol"), text);
+    }
+}
+
+#[test]
+fn a_family_name_takes_its_newest_model() {
+    let mut offered = choices();
+    let ids = [
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.9-sol",
+        "gpt-6.10-sol",
+        "gpt-6-astra",
+        "gpt-6.1-terra",
+        "gpt-5.6-terra",
+        "gpt-6-luna",
+        "gpt-7-sol-mini",
+    ];
+    offered.codex = Some(ids.iter().map(|id| option(id, &["low", "high"])).collect());
+    for (text, model, effort) in [
+        ("/MODEL  astra high", "gpt-6.3-astra", Some("high")),
+        ("/model Astra", "gpt-6.3-astra", None),
+        ("/model sol", "gpt-6.10-sol", None),
+        ("/model terra low", "gpt-6.1-terra", Some("low")),
+        ("/model luna", "gpt-6-luna", None),
+    ] {
+        let expected = change(ConversationProvider::Codex, Some(model), effort);
+        assert_eq!(plan(text, &offered), Ok(expected), "{text}");
+    }
+    // A provider, a version or a part of a name is no family.
+    for part in ["codex", "gpt-6", "6.1", "ast"] {
+        let asked = plan(&format!("/model {part}"), &offered).unwrap_err();
+        assert!(asked.starts_with("Several models fit"), "{asked}");
     }
 }
