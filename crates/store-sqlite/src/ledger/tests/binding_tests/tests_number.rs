@@ -629,11 +629,43 @@ async fn every_numbered_line_is_an_answer_of_its_own() {
         ),
         // A line that is no answer, or has a wrong number, stays alone.
         (
-            "137 - yes\n138 - the blue one",
-            ["satisfied", "open", "open"],
+            "139 - by train\n138 - the blue one",
+            ["open", "open", "satisfied"],
         ),
         ("137 - yes\n140 - no", ["satisfied", "open", "open"]),
-        ("23 -> go\n137 - yes", ["satisfied", "open", "open"]),
+        (
+            "23 -> Yes, send it\n137 - yes",
+            ["satisfied", "open", "open"],
+        ),
+        (
+            "137 - yes\n138 - which ones?\n139 no",
+            ["satisfied", "open", "satisfied"],
+        ),
+        // A yes waits for the agent if another line can be its condition.
+        ("137 - yes\n138 - the blue one", open),
+        ("137 - yes\n150 - euros at most", open),
+        ("137 - yes\n150: maximum", open),
+        (
+            "137 - yes\n150 -> at most\n138 b",
+            ["open", "satisfied", "open"],
+        ),
+        ("137 - yes\n#150 at most", open),
+        ("137 - yes\n150 - no more than that", open),
+        ("137 - yes\n138 euros at most", open),
+        ("137 - yes\n138 - b, but R-137 only if it is cheap", open),
+        ("137 - yes\n138 - b\nBut both only below 50 euros", open),
+        (
+            "137 - yes\n138 - which ones?\nBoth only below 50 euros",
+            open,
+        ),
+        ("137 - yes\n23 - yes\nBoth only below 50 euros", open),
+        ("50 euros at most:\n137 - yes", open),
+        ("50 - euros at most\n137 - yes", open),
+        // A small letter after the hyphen: a compound.
+        (
+            "138 - b\n139-page report is attached",
+            ["open", "satisfied", "open"],
+        ),
         ("139 - by train\n140 no", ["open", "open", "satisfied"]),
         (
             "137 - yes, but is it ready?\n138 - b",
@@ -742,7 +774,8 @@ async fn a_question_back_goes_to_the_chat_that_asked_and_answers_nothing() {
         let lab = Lab::new().await;
         numbered(&lab, draft).await;
         let other = list_chat(&lab, LIST).await;
-        let message = said_in(&lab, &other, "137 -> Yes, but is it ready?").await;
+        let words = "137 -> Yes, but is it ready?\nAnd call the dentist";
+        let message = said_in(&lab, &other, words).await;
         pass(lab.store()).await;
         pass(lab.store()).await;
         assert_eq!(outcome(&lab).await, ("open".into(), None));
@@ -792,5 +825,37 @@ async fn the_agent_of_the_list_chat_reads_what_happened_to_each_line() {
     );
     assert!(notes[2].contains("for the lines that start with 23, 138: "));
     assert_eq!(states(&lab).await, ["open", "open", "satisfied"]);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_full_queue_stops_no_clear_answer() {
+    let lab = Lab::new().await;
+    three(&lab).await;
+    let list = "*Waiting for you*\n137 \u{b7} A: x\n138 \u{b7} B: y\n139 \u{b7} C: z";
+    let other = list_chat(&lab, list).await;
+    said_in(&lab, &other, "138 - drop it\n137 -> is it ready?").await;
+    let owner = lab.case.owner();
+    let rows = orkestr_v2_contracts::MAX_QUEUED_WINDOW_REQUESTS;
+    for n in 0..rows {
+        let input = orkestr_v2_contracts::MessageInput {
+            client_message_id: format!("fill-{n}"),
+            text: "x".into(),
+        };
+        let mut tx = lab.store().pool.begin().await.unwrap();
+        let chat = &lab.c;
+        let admitted = crate::intake::admit_in_transaction(&mut tx, owner, chat, &input)
+            .await
+            .unwrap();
+        let receipt = &admitted.receipt;
+        let queued = crate::source_continuation::enqueue(&mut tx, owner, chat, &input, receipt);
+        if queued.await.is_err() {
+            break;
+        }
+        tx.commit().await.unwrap();
+    }
+    pass(lab.store()).await;
+    assert_eq!(states(&lab).await, ["open", "cancelled", "open"]);
+    assert!(passed(&lab).await.is_empty());
     lab.finish().await;
 }

@@ -177,7 +177,9 @@ answer. A message that starts with the number of an open question of its chat
 does so only with a plain yes, no or option. A refusal closes the question. Several
 numbered lines are several answers, each to an open question that was shown in the
 chat. A line that is no clear answer, or whose number is not open, records nothing and
-does not stop the others: the agent of the chat reads which lines are left. Ranges, times and
+does not stop the others: the agent of the chat reads which lines are left. A yes to an
+approval counts only if every other line is clear, because such a line can be its
+condition. Ranges, times and
 figures (`12 people`, `12-15`, `12:30`) are ordinary text. A question back (`12 - is it
 ready?`) is never an answer: about a question of another chat, that chat gets the words
 and the question stays open.

@@ -238,8 +238,7 @@ pub(super) struct Lead<'a> {
 
 impl Lead<'_> {
     /// Without an open question: still a line of its own, a wrong number for
-    /// one. Else ("12 people", "2 - the room") it belongs to the answer above,
-    /// so that no condition below a yes is lost.
+    /// one. Else ("12 people", "2 - the room") it belongs to the answer above.
     pub(super) fn own_line(&self) -> bool {
         let words = self.words.lines().next().unwrap_or_default();
         self.number >= 10

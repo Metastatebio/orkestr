@@ -13,6 +13,28 @@ enum Said {
     Refused,
 }
 
+impl Said {
+    fn approves(&self) -> bool {
+        matches!(
+            self,
+            Self::Value(ResponseValue::Approval {
+                decision: ApprovalDecision::Approve,
+                ..
+            })
+        )
+    }
+}
+
+/// Whether a line whose number is not open is plainly an answer with a wrong
+/// number ("23 - no", "23 - yes, send it"), not words about the other lines.
+fn decided(words: &str, number: i64) -> bool {
+    let first = words.split([' ', ',', '.', '!']).next().unwrap_or_default();
+    !words.contains('\n')
+        && (dropped(words)
+            || approval_decision(words, number).is_some()
+            || approval_decision(first, number) == Some(ApprovalDecision::Approve))
+}
+
 /// One question the message names, and what it says about it.
 struct One {
     named: Named,
@@ -42,6 +64,8 @@ impl Answer {
 /// arrived, or a numbered line that is no clear answer leaves it to the agent.
 /// Several lines are several answers, each to a question shown here before; a
 /// line that says nothing clear, or has a wrong number, does not stop the others.
+/// Only a yes to an approval needs every other line to be clear: the line can be
+/// its condition.
 pub(super) async fn read(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
@@ -70,10 +94,15 @@ pub(super) async fn read(
     let several = lines.len() > 1;
     let numbers: Vec<i64> = lines.iter().map(|(_, lead, _)| lead.number).collect();
     let ends: Vec<usize> = lines.iter().skip(1).map(|(start, ..)| *start).collect();
-    let mut clear = true;
-    let mut all = Vec::new();
+    let (mut clear, mut vague) = (true, false);
+    let mut all: Vec<One> = Vec::new();
     for (at, (_, lead, question)) in lines.into_iter().enumerate() {
+        let end = ends.get(at).copied().unwrap_or(text.len());
+        let begin = lead.words.as_ptr() as usize - text.as_ptr() as usize;
+        // A number alone on its line: its words would be those of the next line.
+        let words = text.get(begin..end).unwrap_or_default().trim();
         let Some(question) = question else {
+            vague |= !decided(words, lead.number);
             continue;
         };
         let Question {
@@ -81,17 +110,13 @@ pub(super) async fn read(
             revision,
             here,
         } = question;
-        let end = ends.get(at).copied().unwrap_or(text.len());
-        let begin = lead.words.as_ptr() as usize - text.as_ptr() as usize;
-        // A number alone on its line: its words would be those of the next line.
-        let words = text.get(begin..end).unwrap_or_default().trim();
-        let bare = lead.bare || (lead.glued && !several);
+        let bare = lead.bare || lead.glued;
         let mut said = said(&request, words, bare);
         // "12 people" is a figure, "12 yes" an answer.
         if !several && ((bare && said.is_none()) || (lead.reference && here)) {
             return Ok(None);
         }
-        let mut asks = !here && said.is_none() && words.contains('?');
+        let mut asks = said.is_none() && words.contains('?');
         let other = |n: &i64| *n != lead.number;
         let twice = numbers.iter().filter(|n| !other(n)).count() > 1;
         if twice || request_numbers(words).iter().any(other) {
@@ -101,13 +126,7 @@ pub(super) async fn read(
             (said, asks) = (None, false);
             clear &= request_numbers(quote).is_empty();
         }
-        let approves = matches!(
-            &said,
-            Some(Said::Value(ResponseValue::Approval {
-                decision: ApprovalDecision::Approve,
-                ..
-            }))
-        );
+        let approves = said.as_ref().is_some_and(Said::approves);
         // The list of another chat's question was checked when it was found.
         if here && (several || approves) {
             let revised = revised_ms(tx, owner, &request).await?;
@@ -117,6 +136,12 @@ pub(super) async fn read(
                 said = None;
             }
         }
+        vague |= said.is_none() && !(asks && words.ends_with('?'));
+        // What he wrote below his question is not for the other chat.
+        let asked = words.rfind('?').and_then(|last| {
+            let end = words[last..].find('\n').map_or(words.len(), |at| last + at);
+            answer_text(&words[..end])
+        });
         let named = Named {
             number: lead.number,
             request: request.id.0,
@@ -127,8 +152,13 @@ pub(super) async fn read(
             named,
             request,
             said,
-            asks: asks.then(|| answer_text(words)).flatten(),
+            asks: asked.filter(|_| asks && !here),
         });
+    }
+    if several && vague {
+        for one in &mut all {
+            one.said.take_if(|said| said.approves());
+        }
     }
     Ok((!all.is_empty()).then_some(Answer {
         all,
@@ -332,7 +362,7 @@ async fn pass_on(
     words: &str,
 ) -> Result<()> {
     use crate::intake::{admit_with_request_source_in, IntakeRoute};
-    use orkestr_v2_application::StoreError;
+    use orkestr_v2_application::{runtime::RuntimeStoreError, StoreError};
     let owner = OwnerId(Uuid::parse_str(&candidate.owner).map_err(unavailable)?);
     let chat = ConversationId(request.conversation_id);
     let input = MessageInput {
@@ -344,6 +374,12 @@ async fn pass_on(
             request.short_ref, request.revision
         ),
     };
+    // No room for it: the clear answers of the message still count.
+    match crate::production_runtime::ensure_queue_capacity(tx, &owner).await {
+        Ok(()) => {}
+        Err(RuntimeStoreError::Busy) => return Ok(()),
+        Err(error) => return Err(unavailable(error)),
+    }
     let mut point = Connection::begin(&mut **tx).await.map_err(unavailable)?;
     let author = Some(InputAuthor::Owner);
     let route = IntakeRoute::Internal;
