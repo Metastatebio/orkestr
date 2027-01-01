@@ -8,7 +8,7 @@
 //! [`Kind::scrub_text`], and the goal footer on routine-footer chats). The
 //! `egress/commands.json` contract fixture pins every case.
 //!
-//! `/model` and `/switch` answer that the model cannot be changed here.
+//! `/model` and `/switch` of the owner are read by [`super::model_command`].
 //!
 //! A row found `started` after a restart is answered again; goal and task
 //! changes keep their Core idempotency key.
@@ -132,13 +132,11 @@ pub const SWITCH_FOOTER: &str = "\n\n\u{2699}\u{fe0f} WhatsApp command \u{b7} no
 /// The `/help` text.
 pub const WHATSAPP_HELP: &str = "*Orkestr help*\n\n\
 Send an ordinary message to talk to this chat.\n\n\
-/status \u{b7} current thread result, wait and next step (owner only)\n\n\
+/status \u{b7} current thread result, wait and next step (owner only)\n\
+/model \u{b7} see or change the model of this chat (owner only)\n\n\
 *Reply footer*\n\
 Agent reply footers show the model and reasoning effort when reported, plus \
 provider quotas, reset times, queue length and host load.";
-/// The owner's answer to every `/model` and `/switch`.
-pub const MODEL_REPLY: &str =
-    "The model can't be changed from WhatsApp. Ask in this chat if you want another one.";
 const SWITCH_DENIED: &str =
     "Only the verified WhatsApp owner of this chat can use model commands. Nothing was changed.";
 const STATUS_DENIED: &str = "Only the verified WhatsApp owner can request this thread's status.";
@@ -151,7 +149,8 @@ pub fn is_status(text: &str) -> bool {
 }
 
 /// The reply (footer included) to a switch-family command; `None` for
-/// `/status`, which reads the owner's status from Core, then [`status_reply`].
+/// `/status`, which reads the owner's status from Core, then [`status_reply`],
+/// and for the owner's `/model` and `/switch` ([`super::model_command`]).
 pub fn switch_reply(text: &str, author: Author) -> Option<String> {
     if is_status(text) {
         return None;
@@ -162,7 +161,7 @@ pub fn switch_reply(text: &str, author: Author) -> Option<String> {
         } else if author != Author::Owner {
             SWITCH_DENIED
         } else {
-            MODEL_REPLY
+            return None;
         };
     Some(format!("{reply}{SWITCH_FOOTER}"))
 }
@@ -1310,6 +1309,7 @@ const OTHER_RANGES: &[u32] = &[
 mod tests {
     use std::{collections::VecDeque, fmt};
 
+    use super::super::model_command;
     use super::*;
 
     const FIXTURE: &str =
@@ -1395,6 +1395,14 @@ mod tests {
         };
         let text = match command.kind {
             Kind::Switch => switch_reply(&command.text, author).unwrap_or_else(|| {
+                if !is_status(&command.text) {
+                    let plan = model_command::plan(&command.text, &model_command::tests::choices());
+                    let text = match plan {
+                        Ok(change) => model_command::changed(&change, "gpt-6.2-sol"),
+                        Err(reply) => reply,
+                    };
+                    return model_command::with_footer(&text);
+                }
                 let response = (author == Author::Owner)
                     .then(|| {
                         core.request("GET", "/ledger/whatsapp-status", None, &[200])
