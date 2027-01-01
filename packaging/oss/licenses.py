@@ -1,9 +1,9 @@
-"""Write the licence files of everything the image ships that is not ours.
+"""Write the licence files of what we build into the image or fetch for it.
 
 Runs in the image build, offline for Rust: Cargo names every crate linked into
 the server or the web UI, and the texts come from the packages themselves.
 The same for the browser's encryption library; the file viewer's texts are
-already part of the web UI. A package without licence information stops the build."""
+already part of the web UI, the Debian packages' are in /usr/share/doc. A package without licence information stops the build."""
 import hashlib
 import json
 from pathlib import Path

@@ -66,11 +66,11 @@ def download_request(url):
                  'X-GitHub-Api-Version': '2022-11-28'})
 
 
-def fetch(request):
+def fetch(request, timeout=120):
     """Retry transient HTTP failures of one route."""
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read(256 * 1024 * 1024 + 1)
         except urllib.error.HTTPError as error:
             error.close()
@@ -118,9 +118,9 @@ def extract(raw, name, machine=None):
         return binaries[0]
 
 
-def verified(row, machine):
+def verified(row, machine, get=download):
     name, url, algorithm, expected = row
-    raw = download(url)
+    raw = get(url)
     if len(raw) > 256 * 1024 * 1024 or hashlib.new(algorithm, raw).hexdigest() != expected:
         raise ValueError('pinned provider download checksum mismatch')
     return extract(raw, name, machine)
@@ -129,6 +129,14 @@ def verified(row, machine):
 def claude_program(state):
     """Where this version's Claude Code is, or will be, in the state volume."""
     return Path(state) / 'providers' / ('claude-' + CLAUDE_VERSION) / 'claude'
+
+
+def to_disk(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def install_claude(state):
@@ -142,17 +150,21 @@ def install_claude(state):
     temporary = Path(tempfile.mkdtemp(prefix='.claude-', dir=root))
     try:
         path = temporary / 'claude'
-        path.write_bytes(verified(row, machine))
+        # A start waits for this, so an unreachable network is given up quickly.
+        path.write_bytes(verified(row, machine, lambda url: fetch(url, timeout=20)))
         path.chmod(0o555)
         temporary.chmod(0o755)
-        try:
-            os.rename(temporary, program.parent)
-        except OSError:
-            if not program.is_file():  # another sign-in finished the same download first
-                raise
+        to_disk(path)
+        to_disk(temporary)
+        os.rename(temporary, program.parent)
+        to_disk(root)
+    except OSError:
+        if not program.is_file():  # another sign-in finished the same download first
+            raise
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
-    for old in root.glob('claude-*'):
+    # Older versions, and what a killed download left behind.
+    for old in [*root.glob('claude-*'), *root.glob('.claude-*')]:
         if old != program.parent:
             shutil.rmtree(old, ignore_errors=True)
     return program
