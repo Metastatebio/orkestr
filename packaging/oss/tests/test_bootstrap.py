@@ -173,6 +173,33 @@ class BootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'nothing was installed'):
                 runtime.login('claude')
 
+    def test_a_configured_start_never_depends_on_the_claude_download(self):
+        runtime = load('runtime')
+        import json
+        with tempfile.TemporaryDirectory() as scratch:
+            root, state = Path(scratch) / 'opt', Path(scratch) / 'state'
+            (root / 'providers').mkdir(parents=True)
+            (state / 'releases').mkdir(parents=True)
+            (root / 'paired-artifacts.json').write_text(json.dumps({'source_commit': 'a' * 40}))
+            for name in ('codex', 'codex-code-mode-host'):
+                (root / 'providers' / name).write_bytes(b'synthetic')
+            plans = []
+            owner = {'owner_id': 'o', 'conversation_id': 'c', 'claude': True}
+            with patch.object(runtime, 'ROOT', root), patch.object(runtime, 'STATE', state), \
+                    patch.object(runtime, 'write_private', side_effect=lambda path, value, uid=0: plans.append(json.loads(value))), \
+                    patch.object(runtime.subprocess, 'run', side_effect=lambda *_, **__: Path(plans[-1]['output']).mkdir()), \
+                    patch('sys.stdout', new=io.StringIO()), patch('sys.stderr', new=io.StringIO()) as said, \
+                    patch.object(runtime, 'install_claude', side_effect=OSError('offline')) as install:
+                first = runtime.prepare(owner)
+                self.assertNotIn('claude', plans[-1])
+                self.assertIn('Codex only', said.getvalue())
+                self.assertEqual(runtime.prepare(owner), first)  # still offline: the same start again
+                install.side_effect = None  # back online
+                second = runtime.prepare(owner)
+                self.assertIn('claude', plans[-1])
+                self.assertNotEqual(first, second)
+                self.assertEqual(len(plans), 2)
+
     def test_our_code_never_names_the_claude_sign_in_file(self):
         for path in HERE.iterdir():
             if path.suffix in ('.py', '.js', '') and path.is_file() and path.name not in ('fresh_install.py', 'accept_local_install_macos.py'):

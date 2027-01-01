@@ -76,4 +76,5 @@ docker run -d --name orkestr --cap-add SYS_PTRACE \
 `SYS_PTRACE` lets the small root manager check which server program it started.
 The agents run as an ordinary user without any special rights.
 
-The licences of everything in the image are in `/opt/orkestr/licenses`.
+The image has the licences of Orkestr's Rust and browser packages and of Codex in
+`/opt/orkestr/licenses`, and those of its Debian packages in `/usr/share/doc`.

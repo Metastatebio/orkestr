@@ -288,9 +288,15 @@ def prepare(owner):
     claude = owner.pop('claude', True)
     require(type(claude) is bool and set(owner) == {'owner_id', 'conversation_id'}, 'owner scope refused')
     pair = json.loads((ROOT / 'paired-artifacts.json').read_text())
+    name = pair['source_commit']
     if claude:
-        ensure_claude()  # a newer image may name a newer version
-    output = STATE / 'releases' / pair['source_commit']
+        try:
+            ensure_claude()  # a newer image may name a newer version
+        except RuntimeError as error:
+            # Its own folder: the next start tries again and then uses Claude.
+            claude, name = False, name + '-without-claude'
+            print(str(error) + ' Orkestr starts with Codex only; restart it to try again.', file=sys.stderr, flush=True)
+    output = STATE / 'releases' / name
     if output.exists():
         # Ordinary protected manager verifies the closed inventory before import.
         require(not output.is_symlink(), 'release alias refused')
@@ -323,7 +329,7 @@ def prepare(owner):
     if not claude:
         del plan['claude']
     # Root-generated closed plan, no operator executable/path/env selectors.
-    plan_file = STATE / ('plan-' + pair['source_commit'] + '.json')
+    plan_file = STATE / ('plan-' + name + '.json')
     write_private(plan_file, json.dumps(plan), 0)
     subprocess.run(['/usr/bin/python3', '-I', '-S', '-B',
                     str(SOURCE / 'packaging/service/selected.py'), '--plan', str(plan_file)],

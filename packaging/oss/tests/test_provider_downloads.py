@@ -120,12 +120,13 @@ class ProviderDownloadTests(unittest.TestCase):
                 patch.object(providers.platform, 'machine', return_value='x86_64'):
             root = Path(scratch) / 'providers'
             (root / 'claude-0.0.1').mkdir(parents=True)
+            (root / '.claude-killed').mkdir()
             for digest, body in (('0' * 128, payload), (good, b'cut off')):
                 with patch.object(providers, 'assets', return_value=[('claude', 'https://example.test/c', 'sha512', digest)]), \
                         patch.object(providers, 'fetch', return_value=body):
                     with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
                         providers.install_claude(scratch)
-                self.assertEqual([path.name for path in root.iterdir()], ['claude-0.0.1'])
+                self.assertEqual({path.name for path in root.iterdir()}, {'claude-0.0.1', '.claude-killed'})
             with patch.object(providers, 'assets', return_value=[('claude', 'https://example.test/c', 'sha512', good)]), \
                     patch.object(providers, 'fetch', return_value=payload) as fetch:
                 program = providers.install_claude(scratch)
