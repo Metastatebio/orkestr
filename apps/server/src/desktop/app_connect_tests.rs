@@ -81,7 +81,7 @@ async fn a_tap_on_the_page_connects_the_app_once() {
     let reply = redeem(&case, &code, VERIFIER).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     let set = reply.cookie().unwrap();
-    assert!(set.contains("Max-Age=34560000"), "{set}");
+    assert!(set.contains("Max-Age=7776000"), "{set}");
     assert!(reply.json()["csrf_token"].is_string());
     assert_eq!(redeem(&case, &code, VERIFIER).await.status, 401, "once");
 
@@ -90,7 +90,7 @@ async fn a_tap_on_the_page_connects_the_app_once() {
     let list = send(&case.state, "GET", devices, &[cookie(&browser)], "").await;
     let list = list.json()["devices"].as_array().unwrap().clone();
     assert_eq!(list.len(), 1);
-    assert_eq!(list[0]["label"], IPHONE);
+    assert_eq!(list[0]["label"], AppDevice::Phone.label());
     let app = token_in(&reply);
     let uri = "/api/v2/sidebar";
     assert_eq!(passes(&case, &app, "GET", uri).await.status, 204);
@@ -156,6 +156,10 @@ async fn every_wrong_code_gets_the_same_answer() {
         pending.made -= LIFE;
     }
     answers.push(redeem(&case, &code, VERIFIER).await);
+    // With another sign-in beside it.
+    let code = code_in(&approve_as(&case, &browser, &csrf).await);
+    let body = serde_json::json!({"code": code, "verifier": VERIFIER}).to_string();
+    answers.push(send(&case.state, "POST", EXCHANGE, &[cookie(&browser)], &body).await);
     // Not even the right fields.
     answers.push(send(&case.state, "POST", EXCHANGE, &[], "{}").await);
     // The session that approved it ended first.
@@ -190,11 +194,21 @@ async fn codes_and_tries_are_limited() {
         code_in(&approve_as(&case, &browser, &csrf).await);
     }
     assert_eq!(approve_as(&case, &browser, &csrf).await.status, 503);
+    case.state.app_codes.0.lock().unwrap().clear();
+    let code = code_in(&approve_as(&case, &browser, &csrf).await);
     let mut last = 0;
     for _ in 0..31 {
         last = redeem(&case, "oac_unknown", VERIFIER).await.status;
     }
     assert_eq!(last, 429);
+    // The right one still passes, here and at the gate.
+    let app = token_in(&redeem(&case, &code, VERIFIER).await);
+    for _ in 0..31 {
+        last = passes(&case, &"0".repeat(64), "GET", "/").await.status;
+    }
+    assert_eq!(last, 429);
+    let open = passes(&case, &app, "GET", "/api/v2/sidebar").await;
+    assert_eq!(open.status, 204);
     std::fs::remove_dir_all(&case.root).unwrap();
 }
 
@@ -222,7 +236,12 @@ async fn the_page_signs_the_browser_in_first() {
     // That is a session of the browser, which the app's way does not take.
     let browser = token_in(&reply);
     let refused = passes(&case, &browser, "GET", "/api/v2/sidebar").await;
-    assert_eq!(refused.status, 401);
+    assert_eq!(refused.status, 403);
+    assert_eq!(refused.json()["code"], "app_session_required");
+    // An old cookie does not stand in the way of a new sign-in.
+    let old = [origin(), cookie(&"0".repeat(64))];
+    let again = send(&case.state, "POST", LOGIN, &old, &right).await;
+    assert_eq!(again.status, 303);
     // The app itself no longer signs in with the password.
     let old = serde_json::json!({
         "username": "synthetic-owner", "password": "synthetic-password-0000", "app": true});
@@ -250,7 +269,10 @@ async fn the_iphone_connects_its_watch_and_the_watch_nobody() {
     assert_eq!(watch.status, 200);
     let (session, token) = (token_in(&watch), watch.json()["csrf_token"].clone());
     let label = case.state.store.app_device(&browser::stored(&session));
-    assert_eq!(label.await.unwrap().as_deref(), Some(WATCH));
+    assert_eq!(
+        label.await.unwrap().as_deref(),
+        Some(AppDevice::Watch.label())
+    );
     let refused = ask_as(&session, token.as_str().unwrap()).await;
     assert_eq!(refused.status, 403);
     let (browser, csrf, _) = sign_in(&case, None).await;
@@ -269,7 +291,15 @@ async fn the_gate_wants_a_live_session_and_a_route_of_the_app() {
     assert_eq!(open.status, 204);
     let bare = send(&case.state, "GET", GATE, &[cookie(&app)], "").await;
     assert_eq!(bare.status, 403, "without the proxy's headers");
-    assert_eq!(send(&case.state, "GET", GATE, &[], "").await.status, 401);
+    assert_eq!(send(&case.state, "GET", GATE, &[], "").await.status, 403);
+    let headers = [
+        cookie(&app),
+        "X-Forwarded-Method: GET".to_owned(),
+        "X-Forwarded-Uri: /api/v2/sidebar".to_owned(),
+        "Upgrade: websocket".to_owned(),
+    ];
+    let upgrade = send(&case.state, "GET", GATE, &headers, "").await;
+    assert_eq!(upgrade.status, 403);
     let unknown = "0".repeat(64);
     let unknown = passes(&case, &unknown, "GET", "/api/v2/sidebar").await;
     assert_eq!(unknown.status, 401);

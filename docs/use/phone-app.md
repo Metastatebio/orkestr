@@ -18,11 +18,12 @@ The phone app uses the routes of the website. `GET /api/v2/health` lists
    session cookie and the CSRF token. Every wrong try gets the same answer.
 
 For the Watch, the signed-in iPhone asks `POST /api/v2/app/codes` with the
-`challenge` that the Watch made; the Watch exchanges the code itself.
+`challenge` that the Watch made; the Watch exchanges the code itself. An iPhone has
+one Watch, which ends with it.
 
 The session is a remembered device: it is in the list of signed-in devices
 (`GET /api/v2/browser/devices`), and ending it there signs the app out at once. It
-lasts 400 days from its last use and has no other end. It may do what the website can.
+lasts 90 days from its last use and has no other end. It may do what the website can.
 
 ### Behind a gate
 
@@ -33,7 +34,7 @@ Where a proxy lets only signed-in browsers reach `/api/v2`, two things let the a
   `GET /api/v2/app/gate`, with the request's cookie, `X-Forwarded-Method` and
   `X-Forwarded-Uri` (Caddy: `forward_auth`), and passes only what gets a 2xx answer.
   Core says yes for a live session of the app on one of the app's routes. The header
-  itself proves nothing.
+  itself proves nothing. Only its 401 (`app_session_ended`) means that the session is over.
 
 ## Answers and dictated words
 

@@ -9,12 +9,12 @@
 //!
 //! [`GATE`] is for the proxy: whether a request belongs to a live session of
 //! the app and is one of the app's routes. See `docs/use/phone-app.md`.
-use crate::auth_limits::{AuthError, Key, Peer};
+use crate::auth_limits::{AuthError, AuthLimits, Key, Peer};
 use crate::mcp_oauth::{escape, field, message, page, pairs, private, redirect, valid_verifier};
 use crate::*;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, RawQuery};
-use orkestr_v2_store_sqlite::browser_devices::{Approver, DevicePolicy};
+use orkestr_v2_store_sqlite::browser_devices::{AppDevice, Approver, DevicePolicy};
 use orkestr_v2_store_sqlite::mcp_oauth::{pkce_s256, random_secret, secret_hash};
 use std::collections::HashMap;
 use std::sync::{Mutex as SyncMutex, PoisonError};
@@ -24,14 +24,12 @@ const START: &str = "/api/v2/app/connect";
 const CONFIRM: &str = "/api/v2/app/connect/confirm";
 pub(crate) const LOGIN: &str = "/api/v2/app/connect/login";
 pub(crate) const APPROVE: &str = START;
-const EXCHANGE: &str = "/api/v2/app/session";
+pub(crate) const EXCHANGE: &str = "/api/v2/app/session";
 const CODES: &str = "/api/v2/app/codes";
 const GATE: &str = "/api/v2/app/gate";
 /// The app's own address. Another app that takes it lacks the PKCE verifier.
 const RETURN: &str = "com.orkestr.hush:/connected";
 const TITLE: &str = "Connect this iPhone";
-const IPHONE: &str = "Orkestr app on iPhone";
-const WATCH: &str = "Orkestr app on Apple Watch";
 const LIFE: Duration = Duration::from_secs(60);
 /// Codes that may wait at one time.
 const WAITING: usize = 16;
@@ -52,7 +50,7 @@ pub(crate) fn router() -> Router<AppState> {
 struct Pending {
     challenge: String,
     approver: Approver,
-    label: &'static str,
+    device: AppDevice,
     made: Instant,
 }
 
@@ -295,7 +293,7 @@ async fn approve(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
     let pending = Pending {
         challenge: ask.challenge,
         approver: Approver::of(&credential),
-        label: IPHONE,
+        device: AppDevice::Phone,
         made: Instant::now(),
     };
     match state.app_codes.add(pending) {
@@ -314,24 +312,36 @@ struct Exchange {
     verifier: String,
 }
 
-/// The same for every wrong try.
-fn rejected() -> AuthError {
-    Error(
-        StatusCode::UNAUTHORIZED,
-        "app_code_rejected",
-        "This code is not valid. Connect again in the app.",
-    )
-    .into()
+/// Counts a refusal against its source, which gets another answer after too
+/// many. What is valid is never counted or held up, so that nobody else can
+/// lock the owner out; 256 random bits need no limit of the whole server.
+fn refused(limits: &Arc<AuthLimits>, peer: Peer, error: Error) -> AuthError {
+    match limits.begin(&[Key::Source(peer)]) {
+        Ok(_counted) => error.into(),
+        Err(limited) => limited,
+    }
 }
 
-/// The app's session for a code. Reachable without the host's gate.
+/// The app's session for a code. Reachable without the host's gate. Every
+/// wrong try gets the same answer.
 async fn exchange(
     State(state): State<AppState>,
     peer: Peer,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, AuthError> {
-    let limits = &state.auth_limits.app_code;
-    let attempt = limits.begin(&[Key::Source(peer), Key::ServiceServer])?;
+    let rejected = || {
+        let error = Error(
+            StatusCode::UNAUTHORIZED,
+            "app_code_rejected",
+            "This code is not valid. Connect again in the app.",
+        );
+        refused(&state.auth_limits.app_code, peer, error)
+    };
+    // Another sign-in has no place here.
+    if headers.contains_key(header::COOKIE) || headers.contains_key(header::AUTHORIZATION) {
+        return Err(rejected());
+    }
     let pending = serde_json::from_slice::<Exchange>(&body)
         .ok()
         .and_then(|ask| state.app_codes.take(&ask.code, &ask.verifier))
@@ -339,10 +349,9 @@ async fn exchange(
     let token = browser::session_token();
     let owner = state
         .store
-        .save_approved_app_session(&browser::stored(&token), &pending.approver, pending.label)
+        .save_approved_app_session(&browser::stored(&token), &pending.approver, pending.device)
         .await?
         .ok_or_else(rejected)?;
-    attempt.cleared();
     let life = u32::try_from(DevicePolicy::APP.sliding_secs).unwrap_or(u32::MAX);
     Ok((
         [(header::SET_COOKIE, browser::cookie(&state, &token, life))],
@@ -366,7 +375,7 @@ async fn watch_code(
     Json(ask): Json<WatchAsk>,
 ) -> Result<Response, Error> {
     let credential = browser::credential(&headers)?;
-    if state.store.app_device(&credential).await?.as_deref() != Some(IPHONE) {
+    if state.store.app_device(&credential).await?.as_deref() != Some(AppDevice::Phone.label()) {
         return Err(Error(
             StatusCode::FORBIDDEN,
             "app_iphone_required",
@@ -383,7 +392,7 @@ async fn watch_code(
     let pending = Pending {
         challenge: ask.challenge,
         approver: Approver::of(&credential),
-        label: WATCH,
+        device: AppDevice::Watch,
         made: Instant::now(),
     };
     let code = state
@@ -395,44 +404,47 @@ async fn watch_code(
 
 /// For the proxy, before it lets a request of the app pass: 204 for a live
 /// session of the app on one of the app's routes. A session of a browser does
-/// not count; it comes through the gate of the website.
+/// not count; it comes through the gate of the website. Only 401 says that the
+/// session has ended, and the app then signs out.
 async fn gate(
     State(state): State<AppState>,
     peer: Peer,
     headers: HeaderMap,
 ) -> Result<StatusCode, AuthError> {
-    let attempt = state.auth_limits.app_gate.begin(&[Key::Source(peer)])?;
-    let ended = || {
+    let no = |error| refused(&state.auth_limits.app_gate, peer, error);
+    let closed = |code| {
         Error(
-            StatusCode::UNAUTHORIZED,
-            "app_session_ended",
-            "Sign in to Orkestr again.",
+            StatusCode::FORBIDDEN,
+            code,
+            "This is not open to the Orkestr app",
         )
     };
-    // The host check and the session's own; then whether it is one of the app.
+    let Ok(credential) = browser::credential(&headers) else {
+        return Err(no(closed("app_session_required")));
+    };
     match browser::owner(&state, &headers).await {
         Ok(_) => {}
-        Err(Error(StatusCode::UNAUTHORIZED, ..)) => return Err(ended().into()),
-        // Anything else says nothing about the session.
-        Err(error) => {
-            attempt.cleared();
-            return Err(error.into());
+        Err(Error(StatusCode::UNAUTHORIZED, ..)) => {
+            return Err(no(Error(
+                StatusCode::UNAUTHORIZED,
+                "app_session_ended",
+                "Sign in to Orkestr again.",
+            )));
         }
+        // Says nothing about the session.
+        Err(error) => return Err(error.into()),
     }
-    let credential = browser::credential(&headers)?;
     if state.store.app_device(&credential).await?.is_none() {
-        return Err(ended().into());
+        return Err(no(closed("app_session_required")));
     }
-    attempt.cleared();
     let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     match (text("x-forwarded-method"), text("x-forwarded-uri")) {
-        (Some(method), Some(uri)) if allowed(method, uri) => Ok(StatusCode::NO_CONTENT),
-        _ => Err(Error(
-            StatusCode::FORBIDDEN,
-            "app_route_closed",
-            "The app does not use this address",
-        )
-        .into()),
+        (Some(method), Some(uri))
+            if allowed(method, uri) && !headers.contains_key(header::UPGRADE) =>
+        {
+            Ok(StatusCode::NO_CONTENT)
+        }
+        _ => Err(closed("app_route_closed").into()),
     }
 }
 

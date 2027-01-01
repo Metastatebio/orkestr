@@ -589,7 +589,7 @@ async fn the_phone_app_stays_signed_in_while_it_is_used() {
     shift(&store, &id, 300, None, 7_200).await;
     let left = store.renew_device_session(&app, DevicePolicy::default());
     let left = left.await.unwrap().unwrap();
-    assert!((400 * DAY - 10..=400 * DAY).contains(&left), "{left}");
+    assert!((90 * DAY - 10..=90 * DAY).contains(&left), "{left}");
     let asked = store.device_questions(&id, 0).await.unwrap();
     assert_eq!(asked, Some(Vec::new()));
 
@@ -602,35 +602,73 @@ async fn the_phone_app_stays_signed_in_while_it_is_used() {
 #[tokio::test]
 async fn an_app_device_needs_a_live_approving_session() {
     let (root, store, owner) = fixture().await;
-    let (browser, app, late) = (token(), token(), token());
+    let (browser, phone, late) = (token(), token(), token());
     assert!(store
         .save_verified_session(&browser, &owner, HASH)
         .await
         .unwrap());
     let approver = Approver::of(&browser);
-    let label = "Orkestr app on iPhone";
-    let made = store.save_approved_app_session(&app, &approver, label);
+    let made = store.save_approved_app_session(&phone, &approver, AppDevice::Phone);
     assert_eq!(made.await.unwrap(), Some(owner.clone()));
-    assert_eq!(
-        store.app_device(&app).await.unwrap().as_deref(),
-        Some(label)
-    );
+    let label = store.app_device(&phone).await.unwrap();
+    assert_eq!(label.as_deref(), Some(AppDevice::Phone.label()));
     assert_eq!(store.app_device(&browser).await.unwrap(), None);
     // A remembered browser is a device too, but not one of the app.
-    let remembered = token();
+    let (remembered, policy) = (token(), DevicePolicy::default());
     store
-        .save_verified_device_session(&remembered, &owner, HASH, label, DevicePolicy::default())
+        .save_verified_device_session(&remembered, &owner, HASH, "Browser", policy)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(store.app_device(&remembered).await.unwrap(), None);
-
+    // A browser connects no Watch, and the app no further iPhone.
+    for (session, device) in [(&browser, AppDevice::Watch), (&phone, AppDevice::Phone)] {
+        let refused = store.save_approved_app_session(&late, &Approver::of(session), device);
+        assert_eq!(refused.await.unwrap(), None);
+    }
     store.revoke_session(&browser).await.unwrap();
-    let refused = store.save_approved_app_session(&late, &approver, label);
+    let refused = store.save_approved_app_session(&late, &approver, AppDevice::Phone);
     assert_eq!(refused.await.unwrap(), None);
-    let id = &store.list_devices(&owner, &app).await.unwrap();
-    let id = &id.iter().find(|device| device.current).unwrap().id;
-    assert!(store.revoke_device(&owner, id).await.unwrap());
-    assert_eq!(store.app_device(&app).await.unwrap(), None);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn an_iphone_has_one_watch_and_both_end_together() {
+    let (root, store, owner) = fixture().await;
+    for by_list in [true, false] {
+        let (browser, phone, first, second) = (token(), token(), token(), token());
+        store
+            .save_verified_session(&browser, &owner, HASH)
+            .await
+            .unwrap();
+        for (session, by, device) in [
+            (&phone, &browser, AppDevice::Phone),
+            (&first, &phone, AppDevice::Watch),
+            (&second, &phone, AppDevice::Watch),
+        ] {
+            let made = store.save_approved_app_session(session, &Approver::of(by), device);
+            assert!(made.await.unwrap().is_some());
+        }
+        assert_eq!(store.authenticate(&first).await.unwrap(), None, "replaced");
+        let devices = store.list_devices(&owner, &phone).await.unwrap();
+        assert_eq!(devices.len(), 2);
+        // A Watch connects nothing.
+        let refused =
+            store.save_approved_app_session(&first, &Approver::of(&second), AppDevice::Watch);
+        assert_eq!(refused.await.unwrap(), None);
+        if by_list {
+            let phone = devices.iter().find(|device| device.current).unwrap();
+            assert!(store.revoke_device(&owner, &phone.id).await.unwrap());
+        } else {
+            store.revoke_session(&phone).await.unwrap();
+        }
+        assert_eq!(store.app_device(&second).await.unwrap(), None);
+        assert!(store
+            .list_devices(&owner, &browser)
+            .await
+            .unwrap()
+            .is_empty());
+        store.revoke_session(&browser).await.unwrap();
+    }
     std::fs::remove_dir_all(root).unwrap();
 }

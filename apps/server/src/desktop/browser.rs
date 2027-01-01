@@ -125,6 +125,10 @@ pub(crate) async fn guard(
         // the handler checks with `form_token_matches`.
         return same_origin(state, headers);
     }
+    if path == crate::app_connect::EXCHANGE && *method == Method::POST {
+        // No session belongs here; the handler refuses any.
+        return Ok(());
+    }
     if [SESSION_PATH, crate::app_connect::LOGIN].contains(&path) && *method == Method::POST {
         // Credentials bootstrap browser authority; there is no CSRF token before login.
         same_origin(state, headers)?;
