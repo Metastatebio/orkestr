@@ -27,7 +27,7 @@ mod weekly;
 mod whatsapp;
 
 pub(super) use decisions::{apply_answer, is_goal_request, propose, verify_answer_route};
-pub(crate) use needs_you::draft_needs_you;
+pub(crate) use needs_you::{draft_needs_you, HEADER as LIST_HEADER};
 pub(super) use observations::record_event;
 pub(crate) use order::take_notice;
 pub(super) use order::ORDER as GOAL_ORDER;

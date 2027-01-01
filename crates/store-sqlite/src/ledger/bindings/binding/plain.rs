@@ -1,5 +1,6 @@
 //! An answer the owner starts with the question's plain number ("12 - Monday").
-//! It names an open question of its own chat, or it is ordinary text.
+//! It names an open question of its own chat, or one of another chat that the
+//! daily list showed here. Else it is ordinary text.
 use super::super::bind_answer::{quotes, revised_ms, shown};
 use super::super::binding_text::{answer_text, dropped, leads};
 use super::*;
@@ -11,21 +12,31 @@ enum Said {
     Refused,
 }
 
+/// One question the message names, and what it says about it.
+struct One {
+    named: Named,
+    request: Box<LedgerRequest>,
+    said: Option<Said>,
+}
+
 pub(super) struct Answer {
-    /// `None`: the message names more than one question.
-    one: Option<(Named, Box<LedgerRequest>, Option<Said>)>,
+    /// In the order of his lines.
+    all: Vec<One>,
+    /// Every number in front of a line is one of these questions, once.
+    clear: bool,
 }
 
 impl Answer {
     /// The binder records it without the agent.
     pub(super) fn settles(&self) -> bool {
-        matches!(&self.one, Some((_, _, Some(_))))
+        self.clear && self.all.iter().all(|one| one.said.is_some())
     }
 }
 
 /// `None`: the words do not start with the number of an open question.
-/// A quote of something else, a second number, or a yes to an approval whose
-/// current text had not arrived leaves it to the agent.
+/// A quote of something else, a yes to an approval whose current text had not
+/// arrived, or a numbered line that is no clear answer leaves it to the agent.
+/// Several lines are several answers, each to a question shown here before.
 pub(super) async fn read(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
@@ -33,82 +44,176 @@ pub(super) async fn read(
     input: &OwnerInput,
     accepted: i64,
 ) -> Result<Option<Answer>> {
-    let words = input.words();
+    let text = input.words().trim();
     let quote = input
         .context
         .as_ref()
         .and_then(ReplyContext::quote_ref)
         .filter(|quote| quote.is_own_reply && !quote.unavailable)
         .map(|quote| unclipped_quote(&quote.text));
-    let mut one: Option<(Named, Box<LedgerRequest>, Option<Said>)> = None;
-    let mut others = false;
-    for lead in leads(words) {
-        let number = lead.number;
-        // Also one of no open question: his own numbered list.
-        if let Some((first, ..)) = &one {
-            others |= first.number != number;
-            continue;
-        }
-        let found = resolve(tx, owner, conversation, number, accepted, accepted).await?;
-        let request = match found {
-            Some((id, _)) => Some(load_request(tx, owner, id).await?),
+    let mut clear = true;
+    let mut found = Vec::new();
+    for (start, lead) in leads(text) {
+        let question = match &lead {
+            Some(lead) => open(tx, owner, conversation, lead.number, accepted).await?,
             None => None,
         };
-        let request = request.filter(|request| {
-            request.state == RequestState::Open
-                && request.expires_ms.is_none_or(|expires| expires > now_ms())
-                && super::super::whatsapp::answerable(request)
-        });
-        let (Some((id, revision)), Some(request)) = (found, request) else {
-            return Ok(None);
-        };
-        let mut said = said(&request, lead.words, lead.bare);
+        match (lead, question) {
+            (Some(lead), Some(question)) => found.push((start, lead, question)),
+            _ if found.is_empty() => return Ok(None),
+            // "12 people" goes on with the answer before it.
+            (Some(lead), None) if lead.bare => {}
+            _ => clear = false,
+        }
+    }
+    let Some((_, first, question)) = found.first() else {
+        return Ok(None);
+    };
+    let several = found.len() > 1;
+    if !several && first.reference && question.here {
+        return Ok(None);
+    }
+    let numbers: Vec<i64> = found.iter().map(|(_, lead, _)| lead.number).collect();
+    clear &= request_numbers(text).iter().all(|n| numbers.contains(n))
+        && (1..numbers.len()).all(|at| !numbers[..at].contains(&numbers[at]));
+    let ends: Vec<usize> = found.iter().skip(1).map(|(start, ..)| *start).collect();
+    let mut all = Vec::new();
+    for (at, (_, lead, question)) in found.into_iter().enumerate() {
+        let Question {
+            request,
+            revision,
+            here,
+        } = question;
+        let end = ends.get(at).copied().unwrap_or(text.len());
+        let begin = lead.words.as_ptr() as usize - text.as_ptr() as usize;
+        let mut said = said(&request, text[begin..end].trim(), lead.bare);
         // "12 people" is a figure, "12 yes" an answer.
-        if lead.bare && said.is_none() {
+        if at == 0 && lead.bare && said.is_none() {
             return Ok(None);
         }
-        if let Some(quote) = quote.filter(|quote| !quotes(quote, &request)) {
+        let list = |quote: &str| {
+            let header = goals::LIST_HEADER.trim_matches('*');
+            !here && quote.trim_start_matches('*').starts_with(header)
+        };
+        if let Some(quote) = quote.filter(|quote| !quotes(quote, &request) && !list(quote)) {
             said = None;
-            others = !request_numbers(quote).is_empty();
+            clear &= request_numbers(quote).is_empty();
         }
-        if matches!(
+        let approves = matches!(
             &said,
             Some(Said::Value(ResponseValue::Approval {
                 decision: ApprovalDecision::Approve,
                 ..
             }))
-        ) {
+        );
+        // The list of another chat's question was checked when it was found.
+        if here && (several || approves) {
             let revised = revised_ms(tx, owner, &request).await?;
             let channel = LedgerChannel::Whatsapp;
-            if accepted <= revised
-                || !shown(
-                    tx,
-                    owner,
-                    &request,
-                    conversation,
-                    channel,
-                    accepted,
-                    revised,
-                )
-                .await?
-            {
+            let (home, at) = (conversation, accepted);
+            if at <= revised || !shown(tx, owner, &request, home, channel, at, revised).await? {
                 said = None;
             }
         }
         let named = Named {
-            number,
-            request: id,
+            number: lead.number,
+            request: request.id.0,
             revision,
             quoted: false,
         };
-        one = Some((named, Box::new(request), said));
+        all.push(One {
+            named,
+            request,
+            said,
+        });
     }
-    Ok(one.map(|one| {
-        let others = others || request_numbers(words).iter().any(|n| *n != one.0.number);
-        Answer {
-            one: (!others).then_some(one),
-        }
+    Ok(Some(Answer { all, clear }))
+}
+
+/// An open question that a number in this chat means.
+struct Question {
+    request: Box<LedgerRequest>,
+    revision: i64,
+    /// Asked in this chat, not only listed in it.
+    here: bool,
+}
+
+async fn open(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    conversation: &str,
+    number: i64,
+    accepted: i64,
+) -> Result<Option<Question>> {
+    let own = resolve(tx, owner, conversation, number, accepted, accepted).await?;
+    let here = own.is_some();
+    let found = match own {
+        Some(own) => Some(own),
+        None => listed(tx, owner, conversation, number, accepted).await?,
+    };
+    let Some((id, revision)) = found else {
+        return Ok(None);
+    };
+    let request = load_request(tx, owner, id).await?;
+    let open = request.state == RequestState::Open
+        && request.expires_ms.is_none_or(|expires| expires > now_ms())
+        && super::super::whatsapp::answerable(&request);
+    Ok(open.then(|| Question {
+        request: Box::new(request),
+        revision,
+        here,
     }))
+}
+
+/// The question `number` of another chat, if the daily list with its current
+/// text had reached this chat on WhatsApp before the message. Request numbers
+/// are unique for the owner, so the number means one question.
+async fn listed(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    here: &str,
+    number: i64,
+    accepted: i64,
+) -> Result<Option<(Uuid, i64)>> {
+    let asked: Option<String> = sqlx::query_scalar(
+        "SELECT conversation_id FROM ledger_requests WHERE owner_id=? AND number=? AND conversation_id<>?",
+    )
+    .bind(owner)
+    .bind(number)
+    .bind(here)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    let Some(asked) = asked else {
+        return Ok(None);
+    };
+    let Some(found) = resolve(tx, owner, &asked, number, accepted, accepted).await? else {
+        return Ok(None);
+    };
+    let request = load_request(tx, owner, found.0).await?;
+    let revised = revised_ms(tx, owner, &request).await?;
+    let sent: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT json_extract(s.action_json,'$.text') FROM whatsapp_sends s
+         WHERE s.owner_id=?1 AND s.conversation_id=?2 AND s.created_ms BETWEEN ?3 AND ?4
+           AND EXISTS(SELECT 1 FROM whatsapp_send_attempts a JOIN whatsapp_send_evidence v ON v.attempt_id=a.attempt_id
+             WHERE a.send_id=s.send_id AND v.outcome IN ('accepted','delivered','read') AND v.observed_ms<=?4)
+         ORDER BY s.created_ms,s.sequence",
+    )
+    .bind(owner)
+    .bind(here)
+    .bind(revised)
+    .bind(accepted)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    // A long list goes out in parts.
+    let sent: Vec<&str> = sent.iter().flatten().map(String::as_str).collect();
+    let line = format!("{number} · ");
+    let mut lines = sent
+        .iter()
+        .flat_map(|text| text.lines())
+        .skip_while(|line| *line != goals::LIST_HEADER);
+    Ok(lines.any(|text| text.starts_with(&line)).then_some(found))
 }
 
 fn said(request: &LedgerRequest, words: &str, bare: bool) -> Option<Said> {
@@ -156,16 +261,46 @@ pub(super) fn refused(request: &LedgerRequest, words: &str) -> bool {
 pub(super) async fn bind(
     tx: &mut Transaction<'_, Sqlite>,
     candidate: &Candidate,
-    answer: Answer,
+    mut answer: Answer,
 ) -> Result<Link> {
-    match answer.one {
-        None => Ok(Link::unbound(MessageBinding::Ambiguous, None)),
-        Some((named, _, None)) => Ok(Link::unbound(
-            MessageBinding::Ambiguous,
-            Some(named.request),
-        )),
-        Some((named, _, Some(Said::Value(value)))) => apply(tx, candidate, named, value).await,
-        Some((named, request, Some(Said::Refused))) => close(tx, candidate, named, &request).await,
+    let unread = Ok(Link::unbound(MessageBinding::Ambiguous, None));
+    if answer.clear && answer.all.len() == 1 {
+        let one = answer.all.remove(0);
+        let request = one.named.request;
+        return match one.said {
+            Some(_) => record(tx, candidate, one).await,
+            None => Ok(Link::unbound(MessageBinding::Ambiguous, Some(request))),
+        };
+    }
+    if !answer.settles() {
+        return unread;
+    }
+    // All of them or none.
+    let mut point = Connection::begin(&mut **tx).await.map_err(unavailable)?;
+    let mut first = None;
+    for one in answer.all {
+        let link = record(&mut point, candidate, one).await?;
+        let refused: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ledger_responses WHERE id=? AND validation<>'accepted')",
+        )
+        .bind(link.response.map(|response| response.to_string()))
+        .fetch_one(&mut *point)
+        .await
+        .map_err(unavailable)?;
+        if refused || link.binding != MessageBinding::ExplicitRef {
+            point.rollback().await.map_err(unavailable)?;
+            return unread;
+        }
+        first.get_or_insert(link);
+    }
+    point.commit().await.map_err(unavailable)?;
+    first.map_or(unread, Ok)
+}
+
+async fn record(tx: &mut Transaction<'_, Sqlite>, candidate: &Candidate, one: One) -> Result<Link> {
+    match one.said {
+        Some(Said::Value(value)) => apply(tx, candidate, one.named, value).await,
+        _ => close(tx, candidate, one.named, &one.request).await,
     }
 }
 
@@ -196,19 +331,20 @@ pub(super) async fn close(
         return apply(tx, candidate, named, value).await;
     }
     let binding = MessageBinding::ExplicitRef;
+    let here = request.conversation_id.to_string() == candidate.conversation;
     let caller = Caller::Owner {
         owner: OwnerId(Uuid::parse_str(&candidate.owner).map_err(unavailable)?),
         channel: LedgerChannel::Whatsapp,
-        source_message: Some(candidate.message),
+        source_message: here.then_some(candidate.message),
         binding: Some(binding),
     };
     let envelope = LedgerCommandEnvelope {
-        command_id: format!("bind:{}", named.request),
+        command_id: format!("bind:{}:{}", named.request, candidate.message),
         command: LedgerCommand::RequestCancel(RequestCancel {
             request_id: request.id,
             reason: None,
             expected_request_revision: Some(named.revision),
         }),
     };
-    run(tx, named, binding, &caller, &envelope).await
+    run(tx, candidate, named, binding, &caller, &envelope).await
 }

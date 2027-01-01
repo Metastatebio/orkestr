@@ -68,10 +68,13 @@ noon) it is no longer sent and stays only in the app.
 At 18:00 in the zone of the same setting, Core writes a second short list into the same
 chat, also without an AI run: every open question with the name of its chat, the oldest
 first, then the blockers on you in chats without a question. After 12 lines it gives only
-the number of the others. Answer in the chat that asks, in your own words.
+the number of the others. A question has its number in front: answer with it in the chat of
+the list (`12 - …`, one line for each question) and the chat that asked goes on with the answer, or answer in that chat
+in your own words.
 
-It is sent at most once a day, and only when it says something the last list did not. In
-a list of more than 12, a changed number of the others counts too. Nothing open means no
+It is sent at most once a day, when it says something the last list did not, and every
+third day while a question is open. In a list of more than 12, a changed number of the
+others counts as new. Nothing open means no
 message. An answered or closed question is not listed; a goal that waits for a later date
 comes back on that date. If WhatsApp is down until 22:00, the list stays only in the app.
 If Core is down from 18:00 to 18:30, there is none that day.

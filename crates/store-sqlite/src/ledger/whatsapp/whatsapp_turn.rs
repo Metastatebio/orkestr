@@ -71,38 +71,65 @@ pub(crate) async fn answers_for_dispatch(
     bind_through(tx, owner, conversation, *through).await?;
     let mut answers = Vec::new();
     for (message, ..) in candidates {
-        let found: Option<(i64, String, String, String, Option<bool>)> = sqlx::query_as(
+        // One message can answer several questions: its link names the first.
+        let found: Vec<Found> = sqlx::query_as(
             "SELECT q.number,q.question,q.state,l.binding,
-               r.source_message_id=l.message_id AND r.channel='whatsapp' AND r.validation='accepted'
+               r.source_message_id=l.message_id AND r.channel='whatsapp' AND r.validation='accepted',
+               CASE WHEN q.conversation_id<>l.conversation_id THEN coalesce(d.name,'') END
              FROM ledger_message_links l
-             JOIN ledger_requests q ON q.id=l.request_id AND q.owner_id=l.owner_id
-             LEFT JOIN ledger_responses r ON r.id=l.response_id AND r.owner_id=l.owner_id
-             WHERE l.owner_id=? AND l.conversation_id=? AND l.message_id=?",
+             JOIN ledger_requests q ON q.owner_id=l.owner_id AND (q.id=l.request_id
+               OR l.binding='explicit_ref' AND (
+                 q.id IN (SELECT x.request_id FROM ledger_responses x WHERE x.owner_id=l.owner_id AND x.source_message_id=l.message_id)
+                 OR q.id IN (SELECT e.entity_id FROM ledger_events e WHERE e.owner_id=l.owner_id AND e.entity_id=q.id
+                   AND e.event='request.cancelled' AND e.command_id='bind:'||q.id||':'||l.message_id)))
+             LEFT JOIN conversation_directory d ON d.conversation_id=q.conversation_id AND d.owner_id=q.owner_id
+             LEFT JOIN ledger_responses r ON r.request_id=q.id AND r.owner_id=l.owner_id
+               AND (r.id=l.response_id OR r.source_message_id=l.message_id)
+             WHERE l.owner_id=? AND l.conversation_id=? AND l.message_id=?
+             GROUP BY q.id ORDER BY q.number",
         )
         .bind(owner)
         .bind(conversation)
         .bind(&message)
-        .fetch_optional(&mut **tx)
+        .fetch_all(&mut **tx)
         .await
         .map_err(unavailable)?;
-        let Some((number, question, state, binding, accepted)) = found else {
-            continue;
-        };
-        let note = match (accepted, state.as_str(), binding.as_str()) {
-            (Some(true), ..) => answered(number, &question),
-            (None, "cancelled", "explicit_ref") => {
-                let marker = marker(number, &question, "refused the question");
-                format!("{marker} It is closed: do not ask it again.]")
-            }
-            (None, "open", "ambiguous") => {
-                let marker = marker(number, &question, "is about the open question");
-                format!("{marker} Nothing is recorded yet: if it answers the question, record it.]")
-            }
-            _ => continue,
-        };
-        answers.push((message, note));
+        let notes: Vec<String> = found.iter().filter_map(note).collect();
+        if !notes.is_empty() {
+            answers.push((message, notes.join("\n")));
+        }
     }
     Ok(answers)
+}
+
+type Found = (i64, String, String, String, Option<bool>, Option<String>);
+
+/// What the agent reads about one question that the message names.
+fn note((number, question, state, binding, accepted, chat): &Found) -> Option<String> {
+    let elsewhere = chat.is_some();
+    let (state, rest) = match (accepted, state.as_str(), binding.as_str()) {
+        (Some(true), ..) if elsewhere => (
+            "answered",
+            "The answer is recorded and that chat goes on with it: do not do its work here.",
+        ),
+        (Some(true), ..) => return Some(answered(*number, question)),
+        (None, "cancelled", "explicit_ref") => {
+            ("refused the question", "It is closed: do not ask it again.")
+        }
+        (None, "open", "ambiguous") => (
+            "is about the open question",
+            "Nothing is recorded yet: if it answers the question, record it.",
+        ),
+        _ => return None,
+    };
+    let marker = marker(*number, question, state);
+    Some(match chat {
+        Some(chat) => {
+            let (marker, name) = (marker.trim_end_matches('.'), short_line(chat, 80));
+            format!("{marker} of the chat \u{201c}{name}\u{201d}. {rest}]")
+        }
+        None => format!("{marker} {rest}]"),
+    })
 }
 
 pub(crate) fn annotate(answers: &[(String, String)], message: &str, text: String) -> String {

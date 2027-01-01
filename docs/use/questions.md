@@ -174,7 +174,9 @@ context.
 The footer shows a question once per revision and never says how to word an
 answer. A message that starts with the number of an open question of its chat
 (`12 - …`, `12: …`, `#12 …`) answers it without a quote; `12 …` does so only
-with a plain yes, no or option. A refusal closes the question. Ranges, times and
+with a plain yes, no or option. A refusal closes the question. Several
+numbered lines are several answers, if every one names another open question that
+was shown in the chat and answers it clearly; else the agent reads the message. Ranges, times and
 figures (`12 people`, `12-15`, `12:30`) are ordinary text.
 A quoted “Why?” or “looks better” is discussion. Legacy unlinked information
 requests retain their existing answer handling.
