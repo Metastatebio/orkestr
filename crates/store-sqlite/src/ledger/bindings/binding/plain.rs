@@ -64,8 +64,8 @@ impl Answer {
 /// arrived, or a numbered line that is no clear answer leaves it to the agent.
 /// Several lines are several answers, each to a question shown here before; a
 /// line that says nothing clear, or has a wrong number, does not stop the others.
-/// Only a yes to an approval needs every other line to be clear: the line can be
-/// its condition.
+/// Only a yes to an approval needs every other line to be clear and to have a
+/// number: the line can be its condition.
 pub(super) async fn read(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
@@ -136,7 +136,7 @@ pub(super) async fn read(
                 said = None;
             }
         }
-        vague |= said.is_none() && !(asks && words.ends_with('?'));
+        vague |= words.contains('\n') || (said.is_none() && !(asks && words.ends_with('?')));
         // What he wrote below his question is not for the other chat.
         let asked = words.rfind('?').and_then(|last| {
             let end = words[last..].find('\n').map_or(words.len(), |at| last + at);

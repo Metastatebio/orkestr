@@ -613,7 +613,7 @@ async fn every_numbered_line_is_an_answer_of_its_own() {
     let open = ["open"; 3];
     for (words, expected) in [
         (
-            "137 - yes\n138 - b\n139 - by train\nwith 12 people",
+            "137 - yes\n138 - b\n139 - by train",
             ["satisfied", "satisfied", "satisfied"],
         ),
         ("137 no\n\n138 drop it", ["declined", "cancelled", "open"]),
@@ -659,6 +659,23 @@ async fn every_numbered_line_is_an_answer_of_its_own() {
             open,
         ),
         ("137 - yes\n23 - yes\nBoth only below 50 euros", open),
+        (
+            "137 - yes\n139 - by train\nBut both only below 50 euros",
+            ["open", "open", "satisfied"],
+        ),
+        (
+            "139 - by train\n\nBoth only below 50 euros\n137 - yes",
+            ["open", "open", "satisfied"],
+        ),
+        (
+            "137 - yes\n139 - by train\n12 people at most",
+            ["open", "open", "satisfied"],
+        ),
+        ("137 - yes\n138 - only below 50 euros\nok?", open),
+        (
+            "137 no\n139 - by train\nwith 12 people",
+            ["declined", "open", "satisfied"],
+        ),
         ("50 euros at most:\n137 - yes", open),
         ("50 - euros at most\n137 - yes", open),
         // A small letter after the hyphen: a compound.
