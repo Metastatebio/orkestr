@@ -2,11 +2,10 @@
 
 ## Purpose
 
-Builds and verifies release artifacts: directory package, OSS Docker image, desktop bundle and persistent service package.
+Builds and verifies release artifacts: the public Docker image, desktop bundle and persistent service package.
 
 ## Entry points
 
-- `package.py` (directory package) and `local/` (its launcher, install state and recovery)
 - `oss/build.py`, `oss/compose.yaml`
 - `candidate/receipt.py` (binds a server binary and a web build to one source commit)
 - `service/` (service package)
@@ -24,4 +23,4 @@ A push to `integration` that changes this directory runs the image, browser and 
 
 ## How to test
 
-`python3 -B -m unittest discover -s packaging/<subdir>/tests` (subdirs: `candidate`, `desktop`, `local`, `oss`, `service`)
+`python3 -B -m unittest discover -s packaging/<subdir>/tests` (subdirs: `candidate`, `desktop`, `oss`, `service`)
