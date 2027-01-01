@@ -36,9 +36,11 @@
   <section id="claude" hidden>
     <h2>Claude <span class="badge" id="claude-state"></span></h2>
     <div id="claude-start">
-      <p>Optional. Claude then also writes the quick replies. Do this before you activate the models; it cannot be added later yet.</p>
+      <p>Optional. You can then choose Claude for a chat. Do this before you activate the models; it cannot be added later yet.</p>
       <p>Sign in with Anthropic's own program, in a terminal on the computer that runs Orkestr:</p>
-      <pre id="claude-command">docker compose -f packaging/oss/compose.yaml exec orkestr orkestr-beta login claude</pre>
+      <pre id="claude-command">docker exec -it orkestr orkestr-beta login claude</pre>
+      <p>If you started Orkestr with Compose:</p>
+      <pre>docker compose -f packaging/oss/compose.yaml exec orkestr orkestr-beta login claude</pre>
       <p class="muted">The first time, this downloads Claude Code from Anthropic (about 110 MB). For a Console account (pay per use), add <span class="word">--console</span>. Orkestr does not see what you type there. This page notices when you are signed in.</p>
     </div>
   </section>

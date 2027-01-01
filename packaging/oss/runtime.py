@@ -243,7 +243,7 @@ def configure():
     require(browser['global_conversation_id'] == machine['global_conversation_id'], 'conversation identity mismatch')
     record_configuration(browser['owner_id'], browser['global_conversation_id'], machine['token'], claude)
     print('Owner scope verified. Providers: Codex' + (' and Claude.' if claude else
-          ' only (Claude not signed in; Fast uses Codex).'))
+          ' only (Claude not signed in).'))
     print('Orkestr activates the provider configuration automatically within a few seconds.')
 
 
@@ -295,7 +295,8 @@ def prepare(owner):
         except RuntimeError as error:
             # Its own folder: the next start tries again and then uses Claude.
             claude, name = False, name + '-without-claude'
-            print(str(error) + ' Orkestr starts with Codex only; restart it to try again.', file=sys.stderr, flush=True)
+            print(str(error) + ' Orkestr starts with Codex only; chats set to Claude do not answer '
+                  'until a restart gets it.', file=sys.stderr, flush=True)
     output = STATE / 'releases' / name
     if output.exists():
         # Ordinary protected manager verifies the closed inventory before import.
