@@ -28,6 +28,7 @@ mod numbered;
 mod plain;
 pub(super) use natural::discussion;
 pub(crate) use natural::on_admission;
+pub(super) use plain::PASSED_KEY;
 
 /// One owner message to consider.
 pub(super) struct Candidate {

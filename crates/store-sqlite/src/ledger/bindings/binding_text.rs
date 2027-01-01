@@ -230,13 +230,28 @@ pub(super) struct Lead<'a> {
     pub words: &'a str,
     /// Nothing but a space follows the number ("12 people", "12 yes").
     pub bare: bool,
+    /// A small letter follows the number and a hyphen ("12-page", "12-yes").
+    pub glued: bool,
     /// Written as `R-12`.
     pub reference: bool,
 }
 
-/// `12 - ...`, `12: ...`, `#12 ...` and `12 ...`. A range, a time, a
-/// compound or a decimal (`12-15`, `12 - 15`, `12:30`, `12-page`, `12.5`)
-/// starts with a figure, not with a number of a request.
+impl Lead<'_> {
+    /// Without an open question: still a line of its own, a wrong number for
+    /// one. Else ("12 people", "2 - the room") it belongs to the answer above,
+    /// so that no condition below a yes is lost.
+    pub(super) fn own_line(&self) -> bool {
+        let words = self.words.lines().next().unwrap_or_default();
+        self.number >= 10
+            && (!(self.bare || self.glued)
+                || dropped(words)
+                || approval_decision(words, self.number).is_some())
+    }
+}
+
+/// `12 - ...`, `12: ...`, `12 -> ...`, `12-We ...`, `#12 ...` and `12 ...`. A
+/// range, a time or a decimal (`12-15`, `12 - 15`, `12:30`, `12.5`) starts with
+/// a figure, not with a number of a request.
 fn lead(line: &str) -> Option<Lead<'_>> {
     let line = line.trim_start();
     let reference = line
@@ -256,11 +271,18 @@ fn lead(line: &str) -> Option<Lead<'_>> {
     let words = rest.trim_start();
     let spaced = words.len() < rest.len();
     let figure = |words: &str| words.starts_with(|ch: char| ch.is_ascii_digit());
-    let separated = if let Some(words) = words.strip_prefix(':') {
+    let mut glued = false;
+    let arrow = ["->", "=>", "\u{2013}>", "\u{2014}>", "\u{2192}"]
+        .iter()
+        .find_map(|arrow| words.strip_prefix(arrow));
+    let separated = if arrow.is_some() {
+        arrow
+    } else if let Some(words) = words.strip_prefix(':') {
         (!figure(words)).then_some(words)
     } else if let Some(words) = words.strip_prefix(['-', '–', '—']) {
-        ((spaced || words.starts_with(char::is_whitespace)) && !figure(words.trim_start()))
-            .then_some(words)
+        glued = !spaced && words.starts_with(char::is_lowercase);
+        let apart = spaced || words.starts_with(|c: char| c.is_whitespace() || c.is_alphabetic());
+        (apart && !figure(words.trim_start())).then_some(words)
     } else {
         None
     };
@@ -274,29 +296,18 @@ fn lead(line: &str) -> Option<Lead<'_>> {
         number,
         words,
         bare,
+        glued,
         reference,
     })
 }
 
-/// A line with a number in front that names no request (`12. ...`, `12) ...`).
-fn listed(line: &str) -> bool {
-    let rest = line.trim_start_matches(|ch: char| ch.is_ascii_digit());
-    let mut rest = rest.chars().peekable();
-    rest.peek().is_some()
-        && line.starts_with(|ch: char| ch.is_ascii_digit())
-        && matches!(rest.next(), Some('.' | ')' | ':' | '-' | '–' | '—'))
-        && !rest.next().is_some_and(|ch| ch.is_ascii_digit())
-}
-
 /// The plain request number the owner's words start with, and every later line
-/// with a number in front, each with where it starts. `None`: such a line that
-/// names no request. Empty unless the first words name one.
-pub(super) fn leads(text: &str) -> Vec<(usize, Option<Lead<'_>>)> {
+/// with one, each with where it starts. Empty unless the first words name one.
+pub(super) fn leads(text: &str) -> Vec<(usize, Lead<'_>)> {
     let mut leads = Vec::new();
     let mut start = 0;
     for line in text.split_inclusive('\n') {
-        let found = lead(&text[start..]).filter(|_| !line.trim().is_empty());
-        if found.is_some() || (!leads.is_empty() && listed(line.trim_start())) {
+        if let Some(found) = lead(&text[start..]).filter(|_| !line.trim().is_empty()) {
             leads.push((start, found));
         }
         start += line.len();

@@ -173,11 +173,14 @@ reference, or uses an explicit `Answer:` marker with its delivered question
 context.
 The footer shows a question once per revision and never says how to word an
 answer. A message that starts with the number of an open question of its chat
-(`12 - …`, `12: …`, `#12 …`) answers it without a quote; `12 …` does so only
-with a plain yes, no or option. A refusal closes the question. Several
-numbered lines are several answers, if every one names another open question that
-was shown in the chat and answers it clearly; else the agent reads the message. Ranges, times and
-figures (`12 people`, `12-15`, `12:30`) are ordinary text.
+(`12 - …`, `12: …`, `12 -> …`, `12-We …`, `#12 …`) answers it without a quote; `12 …`
+does so only with a plain yes, no or option. A refusal closes the question. Several
+numbered lines are several answers, each to an open question that was shown in the
+chat. A line that is no clear answer, or whose number is not open, records nothing and
+does not stop the others: the agent of the chat reads which lines are left. Ranges, times and
+figures (`12 people`, `12-15`, `12:30`) are ordinary text. A question back (`12 - is it
+ready?`) is never an answer: about a question of another chat, that chat gets the words
+and the question stays open.
 A quoted “Why?” or “looks better” is discussion. Legacy unlinked information
 requests retain their existing answer handling.
 

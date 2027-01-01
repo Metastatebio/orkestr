@@ -4,6 +4,7 @@
 use super::super::bind_answer::{quotes, revised_ms, shown};
 use super::super::binding_text::{answer_text, dropped, leads};
 use super::*;
+use orkestr_v2_contracts::{InputAuthor, MessageInput};
 
 /// What the words after the number say.
 enum Said {
@@ -17,26 +18,30 @@ struct One {
     named: Named,
     request: Box<LedgerRequest>,
     said: Option<Said>,
+    /// A question back about the question of another chat.
+    asks: Option<String>,
 }
 
 pub(super) struct Answer {
     /// In the order of his lines.
     all: Vec<One>,
-    /// Every number in front of a line is one of these questions, once.
+    /// The message is one line for one question, and names no other.
+    single: bool,
     clear: bool,
 }
 
 impl Answer {
-    /// The binder records it without the agent.
+    /// The binder records at least one answer without the agent.
     pub(super) fn settles(&self) -> bool {
-        self.clear && self.all.iter().all(|one| one.said.is_some())
+        self.clear && self.all.iter().any(|one| one.said.is_some())
     }
 }
 
-/// `None`: the words do not start with the number of an open question.
+/// `None`: the words do not start with a number, or name no open question.
 /// A quote of something else, a yes to an approval whose current text had not
 /// arrived, or a numbered line that is no clear answer leaves it to the agent.
-/// Several lines are several answers, each to a question shown here before.
+/// Several lines are several answers, each to a question shown here before; a
+/// line that says nothing clear, or has a wrong number, does not stop the others.
 pub(super) async fn read(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
@@ -51,33 +56,26 @@ pub(super) async fn read(
         .and_then(ReplyContext::quote_ref)
         .filter(|quote| quote.is_own_reply && !quote.unavailable)
         .map(|quote| unclipped_quote(&quote.text));
-    let mut clear = true;
-    let mut found = Vec::new();
-    for (start, lead) in leads(text) {
-        let question = match &lead {
-            Some(lead) => open(tx, owner, conversation, lead.number, accepted).await?,
-            None => None,
-        };
-        match (lead, question) {
-            (Some(lead), Some(question)) => found.push((start, lead, question)),
-            _ if found.is_empty() => return Ok(None),
-            // Also "12 people" below an answer: the agent reads what it means.
-            _ => clear = false,
+    let leads = leads(text);
+    if leads.len() > REFS_MAX {
+        return Ok(None);
+    }
+    let mut lines = Vec::new();
+    for (start, lead) in leads {
+        let question = open(tx, owner, conversation, lead.number, accepted).await?;
+        if question.is_some() || lines.is_empty() || lead.own_line() {
+            lines.push((start, lead, question));
         }
     }
-    let Some((_, first, question)) = found.first() else {
-        return Ok(None);
-    };
-    let several = found.len() > 1;
-    if !several && first.reference && question.here {
-        return Ok(None);
-    }
-    let numbers: Vec<i64> = found.iter().map(|(_, lead, _)| lead.number).collect();
-    clear &= request_numbers(text).iter().all(|n| numbers.contains(n))
-        && (1..numbers.len()).all(|at| !numbers[..at].contains(&numbers[at]));
-    let ends: Vec<usize> = found.iter().skip(1).map(|(start, ..)| *start).collect();
+    let several = lines.len() > 1;
+    let numbers: Vec<i64> = lines.iter().map(|(_, lead, _)| lead.number).collect();
+    let ends: Vec<usize> = lines.iter().skip(1).map(|(start, ..)| *start).collect();
+    let mut clear = true;
     let mut all = Vec::new();
-    for (at, (_, lead, question)) in found.into_iter().enumerate() {
+    for (at, (_, lead, question)) in lines.into_iter().enumerate() {
+        let Some(question) = question else {
+            continue;
+        };
         let Question {
             request,
             revision,
@@ -86,14 +84,21 @@ pub(super) async fn read(
         let end = ends.get(at).copied().unwrap_or(text.len());
         let begin = lead.words.as_ptr() as usize - text.as_ptr() as usize;
         // A number alone on its line: its words would be those of the next line.
-        let words = text.get(begin..end).unwrap_or_default();
-        let mut said = said(&request, words.trim(), lead.bare);
+        let words = text.get(begin..end).unwrap_or_default().trim();
+        let bare = lead.bare || (lead.glued && !several);
+        let mut said = said(&request, words, bare);
         // "12 people" is a figure, "12 yes" an answer.
-        if at == 0 && lead.bare && said.is_none() {
+        if !several && ((bare && said.is_none()) || (lead.reference && here)) {
             return Ok(None);
         }
+        let mut asks = !here && said.is_none() && words.contains('?');
+        let other = |n: &i64| *n != lead.number;
+        let twice = numbers.iter().filter(|n| !other(n)).count() > 1;
+        if twice || request_numbers(words).iter().any(other) {
+            (said, asks, clear) = (None, false, several);
+        }
         if let Some(quote) = quote.filter(|quote| !quotes(quote, &request) && !list(quote)) {
-            said = None;
+            (said, asks) = (None, false);
             clear &= request_numbers(quote).is_empty();
         }
         let approves = matches!(
@@ -122,9 +127,14 @@ pub(super) async fn read(
             named,
             request,
             said,
+            asks: asks.then(|| answer_text(words)).flatten(),
         });
     }
-    Ok(Some(Answer { all, clear }))
+    Ok((!all.is_empty()).then_some(Answer {
+        all,
+        single: !several,
+        clear,
+    }))
 }
 
 /// Whether a quote of Core's message is the daily list. WhatsApp quotes it with the
@@ -272,43 +282,101 @@ pub(super) fn refused(request: &LedgerRequest, words: &str) -> bool {
         }
 }
 
+/// Record each clear answer and hand each question back to the chat that asked.
+/// The link names the first answer, else the first question that stays open.
 pub(super) async fn bind(
     tx: &mut Transaction<'_, Sqlite>,
     candidate: &Candidate,
-    mut answer: Answer,
+    answer: Answer,
 ) -> Result<Link> {
-    let unread = Ok(Link::unbound(MessageBinding::Ambiguous, None));
-    if answer.clear && answer.all.len() == 1 {
-        let one = answer.all.remove(0);
-        let request = one.named.request;
-        return match one.said {
-            Some(_) => record(tx, candidate, one).await,
-            None => Ok(Link::unbound(MessageBinding::Ambiguous, Some(request))),
-        };
+    if !answer.clear {
+        return Ok(Link::unbound(MessageBinding::Ambiguous, None));
     }
-    if !answer.settles() {
-        return unread;
-    }
-    // All of them or none.
-    let mut point = Connection::begin(&mut **tx).await.map_err(unavailable)?;
-    let mut first = None;
+    let (mut recorded, mut left) = (None, None);
     for one in answer.all {
-        let link = record(&mut point, candidate, one).await?;
-        let refused: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM ledger_responses WHERE id=? AND validation<>'accepted')",
-        )
-        .bind(link.response.map(|response| response.to_string()))
-        .fetch_one(&mut *point)
-        .await
-        .map_err(unavailable)?;
-        if refused || link.binding != MessageBinding::ExplicitRef {
-            point.rollback().await.map_err(unavailable)?;
-            return unread;
+        let request = one.named.request;
+        if let Some(words) = &one.asks {
+            pass_on(tx, candidate, &one.request, words).await?;
         }
-        first.get_or_insert(link);
+        if one.said.is_some() {
+            let mut point = Connection::begin(&mut **tx).await.map_err(unavailable)?;
+            let link = record(&mut point, candidate, one).await?;
+            let refused: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM ledger_responses WHERE id=? AND validation<>'accepted')",
+            )
+            .bind(link.response.map(|response| response.to_string()))
+            .fetch_one(&mut *point)
+            .await
+            .map_err(unavailable)?;
+            if answer.single || (!refused && link.binding == MessageBinding::ExplicitRef) {
+                point.commit().await.map_err(unavailable)?;
+                recorded.get_or_insert(link);
+                continue;
+            }
+            point.rollback().await.map_err(unavailable)?;
+        }
+        left.get_or_insert(request);
     }
-    point.commit().await.map_err(unavailable)?;
-    first.map_or(unread, Ok)
+    Ok(recorded.unwrap_or_else(|| Link::unbound(MessageBinding::Ambiguous, left)))
+}
+
+/// The key of the input with the owner's words about a question of another chat.
+pub(in crate::ledger) const PASSED_KEY: &str = "ledger-word:";
+
+/// Hand the owner's question back to the chat that asked, as its input. It
+/// answers nothing. An input that can't be queued is left to the agent here.
+async fn pass_on(
+    tx: &mut Transaction<'_, Sqlite>,
+    candidate: &Candidate,
+    request: &LedgerRequest,
+    words: &str,
+) -> Result<()> {
+    use crate::intake::{admit_with_request_source_in, IntakeRoute};
+    use orkestr_v2_application::StoreError;
+    let owner = OwnerId(Uuid::parse_str(&candidate.owner).map_err(unavailable)?);
+    let chat = ConversationId(request.conversation_id);
+    let input = MessageInput {
+        client_message_id: format!("{PASSED_KEY}{}:{}", candidate.message, request.id),
+        text: format!(
+            "[Task ledger] The owner asks about {} (revision {}): {words}\n\n\
+             This is no answer: nothing is recorded and the question stays open. \
+             Reply to him in this chat.",
+            request.short_ref, request.revision
+        ),
+    };
+    let mut point = Connection::begin(&mut **tx).await.map_err(unavailable)?;
+    let author = Some(InputAuthor::Owner);
+    let route = IntakeRoute::Internal;
+    let admitted = admit_with_request_source_in(
+        &mut point, &owner, &chat, &input, None, None, None, author, None, None, false, route, None,
+    )
+    .await;
+    let queued = match admitted {
+        Ok(admission) if !admission.duplicate => {
+            let receipt = &admission.receipt;
+            crate::source_continuation::enqueue(&mut point, &owner, &chat, &input, receipt)
+                .await
+                .map(|()| receipt.message_id.to_string())
+        }
+        Ok(_) => Err(StoreError::Conflict),
+        Err(error) => Err(error),
+    };
+    match queued {
+        Ok(message) => {
+            // The binder must not read it as a new reply of the owner.
+            sqlx::query("INSERT INTO ledger_message_links(owner_id,message_id,conversation_id,binding,considered_ms) VALUES(?,?,?,'none',?)")
+                .bind(&candidate.owner)
+                .bind(message)
+                .bind(chat.to_string())
+                .bind(now_ms())
+                .execute(&mut *point)
+                .await
+                .map_err(unavailable)?;
+            point.commit().await.map_err(unavailable)
+        }
+        Err(StoreError::Unavailable) => Err(ResourceError::Unavailable),
+        Err(_) => point.rollback().await.map_err(unavailable),
+    }
 }
 
 async fn record(tx: &mut Transaction<'_, Sqlite>, candidate: &Candidate, one: One) -> Result<Link> {
