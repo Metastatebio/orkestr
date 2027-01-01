@@ -1,7 +1,7 @@
 // CI-only: the first page without models, then the real setup page files with
 // synthetic replies. The setup service behind them is covered by the image CI.
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {mkdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import puppeteer from 'puppeteer';
 import {startMock, A} from '../mocks/workspace-mock.mjs';
@@ -42,12 +42,16 @@ try {
         for (const [width, height] of sizes) {
             await page.setViewport({width, height});
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${name} scrolls sideways at ${width}`);
-            if (process.env.SCREENSHOT_DIR) await page.screenshot({path:join(process.env.SCREENSHOT_DIR, `${name}-${width}.png`), fullPage:true});
+            if (process.env.SCREENSHOT_DIR) {
+                await mkdir(process.env.SCREENSHOT_DIR, {recursive:true});
+                await page.screenshot({path:join(process.env.SCREENSHOT_DIR, `${name}-${width}.png`), fullPage:true});
+            }
             seen.push(await page.evaluate(() => {
                 const card = document.querySelector('.first-step, #codex').getBoundingClientRect();
                 const title = document.createRange();
-                title.selectNodeContents(document.querySelector('.app-brand') ?? document.querySelector('body > header'));
-                return {left:Math.round(card.left), width:Math.round(card.width), title:Math.round(title.getBoundingClientRect().left)};
+                const name = document.querySelector('.app-brand') ?? document.querySelector('body > header');
+                title.selectNodeContents(name);
+                return {shown:name.offsetWidth > 20, left:Math.round(card.left), width:Math.round(card.width), title:Math.round(title.getBoundingClientRect().left)};
             }));
         }
         return seen;
@@ -55,7 +59,7 @@ try {
     await page.goto(origin, {waitUntil:'networkidle2'});
     await page.waitForSelector('#connect-models');
     const first = await look('first-page');
-    for (const place of first) assert.ok(place.title >= 8, `The name touches the edge: ${place.title}px`);
+    for (const place of first) assert.ok(place.shown && place.title >= 8, `The name is hidden or touches the edge: ${JSON.stringify(place)}`);
     await page.click('#connect-models');
     await page.waitForSelector('#claude:not([hidden])');
     assert.deepEqual(await look('setup-page'), first, 'The setup page has the same width and title place as the first page');
