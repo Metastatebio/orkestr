@@ -445,6 +445,67 @@ async fn a_number_from_the_daily_list_answers_the_chat_that_asked() {
 }
 
 #[tokio::test]
+async fn a_quote_of_the_list_as_whatsapp_shows_it_keeps_the_answer() {
+    // The old and the new form; the quote is cut before the question.
+    let old = LIST;
+    let new = "*Waiting for you*\n\n136 \u{b7} Other: Which day?\n\n137 \u{b7} Chat: Which value?\n\nPut the number in front of your answer.";
+    for (list, quote, words, state) in [
+        (
+            old,
+            "helper: *Waiting for you*\n121 \u{b7} Other: Which day\u{2026}",
+            "137 - yes",
+            "satisfied",
+        ),
+        (
+            new,
+            "helper: *Waiting for you*\n\n136 \u{b7} Other: Which\u{2026}",
+            "137 - yes",
+            "satisfied",
+        ),
+        (
+            new,
+            "*Waiting for you*\n\n136 \u{b7} Other: Which\u{2026}",
+            "137 yes",
+            "satisfied",
+        ),
+        // Not the title of the list.
+        (
+            new,
+            "helper: Nobody is Waiting for you\n136",
+            "137 - yes",
+            "open",
+        ),
+        (
+            new,
+            "helper: Done.\n*Waiting for you*\n136",
+            "137 - yes",
+            "open",
+        ),
+    ] {
+        let mut lab = Lab::new().await;
+        numbered(&lab, approval("send", None, 'a')).await;
+        let other = list_chat(&lab, list).await;
+        let asked = std::mem::replace(&mut lab.c, other);
+        let message = quoting(&lab, "m", words, quote, true).await;
+        native(&lab, message).await;
+        pass(lab.store()).await;
+        assert_eq!(outcome(&lab).await.0, state, "{quote}");
+        lab.c = asked;
+        lab.finish().await;
+    }
+    // The same for a question of the chat in which the list arrives.
+    let lab = Lab::new().await;
+    numbered(&lab, approval("send", None, 'a')).await;
+    arrived(&lab).await;
+    let quote = "helper: *Waiting for you*\n\n136 \u{b7} Other: Which\u{2026}";
+    let message = quoting(&lab, "m", "137 yes", quote, true).await;
+    native(&lab, message).await;
+    pass(lab.store()).await;
+    assert_eq!(outcome(&lab).await.0, "satisfied");
+    lab.finish().await;
+}
+
+#[tokio::test]
 async fn a_number_answers_another_chat_only_where_its_list_arrived() {
     for (list, text) in [
         ("Hello", "137 - by train"),

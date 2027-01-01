@@ -66,7 +66,8 @@ pub(crate) async fn draft_needs_you(
     if written(c, &owner, &key).await? {
         return Ok(None);
     }
-    let items = open(c, &owner, now).await?;
+    let mut items = open(c, &owner, now).await?;
+    shorten(c, &owner, setting, &mut items).await?;
     let Some(text) = compose(&items, list_link)? else {
         return Ok(None);
     };
@@ -160,6 +161,54 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<Item>> {
     Ok(items)
 }
 
+/// The name of a chat without the prefix of the replies in front ("name:" and "name-chat").
+fn short_name<'a>(name: &'a str, prefix: &str) -> &'a str {
+    let rest = name
+        .split_at_checked(prefix.len())
+        .filter(|(start, _)| start.eq_ignore_ascii_case(prefix))
+        .and_then(|(_, rest)| rest.strip_prefix('-'));
+    rest.filter(|rest| !rest.trim().is_empty()).unwrap_or(name)
+}
+
+/// Chats are often named after the assistant, as the replies on WhatsApp are. The list
+/// leaves that out where the rest still means one chat of the owner.
+async fn shorten(
+    c: &mut Conn,
+    owner: &str,
+    setting: &WeeklyOverview,
+    items: &mut [Item],
+) -> Result<()> {
+    let prefix: Option<String> = sqlx::query_scalar(
+        "SELECT reply_prefix FROM whatsapp_egress_policies
+         WHERE owner_id=? AND conversation_id=? AND reply_prefix IS NOT NULL
+         ORDER BY updated_ms DESC,binding_id LIMIT 1",
+    )
+    .bind(owner)
+    .bind(setting.conversation.to_string())
+    .fetch_optional(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let prefix = prefix.unwrap_or_default();
+    let prefix = prefix.trim().trim_end_matches(':');
+    if prefix.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM conversation_directory WHERE owner_id=?")
+            .bind(owner)
+            .fetch_all(c)
+            .await
+            .map_err(unavailable)?;
+    let folded = |name: &str| short_name(name, prefix).to_lowercase();
+    for item in items {
+        let name = folded(&item.chat);
+        if names.iter().filter(|other| folded(other) == name).count() == 1 {
+            item.chat = short_name(&item.chat, prefix).to_owned();
+        }
+    }
+    Ok(())
+}
+
 /// `None` when nothing is open.
 fn compose(items: &[Item], list_link: &str) -> Result<Option<String>> {
     if items.is_empty() {
@@ -175,13 +224,18 @@ fn compose(items: &[Item], list_link: &str) -> Result<Option<String>> {
     if items.len() > NAMED {
         lines.push(format!("+{} more", items.len() - NAMED));
     }
-    let numbered = named.iter().any(|item| item.number.is_some());
-    let place = if numbered { "here by number, or " } else { "" };
-    lines.push(format!(
-        "Answer {place}in that chat in your own words. A clear yes is enough."
-    ));
-    lines.push(format!("List: {list_link}"));
-    let text = lines.join("\n");
+    let numbered = named.iter().filter(|item| item.number.is_some()).count();
+    // Each on its own line: a list that only got shorter says nothing new.
+    let mut how = String::new();
+    if numbered > 0 {
+        how.push_str("Put the number in front of your answer. Several at once is fine.\n");
+    }
+    if numbered < named.len() {
+        how.push_str("Answer a line without a number in its chat.\n");
+    }
+    lines.push(format!("{how}List: {list_link}"));
+    // A blank line between the questions, for a phone.
+    let text = lines.join("\n\n");
     orkestr_v2_contracts::valid_post_text(&text)
         .then_some(Some(text))
         .ok_or(ResourceError::Invalid)

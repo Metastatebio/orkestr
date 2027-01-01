@@ -92,10 +92,6 @@ pub(super) async fn read(
         if at == 0 && lead.bare && said.is_none() {
             return Ok(None);
         }
-        let list = |quote: &str| {
-            let header = goals::LIST_HEADER.trim_matches('*');
-            !here && quote.trim_start_matches('*').starts_with(header)
-        };
         if let Some(quote) = quote.filter(|quote| !quotes(quote, &request) && !list(quote)) {
             said = None;
             clear &= request_numbers(quote).is_empty();
@@ -129,6 +125,17 @@ pub(super) async fn read(
         });
     }
     Ok(Some(Answer { all, clear }))
+}
+
+/// Whether a quote of Core's message is the daily list. WhatsApp quotes it with the
+/// prefix of the chat's replies in front of the title ("name: *Waiting for you*").
+fn list(quote: &str) -> bool {
+    let title = quote.lines().next().unwrap_or_default();
+    title
+        .trim_end_matches(['*', ' '])
+        .strip_suffix(goals::LIST_HEADER.trim_matches('*'))
+        .map(|before| before.trim_matches(['*', ' ']))
+        .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with(':'))
 }
 
 /// An open question that a number in this chat means.
