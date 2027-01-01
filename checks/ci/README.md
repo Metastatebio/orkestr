@@ -6,6 +6,7 @@
 - `check_boundaries.py`: which crate may use which.
 - `ci_test_shards.py`, `ci_test_weights.json`: split of the Rust tests over the runners.
 - `ci_lifetime_namespace.py`, `probe_lifetime_namespaces.py`: let the test runner contain agent processes.
+- `install_namespace_packages.sh`: the packages for these tests, with a time limit and three tries.
 - `browser-dependencies/`: pinned npm packages, installed without their scripts.
 
 The push paths of the browser workflow cover the same files as the image and
