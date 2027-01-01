@@ -69,8 +69,14 @@ details[open] > summary { margin-bottom: .4rem; }
 .build-badge-details p { margin: .5rem 0; }
 @media (max-width: 600px) { .build-badge-source { display: none; } }
 .app-notice { padding: .6rem 1rem; color: var(--muted); }
-.app-shell > form { width: min(28rem, calc(100% - 2rem)); padding: 1.5rem; margin: 2rem auto; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-.app-shell > form > * + * { margin-top: .7rem; }
+.app-shell > form, .first-step { width: min(28rem, calc(100% - 2rem)); padding: 1.5rem; margin: 2rem auto; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.app-shell > form > * + *, .first-step > * + * { margin-top: .7rem; }
+.app-shell > form > button + button { margin-left: .5rem; }
+.first-step { line-height: 1.5; }
+.first-step .muted { color: var(--muted); }
+.first-step-go { display: block; padding: .7rem 1rem; border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-contrast); font-weight: 600; text-align: center; text-decoration: none; }
+.first-step-go:hover { background: var(--accent-strong); }
+.first-step .install-hint { margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .9rem; }
 
 /* Sidebar: messaging-style chat list */
 .conversation-sidebar { min-height: 0; display: flex; flex-direction: column; gap: .55rem; padding: .85rem .55rem; background: var(--surface); border-right: 1px solid var(--border); overflow: auto; }
