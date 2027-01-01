@@ -198,7 +198,7 @@ export async function operatorAlerts({ page, state, origin, phone }) {
     const on = { ...first, fixing: { id: B, title: 'Operations' } };
     const named = { ...nonAction, name: 'named', id: 'named', named: { id: A, title: 'Main chat' } };
     publish({ alerts: [on, info, nonAction, named, resolved], totals: { firing_action: 1, firing: 3, resolved: 1 }, truncated: false, seen: now });
-    await page.waitForSelector('.inbox-fixing');
+    await page.waitForFunction(() => document.querySelectorAll('.inbox-fixing').length === 3);
     assert.deepEqual((await page.$$eval('.inbox-fixing', nodes => nodes.map(node => node.textContent))).sort(),
       ['Being fixed by Operations', 'Main chat takes care of it', 'Nobody is on it yet']);
     assert.equal(await page.evaluate(() => globalThis.syntheticAlertExecuted), undefined);
