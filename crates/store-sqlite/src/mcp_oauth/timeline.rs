@@ -60,6 +60,8 @@ enum Pick {
     Newest,
     /// Those behind `?3`, oldest first; a comment's place is `?3` and `?5`.
     After,
+    /// Those in front of `?3`, newest first; a comment's place is `?3` and `?5`.
+    Before,
     /// The one with the id `?3`.
     Id,
 }
@@ -78,6 +80,7 @@ fn sql(part: Part, pick: Pick, for_chat: bool) -> String {
     let by = |place: &str, id: &str| match pick {
         Pick::Newest => format!("1 ORDER BY {place} DESC LIMIT ?4"),
         Pick::After => format!("{place}>?3 ORDER BY {place} LIMIT ?4"),
+        Pick::Before => format!("{place}<?3 ORDER BY {place} DESC LIMIT ?4"),
         Pick::Id => format!("{id}=?3 LIMIT ?4"),
     };
     match part {
@@ -145,6 +148,10 @@ fn sql(part: Part, pick: Pick, for_chat: bool) -> String {
                 Pick::After => {
                     "(c.created_at_ms,c.message_id)>(?3,?5)
                      ORDER BY c.created_at_ms,c.message_id LIMIT ?4"
+                }
+                Pick::Before => {
+                    "(c.created_at_ms,c.message_id)<(?3,?5)
+                     ORDER BY c.created_at_ms DESC,c.message_id DESC LIMIT ?4"
                 }
                 Pick::Id => "c.message_id=?3 LIMIT ?4",
             }
@@ -227,7 +234,7 @@ impl Timeline<'_> {
             .bind(limit);
         let query = match (part, pick) {
             (Part::Archive, _) => query.bind(self.archive),
-            (Part::Comments, Pick::After) => query.bind(id.to_owned()),
+            (Part::Comments, Pick::After | Pick::Before) => query.bind(id.to_owned()),
             _ => query,
         };
         let rows = query.fetch_all(conn).await.map_err(|_| FAILED)?;
@@ -235,7 +242,7 @@ impl Timeline<'_> {
             .into_iter()
             .map(|row| entry(part, row))
             .collect::<ToolResult<Vec<_>>>()?;
-        if matches!(pick, Pick::Newest) {
+        if matches!(pick, Pick::Newest | Pick::Before) {
             entries.reverse();
         }
         Ok(entries)
@@ -269,7 +276,46 @@ impl Timeline<'_> {
         let comments = self
             .part(conn, Part::Comments, Pick::Newest, 0, limit, "")
             .await?;
-        let mut native = merged(events, comments);
+        self.with_archive(conn, merged(events, comments), limit)
+            .await
+    }
+
+    /// At most `limit` entries in front of the entry `id`, oldest first; none
+    /// when the timeline has no such entry.
+    pub async fn before(
+        &self,
+        conn: &mut SqliteConnection,
+        id: &str,
+        limit: i64,
+    ) -> ToolResult<Option<Vec<Entry>>> {
+        let Some(place) = self.find(conn, id).await? else {
+            return Ok(None);
+        };
+        let (sequence, ms, comment) = match place {
+            Place::Archive(position) => {
+                let page = self.part(conn, Part::Archive, Pick::Before, position, limit, "");
+                return page.await.map(Some);
+            }
+            // A comment of the event's own moment stands behind the event.
+            Place::Event { sequence, ms } => (sequence, ms, String::new()),
+            Place::Comment { ms, id } => (self.last_event(conn, ms).await? + 1, ms, id),
+        };
+        let events = self.events(conn, Pick::Before, sequence, limit).await?;
+        let comments = self
+            .part(conn, Part::Comments, Pick::Before, ms, limit, &comment)
+            .await?;
+        let page = self.with_archive(conn, merged(events, comments), limit);
+        page.await.map(Some)
+    }
+
+    /// The last `limit` of `native`, with the end of the archive in front while
+    /// there is room.
+    async fn with_archive(
+        &self,
+        conn: &mut SqliteConnection,
+        mut native: Vec<Entry>,
+        limit: i64,
+    ) -> ToolResult<Vec<Entry>> {
         native.drain(..native.len().saturating_sub(limit as usize));
         let left = limit - native.len() as i64;
         if left == 0 {

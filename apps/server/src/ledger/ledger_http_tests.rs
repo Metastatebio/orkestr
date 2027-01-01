@@ -70,7 +70,7 @@ fn respond(command_id: &str, request: &str, revision: i64, text: &str) -> String
     .to_string()
 }
 
-async fn grant_header(case: &Case) -> String {
+pub(crate) async fn grant_header(case: &Case) -> String {
     let (status, issued) = send(
         &case.state,
         "PUT",
@@ -87,7 +87,7 @@ async fn grant_header(case: &Case) -> String {
     )
 }
 
-async fn enroll(case: &Case) {
+pub(crate) async fn enroll(case: &Case) {
     let owner = case.state.store.credentials("synthetic-owner").await;
     let browser_session = format!("browser:{}", case.cookie);
     case.state
@@ -318,6 +318,81 @@ async fn an_agent_request_is_answered_once_by_the_owner_and_replays_its_receipt(
     .await;
     assert_eq!(status, 200);
     assert!(events["events"].as_array().unwrap().len() >= 4);
+}
+
+/// The phone app answers on the website's route. A double tap and a retry after
+/// a lost reply carry the same command id.
+#[tokio::test]
+async fn one_tap_in_the_app_answers_one_question_once() {
+    let case = fixture::running().await;
+    let grant = grant_header(&case).await;
+    enroll(&case).await;
+    let agent = case.path("/ledger/commands");
+    let (_, created) = send(&case.state, "POST", &agent, &[&grant], &task_create("a-1")).await;
+    let task = created["task"]["id"].as_str().unwrap();
+    let mut asked = Vec::new();
+    for key in ["first", "second"] {
+        // Core keeps one question of the same words only once.
+        let body = request_open(key, task, key).replace("legal", key);
+        let (status, opened) = send(&case.state, "POST", &agent, &[&grant], &body).await;
+        assert_eq!(status, 201, "{opened}");
+        asked.push(opened["request"]["id"].as_str().unwrap().to_owned());
+    }
+    let app = "f".repeat(64);
+    let store = &case.state.store;
+    let owner = store.credentials("synthetic-owner").await.unwrap().unwrap();
+    store
+        .save_verified_device_session(
+            &format!("browser:{app}"),
+            &owner.0,
+            &owner.1,
+            "Orkestr app on iPhone",
+            orkestr_v2_store_sqlite::browser_devices::DevicePolicy::APP,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let headers = browser_session(&app);
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    let path = "/api/v2/ledger/commands";
+    let tap = respond("app-1", &asked[1], 1, "Main street 1");
+    let tap = || send(&case.state, "POST", path, &headers, &tap);
+
+    let (one, two, three) = tokio::join!(tap(), tap(), tap());
+    let late = tap().await;
+    let mut statuses = [one.0, two.0, three.0, late.0];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 200, 200, 201]);
+    for (_, receipt) in [&one, &two, &three, &late] {
+        assert_eq!(receipt["applied"], true, "{receipt}");
+        assert_eq!(receipt["request"]["id"], asked[1]);
+        assert_eq!(receipt["response"], one.1["response"]);
+        assert_eq!(receipt["continuation"], one.1["continuation"]);
+    }
+    assert_ne!(asked[0], asked[1]);
+    // Another button of the same card, later: the first answer stays.
+    let other = respond("app-2", &asked[1], 1, "Other street 2");
+    let (_, other) = send(&case.state, "POST", path, &headers, &other).await;
+    assert_eq!(other["applied"], false, "{other}");
+
+    let detail = format!("/api/v2/ledger/tasks/{task}");
+    let (_, detail) = send(&case.state, "GET", &detail, &headers[..1], "").await;
+    let states: Vec<_> = (detail["requests"].as_array().unwrap().iter())
+        .map(|request| {
+            (
+                &request["id"],
+                &request["state"],
+                &request["answer"]["value"],
+            )
+        })
+        .collect();
+    let answer = json!({"kind": "text", "text": "Main street 1"});
+    assert_eq!(states.len(), 2);
+    assert!(states.contains(&(&json!(asked[0]), &json!("open"), &Value::Null)));
+    assert!(states.contains(&(&json!(asked[1]), &json!("satisfied"), &answer)));
+    let accepted = (detail["responses"].as_array().unwrap().iter())
+        .filter(|response| response["validation"] == "accepted");
+    assert_eq!(accepted.count(), 1);
 }
 
 #[tokio::test]

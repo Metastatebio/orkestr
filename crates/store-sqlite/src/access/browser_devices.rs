@@ -1,6 +1,6 @@
 //! Remembered browser devices (app lane A2): an opt-in sign-in that lasts longer
 //! than the fixed browser session, renews while used, stops at a hard cap, and
-//! can be listed and revoked. The token itself only ever exists in the
+//! can be listed and revoked. The phone app's device has no such end while used. The token itself only ever exists in the
 //! HttpOnly cookie; this module stores its SHA-256 like every session.
 use crate::{db, digest, Result, Store};
 use orkestr_v2_contracts::OwnerId;
@@ -24,6 +24,14 @@ impl Default for DevicePolicy {
     }
 }
 impl DevicePolicy {
+    /// The phone app: signed in as long as it is used. It ends after 400 days
+    /// without use, or when the device is revoked or the password changes.
+    pub const APP: Self = Self {
+        sliding_secs: 400 * 86_400,
+        hard_cap_secs: 100 * 365 * 86_400,
+        renew_after_secs: 3_600,
+    };
+
     /// A usable policy: at least an hour, a cap no shorter than the sliding
     /// window, and a renewal interval inside it.
     pub fn validated(self) -> Option<Self> {
@@ -138,7 +146,8 @@ impl Store {
 
     /// Seconds the cookie may live from now, for a live remembered session.
     /// Renews the session and its device to the sliding window (never past the
-    /// hard cap) when the device was last seen at least `renew_after_secs` ago. `None` for a session without a device, or one that ended.
+    /// hard cap) when the device was last seen at least `renew_after_secs` ago.
+    /// A device of the phone app keeps its own policy; its cap tells it apart. `None` for a session without a device, or one that ended.
     pub async fn renew_device_session(
         &self,
         token: &str,
@@ -148,14 +157,14 @@ impl Store {
             .validated()
             .ok_or_else(|| db("invalid device policy"))?;
         const LIVE: &str = "SELECT l.device_id, s.expires_at-unixepoch(),
-               d.last_seen_at <= unixepoch()-? FROM auth_sessions s
+               d.last_seen_at <= unixepoch()-?, d.hard_expires_at-d.created_at FROM auth_sessions s
              JOIN browser_device_sessions l ON l.token_hash=s.token_hash
              JOIN browser_devices d ON d.id=l.device_id AND d.owner_id=s.owner_id
              WHERE s.token_hash=? AND s.kind='browser' AND s.expires_at>unixepoch()
                AND d.revoked_at IS NULL AND d.expires_at>unixepoch()
                AND d.hard_expires_at>unixepoch()";
         // Read-only unless a renewal is due: ordinary requests never write.
-        let row: Option<(String, i64, bool)> = sqlx::query_as(LIVE)
+        let row: Option<(String, i64, bool, i64)> = sqlx::query_as(LIVE)
             .bind(policy.renew_after_secs)
             .bind(digest(token))
             .fetch_optional(&self.pool)
@@ -163,22 +172,27 @@ impl Store {
             .map_err(db)?;
         match row {
             None => return Ok(None),
-            Some((_, remaining, false)) => return Ok(Some(remaining)),
-            Some((_, _, true)) => {}
+            Some((_, remaining, false, _)) => return Ok(Some(remaining)),
+            Some((_, _, true, _)) => {}
         }
         // Due: recheck everything under the write lock, so a session or device
         // revoked, expired or capped meanwhile is never extended or recreated.
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        let row: Option<(String, i64, bool)> = sqlx::query_as(LIVE)
+        let row: Option<(String, i64, bool, i64)> = sqlx::query_as(LIVE)
             .bind(policy.renew_after_secs)
             .bind(digest(token))
             .fetch_optional(&mut *tx)
             .await
             .map_err(db)?;
-        let device = match row {
+        let (device, cap) = match row {
             None => return Ok(None),
-            Some((_, remaining, false)) => return Ok(Some(remaining)),
-            Some((device, _, true)) => device,
+            Some((_, remaining, false, _)) => return Ok(Some(remaining)),
+            Some((device, _, true, cap)) => (device, cap),
+        };
+        let policy = if cap >= DevicePolicy::APP.hard_cap_secs {
+            DevicePolicy::APP
+        } else {
+            policy
         };
         sqlx::query(
             "UPDATE browser_devices SET last_seen_at=unixepoch(),
@@ -246,6 +260,30 @@ impl Store {
                 },
             )
             .collect())
+    }
+
+    /// When the open required questions of a signed-in device's owner were
+    /// asked, oldest first (UTC ms); `None` once the device is signed out.
+    pub async fn device_questions(&self, device: &str, now_ms: i64) -> Result<Option<Vec<i64>>> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        let owner: Option<String> = sqlx::query_scalar(
+            "SELECT d.owner_id FROM browser_devices d
+             WHERE d.id=? AND d.revoked_at IS NULL AND EXISTS(
+               SELECT 1 FROM browser_device_sessions l
+               JOIN auth_sessions s ON s.token_hash=l.token_hash
+               WHERE l.device_id=d.id AND s.expires_at>unixepoch())",
+        )
+        .bind(device)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        crate::ledger::questions_asked(&mut tx, &owner, now_ms)
+            .await
+            .map(Some)
+            .map_err(|_| db("questions unavailable"))
     }
 
     /// Revoke one of the owner's devices and end its sessions. `false` when the

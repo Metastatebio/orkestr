@@ -575,3 +575,26 @@ async fn a_106_database_upgrades_to_107_and_keeps_ordinary_sessions() {
         .is_empty());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn the_phone_app_stays_signed_in_while_it_is_used() {
+    let (root, store, owner) = fixture().await;
+    let app = token();
+    let id = store
+        .save_verified_device_session(&app, &owner, HASH, "App", DevicePolicy::APP)
+        .await
+        .unwrap()
+        .unwrap();
+    // The server renews every device with the policy of browsers.
+    shift(&store, &id, 300, None, 7_200).await;
+    let left = store.renew_device_session(&app, DevicePolicy::default());
+    let left = left.await.unwrap().unwrap();
+    assert!((400 * DAY - 10..=400 * DAY).contains(&left), "{left}");
+    let asked = store.device_questions(&id, 0).await.unwrap();
+    assert_eq!(asked, Some(Vec::new()));
+
+    assert!(store.revoke_device(&owner, &id).await.unwrap());
+    assert_eq!(store.authenticate(&app).await.unwrap(), None);
+    assert_eq!(store.device_questions(&id, 0).await.unwrap(), None);
+    std::fs::remove_dir_all(root).unwrap();
+}

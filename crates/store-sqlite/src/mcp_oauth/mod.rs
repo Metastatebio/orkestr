@@ -30,7 +30,8 @@ use subtle::ConstantTimeEq;
 
 pub(crate) use bridge_tools::js_trim;
 pub use bridge_tools::{
-    identifier as valid_bridge_id, History, SendError, SendRequest, Sent, ThreadSummary,
+    identifier as valid_bridge_id, History, HistoryPage, SendError, SendRequest, Sent,
+    ThreadSummary,
 };
 pub use chats::Chat;
 pub use comments::{Comment, CommentError, CommentReceipt, CommentRequest};

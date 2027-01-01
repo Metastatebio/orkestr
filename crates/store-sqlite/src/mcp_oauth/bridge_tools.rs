@@ -418,11 +418,32 @@ pub(super) async fn summaries_on(
 }
 
 /// One page of a conversation's visible history: the newest messages, or those after `after`.
+/// Which page of a history.
+#[derive(Clone, Copy)]
+pub enum HistoryPage<'a> {
+    Newest,
+    /// The messages behind this one.
+    After(&'a str),
+    /// The messages in front of this one; `has_more` then means older ones.
+    Before(&'a str),
+}
+
+impl<'a> HistoryPage<'a> {
+    /// An empty id asks for the newest messages.
+    pub(super) fn after(id: &'a str) -> Self {
+        if id.is_empty() {
+            Self::Newest
+        } else {
+            Self::After(id)
+        }
+    }
+}
+
 pub(super) async fn history_on(
     conn: &mut SqliteConnection,
     owner: &str,
     target: &BridgeConversation,
-    after: &str,
+    page: HistoryPage<'_>,
     limit: u32,
     for_chat: bool,
 ) -> ToolResult<History> {
@@ -436,14 +457,16 @@ pub(super) async fn history_on(
         for_chat,
     };
     let limit = i64::from(limit);
-    let (mut entries, has_more) = if after.is_empty() {
-        (timeline.newest(conn, limit).await?, false)
-    } else {
-        let entries = timeline.after(conn, after, limit + 1).await?;
-        let entries = entries.ok_or("bridge_history_reset_required")?;
-        let more = entries.len() as i64 > limit;
-        (entries, more)
+    let entries = match page {
+        HistoryPage::Newest => Some(timeline.newest(conn, limit).await?),
+        HistoryPage::After(id) => timeline.after(conn, id, limit + 1).await?,
+        HistoryPage::Before(id) => timeline.before(conn, id, limit + 1).await?,
     };
+    let mut entries = entries.ok_or("bridge_history_reset_required")?;
+    let has_more = entries.len() as i64 > limit;
+    if matches!(page, HistoryPage::Before(_)) && has_more {
+        entries.remove(0);
+    }
     entries.truncate(limit as usize);
     let messages: Vec<_> = entries.into_iter().map(history_message).collect();
     Ok(History {
@@ -451,7 +474,10 @@ pub(super) async fn history_on(
         after: messages
             .last()
             .map(|m| m.id.as_str())
-            .unwrap_or(after)
+            .unwrap_or(match page {
+                HistoryPage::Newest => "",
+                HistoryPage::After(id) | HistoryPage::Before(id) => id,
+            })
             .into(),
         messages,
         has_more,
@@ -590,7 +616,7 @@ impl Store {
             &mut tx,
             &principal.grant.owner_id,
             &target,
-            after,
+            HistoryPage::after(after),
             limit,
             false,
         )

@@ -11,6 +11,14 @@ pub(crate) fn policy() -> DevicePolicy {
     DevicePolicy::default()
 }
 
+/// The label of the phone app, by its platform.
+pub(crate) fn app_label(headers: &HeaderMap) -> String {
+    match label(headers).split_once(" on ") {
+        Some((_, platform)) => format!("Orkestr app on {platform}"),
+        None => "Orkestr app".to_owned(),
+    }
+}
+
 /// A short device label from the browser family and platform only, never the
 /// raw User-Agent.
 pub(crate) fn label(headers: &HeaderMap) -> String {

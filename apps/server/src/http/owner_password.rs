@@ -132,6 +132,7 @@ mod tests {
                 username: "synthetic-owner".into(),
                 password: old.into(),
                 remember: false,
+                app: false,
             })),
         )
         .await
