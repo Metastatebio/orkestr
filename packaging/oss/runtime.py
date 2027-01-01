@@ -243,7 +243,7 @@ def configure():
     require(browser['global_conversation_id'] == machine['global_conversation_id'], 'conversation identity mismatch')
     record_configuration(browser['owner_id'], browser['global_conversation_id'], machine['token'], claude)
     print('Owner scope verified. Providers: Codex' + (' and Claude.' if claude else
-          ' only (Claude not signed in; Fast uses Codex).'))
+          ' only (Claude not signed in).'))
     print('Orkestr activates the provider configuration automatically within a few seconds.')
 
 

@@ -18,6 +18,11 @@ ORIGIN = 'http://127.0.0.1:19822'
 UNREACHABLE = ('api.openai.com', 'auth.openai.com', 'chatgpt.com', 'api.anthropic.com')
 
 
+# The backup command of the guide, word for word (test_upgrade_guide.py).
+BACKUP = ('umask 077; f=/backup/orkestr-beta.6.tgz; test ! -e $f && tar -czf $f -C / state credentials '
+          '&& tar -tzf $f >/dev/null && echo "The backup is complete."')
+
+
 def docker(*args, **kwargs):
     return subprocess.run(['docker', *args], check=True, capture_output=True, text=True, **kwargs).stdout.strip()
 
@@ -100,12 +105,12 @@ class Installation:
                       '-I', '-S', '-B', '-c', code)
 
     def backup(self, image, folder):
-        docker('run', '--rm', '--network', 'none', *self.mounts(), '-v', f'{folder}:/backup', '--entrypoint', 'tar', image,
-               '-czf', '/backup/orkestr-backup.tgz', '-C', '/', 'state', 'credentials')
+        docker('run', '--rm', '--network', 'none', *self.mounts(), '-v', f'{folder}:/backup', '--entrypoint', 'sh', image,
+               '-c', BACKUP)
 
     def restore(self, image, folder):
         docker('run', '--rm', '--network', 'none', *self.mounts(), '-v', f'{folder}:/backup', '--entrypoint', 'tar', image,
-               '-xzpf', '/backup/orkestr-backup.tgz', '-C', '/')
+               '-xzpf', '/backup/orkestr-beta.6.tgz', '-C', '/')
 
     def remove(self):
         subprocess.run(['docker', 'rm', '-f', self.name], capture_output=True)
