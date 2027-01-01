@@ -32,10 +32,10 @@ class Installation:
     def mounts(self):
         return ['-v', self.volumes[0] + ':/state', '-v', self.volumes[1] + ':/credentials']
 
-    def start(self, image, source=None, seconds=420):
+    def start(self, image, source=None, seconds=420, unreachable=UNREACHABLE):
         subprocess.run(['docker', 'rm', '-f', self.name], capture_output=True)
         docker('run', '-d', '--name', self.name, '--cap-add', 'SYS_PTRACE', '-p', '127.0.0.1::19823',
-               *[flag for host in UNREACHABLE for flag in ('--add-host', host + ':127.0.0.1')], *self.mounts(), image)
+               *[flag for host in unreachable for flag in ('--add-host', host + ':127.0.0.1')], *self.mounts(), image)
         self.base = 'http://127.0.0.1:' + json.loads(docker('inspect', '--format', '{{json .NetworkSettings.Ports}}',
                                                             self.name))['19823/tcp'][0]['HostPort']
         health = self.wait(seconds)
@@ -206,11 +206,17 @@ def main():
 
             with_claude.restore(a.new, folder)
             with_claude.volume_code(a.new, CLAUDE)
+            with_claude.start(a.new, a.source, unreachable=(*UNREACHABLE, 'registry.npmjs.org'))
+            with_claude.sign_in(credentials)
+            assert with_claude.chats() == before
+            assert 'starts with Codex only' in with_claude.logs()
+            passed('without the download, an installation that used Claude still starts')
+            with_claude.stop()
             with_claude.start(a.new, a.source)
             with_claude.sign_in(credentials)
             assert with_claude.chats() == before
             assert 'Downloading Claude Code' in with_claude.logs()
-            passed('an installation that used Claude fetches Claude Code at its first start')
+            passed('an installation that used Claude fetches Claude Code at the next start')
             with_claude.stop()
 
             way_back.restore(a.old, folder)

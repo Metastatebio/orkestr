@@ -28,7 +28,8 @@ The file `orkestr-backup.tgz` contains your sign-ins. Keep it private.
    as in the [setup guide](docker.md#start).
 
 Your password stays the same. If you use Claude, the first start downloads Claude Code
-from Anthropic; that takes a minute more.
+from Anthropic; that takes a minute more. If that fails, Orkestr starts with Codex
+only and says so in its log; restart it to try again.
 
 ## Go back
 
