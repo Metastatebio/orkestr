@@ -312,7 +312,7 @@ fn oauth_error(status: StatusCode, error: &str, description: &str) -> Response {
     response
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '&' => "&amp;".into(),
@@ -325,7 +325,7 @@ fn escape(text: &str) -> String {
         .collect()
 }
 
-fn page(status: StatusCode, title: &str, body: &str, form_action: &str) -> Response {
+pub(crate) fn page(status: StatusCode, title: &str, body: &str, form_action: &str) -> Response {
     let text = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>body{{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}}button{{font:inherit;padding:.6rem 1.2rem;margin-right:.6rem}}li{{margin:.3rem 0}}</style></head><body><h1>{title}</h1>{body}</body></html>",
         title = escape(title),
@@ -353,11 +353,11 @@ fn page(status: StatusCode, title: &str, body: &str, form_action: &str) -> Respo
     response
 }
 
-fn message(status: StatusCode, title: &str, text: &str) -> Response {
+pub(crate) fn message(status: StatusCode, title: &str, text: &str) -> Response {
     page(status, title, &format!("<p>{}</p>", escape(text)), "'none'")
 }
 
-fn redirect(location: &str) -> Response {
+pub(crate) fn redirect(location: &str) -> Response {
     let mut response = StatusCode::SEE_OTHER.into_response();
     let headers = response.headers_mut();
     if let Ok(value) = HeaderValue::from_str(location) {
@@ -385,7 +385,7 @@ fn with_params(uri: &str, params: &[(&str, &str)]) -> String {
 }
 
 /// Percent-decoded `key=value` pairs; `None` for an oversized or undecodable input.
-fn pairs(raw: &str) -> Option<HashMap<String, String>> {
+pub(crate) fn pairs(raw: &str) -> Option<HashMap<String, String>> {
     if raw.len() > MAX_QUERY {
         return None;
     }
@@ -422,7 +422,7 @@ fn body_fields(headers: &HeaderMap, body: &[u8]) -> Option<HashMap<String, Strin
     pairs(std::str::from_utf8(body).ok()?)
 }
 
-fn field<'a>(fields: &'a HashMap<String, String>, key: &str) -> &'a str {
+pub(crate) fn field<'a>(fields: &'a HashMap<String, String>, key: &str) -> &'a str {
     fields.get(key).map(String::as_str).unwrap_or("")
 }
 
@@ -1403,7 +1403,7 @@ async fn token(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -
     }
 }
 
-fn valid_verifier(verifier: &str) -> bool {
+pub(crate) fn valid_verifier(verifier: &str) -> bool {
     (43..=128).contains(&verifier.len())
         && verifier
             .bytes()
@@ -1622,7 +1622,7 @@ async fn voice_key_form(
 }
 
 /// Owner pages that show account state are never stored by a cache.
-fn private(mut response: Response) -> Response {
+pub(crate) fn private(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

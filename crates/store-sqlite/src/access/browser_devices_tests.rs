@@ -598,3 +598,39 @@ async fn the_phone_app_stays_signed_in_while_it_is_used() {
     assert_eq!(store.device_questions(&id, 0).await.unwrap(), None);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn an_app_device_needs_a_live_approving_session() {
+    let (root, store, owner) = fixture().await;
+    let (browser, app, late) = (token(), token(), token());
+    assert!(store
+        .save_verified_session(&browser, &owner, HASH)
+        .await
+        .unwrap());
+    let approver = Approver::of(&browser);
+    let label = "Orkestr app on iPhone";
+    let made = store.save_approved_app_session(&app, &approver, label);
+    assert_eq!(made.await.unwrap(), Some(owner.clone()));
+    assert_eq!(
+        store.app_device(&app).await.unwrap().as_deref(),
+        Some(label)
+    );
+    assert_eq!(store.app_device(&browser).await.unwrap(), None);
+    // A remembered browser is a device too, but not one of the app.
+    let remembered = token();
+    store
+        .save_verified_device_session(&remembered, &owner, HASH, label, DevicePolicy::default())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.app_device(&remembered).await.unwrap(), None);
+
+    store.revoke_session(&browser).await.unwrap();
+    let refused = store.save_approved_app_session(&late, &approver, label);
+    assert_eq!(refused.await.unwrap(), None);
+    let id = &store.list_devices(&owner, &app).await.unwrap();
+    let id = &id.iter().find(|device| device.current).unwrap().id;
+    assert!(store.revoke_device(&owner, id).await.unwrap());
+    assert_eq!(store.app_device(&app).await.unwrap(), None);
+    std::fs::remove_dir_all(root).unwrap();
+}

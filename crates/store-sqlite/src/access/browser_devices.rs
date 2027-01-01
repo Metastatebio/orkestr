@@ -79,6 +79,56 @@ pub fn device_label(raw: &str) -> String {
     }
 }
 
+/// A browser session that approves a device of the phone app, kept as its hash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Approver(String);
+
+impl Approver {
+    pub fn of(token: &str) -> Self {
+        Self(digest(token))
+    }
+}
+
+/// A new device and its first session.
+async fn insert_device(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    token: &str,
+    owner: &OwnerId,
+    label: &str,
+    policy: DevicePolicy,
+) -> Result<String> {
+    let id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO browser_devices(id,owner_id,label,created_at,last_seen_at,expires_at,hard_expires_at)
+         VALUES(?,?,?,unixepoch(),unixepoch(),unixepoch()+?,unixepoch()+?)",
+    )
+    .bind(&id)
+    .bind(owner.to_string())
+    .bind(device_label(label))
+    .bind(policy.sliding_secs)
+    .bind(policy.hard_cap_secs)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    sqlx::query(
+        "INSERT INTO auth_sessions(token_hash,owner_id,expires_at,kind)
+         VALUES(?,?,unixepoch()+?,'browser')",
+    )
+    .bind(digest(token))
+    .bind(owner.to_string())
+    .bind(policy.sliding_secs)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    sqlx::query("INSERT INTO browser_device_sessions(token_hash,device_id) VALUES(?,?)")
+        .bind(digest(token))
+        .bind(&id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+    Ok(id)
+}
+
 impl Store {
     /// Like `save_verified_session`, for an opt-in remembered browser sign-in:
     /// the password fence, then a new device and its first session.
@@ -111,37 +161,66 @@ impl Store {
             .execute(&mut *tx)
             .await
             .map_err(db)?;
-        let id = Uuid::new_v4().to_string();
-        sqlx::query(
-            "INSERT INTO browser_devices(id,owner_id,label,created_at,last_seen_at,expires_at,hard_expires_at)
-             VALUES(?,?,?,unixepoch(),unixepoch(),unixepoch()+?,unixepoch()+?)",
-        )
-        .bind(&id)
-        .bind(owner.to_string())
-        .bind(device_label(label))
-        .bind(policy.sliding_secs)
-        .bind(policy.hard_cap_secs)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-        sqlx::query(
-            "INSERT INTO auth_sessions(token_hash,owner_id,expires_at,kind)
-             VALUES(?,?,unixepoch()+?,'browser')",
-        )
-        .bind(digest(token))
-        .bind(owner.to_string())
-        .bind(policy.sliding_secs)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-        sqlx::query("INSERT INTO browser_device_sessions(token_hash,device_id) VALUES(?,?)")
-            .bind(digest(token))
-            .bind(&id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
+        let id = insert_device(&mut tx, token, owner, label, policy).await?;
         tx.commit().await.map_err(db)?;
         Ok(Some(id))
+    }
+
+    /// A device of the phone app, approved by a session of its owner instead of
+    /// the password. `None` when that session has ended meanwhile, also by a
+    /// changed password.
+    pub async fn save_approved_app_session(
+        &self,
+        token: &str,
+        approver: &Approver,
+        label: &str,
+    ) -> Result<Option<OwnerId>> {
+        if !token.starts_with("browser:") {
+            return Err(db("device sessions are browser sessions"));
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
+        let owner: Option<String> = sqlx::query_scalar(
+            "SELECT owner_id FROM auth_sessions
+             WHERE token_hash=? AND kind='browser' AND expires_at>unixepoch()",
+        )
+        .bind(&approver.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        let Some(owner) = owner else {
+            return Ok(None);
+        };
+        let owner = OwnerId(Uuid::parse_str(&owner).map_err(db)?);
+        insert_device(&mut tx, token, &owner, label, DevicePolicy::APP).await?;
+        tx.commit().await.map_err(db)?;
+        Ok(Some(owner))
+    }
+
+    /// The label of the phone app's device this token belongs to, while its
+    /// session lives. `None` for every other session.
+    pub async fn app_device(&self, token: &str) -> Result<Option<String>> {
+        sqlx::query_scalar(
+            "SELECT d.label FROM auth_sessions s
+             JOIN browser_device_sessions l ON l.token_hash=s.token_hash
+             JOIN browser_devices d ON d.id=l.device_id AND d.owner_id=s.owner_id
+             WHERE s.token_hash=? AND s.kind='browser' AND s.expires_at>unixepoch()
+               AND d.revoked_at IS NULL AND d.expires_at>unixepoch()
+               AND d.hard_expires_at-d.created_at>=?",
+        )
+        .bind(digest(token))
+        .bind(DevicePolicy::APP.hard_cap_secs)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)
+    }
+
+    /// The name the owner signs in with.
+    pub async fn owner_name(&self, owner: &OwnerId) -> Result<String> {
+        sqlx::query_scalar("SELECT username FROM owners WHERE id=?")
+            .bind(owner.to_string())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db)
     }
 
     /// Seconds the cookie may live from now, for a live remembered session.
