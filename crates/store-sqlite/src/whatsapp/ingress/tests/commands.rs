@@ -276,3 +276,67 @@ async fn whatsapp_capture_distinguishes_identically_rendered_owner_commands() {
         [(message(&first), unlabelled), (message(&second), labelled)]
     );
 }
+
+#[tokio::test]
+async fn the_owners_model_command_changes_the_settings_with_the_checks_of_the_page() {
+    use crate::conversation_resources::ResourceError;
+    use orkestr_v2_contracts::ConversationProvider::{Claude, Codex};
+    let dir = crate::test_template::Scratch::new();
+    let (store, owner, conversation, session) = setup(&dir.db()).await;
+    let command = message(&send(&store, &session, "m1", "owner", "/model astra", None).await).0;
+    let member = message(&send(&store, &session, "m2", "member@lid", "/model astra", None).await).0;
+    let words = message(&send(&store, &session, "m3", "owner", "use astra", None).await).0;
+    let change = |message, provider, model: &str| {
+        let (model, effort) = (Some(model.to_owned()), Some("high".to_owned()));
+        store.whatsapp_command_model_change(&owner, &conversation, message, provider, model, effort)
+    };
+    let read = || store.whatsapp_command_settings(&owner, &conversation, command);
+    let (before, fixed) = read().await.unwrap();
+    assert!(!fixed && before.model.is_none());
+
+    for message in [member, words, uuid::Uuid::from_u128(1)] {
+        let refused = change(message, Codex, "gpt-6.3-astra").await;
+        assert!(matches!(refused, Err(ResourceError::Unauthorized)));
+        let refused = store.whatsapp_command_settings(&owner, &conversation, message);
+        assert!(matches!(refused.await, Err(ResourceError::Unauthorized)));
+    }
+    for denied in ["fable", "claude-fable-5"] {
+        let refused = change(command, Claude, denied).await;
+        assert!(matches!(refused, Err(ResourceError::Invalid)));
+    }
+    assert_eq!(read().await.unwrap().0, before);
+
+    change(command, Codex, "gpt-6.3-astra").await.unwrap();
+    let (after, _) = read().await.unwrap();
+    assert_eq!(after.model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(after.reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(
+        (after.reply_prefix.clone(), after.honor_no_reply),
+        (before.reply_prefix.clone(), before.honor_no_reply)
+    );
+    // Answered again after a restart: nothing more is written.
+    change(command, Codex, "gpt-6.3-astra").await.unwrap();
+    assert_eq!(read().await.unwrap().0, after);
+
+    // A chat that has worked keeps its provider; a fresh one may change it.
+    change(command, Claude, "opus").await.unwrap();
+    assert_eq!(read().await.unwrap().0.provider, Claude);
+    sqlx::query(
+        "INSERT INTO session_bindings(id,owner_id,conversation_id,role,provider_kind,provider_namespace,
+                native_session_id,state)
+            VALUES('synthetic',?,?,'deep','explicit_fixture','synthetic','synthetic-native','busy')",
+    )
+    .bind(owner.to_string())
+    .bind(conversation.to_string())
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    assert!(read().await.unwrap().1);
+    let refused = change(command, Codex, "gpt-6.3-astra").await;
+    assert!(matches!(
+        refused,
+        Err(ResourceError::Conflict("provider_handoff_required"))
+    ));
+    change(command, Claude, "sonnet").await.unwrap();
+    store.close().await;
+}
