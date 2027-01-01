@@ -8,15 +8,17 @@ if [ "$(dpkg-query -W -f='${db:Status-Status} ' bubblewrap apparmor 2>/dev/null)
   exit 0
 fi
 for try in 1 2 3; do
-  # A try that was cut off may have left a package half configured.
+  # A try that was cut off may have left a package half configured, or a dpkg
+  # that still ends; the install decides whether the try worked.
   if sudo timeout --kill-after=10 150 sh -ec '
-    dpkg --configure -a
-    apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-    apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
-      install --no-install-recommends -y bubblewrap apparmor
+    dpkg --configure -a || true
+    set -- -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=60
+    apt-get "$@" update
+    apt-get "$@" install --no-install-recommends -y bubblewrap apparmor
   '; then
     exit 0
   fi
   echo "::warning::package install: try $try of 3 failed or took too long"
+  [ "$try" = 3 ] || sleep 10
 done
 exit 1
