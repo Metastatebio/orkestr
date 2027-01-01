@@ -206,7 +206,8 @@ pub fn plan(text: &str, choices: &Choices) -> Result<ModelChange, String> {
 /// "astra". Compared by its parts, so 6.10 is newer than 6.9.
 fn family_version(id: &str, name: &str) -> Option<Vec<u32>> {
     let (version, family) = id.strip_prefix("gpt-")?.split_once('-')?;
-    if family != name {
+    // "codex" names the provider, also if a model ends with it.
+    if family != name || name == "codex" {
         return None;
     }
     version.split('.').map(|part| part.parse().ok()).collect()

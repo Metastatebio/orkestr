@@ -183,6 +183,7 @@ fn a_family_name_takes_its_newest_model() {
         "gpt-5.6-terra",
         "gpt-6-luna",
         "gpt-7-sol-mini",
+        "gpt-5.3-codex",
     ];
     offered.codex = Some(ids.iter().map(|id| option(id, &["low", "high"])).collect());
     for (text, model, effort) in [
