@@ -36,6 +36,8 @@ Sign in with Anthropic's own program, in a terminal:
 docker compose -f packaging/oss/compose.yaml exec orkestr orkestr-beta login claude
 ```
 
+Without Compose: `docker exec -it orkestr orkestr-beta login claude`.
+
 The first time, this downloads Claude Code from Anthropic (about 110 MB); it is not
 part of Orkestr. [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance)
 apply to it. For a Console account (pay per use), add `--console`. Orkestr does not see
