@@ -184,8 +184,9 @@ async fn the_pass_then_the_agent_binding_the_same_message_is_one_answer() {
     super::tests_bind_approval::shown(&mut lab, "seen").await;
     pass(lab.store()).await;
     let said = super::tests_bind_approval::said(&lab, "m1", "R-1: Main street 1").await;
+    // The dispatch of its turn binds it before the background pass.
     lab.next_turn("turn-2").await;
-    assert_eq!(pass(lab.store()).await, 1);
+    assert_eq!(pass(lab.store()).await, 0);
     let (_, _, response) = link(lab.store(), said).await.unwrap();
     let again = lab
         .agent("b1", bind(r.id, 1, text("Main street 1"), said))

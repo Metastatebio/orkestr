@@ -198,7 +198,7 @@ async fn the_owner_answers_the_revision_they_saw_and_agent_bindings_stay() {
     // pass saw it.
     super::tests_bind_approval::shown(&mut lab, "seen").await;
     pass(lab.store()).await;
-    let words = "It is Main street 2 (R-1)";
+    let words = "It is Main street 2";
     let said = super::tests_bind_approval::said(&lab, "said", words).await;
     lab.next_turn("turn-2").await;
     let bound = lab

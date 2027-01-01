@@ -39,7 +39,7 @@ async fn footer_counts_open_requests_and_keeps_stable_numbers_and_question_dedup
     let rendered = footer(&lab, "Ready for review.").await.unwrap();
     assert_eq!(
         rendered.text,
-        "—\n*Needs you here (4)*\n2 · Which value for publish? yes / no\n3 · Which value for mode? Reply R-3 a (Benchmark) / R-3 b (Robustness)\n4 · Which value for address? Reply R-4 + answer\nAll open: app.orkestr.de › Needs you"
+        "—\n*Needs you here (4)*\n2 · Which value for publish?\n3 · Which value for mode? a) Benchmark / b) Robustness\n4 · Which value for address?\nAll open: app.orkestr.de › Needs you"
     );
     assert_eq!(
         rendered
@@ -467,7 +467,7 @@ async fn dispatch_presents_the_original_input_once_as_a_carried_answer() {
     assert_eq!(input, message);
     assert_eq!(
         text,
-        "[WhatsApp: Example]\n\nOwner: 1 yes\n\n[Task ledger: This owner message answered R-1. Use the recorded answer.]"
+        "[WhatsApp: Example]\n\nOwner: 1 yes\n\n[Task ledger: This owner message answered R-1 (\u{201c}Which value for publish?\u{201d}). Use the recorded answer.]"
     );
     let sources: Vec<String> =
         sqlx::query_scalar("SELECT message_id FROM reasoning_inbox WHERE admitted_run_id=?")
@@ -532,11 +532,11 @@ async fn dispatch_binds_earlier_replies_first_and_annotates_a_grouped_quote() {
     let quote = owner_reply(&lab, "quoted-address", "Example Lane 42", &[(2, 1)], true).await;
     lab.case.finish_turn(&lab.c, "opening").await;
     let text = lab.case.start_turn_text(&lab.c, "grouped").await;
-    assert!(text.contains("R-1 decline"));
+    assert!(text.contains("R-1 decline\n\n[Task ledger: This owner message answered R-1 ("));
     assert!(text.contains("Owner: 1 yes"));
-    assert_eq!(text.matches("This owner message answered").count(), 1);
+    assert_eq!(text.matches("This owner message answered").count(), 2);
     assert!(
-        text.contains("Owner: Example Lane 42\n\n[Task ledger: This owner message answered R-2.")
+        text.contains("Owner: Example Lane 42\n\n[Task ledger: This owner message answered R-2 (")
     );
     assert_eq!(responses(&lab, earlier).await, 1);
     assert_eq!(responses(&lab, later).await, 0);

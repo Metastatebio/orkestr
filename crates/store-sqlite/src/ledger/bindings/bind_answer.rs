@@ -77,7 +77,18 @@ pub(super) async fn check(
         return Err(UNKNOWN);
     }
     let revised = revised_ms(c, &ctx.owner, request).await?;
-    if received <= revised || !shown(c, ctx, request, &home, &input, received, revised).await? {
+    if received <= revised
+        || !shown(
+            c,
+            &ctx.owner,
+            request,
+            &home,
+            input.channel,
+            received,
+            revised,
+        )
+        .await?
+    {
         return Err(too_old);
     }
     let mut words = input.words().trim();
@@ -264,7 +275,7 @@ async fn typed(c: &mut Conn, owner: &str, message: Uuid) -> Result<Typed> {
 }
 
 /// When the request got its current text.
-async fn revised_ms(c: &mut Conn, owner: &str, request: &LedgerRequest) -> Result<i64> {
+pub(super) async fn revised_ms(c: &mut Conn, owner: &str, request: &LedgerRequest) -> Result<i64> {
     sqlx::query_scalar(
         "SELECT coalesce(max(occurred_ms),?) FROM ledger_events
          WHERE owner_id=? AND entity='request' AND entity_id=?
@@ -283,20 +294,20 @@ async fn revised_ms(c: &mut Conn, owner: &str, request: &LedgerRequest) -> Resul
 /// which names the request, holds its question or lists it in its footer. The
 /// web shows an open request itself, so there Core's own record is enough: its
 /// question, a reply of its conversation, or a post that names it.
-async fn shown(
+pub(super) async fn shown(
     c: &mut Conn,
-    ctx: &Ctx<'_>,
+    owner: &str,
     request: &LedgerRequest,
     home: &str,
-    input: &OwnerInput,
+    channel: LedgerChannel,
     received: i64,
     revised: i64,
 ) -> Result<bool> {
     let conversation = request.conversation_id.to_string();
-    let source = super::request_source::source(c, request, &ctx.owner).await?;
+    let source = super::request_source::source(c, request, owner).await?;
     let published = match &source {
         Some(source) => {
-            super::request_source::text(c, &ctx.owner, &conversation, &source.reference).await?
+            super::request_source::text(c, owner, &conversation, &source.reference).await?
         }
         None => None,
     };
@@ -314,7 +325,7 @@ async fn shown(
              WHERE a.send_id=s.send_id AND v.outcome IN ('accepted','delivered','read') AND v.observed_ms<=?5)
          ORDER BY s.created_ms,s.sequence",
     )
-    .bind(&ctx.owner)
+    .bind(owner)
     .bind(&conversation)
     .bind(home)
     .bind(since)
@@ -332,7 +343,7 @@ async fn shown(
     {
         return Ok(true);
     }
-    let whatsapp = input.channel == LedgerChannel::Whatsapp;
+    let whatsapp = channel == LedgerChannel::Whatsapp;
     if whatsapp && on_whatsapp(c, &conversation, received, revised).await? {
         return Ok(false);
     }
@@ -341,7 +352,7 @@ async fn shown(
             "SELECT EXISTS(SELECT 1 FROM ledger_request_sources
              WHERE owner_id=? AND request_id=? AND request_revision=? AND created_ms<=?)",
         )
-        .bind(&ctx.owner)
+        .bind(owner)
         .bind(request.id.to_string())
         .bind(request.revision)
         .bind(received)
@@ -357,7 +368,7 @@ async fn shown(
          WHERE a.owner_id=?1 AND a.conversation_id=?2
            AND CAST(ROUND(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) BETWEEN ?3 AND ?4)",
     )
-    .bind(&ctx.owner)
+    .bind(owner)
     .bind(&conversation)
     .bind(revised)
     .bind(received)
@@ -376,7 +387,7 @@ async fn shown(
         "SELECT text FROM conversation_posts
          WHERE owner_id=?1 AND conversation_id IN (?2,?3) AND created_ms BETWEEN ?4 AND ?5",
     )
-    .bind(&ctx.owner)
+    .bind(owner)
     .bind(&conversation)
     .bind(home)
     .bind(revised)
@@ -541,7 +552,7 @@ async fn quoted_question(
 }
 
 /// Whether the quoted text is this question, also when the quote is clipped.
-fn quotes(quoted: &str, request: &LedgerRequest) -> bool {
+pub(super) fn quotes(quoted: &str, request: &LedgerRequest) -> bool {
     let words = question_words(quoted);
     shows(quoted, request)
         || (words.split_whitespace().count() > 2
@@ -599,7 +610,18 @@ async fn asked_last(
     for newer in open.iter().take_while(|other| other.id != request.id) {
         let revised = revised_ms(c, &ctx.owner, newer).await?;
         // A text changed since then is no longer known: it counts as seen.
-        if received <= revised || shown(c, ctx, newer, &home, input, received, revised).await? {
+        if received <= revised
+            || shown(
+                c,
+                &ctx.owner,
+                newer,
+                &home,
+                input.channel,
+                received,
+                revised,
+            )
+            .await?
+        {
             return Ok(false);
         }
     }

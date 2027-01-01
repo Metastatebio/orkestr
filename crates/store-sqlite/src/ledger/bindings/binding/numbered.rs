@@ -90,6 +90,7 @@ pub(super) async fn bind(
     if !super::super::whatsapp_turn::fits(
         input.edit_notice.as_deref().unwrap_or(&input.text),
         item.number,
+        &request.question,
     ) {
         return Ok(Link::unbound(MessageBinding::None, None));
     }

@@ -168,9 +168,14 @@ second owner input or execution queue item. Stale revision/digest, ambiguous
 words and discussion leave the request open.
 
 Existing explicit WhatsApp approval channels remain supported. For a newly
-source-linked information request, a WhatsApp reply uses an explicit `Answer:`
-marker, with either its request reference or its delivered question context.
-The footer advertises `Reply R-1 answer: your answer` for those requests.
+source-linked information request, a WhatsApp reply starts with its request
+reference, or uses an explicit `Answer:` marker with its delivered question
+context.
+The footer shows a question once per revision and never says how to word an
+answer. A message that starts with the number of an open question of its chat
+(`12 - …`, `12: …`, `#12 …`) answers it without a quote; `12 …` does so only
+with a plain yes, no or option. A refusal closes the question. Ranges, times and
+figures (`12 people`, `12-15`, `12:30`) are ordinary text.
 A quoted “Why?” or “looks better” is discussion. Legacy unlinked information
 requests retain their existing answer handling.
 

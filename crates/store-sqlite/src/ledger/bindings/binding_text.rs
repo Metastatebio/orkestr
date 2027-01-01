@@ -77,6 +77,27 @@ const DECLINE: [&str; 8] = [
     "hayir",
     "ret",
 ];
+/// A refusal of the question itself (folded as above).
+const DROP: [&str; 18] = [
+    "not relevant",
+    "not relevant anymore",
+    "no longer relevant",
+    "irrelevant",
+    "not needed",
+    "not necessary",
+    "drop it",
+    "drop this",
+    "drop that",
+    "forget it",
+    "never mind",
+    "nevermind",
+    "skip it",
+    "nicht relevant",
+    "nicht nötig",
+    "vergiss es",
+    "gerek yok",
+    "boşver",
+];
 /// Punctuation outside ASCII allowed around an approval keyword. Question
 /// marks are never allowed: a question is not a decision.
 const PUNCTUATION: [char; 11] = ['–', '—', '…', '“', '”', '„', '‘', '’', '«', '»', '¡'];
@@ -202,6 +223,90 @@ pub(super) fn after_leading_ref(text: &str, number: i64) -> &str {
     rest
 }
 
+/// A line that starts with the plain number of a request.
+pub(super) struct Lead<'a> {
+    pub number: i64,
+    /// What follows the number and its separator.
+    pub words: &'a str,
+    /// Nothing but a space follows the number ("12 people", "12 yes").
+    pub bare: bool,
+}
+
+/// `12 - ...`, `12: ...`, `#12 ...` and `12 ...`. A range, a time, a
+/// compound or a decimal (`12-15`, `12 - 15`, `12:30`, `12-page`, `12.5`)
+/// starts with a figure, not with a number of a request.
+fn lead(line: &str) -> Option<Lead<'_>> {
+    let line = line.trim_start();
+    let (hash, line) = match line.strip_prefix('#') {
+        Some(line) => (true, line),
+        None => (false, line),
+    };
+    let end = line
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(line.len());
+    let (digits, rest) = line.split_at(end);
+    let number = parse_request_ref(&format!("R-{digits}"))?;
+    let words = rest.trim_start();
+    let spaced = words.len() < rest.len();
+    let figure = |words: &str| words.starts_with(|ch: char| ch.is_ascii_digit());
+    let separated = if let Some(words) = words.strip_prefix(':') {
+        (!figure(words)).then_some(words)
+    } else if let Some(words) = words.strip_prefix(['-', '–', '—']) {
+        ((spaced || words.starts_with(char::is_whitespace)) && !figure(words.trim_start()))
+            .then_some(words)
+    } else {
+        None
+    };
+    let (words, bare) = match separated {
+        Some(words) => (words, false),
+        None if spaced => (words, !hash),
+        None => return None,
+    };
+    let words = words.trim();
+    (!words.is_empty()).then_some(Lead {
+        number,
+        words,
+        bare,
+    })
+}
+
+/// The plain request number the owner's words start with, and the ones its
+/// later lines start with. A later line counts only with a separator.
+pub(super) fn leads(text: &str) -> Vec<Lead<'_>> {
+    let text = text.trim();
+    let Some(first) = lead(text) else {
+        return Vec::new();
+    };
+    let later = text.lines().skip(1).filter_map(lead);
+    std::iter::once(first)
+        .chain(later.filter(|lead| !lead.bare))
+        .take(REFS_MAX + 1)
+        .collect()
+}
+
+/// Lowercase, with the Turkish dotless `ı` as `i`.
+fn folded(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|ch| *ch != '\u{307}')
+        .map(|ch| if ch == 'ı' { 'i' } else { ch })
+        .collect()
+}
+
+/// The owner refuses the question and says nothing else ("not relevant",
+/// "no, drop it").
+pub(super) fn dropped(words: &str) -> bool {
+    let words = folded(words);
+    let mut phrases = words
+        .split(['.', ',', ';', '!', '-', '–', '—', '…', '\n'])
+        .map(|phrase| phrase.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|phrase| !phrase.is_empty())
+        .peekable();
+    phrases.peek().is_some()
+        && phrases
+            .all(|phrase| DROP.contains(&phrase.as_str()) || DECLINE.contains(&phrase.as_str()))
+}
+
 /// The option an answer names exactly: one option's key or label, or
 /// `option <key>` (case-insensitive, ignoring spacing and a final `.`/`!`).
 /// Anything else, or several options, is no choice.
@@ -258,12 +363,7 @@ pub(super) fn approval_decision(text: &str, number: i64) -> Option<ApprovalDecis
             }
             continue;
         }
-        let folded: String = word
-            .to_lowercase()
-            .chars()
-            .filter(|ch| *ch != '\u{307}')
-            .map(|ch| if ch == 'ı' { 'i' } else { ch })
-            .collect();
+        let folded = folded(word);
         if APPROVE.contains(&folded.as_str()) {
             approve = true;
         } else if DECLINE.contains(&folded.as_str()) {

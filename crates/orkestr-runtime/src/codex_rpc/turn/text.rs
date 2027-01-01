@@ -15,7 +15,7 @@ const MAX_DELTA_BYTES: usize = 8192;
 /// The question is interim output, never the turn's final answer: delivery
 /// layers (the WhatsApp adapter) recognize this exact prefix and send it on
 /// at once, while the turn continues to its single final answer.
-pub const ASYNC_QUESTION_PREFIX: &str = "\u{2753} Question while I keep working:\n\n";
+pub use orkestr_v2_contracts::ASYNC_QUESTION_PREFIX;
 
 /// Static reason for a refused turn (diagnostics only; never provider text).
 fn refused(reason: &'static str) -> Blocker {
