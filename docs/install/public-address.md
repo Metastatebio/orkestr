@@ -1,9 +1,5 @@
 # Open it at another address
 
-**Unreleased source change.** The published `v2.0.0-beta.6` image does not
-have this setting yet. With beta.6, open Orkestr only at
-`http://127.0.0.1:19822`, as the README says.
-
 Orkestr accepts a browser sign-in only from the exact address the browser
 shows: its Origin and Host must match. This blocks cross-site request forgery
 and DNS rebinding. By default that address is `http://127.0.0.1:19822`.

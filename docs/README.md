@@ -6,7 +6,7 @@ What is planned: [task list, goals, automation](roadmap.md).
 
 ## Install and run
 
-- [Set up with Docker](install/docker.md), [Docker helper](install/docker-helper.md)
+- [Set up with Docker](install/docker.md)
 - [Install without Docker](install/without-docker.md)
 - [Open it at another address](install/public-address.md), [listen inside a container](install/container-bind.md)
 - [Install as an app on your device](install/installable-web-app.md)
