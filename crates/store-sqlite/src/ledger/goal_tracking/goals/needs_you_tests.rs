@@ -55,18 +55,75 @@ fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
         })
         .collect();
     let text = compose(&items, LINK).unwrap().unwrap();
-    assert_eq!(text.lines().count(), 16);
-    assert!(text.starts_with("*Waiting for you*\n1 · Synthetic chat: Question 1? ä\n2 · "));
+    assert_eq!(text.lines().count(), 1 + 2 * 14 + 1);
+    assert!(text.starts_with("*Waiting for you*\n\n1 · Synthetic chat: Question 1? ä\n\n2 · "));
     assert!(text.ends_with(&format!(
-        "ä\n+2 more\nAnswer here by number, or in that chat in your own words. A clear yes is enough.\nList: {LINK}"
+        "ä\n\n+2 more\n\nPut the number in front of your answer. Several at once is fine.\nList: {LINK}"
     )));
     // No number is shown: the line about numbers goes too.
     let mut items = items;
+    items[0].number = None;
+    let text = compose(&items, LINK).unwrap().unwrap();
+    assert!(
+        text.contains(" Several at once is fine. Answer a line without a number in its chat.\n")
+    );
     for item in &mut items[..12] {
         item.number = None;
     }
     let text = compose(&items, LINK).unwrap().unwrap();
-    assert!(text.contains("\nAnswer in that chat in your own words."));
+    assert!(text.contains("\n\nAnswer a line without a number in its chat.\n"));
+}
+
+#[test]
+fn only_the_prefix_of_the_replies_is_left_out_of_a_name() {
+    for (name, short) in [
+        ("Helper-garden", "garden"),
+        ("helper-two words", "two words"),
+        ("Helper", "Helper"),
+        ("Helper-", "Helper-"),
+        ("Helpers-garden", "Helpers-garden"),
+        ("Garden helper-x", "Garden helper-x"),
+        ("Hälp-garden", "Hälp-garden"),
+    ] {
+        assert_eq!(short_name(name, "helper"), short, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_chat_has_its_short_name_only_where_it_stays_unique() {
+    let lab = Lab::new().await;
+    let owner = lab.case.owner().to_string();
+    for name in ["Helper-Garden", "Helper-Books", "books"] {
+        lab.case.conversation(name).await;
+    }
+    let mut c = lab.store().pool.acquire().await.unwrap();
+    let item = |chat: &str| Item {
+        question: true,
+        number: Some(1),
+        chat: chat.to_owned(),
+        text: String::new(),
+    };
+    let setting = setting(lab.c.clone());
+    let chats = async |c: &mut Conn| {
+        let mut items = vec![item("Helper-Garden"), item("Helper-Books")];
+        shorten(c, &owner, &setting, &mut items).await.unwrap();
+        items.into_iter().map(|item| item.chat).collect::<Vec<_>>()
+    };
+    assert_eq!(chats(&mut c).await, ["Helper-Garden", "Helper-Books"]);
+    for sql in [
+        "PRAGMA foreign_keys=OFF".to_owned(),
+        format!(
+            "INSERT INTO whatsapp_egress_policies(binding_id,owner_id,conversation_id,binding_generation,revision,reply_prefix,reviewed_selector_digest)
+             VALUES('egress','{owner}','{}',1,1,'helper:','{}')",
+            lab.c,
+            "0".repeat(64)
+        ),
+    ] {
+        sqlx::query(&sql).execute(&mut *c).await.unwrap();
+    }
+    assert_eq!(chats(&mut c).await, ["Garden", "Helper-Books"]);
+    drop(c);
+    lab.finish().await;
 }
 
 #[tokio::test]

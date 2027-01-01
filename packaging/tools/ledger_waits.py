@@ -50,6 +50,8 @@ Rules
   --action-digest and --action-summary.
 - In a question or blocker write the date ("the list of 30 December"), not
   "today", "yesterday" or "tomorrow": the owner may read it days later.
+- Keep a question to two lines on a phone, about 140 characters. An approval
+  still names who, what and how much.
 - For a new blocking information or choice question on a task linked to an
   active goal, use request-open --in-thread with the task, exact question,
   context and after-answer. Place the exact R-n lines together in the first

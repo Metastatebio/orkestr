@@ -81,7 +81,7 @@ async fn the_daily_list_keeps_its_numbered_lines_on_whatsapp() {
         .await
         .unwrap()
         .expect("egress binding");
-    let list = "*Waiting for you*\n137 \u{b7} Synthetic chat: Which value? a) One / b) Two\n138 \u{b7} Other: _Why_ 5 * 3?\nAnswer here by number.";
+    let list = "*Waiting for you*\n\n137 \u{b7} Synthetic chat: Which value? a) One / b) Two\n\n138 \u{b7} Other: _Why_ 5 * 3?\n\nPut the number in front of your answer.";
     sqlx::query(
         "INSERT INTO conversation_posts
          (id,owner_id,conversation_id,request_key,author,label,text,after_sequence,created_ms)
@@ -100,7 +100,7 @@ async fn the_daily_list_keeps_its_numbered_lines_on_whatsapp() {
         "{effect}"
     );
     for start in ["137 \u{b7} Synthetic chat", "138 \u{b7} Other"] {
-        assert!(text.lines().any(|line| line.starts_with(start)), "{text}");
+        assert!(text.contains(&format!("\n\n{start}")), "{text}");
     }
     route.shutdown().await;
 }
