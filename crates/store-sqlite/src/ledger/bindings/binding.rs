@@ -373,19 +373,29 @@ async fn apply_channel(
             source: None,
         }),
     };
-    run(tx, named, binding, &caller, &envelope).await
+    run(tx, candidate, named, binding, &caller, &envelope).await
 }
 
 /// One owner command of the binder in its own savepoint.
 async fn run(
     tx: &mut Transaction<'_, Sqlite>,
+    candidate: &Candidate,
     named: Named,
     binding: MessageBinding,
     caller: &Caller,
     envelope: &LedgerCommandEnvelope,
 ) -> Result<Link> {
+    let asked = load_request(tx, &candidate.owner, named.request).await?;
+    let elsewhere = asked.conversation_id.to_string() != candidate.conversation;
     let mut savepoint = Connection::begin(&mut **tx).await.map_err(unavailable)?;
-    match ledger_apply(&mut savepoint, caller, envelope).await {
+    let applied = if elsewhere {
+        // His message starts nothing in the chat that asked: the answer becomes its
+        // input. The dispatcher reads the queue every few seconds.
+        elsewhere_in(&mut savepoint, caller, envelope).await
+    } else {
+        ledger_apply(&mut savepoint, caller, envelope).await
+    };
+    match applied {
         Ok(receipt) => {
             savepoint.commit().await.map_err(unavailable)?;
             Ok(Link {
@@ -401,6 +411,23 @@ async fn run(
                 MessageBinding::Ambiguous,
                 Some(named.request),
             ))
+        }
+    }
+}
+
+/// [`ledger_apply`] for a request of another chat.
+async fn elsewhere_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    caller: &Caller,
+    envelope: &LedgerCommandEnvelope,
+) -> Result<LedgerReceipt> {
+    use super::command::{apply_unstored, Applied};
+    match apply_unstored(tx, caller, envelope).await? {
+        Applied::Replay(receipt) => Ok(receipt),
+        Applied::Fresh(mut fresh) => {
+            let (owner, command) = (caller.owner(), &envelope.command);
+            super::continue_web::continue_web(tx, None, owner, command, &mut fresh).await?;
+            fresh.store(tx).await
         }
     }
 }

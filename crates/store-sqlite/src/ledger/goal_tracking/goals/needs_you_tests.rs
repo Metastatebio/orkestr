@@ -47,19 +47,26 @@ fn the_list_is_due_at_six_in_the_evening_in_berlin() {
 fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
     assert_eq!(compose(&[], LINK), Ok(None));
     let items: Vec<_> = (1..=14)
-        .map(|n| {
-            (
-                "Synthetic\nchat".to_owned(),
-                format!("Question {n}? {}", "ä".repeat(300)),
-            )
+        .map(|n| Item {
+            question: true,
+            number: Some(n),
+            chat: "Synthetic\nchat".to_owned(),
+            text: format!("Question {n}? ä"),
         })
         .collect();
     let text = compose(&items, LINK).unwrap().unwrap();
     assert_eq!(text.lines().count(), 16);
-    assert!(text.starts_with("*Waiting for you*\n- Synthetic chat: Question 1? ä"));
+    assert!(text.starts_with("*Waiting for you*\n1 · Synthetic chat: Question 1? ä\n2 · "));
     assert!(text.ends_with(&format!(
-        "ä…\n+2 more\nAnswer in that chat in your own words. A clear yes is enough.\nList: {LINK}"
+        "ä\n+2 more\nAnswer here by number, or in that chat in your own words. A clear yes is enough.\nList: {LINK}"
     )));
+    // No number is shown: the line about numbers goes too.
+    let mut items = items;
+    for item in &mut items[..12] {
+        item.number = None;
+    }
+    let text = compose(&items, LINK).unwrap().unwrap();
+    assert!(text.contains("\nAnswer in that chat in your own words."));
 }
 
 #[tokio::test]
@@ -113,9 +120,13 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
     assert_eq!(draft(evening(0) + 60_000).await, None, "once a day");
     assert_eq!(draft(evening(1)).await, None, "nothing new");
 
+    assert_eq!(draft(evening(4)).await, None, "no question is open");
+
     // A question does not hide the other waits of its chat. A blocker that names it is said once.
     let open = lab.open("ask", ask("form", None)).await;
     let text = draft(evening(1)).await.unwrap().1;
+    let number = open.short_ref.trim_start_matches("R-");
+    assert!(text.contains(&format!("\n{number} · ")));
     assert!(text.contains(": Which value for form?\n") && text.contains(": Sign the form\n"));
     let named = |n: &str| {
         let blockers = json!([{"text": format!("Sign the form ({n})"), "owner": "owner"}]);
@@ -146,6 +157,12 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
     assert!(line("late").unwrap() < line("form").unwrap());
     assert_eq!(line("system-hop:x"), None);
     assert!(!text.contains("Sign the form"));
+    // Nothing is new: the open questions are listed again on the third day.
+    assert_eq!(draft(evening(2)).await, None);
+    assert_eq!(draft(evening(3)).await, None);
+    let again = draft(evening(4)).await.unwrap().1;
+    assert!(again.contains(": Which value for form?\n"));
+    assert!(again.lines().all(|line| text.contains(line)), "{again}");
 
     // The blocker is back when its question is answered.
     lab.owner(
@@ -195,7 +212,7 @@ async fn a_chat_stopped_by_its_limit_is_listed_until_the_owner_writes() {
     let texts = async |lab: &Lab| -> Vec<String> {
         let mut c = lab.store().pool.acquire().await.unwrap();
         let items = open(&mut c, &owner, now_ms()).await.unwrap();
-        items.into_iter().map(|(_, text)| text).collect()
+        items.into_iter().map(|item| item.text).collect()
     };
     let (sup, tasks, _) = at_the_limit(&mut lab).await;
     let last = lab.count("SELECT max(admitted_ms) FROM ledger_system_continuations");

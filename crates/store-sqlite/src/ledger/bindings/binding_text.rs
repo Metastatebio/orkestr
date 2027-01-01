@@ -230,6 +230,8 @@ pub(super) struct Lead<'a> {
     pub words: &'a str,
     /// Nothing but a space follows the number ("12 people", "12 yes").
     pub bare: bool,
+    /// Written as `R-12`.
+    pub reference: bool,
 }
 
 /// `12 - ...`, `12: ...`, `#12 ...` and `12 ...`. A range, a time, a
@@ -237,10 +239,15 @@ pub(super) struct Lead<'a> {
 /// starts with a figure, not with a number of a request.
 fn lead(line: &str) -> Option<Lead<'_>> {
     let line = line.trim_start();
-    let (hash, line) = match line.strip_prefix('#') {
-        Some(line) => (true, line),
-        None => (false, line),
-    };
+    let reference = line
+        .strip_prefix(['R', 'r'])
+        .and_then(|line| line.strip_prefix('-'));
+    let marked = reference.or_else(|| line.strip_prefix('#'));
+    let (reference, hash, line) = (
+        reference.is_some(),
+        marked.is_some(),
+        marked.unwrap_or(line),
+    );
     let end = line
         .find(|ch: char| !ch.is_ascii_digit())
         .unwrap_or(line.len());
@@ -267,21 +274,37 @@ fn lead(line: &str) -> Option<Lead<'_>> {
         number,
         words,
         bare,
+        reference,
     })
 }
 
-/// The plain request number the owner's words start with, and the ones its
-/// later lines start with. A later line counts only with a separator.
-pub(super) fn leads(text: &str) -> Vec<Lead<'_>> {
-    let text = text.trim();
-    let Some(first) = lead(text) else {
-        return Vec::new();
-    };
-    let later = text.lines().skip(1).filter_map(lead);
-    std::iter::once(first)
-        .chain(later.filter(|lead| !lead.bare))
-        .take(REFS_MAX + 1)
-        .collect()
+/// A line with a number in front that names no request (`12. ...`, `12) ...`).
+fn listed(line: &str) -> bool {
+    let rest = line.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    let mut rest = rest.chars().peekable();
+    rest.peek().is_some()
+        && line.starts_with(|ch: char| ch.is_ascii_digit())
+        && matches!(rest.next(), Some('.' | ')' | ':' | '-' | '–' | '—'))
+        && !rest.next().is_some_and(|ch| ch.is_ascii_digit())
+}
+
+/// The plain request number the owner's words start with, and every later line
+/// with a number in front, each with where it starts. `None`: such a line that
+/// names no request. Empty unless the first words name one.
+pub(super) fn leads(text: &str) -> Vec<(usize, Option<Lead<'_>>)> {
+    let mut leads = Vec::new();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let found = lead(&text[start..]).filter(|_| !line.trim().is_empty());
+        if found.is_some() || (!leads.is_empty() && listed(line.trim_start())) {
+            leads.push((start, found));
+        }
+        start += line.len();
+        if leads.is_empty() || leads.len() > REFS_MAX {
+            break;
+        }
+    }
+    leads
 }
 
 /// Lowercase, with the Turkish dotless `ı` as `i`.

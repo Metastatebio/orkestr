@@ -6,7 +6,11 @@ use super::{
     *,
 };
 use crate::{
-    ledger::{needs_you_chat, query, system_limits, task_center::visible},
+    ledger::{
+        needs_you_chat, query, system_limits,
+        task_center::visible,
+        whatsapp::{answerable, options},
+    },
     timers::zoned,
 };
 use orkestr_v2_contracts::ledger::RequestState;
@@ -19,6 +23,24 @@ const WRITE_MS: i64 = 30 * 60 * 1000;
 /// A list that waited longer for WhatsApp could name what is answered by now.
 const SEND_MS: i64 = 4 * 60 * 60 * 1000;
 const NAMED: usize = 12;
+/// An open question is listed again after three days, also when nothing is new. The two
+/// hours allow for the time of writing and a change of the clock.
+const AGAIN_MS: i64 = (3 * 24 - 2) * 60 * 60 * 1000;
+pub(crate) const HEADER: &str = "*Waiting for you*";
+
+/// The request keys of the posts with this list. Only Core writes them.
+pub(crate) fn list_keys() -> String {
+    format!("{WEEKLY_OVERVIEW_KEY}needs-you:*")
+}
+
+/// One wait of a chat.
+struct Item {
+    question: bool,
+    /// Of a question that a WhatsApp message can answer.
+    number: Option<i64>,
+    chat: String,
+    text: String,
+}
 
 fn due(setting: &WeeklyOverview, now: i64) -> Result<Option<String>> {
     let start = zoned::next(&setting.timezone, None, MINUTE_OF_DAY, now - WRITE_MS)
@@ -28,7 +50,8 @@ fn due(setting: &WeeklyOverview, now: i64) -> Result<Option<String>> {
 }
 
 /// Key and text of today's list, if it is due, not written yet and says something that
-/// the last one did not. Reads only.
+/// the last one did not, or if a question is open and the last one is three days old.
+/// Reads only.
 pub(crate) async fn draft_needs_you(
     c: &mut Conn,
     owner: &OwnerId,
@@ -43,21 +66,24 @@ pub(crate) async fn draft_needs_you(
     if written(c, &owner, &key).await? {
         return Ok(None);
     }
-    let Some(text) = compose(&open(c, &owner, now).await?, list_link)? else {
+    let items = open(c, &owner, now).await?;
+    let Some(text) = compose(&items, list_link)? else {
         return Ok(None);
     };
-    let last: Option<String> = sqlx::query_scalar(
-        "SELECT text FROM conversation_posts WHERE owner_id=? AND request_key GLOB ?
+    let last: Option<(String, i64)> = sqlx::query_as(
+        "SELECT text,created_ms FROM conversation_posts WHERE owner_id=? AND request_key GLOB ?
          ORDER BY created_ms DESC LIMIT 1",
     )
     .bind(&owner)
-    .bind(format!("{WEEKLY_OVERVIEW_KEY}needs-you:*"))
+    .bind(list_keys())
     .fetch_optional(c)
     .await
     .map_err(unavailable)?;
-    let known: HashSet<_> = last.iter().flat_map(|text| text.lines()).collect();
+    let known: HashSet<_> = last.iter().flat_map(|(text, _)| text.lines()).collect();
     let news = text.lines().any(|line| !known.contains(line));
-    Ok(news.then_some((key, text)))
+    let again = items.iter().any(|item| item.question)
+        && last.is_some_and(|(_, written)| now - written >= AGAIN_MS);
+    Ok((news || again).then_some((key, text)))
 }
 
 /// The day makes a later stop a new line.
@@ -66,11 +92,11 @@ fn stopped_line(last: i64) -> String {
     format!("automatic work has stopped after too many tries, the last on {day}. Write \"continue\" in that chat if it should go on.")
 }
 
-/// Chat and text of every open question, the earliest deadline first. Then the chats whose
+/// Number, chat and text of every open question, the earliest deadline first. Then the chats whose
 /// automatic work is stopped by its limit. Then what blocks an active goal on the owner, unless
 /// the blocker names an open question of its chat (R-12). A goal that waits for a later date is
 /// left out.
-async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String)>> {
+async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<Item>> {
     let answered = needs_you_chat::answered(c, owner, None).await?;
     let cards = query::needs_you(c, owner, query::DEADLINE_FIRST, &answered, None).await?;
     let (mut items, mut asked) = (Vec::new(), HashSet::new());
@@ -80,17 +106,25 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String
             && request.expires_ms.is_none_or(|end| end > now)
             && !system_limits::chat_decides(&request.request_key)
         {
+            let number = parse_request_ref(&request.short_ref).filter(|_| answerable(&request));
+            let text = format!("{} {}", short(&request.question, 200), options(&request));
             asked.insert((request.conversation_id.to_string(), request.short_ref));
             let chat = card.conversation_title.unwrap_or_default();
-            items.push((chat, request.question));
+            items.push(Item {
+                question: true,
+                number,
+                chat,
+                text: text.trim_end().to_owned(),
+            });
         }
     }
     let stopped = system_limits::stopped(c, owner).await?;
-    items.extend(
-        stopped
-            .into_iter()
-            .map(|(chat, last)| (chat, stopped_line(last))),
-    );
+    items.extend(stopped.into_iter().map(|(chat, last)| Item {
+        question: false,
+        number: None,
+        chat,
+        text: stopped_line(last),
+    }));
     let goals: Vec<(String, String, String)> = sqlx::query_as(&visible(&format!(
         "SELECT g.conversation_id,v.name,g.state
          FROM ledger_goals g JOIN visible v ON v.conversation_id=g.conversation_id
@@ -114,7 +148,12 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String
             if matches!(blocker, GoalBlocker::Named(b) if b.on() == Some(BlockedOn::Owner))
                 && !words.any(|word| asked.contains(&(id.clone(), word.to_owned())))
             {
-                items.push((chat.clone(), blocker.text().to_owned()));
+                items.push(Item {
+                    question: false,
+                    number: None,
+                    chat: chat.clone(),
+                    text: short(blocker.text(), 200),
+                });
             }
         }
     }
@@ -122,17 +161,25 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<(String, String
 }
 
 /// `None` when nothing is open.
-fn compose(items: &[(String, String)], list_link: &str) -> Result<Option<String>> {
+fn compose(items: &[Item], list_link: &str) -> Result<Option<String>> {
     if items.is_empty() {
         return Ok(None);
     }
-    let mut lines = vec!["*Waiting for you*".to_owned()];
-    let named = items.iter().take(NAMED);
-    lines.extend(named.map(|(chat, text)| format!("- {}: {}", short(chat, 80), short(text, 200))));
+    let mut lines = vec![HEADER.to_owned()];
+    let named = &items[..items.len().min(NAMED)];
+    lines.extend(named.iter().map(|item| {
+        let number = item.number.map(|number| format!("{number} ·"));
+        let mark = number.as_deref().unwrap_or("-");
+        format!("{mark} {}: {}", short(&item.chat, 80), item.text)
+    }));
     if items.len() > NAMED {
         lines.push(format!("+{} more", items.len() - NAMED));
     }
-    lines.push("Answer in that chat in your own words. A clear yes is enough.".into());
+    let numbered = named.iter().any(|item| item.number.is_some());
+    let place = if numbered { "here by number, or " } else { "" };
+    lines.push(format!(
+        "Answer {place}in that chat in your own words. A clear yes is enough."
+    ));
     lines.push(format!("List: {list_link}"));
     let text = lines.join("\n");
     orkestr_v2_contracts::valid_post_text(&text)

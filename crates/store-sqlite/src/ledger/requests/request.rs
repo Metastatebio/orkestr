@@ -331,7 +331,9 @@ pub(super) async fn cancel(
 ) -> Result<LedgerReceipt> {
     let request = load_request(c, &ctx.owner, command.request_id.0).await?;
     let conversation = request.conversation_id.to_string();
-    ctx.enter(c, &conversation).await?;
+    let home = super::respond::answered_in(c, ctx, &conversation).await?;
+    ctx.enter(c, home.as_deref().unwrap_or(&conversation))
+        .await?;
     if !ctx.caller.is_owner() && super::goals::is_goal_request(c, &request).await? {
         return Err(ResourceError::Conflict("ledger_goal_request_managed"));
     }

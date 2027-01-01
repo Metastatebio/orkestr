@@ -28,6 +28,33 @@ pub(super) struct Answer<'a> {
 /// Largest stored response value (the column's CHECK).
 const VALUE_MAX: usize = 8_192;
 
+/// The owner's other chat in which he answered a question of `conversation` by
+/// its number.
+pub(super) async fn answered_in(
+    c: &mut Conn,
+    ctx: &Ctx<'_>,
+    conversation: &str,
+) -> Result<Option<String>> {
+    let Caller::Owner {
+        source_message: Some(message),
+        channel: LedgerChannel::Whatsapp,
+        binding: Some(MessageBinding::ExplicitRef),
+        ..
+    } = ctx.caller
+    else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(
+        "SELECT conversation_id FROM messages WHERE id=? AND owner_id=? AND conversation_id<>?",
+    )
+    .bind(message.to_string())
+    .bind(&ctx.owner)
+    .bind(conversation)
+    .fetch_optional(c)
+    .await
+    .map_err(unavailable)
+}
+
 pub(super) async fn respond(
     c: &mut Conn,
     ctx: &Ctx<'_>,
@@ -38,7 +65,12 @@ pub(super) async fn respond(
     let elsewhere = answer.bound_message.is_some()
         && request.kind == RequestKind::Approval
         && ctx.outside(&conversation);
+    let answered_in = answered_in(c, ctx, &conversation).await?;
     if elsewhere {
+        ctx.enter_answered(c, &conversation).await?;
+    } else if let Some(home) = &answered_in {
+        // The daily list put the question into another chat of the owner.
+        ctx.enter(c, home).await?;
         ctx.enter_answered(c, &conversation).await?;
     } else {
         ctx.enter(c, &conversation).await?;
@@ -87,7 +119,7 @@ pub(super) async fn respond(
             Recorder {
                 channel: *channel,
                 source_message: *source_message,
-                carrier: *source_message,
+                carrier: source_message.filter(|_| answered_in.is_none()),
                 binding: *binding,
                 value: None,
                 already_used: None,

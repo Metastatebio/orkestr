@@ -166,19 +166,7 @@ fn render(requests: &[LedgerRequest], final_text: &str) -> Option<WhatsappLedger
         if items.len() == WHATSAPP_LEDGER_ITEMS_MAX {
             continue;
         }
-        let options = request
-            .options
-            .iter()
-            .map(|option| {
-                if option.key.eq_ignore_ascii_case(&option.label) {
-                    option.key.clone()
-                } else {
-                    let label = short_line(&option.label, OPTION_LABEL_MAX);
-                    format!("{}) {label}", option.key)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" / ");
+        let options = options(request);
         let attribution = if request.asked_by_coordinator {
             " · asked by coordinator"
         } else {
@@ -203,6 +191,20 @@ fn render(requests: &[LedgerRequest], final_text: &str) -> Option<WhatsappLedger
         text: format!("—\n{HEADER}{})*\n{}", requests.len(), lines.join("\n")),
         items,
     })
+}
+
+/// What a choice offers, on one line.
+pub(super) fn options(request: &LedgerRequest) -> String {
+    let option = |option: &RequestOption| {
+        if option.key.eq_ignore_ascii_case(&option.label) {
+            option.key.clone()
+        } else {
+            let label = short_line(&option.label, OPTION_LABEL_MAX);
+            format!("{}) {label}", option.key)
+        }
+    };
+    let options: Vec<_> = request.options.iter().map(option).collect();
+    options.join(" / ")
 }
 
 pub(super) fn question_words(text: &str) -> String {

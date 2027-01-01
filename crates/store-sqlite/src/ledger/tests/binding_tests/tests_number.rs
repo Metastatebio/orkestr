@@ -1,7 +1,7 @@
 //! A question is shown once in the chat's footer, and the owner answers it by
 //! starting his message with its plain number.
 use super::{
-    tests_bind_approval::{said, sent},
+    tests_bind_approval::{native, said, sent},
     tests_binding::{choice, link, pass, quoting},
     tests_fixture::*,
     *,
@@ -324,5 +324,308 @@ async fn the_agent_reads_which_question_the_number_means() {
         lab.case.start_turn_text(&lab.c, "figure").await,
         "137 people come"
     );
+    lab.finish().await;
+}
+
+/// Another chat of the owner, in which a message arrived on WhatsApp.
+async fn other_chat(lab: &Lab, text: &str) -> ConversationId {
+    let other = lab.case.conversation("Overview").await;
+    lab.store()
+        .ledger_enroll(lab.case.browser(), lab.case.owner(), &other, true)
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    sent(lab, &other, text, Some(super::tests_fixture::lab_now())).await;
+    other
+}
+
+/// Core's post with the daily list, and its send.
+async fn list_chat(lab: &Lab, list: &str) -> ConversationId {
+    let other = other_chat(lab, list).await;
+    let mut c = lab.store().pool.acquire().await.unwrap();
+    let (owner, chat) = (lab.case.owner().to_string(), other.to_string());
+    let posted = crate::conversation_posts::insert_core_alert_post(
+        &mut c,
+        &owner,
+        &chat,
+        "weekly-overview:needs-you:2027-01-01:1",
+        list,
+        now_ms(),
+    );
+    assert!(posted.await.unwrap());
+    sqlx::query("UPDATE whatsapp_sends SET source_effect_id='whatsapp-egress:post_weekly_overview:1' WHERE conversation_id=?")
+        .bind(other.to_string())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    other
+}
+
+/// The note of one owner message in the list chat.
+async fn note_there(lab: &Lab, words: &str) -> String {
+    let other = list_chat(lab, LIST).await;
+    said_in(lab, &other, words).await;
+    lab.case.start_turn_text(&other, "there").await
+}
+
+async fn said_in(lab: &Lab, chat: &ConversationId, words: &str) -> Uuid {
+    let owner = Some(orkestr_v2_contracts::InputAuthor::Owner);
+    let message = lab.case.message(chat, "there", words, owner, true).await;
+    native(lab, message).await;
+    message
+}
+
+const LIST: &str = "*Waiting for you*\n137 \u{b7} Chat: Which value?\nList: here";
+
+#[tokio::test]
+async fn a_number_from_the_daily_list_answers_the_chat_that_asked() {
+    for (draft, words, state, binding) in [
+        (
+            ask("journey", None),
+            "137 - by train",
+            "satisfied",
+            "explicit_ref",
+        ),
+        (
+            ask("journey", None),
+            "R-137 by train",
+            "satisfied",
+            "explicit_ref",
+        ),
+        (
+            approval("send", None, 'a'),
+            "137 yes",
+            "satisfied",
+            "explicit_ref",
+        ),
+        (
+            approval("send", None, 'a'),
+            "137 - not relevant",
+            "declined",
+            "explicit_ref",
+        ),
+        (choice("format", None), "137 b", "satisfied", "explicit_ref"),
+        (
+            choice("format", None),
+            "137 - drop it",
+            "cancelled",
+            "explicit_ref",
+        ),
+        (
+            approval("send", None, 'a'),
+            "137 - later maybe",
+            "open",
+            "ambiguous",
+        ),
+        (ask("journey", None), "137 people", "open", "none"),
+    ] {
+        let lab = Lab::new().await;
+        numbered(&lab, draft).await;
+        let other = list_chat(&lab, LIST).await;
+        let message = said_in(&lab, &other, words).await;
+        pass(lab.store()).await;
+        assert_eq!(
+            link(lab.store(), message).await.unwrap().0,
+            binding,
+            "{words}"
+        );
+        assert_eq!(outcome(&lab).await.0, state, "{words}");
+        // The chat that asked gets the answer as its own input, once.
+        let inputs = format!(
+            "SELECT count(*) FROM messages m JOIN execution_window_queue q ON q.message_id=m.id AND q.state='queued'
+             WHERE m.conversation_id='{}' AND m.text LIKE '[Task ledger] Answer to R-137%'",
+            lab.c
+        );
+        let answered = matches!(state, "satisfied" | "declined");
+        assert_eq!(lab.count(&inputs).await, i64::from(answered), "{words}");
+        pass(lab.store()).await;
+        assert_eq!(lab.count(&inputs).await, i64::from(answered), "{words}");
+        lab.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_number_answers_another_chat_only_where_its_list_arrived() {
+    for (list, text) in [
+        ("Hello", "137 - by train"),
+        (
+            "*Waiting for you*\n136 \u{b7} Chat: Which value?",
+            "137 - by train",
+        ),
+    ] {
+        let lab = Lab::new().await;
+        numbered(&lab, ask("journey", None)).await;
+        let other = list_chat(&lab, list).await;
+        let message = said_in(&lab, &other, text).await;
+        pass(lab.store()).await;
+        assert_eq!(
+            link(lab.store(), message).await.unwrap(),
+            ("none".into(), None, None),
+            "{list}"
+        );
+        assert_eq!(outcome(&lab).await.0, "open");
+        lab.finish().await;
+    }
+    // A list that an agent wrote with other words approves nothing.
+    let lab = Lab::new().await;
+    numbered(&lab, approval("send", None, 'a')).await;
+    let other = other_chat(&lab, LIST).await;
+    let forged = said_in(&lab, &other, "137 yes").await;
+    pass(lab.store()).await;
+    assert_eq!(
+        link(lab.store(), forged).await.unwrap(),
+        ("none".into(), None, None)
+    );
+    assert_eq!(outcome(&lab).await.0, "open");
+    lab.finish().await;
+    // A text changed after the list is not the one he read.
+    let lab = Lab::new().await;
+    let mut draft = ask("journey", None);
+    numbered(&lab, draft.clone()).await;
+    let other = list_chat(&lab, LIST).await;
+    draft.question = "Which day?".into();
+    assert_eq!(lab.open("again", draft).await.revision, 2);
+    said_in(&lab, &other, "137 - by train").await;
+    pass(lab.store()).await;
+    assert_eq!(outcome(&lab).await.0, "open");
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn the_agent_of_the_list_chat_leaves_the_work_to_the_chat_that_asked() {
+    let lab = Lab::new().await;
+    numbered(&lab, ask("journey", None)).await;
+    let other = list_chat(&lab, LIST).await;
+    said_in(&lab, &other, "137 - by train").await;
+    let text = lab.case.start_turn_text(&other, "there").await;
+    assert!(text.starts_with("137 - by train\n\n[Task ledger: This owner message answered R-137 (\u{201c}Which value for journey?\u{201d}) of the chat \u{201c}"), "{text}");
+    assert!(text.ends_with("do not do its work here.]"), "{text}");
+    lab.finish().await;
+    // The chat that asked got no input: the note does not say that it goes on.
+    for (draft, hold, words, note) in [
+        (
+            ask("journey", None),
+            true,
+            "137 - by train",
+            "does not go on by itself now.",
+        ),
+        (
+            choice("format", None),
+            false,
+            "137 - drop it",
+            "That chat got no message about it.]",
+        ),
+    ] {
+        let lab = Lab::new().await;
+        numbered(&lab, draft).await;
+        if hold {
+            sqlx::query("UPDATE ledger_requests SET opened_run_id=NULL WHERE number=137")
+                .execute(&lab.store().pool)
+                .await
+                .unwrap();
+        }
+        let text = note_there(&lab, words).await;
+        assert!(text.contains(note), "{text}");
+        lab.finish().await;
+    }
+}
+
+/// Three open questions with the numbers 137 to 139: an approval, a choice and a text.
+async fn three(lab: &Lab) {
+    numbered(lab, approval("send", None, 'a')).await;
+    lab.open("open-138", choice("format", None)).await;
+    lab.open("open-139", ask("journey", None)).await;
+}
+
+async fn states(lab: &Lab) -> Vec<String> {
+    sqlx::query_scalar("SELECT state FROM ledger_requests ORDER BY number")
+        .fetch_all(&lab.store().pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn every_numbered_line_is_an_answer_of_its_own_or_none_is() {
+    let open = ["open"; 3];
+    for (words, expected) in [
+        (
+            "137 - yes\n138 - b\n139 - by train\nwith 12 people",
+            ["satisfied", "satisfied", "satisfied"],
+        ),
+        ("137 no\n\n138 drop it", ["declined", "cancelled", "open"]),
+        ("R-138 a\n#137 - yes", ["satisfied", "satisfied", "open"]),
+        // One line that does not fit keeps all of them open.
+        ("137 - yes\n138 - the blue one", open),
+        ("137 - yes\n140 - no", open),
+        ("137 - yes\n2. Book the room", open),
+        ("137 - yes\n137 - no", open),
+        // 140 is no open question, 12 no question at all.
+        ("139 - by train\n140 no", open),
+        ("139 - by train\n12 people come", open),
+        // A number alone on its line.
+        ("137\n  138 - b", open),
+        ("137:\n 138: b", open),
+        ("139:\n138: b", open),
+        ("139 - by train\n138 - b\n139 - by bus", open),
+        // His own list.
+        ("1. Book the train\n2. Book the room", open),
+        ("1 - Book the train\n2 - Book the room", open),
+    ] {
+        for elsewhere in [false, true] {
+            let lab = Lab::new().await;
+            three(&lab).await;
+            let list = "*Waiting for you*\n137 \u{b7} A: x\n138 \u{b7} B: y\n139 \u{b7} C: z";
+            let message = if elsewhere {
+                let other = list_chat(&lab, list).await;
+                said_in(&lab, &other, words).await
+            } else {
+                arrived(&lab).await;
+                said(&lab, "m", words).await
+            };
+            pass(lab.store()).await;
+            assert_eq!(states(&lab).await, expected, "{words} {elsewhere}");
+            let answers = expected
+                .iter()
+                .filter(|state| matches!(**state, "satisfied" | "declined"));
+            let answers = answers.count() as i64;
+            assert_eq!(
+                super::tests_binding::responses(&lab, message).await,
+                answers,
+                "{words}"
+            );
+            lab.finish().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn several_answers_need_questions_that_were_shown_here_before() {
+    let lab = Lab::new().await;
+    // Core already sends this chat to WhatsApp.
+    sent(&lab, &lab.c, "Hello", Some(super::tests_fixture::lab_now())).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    three(&lab).await;
+    said(&lab, "early", "138 - b\n139 - by train").await;
+    pass(lab.store()).await;
+    assert_eq!(states(&lab).await, ["open"; 3]);
+    arrived(&lab).await;
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    said(&lab, "later", "138 - b\n139 - by train").await;
+    pass(lab.store()).await;
+    assert_eq!(states(&lab).await, ["open", "satisfied", "satisfied"]);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn the_agent_reads_every_answer_of_the_message() {
+    let lab = Lab::new().await;
+    three(&lab).await;
+    arrived(&lab).await;
+    lab.case.finish_turn(&lab.c, "opening").await;
+    said(&lab, "m", "137 - yes\n138 - drop it\n139 - by train").await;
+    let text = lab.case.start_turn_text(&lab.c, "answer").await;
+    assert_eq!(text.matches("[Task ledger: ").count(), 3, "{text}");
+    assert!(text.contains("answered R-137 (") && text.contains("answered R-139 ("));
+    assert!(text.contains("refused the question R-138 ("));
     lab.finish().await;
 }
