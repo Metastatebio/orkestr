@@ -103,6 +103,7 @@ class ExitDiagnostics(unittest.TestCase):
         outgoing, output = os.pipe()
         for fd in (incoming, parent, outgoing, output):
             self.addCleanup(os.close, fd)
+        self.written = outgoing
         pump = Pump(None, channel, incoming=incoming, outgoing=output, diagnostics=diagnostics)
         pump.child = child
         os.set_blocking(child.stdout.fileno(), False)
@@ -148,6 +149,28 @@ class ExitDiagnostics(unittest.TestCase):
         self.assertTrue(pump.reaped)
         self.assertTrue(channel.terminal)
         self.assertEqual(out.getvalue() + err.getvalue(), "")
+
+    def test_the_end_of_a_turn_is_written_before_late_text_ends_the_broker(self):
+        for status in ("interrupted", "completed"):
+            with self.subTest(status=status):
+                channel = test_continuation.ContinuationTests().running()
+                end = {"method": "turn/completed", "params": {"threadId": channel.native,
+                       "turn": {"id": "old-turn", "status": status}}}
+                late = {"method": "item/agentMessage/delta", "params": {
+                        "threadId": channel.native, "turnId": "old-turn", "delta": "late"}}
+                # One write, so that one read sees the end and the late text.
+                wire = "".join(json.dumps(frame) + "\n" for frame in (end, late))
+                child = self.child("import os, time; os.write(1, " + repr(wire.encode()) +
+                                   "); time.sleep(10)")
+                pump = self.pump(child, channel)
+                with self.assertRaises(Refused):
+                    pump.run()
+                self.assertEqual(pump.failure_exit, code(Failure.LATE_AGENT_DELTA, 1))
+                self.assertTrue(pump.reaped)
+                os.set_blocking(self.written, False)
+                sent = [json.loads(line) for line in os.read(self.written, 65536).splitlines()]
+                self.assertEqual([frame["params"]["frame"]["params"]["turn"]["status"] for frame in sent],
+                                 [status])
 
     def test_known_terminal_notices_and_unexpected_response_have_distinct_guards(self):
         for method, expected in (("turn/started", Failure.LATE_TURN_STARTED),
