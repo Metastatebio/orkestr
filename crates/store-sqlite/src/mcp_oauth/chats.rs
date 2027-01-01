@@ -1,7 +1,7 @@
 //! The owner's chats as his own chats read each other: the assistants' list
 //! and history, without a grant and without the results of host tools.
 use super::{
-    bridge_tools::{history_on, summaries_on, History, ThreadSummary},
+    bridge_tools::{history_on, summaries_on, History, HistoryPage, ThreadSummary},
     listed_conversations_on,
 };
 use crate::{
@@ -46,13 +46,13 @@ impl Store {
     }
 
     /// One page of a listed chat, named by its conversation id or thread id:
-    /// the newest messages, or those after `after`.
+    /// the newest messages, or those after or before a message.
     pub async fn chat_history(
         &self,
         credential: &str,
         owner: &OwnerId,
         chat: &str,
-        after: &str,
+        page: HistoryPage<'_>,
         limit: u32,
     ) -> Result<History, ResourceError> {
         if !(1..=100).contains(&limit) {
@@ -66,7 +66,7 @@ impl Store {
             .into_iter()
             .find(|c| c.conversation_id == chat || c.thread_id == chat)
             .ok_or(ResourceError::NotFound)?;
-        history_on(&mut tx, &owner, &target, after, limit, true)
+        history_on(&mut tx, &owner, &target, page, limit, true)
             .await
             .map_err(|error| match error {
                 "bridge_history_reset_required" => ResourceError::Conflict("chat_message_unknown"),

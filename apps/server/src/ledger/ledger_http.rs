@@ -369,7 +369,7 @@ async fn agent_command(
 
 #[cfg(test)]
 #[path = "ledger_http_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Scoped status rendering for the authenticated adapter.
 async fn whatsapp_status(

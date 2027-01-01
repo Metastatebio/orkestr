@@ -25,6 +25,18 @@ pub struct Today {
     /// Active chats whose tasks and questions Core does not follow.
     #[serde(default)]
     pub not_in_list: Option<Vec<NotInList>>,
+    /// Tasks finished in the last 24 hours, newest first, at most 50. The
+    /// reader knows when its own day began.
+    #[serde(default)]
+    pub finished: Option<Vec<Finished>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Finished {
+    pub conversation: TaskCenterConversation,
+    /// The task.
+    pub title: String,
+    pub finished_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

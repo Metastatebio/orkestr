@@ -483,3 +483,30 @@ async fn the_voice_app_gets_what_waits_from_the_chats_it_may_read() {
     assert_eq!(other.unwrap_err(), "bridge_grant_revoked");
     lab.finish().await;
 }
+
+#[tokio::test]
+async fn what_was_finished_in_the_last_day_is_listed_newest_first() {
+    let lab = Lab::named("Home").await;
+    for key in ["old", "first", "second", "open"] {
+        let task = lab.task(key).await;
+        if key != "open" {
+            lab.agent(key, complete(task)).await.unwrap();
+        }
+    }
+    // By the test's clock: a day and a minute ago, and an hour ago.
+    for (key, ago) in [("old", 86_460_000), ("first", 3_600_000)] {
+        sqlx::query(
+            "UPDATE ledger_tasks SET completion=json_set(completion,'$.completed_ms',?1) WHERE task_key=?2",
+        )
+        .bind(lab_now() - ago)
+        .bind(key)
+        .execute(&lab.store().pool)
+        .await
+        .unwrap();
+    }
+    let finished = read(&lab).await.finished.unwrap();
+    let titles: Vec<_> = finished.iter().map(|task| task.title.as_str()).collect();
+    assert_eq!(titles, ["Task second", "Task first"]);
+    assert_eq!(finished[0].conversation.title.as_deref(), Some("Home"));
+    lab.finish().await;
+}

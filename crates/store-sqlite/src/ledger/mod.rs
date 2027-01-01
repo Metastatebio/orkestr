@@ -298,6 +298,7 @@ pub(crate) use goals::{
     take_notice as take_goal_notice, write_weekly_overview,
 };
 pub use goals::{WeeklyOverview, WEEKLY_OVERVIEW_KEY};
+pub(crate) use query::questions_asked;
 pub use request_source_rollback::*;
 pub use rollback::*;
 use source::{binding_input, owner_message, relayed_message, OwnerInput};
