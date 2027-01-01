@@ -179,8 +179,15 @@ async fn every_wrong_code_gets_the_same_answer() {
     .await;
     assert_eq!(out.status, 204);
     answers.push(redeem(&case, &code, VERIFIER).await);
+    // All but the number of the request.
+    let said = |answer: &Reply| {
+        let mut said = answer.json();
+        said.as_object_mut().unwrap().remove("request_id");
+        said
+    };
     for answer in &answers {
-        assert_eq!((answer.status, &answer.body), (401, &answers[0].body));
+        assert_eq!(answer.status, 401);
+        assert_eq!(said(answer), said(&answers[0]));
         assert_eq!(answer.cookie(), None);
     }
     std::fs::remove_dir_all(&case.root).unwrap();
