@@ -19,8 +19,8 @@ UNREACHABLE = ('api.openai.com', 'auth.openai.com', 'chatgpt.com', 'api.anthropi
 
 
 # The backup command of the guide, word for word (test_upgrade_guide.py).
-BACKUP = ('umask 077; f=/backup/orkestr-beta.6.tgz; test ! -e $f && tar -czf $f -C / state credentials '
-          '&& tar -tzf $f >/dev/null && echo "The backup is complete."')
+BACKUP = ('umask 077; f=/backup/orkestr-beta.6.tgz; test -f /state/owner.json && test ! -e $f && '
+          'tar -czf $f -C / state credentials && tar -tzf $f >/dev/null && echo "The backup is complete."')
 
 
 def docker(*args, **kwargs):

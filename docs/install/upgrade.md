@@ -28,10 +28,13 @@ With Compose, in the folder you started it from:
 
 ```sh
 docker run --rm -v $STATE:/state -v $CREDENTIALS:/credentials -v "$PWD":/backup --entrypoint sh $OLD \
-  -c 'umask 077; f=/backup/orkestr-beta.6.tgz; test ! -e $f && tar -czf $f -C / state credentials && tar -tzf $f >/dev/null && echo "The backup is complete."'
+  -c 'umask 077; f=/backup/orkestr-beta.6.tgz; test -f /state/owner.json && test ! -e $f && tar -czf $f -C / state credentials && tar -tzf $f >/dev/null && echo "The backup is complete."'
 ```
 
-Go on only if this prints `The backup is complete.` It never replaces an older backup.
+Go on only if this prints `The backup is complete.` If it does not, check the names of
+the volumes; if there is already a file `orkestr-beta.6.tgz`, rename it (it is never
+replaced, and it can be incomplete) and try again. An Orkestr that was never connected to
+a model has nothing to back up.
 The file `orkestr-beta.6.tgz` is in the folder you are in. It contains your sign-ins,
 so only the administrator (root) can read it. Keep it private.
 
