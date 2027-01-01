@@ -96,6 +96,12 @@ async fn legacy_explicit(
         return Ok(false);
     };
     let words = input.words();
+    if input.channel == LedgerChannel::Whatsapp {
+        let (owner, conversation) = (&candidate.owner, &candidate.conversation);
+        if let Some(answer) = plain::read(tx, owner, conversation, words, accepted).await? {
+            return Ok(answer.settles());
+        }
+    }
     let form = super::super::binding_web::form(words);
     let number = match form {
         Some((number, _, _, _)) => number,
@@ -132,13 +138,18 @@ async fn legacy_explicit(
     Ok(if let Some((_, seen, operation, answer)) = form {
         seen == revision && super::super::binding_web::value(&request, operation, answer).is_some()
     } else {
+        let answer = after_leading_ref(words, number);
+        if answer != words && plain::refused(&request, answer) {
+            return Ok(true);
+        }
         match request.kind {
             RequestKind::Approval => approval_decision(words, number).is_some(),
             RequestKind::Choice => {
                 chosen(after_leading_ref(words, number), &request.options).is_some()
             }
             _ => {
-                super::super::binding_web::explicit_text(after_leading_ref(words, number)).is_some()
+                super::super::binding_web::explicit_text(answer).is_some()
+                    || plain::text(words, answer).is_some()
             }
         }
     })

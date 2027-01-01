@@ -102,7 +102,7 @@ pub(super) async fn said(lab: &Lab, key: &str, words: &str) -> Uuid {
 }
 
 /// A WhatsApp message of Core that WhatsApp had taken at `taken`, or not yet.
-async fn sent(lab: &Lab, conversation: &ConversationId, text: &str, taken: Option<i64>) {
+pub(super) async fn sent(lab: &Lab, conversation: &ConversationId, text: &str, taken: Option<i64>) {
     let mut c = lab.store().pool.acquire().await.unwrap();
     let id = Uuid::new_v4().to_string();
     sqlx::query("PRAGMA foreign_keys=OFF")

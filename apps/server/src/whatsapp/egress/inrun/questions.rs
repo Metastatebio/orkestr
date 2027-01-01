@@ -17,7 +17,7 @@ use crate::whatsapp::rendering::rewrite_local_paths;
 use uuid::Uuid;
 
 /// `questions.QUESTION_PREFIX`.
-pub const QUESTION_PREFIX: &str = "\u{2753} Question while I keep working:\n\n";
+pub use orkestr_v2_contracts::ASYNC_QUESTION_PREFIX as QUESTION_PREFIX;
 /// `questions.QUESTION_LABEL`.
 pub const QUESTION_LABEL: &str = "Question";
 /// `questions.QUESTION_SCAN_LIMIT`.

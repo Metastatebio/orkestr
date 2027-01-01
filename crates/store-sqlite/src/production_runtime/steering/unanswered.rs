@@ -15,6 +15,7 @@
 use super::*;
 use crate::production_runtime::cut_turn::first_message;
 use crate::whatsapp_ingress::READMIT_REQUEST_PREFIX;
+pub(super) use orkestr_v2_contracts::ASYNC_QUESTION_PREFIX;
 use orkestr_v2_contracts::{is_no_reply, own_words, CLIPPED_NOTE};
 
 /// SQL: run `r` was started by a WhatsApp message of the owner, in the chat
@@ -28,9 +29,6 @@ pub(super) fn own_request(binding: &str) -> String {
     WHERE hm.id=r.message_id))"
     )
 }
-
-/// Must equal the runtime's `ASYNC_QUESTION_PREFIX` (Codex async question).
-pub(super) const ASYNC_QUESTION_PREFIX: &str = "\u{2753} Question while I keep working:\n\n";
 
 /// SQL: when the turn took message `s` from the queue, in ms.
 const TAKEN: &str = "CAST(substr(s.browser_token_hash,12) AS INTEGER)";

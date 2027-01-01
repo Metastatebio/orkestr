@@ -232,7 +232,12 @@ pub fn answer(
     failed: bool,
 ) -> Answer {
     match cache.get(conversation, row) {
-        Some(payload) => Answer::Read(payload.text.clone()),
+        Some(payload) => Answer::Read(
+            payload
+                .text
+                .as_deref()
+                .map(|text| orkestr_v2_contracts::shown_text(text).to_owned()),
+        ),
         None if failed => Answer::Failed,
         None => Answer::Loading,
     }

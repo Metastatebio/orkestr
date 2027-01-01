@@ -101,7 +101,7 @@ async fn post_footer_with_open_questions_is_explicit_adapter_delivery_metadata()
         json!([{"number":2,"revision":1},{"number":3,"revision":1},{"number":4,"revision":1}])
     );
     let text = footer["text"].as_str().unwrap();
-    assert!(text.contains("Reply R-2 a (Short) / R-2 b (Detailed)"));
+    assert!(text.contains("a) Short / b) Detailed"));
     assert!(text.contains("All open:"));
     assert!(posts
         .iter()

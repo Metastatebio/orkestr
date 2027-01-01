@@ -109,7 +109,7 @@ pub(super) async fn form(
 pub(super) async fn text(
     conn: &mut SqliteConnection,
     run: &SqliteRow,
-    answers: &[(String, i64)],
+    answers: &[(String, String)],
 ) -> Result<Option<String>> {
     if run.get::<&str, _>("role") != "deep" {
         return Ok(None);

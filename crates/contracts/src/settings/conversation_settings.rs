@@ -297,6 +297,19 @@ impl ConversationSettings {
 pub fn is_no_reply(text: &str) -> bool {
     text.trim() == NO_REPLY
 }
+/// Leads the stored text of a message a turn sends at once while it works on
+/// (Codex `delivery: "async"`). The delivery layers know it by this exact mark.
+pub const ASYNC_QUESTION_PREFIX: &str = "\u{2753} Question while I keep working:\n\n";
+
+/// The text a reader sees: the mark of an interim message stays only on one
+/// that asks something.
+pub fn shown_text(text: &str) -> &str {
+    match text.strip_prefix(ASYNC_QUESTION_PREFIX) {
+        Some(words) if !words.contains(['?', '\u{ff1f}', '\u{61f}']) => words,
+        _ => text,
+    }
+}
+
 /// The words the turn itself wrote in its last text.
 pub fn own_words(text: &str) -> &str {
     let text = text
@@ -362,6 +375,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_interim_mark_is_shown_only_on_a_question() {
+        let marked = |words: &str| format!("{ASYNC_QUESTION_PREFIX}{words}");
+        assert_eq!(shown_text(&marked("The sum is 51.")), "The sum is 51.");
+        let asked = marked("Which room?");
+        assert_eq!(shown_text(&asked), asked);
+        assert_eq!(shown_text("The sum is 51."), "The sum is 51.");
+    }
     #[test]
     fn no_reply_matches_v1_exact_trimmed_whole_message() {
         let s = settings();

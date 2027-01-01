@@ -24,6 +24,8 @@ use sqlx::Connection;
 mod natural;
 #[path = "binding/numbered.rs"]
 mod numbered;
+#[path = "binding/plain.rs"]
+mod plain;
 pub(super) use natural::discussion;
 pub(crate) use natural::on_admission;
 
@@ -211,6 +213,10 @@ async fn decide(
     if let Some(ReplyContext::Whatsapp { whatsapp, .. }) = &input.context {
         return numbered::bind(tx, candidate, input, accepted, whatsapp).await;
     }
+    // His own words name the question by its number: no quote is needed.
+    if let Some(answer) = plain::read(tx, owner, conversation, input.words(), accepted).await? {
+        return plain::bind(tx, candidate, answer).await;
+    }
     // Only the assistant's own reply can carry a request card.
     let quote = input
         .context
@@ -262,6 +268,10 @@ async fn decide(
         return Ok(Link::unbound(binding, None));
     };
     let request = load_request(tx, owner, named.request).await?;
+    let words = after_leading_ref(body, named.number);
+    if words != body && plain::refused(&request, words) {
+        return plain::close(tx, candidate, named, &request).await;
+    }
     let value = match request.kind {
         // Only the owner's own words name an approved request: a quote never
         // supplies the reference of a decision. The digest is the current
@@ -277,7 +287,7 @@ async fn decide(
                 })
         }
         RequestKind::Approval => None,
-        RequestKind::Choice => chosen(after_leading_ref(body, named.number), &request.options)
+        RequestKind::Choice => chosen(words, &request.options)
             .map(|option| ResponseValue::Choice { option, note: None }),
         _ => {
             if super::request_source::source(tx, &request, owner)
@@ -293,9 +303,8 @@ async fn decide(
                     .and_then(|(_, _, operation, words)| {
                         super::binding_web::value(&request, operation, words)
                     })
-                    .or_else(|| {
-                        super::binding_web::explicit_text(after_leading_ref(body, named.number))
-                    })
+                    .or_else(|| super::binding_web::explicit_text(words))
+                    .or_else(|| plain::text(body, words))
             } else {
                 owner_words(body, Some(named.number)).map(|text| ResponseValue::Text { text })
             }
@@ -364,8 +373,19 @@ async fn apply_channel(
             source: None,
         }),
     };
+    run(tx, named, binding, &caller, &envelope).await
+}
+
+/// One owner command of the binder in its own savepoint.
+async fn run(
+    tx: &mut Transaction<'_, Sqlite>,
+    named: Named,
+    binding: MessageBinding,
+    caller: &Caller,
+    envelope: &LedgerCommandEnvelope,
+) -> Result<Link> {
     let mut savepoint = Connection::begin(&mut **tx).await.map_err(unavailable)?;
-    match ledger_apply(&mut savepoint, &caller, &envelope).await {
+    match ledger_apply(&mut savepoint, caller, envelope).await {
         Ok(receipt) => {
             savepoint.commit().await.map_err(unavailable)?;
             Ok(Link {

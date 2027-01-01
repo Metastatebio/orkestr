@@ -4,7 +4,8 @@ use orkestr_v2_contracts::ledger::{WhatsappLedgerItem, WHATSAPP_LEDGER_ITEMS_MAX
 use serde::Serialize;
 
 pub(super) const WEB_LINK: &str = "All open: app.orkestr.de › Needs you";
-const QUESTION_MAX: usize = 100;
+const HEADER: &str = "*Needs you here (";
+const QUESTION_MAX: usize = 300;
 const OPTION_LABEL_MAX: usize = 48;
 
 #[derive(Debug, Serialize)]
@@ -48,16 +49,8 @@ impl Store {
                 .bind(&owner).bind(&conversation).bind(now_ms())
                 .fetch_all(&mut *tx).await.map_err(unavailable)?;
             let requests = rows.iter().map(request).collect::<Result<Vec<_>>>()?;
-            let mut sourced = std::collections::HashSet::new();
-            for request in &requests {
-                if super::request_source::source(&mut tx, request, &owner)
-                    .await?
-                    .is_some()
-                {
-                    sourced.insert(request.id);
-                }
-            }
-            let mut footer = render(&requests, final_text, &sourced);
+            let requests = not_shown(&mut tx, &owner, &conversation, requests).await?;
+            let mut footer = render(&requests, final_text);
             // Optional status must never prevent an answer or approval from
             // reaching the owner. Never include request text in the work list.
             if let Ok(Some(work)) = work_block(&mut tx, &owner, scope).await {
@@ -89,11 +82,71 @@ pub(super) fn answerable(request: &LedgerRequest) -> bool {
         )
 }
 
-fn render(
-    requests: &[LedgerRequest],
-    final_text: &str,
-    sourced: &std::collections::HashSet<LedgerRequestId>,
-) -> Option<WhatsappLedgerFooter> {
+/// The requests whose current text no footer of this chat has shown yet: each
+/// one is shown once, and the daily list reminds of it.
+async fn not_shown(
+    c: &mut SqliteConnection,
+    owner: &str,
+    conversation: &str,
+    requests: Vec<LedgerRequest>,
+) -> Result<Vec<LedgerRequest>> {
+    let mut asked = Vec::with_capacity(requests.len());
+    for request in &requests {
+        let at: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(occurred_ms),0) FROM ledger_events WHERE owner_id=? AND entity='request' AND entity_id=?
+             AND entity_revision=? AND event IN ('request.opened','request.revised')",
+        )
+        .bind(owner)
+        .bind(request.id.to_string())
+        .bind(request.revision)
+        .fetch_one(&mut *c)
+        .await
+        .map_err(unavailable)?;
+        asked.push(at);
+    }
+    let Some(first) = asked.iter().min() else {
+        return Ok(requests);
+    };
+    // A send knows whole seconds only: one of the same second does not count,
+    // since a repeated question is better than a lost one.
+    let footers: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT created_ms,json_extract(action_json,'$.text') FROM whatsapp_sends
+         WHERE owner_id=? AND conversation_id=? AND created_ms>=? AND state!='refused'
+           AND instr(json_extract(action_json,'$.text'),?)>0",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .bind(first)
+    .bind(HEADER)
+    .fetch_all(c)
+    .await
+    .map_err(unavailable)?;
+    let shown = |request: &LedgerRequest, asked: i64| {
+        let number = request.short_ref.trim_start_matches("R-");
+        footers
+            .iter()
+            .filter(|(sent, _)| *sent >= asked)
+            .filter_map(|(_, text)| text.rsplit_once(HEADER))
+            .any(|(_, footer)| {
+                footer.lines().any(|line| {
+                    if answerable(request) {
+                        line.split_once(" · ")
+                            .is_some_and(|(shown, _)| shown == number)
+                    } else {
+                        line == WEB_LINK
+                    }
+                })
+            })
+    };
+    Ok(requests
+        .into_iter()
+        .zip(asked)
+        .filter(|(request, asked)| !shown(request, *asked))
+        .map(|(request, _)| request)
+        .collect())
+}
+
+fn render(requests: &[LedgerRequest], final_text: &str) -> Option<WhatsappLedgerFooter> {
     let normalized = question_words(final_text);
     let mut items = Vec::new();
     let mut lines = Vec::new();
@@ -113,42 +166,27 @@ fn render(
         if items.len() == WHATSAPP_LEDGER_ITEMS_MAX {
             continue;
         }
-        let hint = match request.kind {
-            RequestKind::Approval => "yes / no".to_owned(),
-            RequestKind::Information if sourced.contains(&request.id) => {
-                format!("Reply R-{number} answer: your answer")
-            }
-            RequestKind::Information => format!("Reply R-{number} + answer"),
-            RequestKind::Choice => {
-                let options = request
-                    .options
-                    .iter()
-                    .map(|option| {
-                        if option.key.eq_ignore_ascii_case(&option.label) {
-                            format!("R-{number} {}", option.key)
-                        } else {
-                            format!(
-                                "R-{number} {} ({})",
-                                option.key,
-                                short_line(&option.label, OPTION_LABEL_MAX)
-                            )
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" / ");
-                format!("Reply {options}")
-            }
-            _ => continue,
-        };
+        let options = request
+            .options
+            .iter()
+            .map(|option| {
+                if option.key.eq_ignore_ascii_case(&option.label) {
+                    option.key.clone()
+                } else {
+                    let label = short_line(&option.label, OPTION_LABEL_MAX);
+                    format!("{}) {label}", option.key)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
         let attribution = if request.asked_by_coordinator {
             " · asked by coordinator"
         } else {
             ""
         };
-        lines.push(format!(
-            "{number}{attribution} · {} {hint}",
-            short_line(&request.question, QUESTION_MAX)
-        ));
+        let question = short_line(&request.question, QUESTION_MAX);
+        let line = format!("{number}{attribution} · {question} {options}");
+        lines.push(line.trim_end().to_owned());
         items.push(WhatsappLedgerItem {
             number,
             revision: request.revision,
@@ -162,11 +200,7 @@ fn render(
     }
     Some(WhatsappLedgerFooter {
         work: None,
-        text: format!(
-            "—\n*Needs you here ({})*\n{}",
-            requests.len(),
-            lines.join("\n")
-        ),
+        text: format!("—\n{HEADER}{})*\n{}", requests.len(), lines.join("\n")),
         items,
     })
 }
@@ -180,7 +214,7 @@ pub(super) fn question_words(text: &str) -> String {
     format!(" {} ", words.to_lowercase())
 }
 
-fn short_line(text: &str, max_chars: usize) -> String {
+pub(super) fn short_line(text: &str, max_chars: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(max_chars) {
         Some((end, _)) => format!("{}…", line[..end].trim_end()),

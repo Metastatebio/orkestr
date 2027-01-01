@@ -193,6 +193,9 @@ mod tests_goals;
 #[path = "tests/system_tests/tests_migration.rs"]
 mod tests_migration;
 #[cfg(test)]
+#[path = "tests/binding_tests/tests_number.rs"]
+mod tests_number;
+#[cfg(test)]
 #[path = "tests/system_tests/tests_plan.rs"]
 mod tests_plan;
 #[cfg(test)]
