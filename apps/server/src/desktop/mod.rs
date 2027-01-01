@@ -1,6 +1,7 @@
 //! Browser and desktop inventory, reservations, owner actions, desk leases and the desk view
 //! proxy.
 
+pub(crate) mod app_connect;
 pub(crate) mod browser;
 pub(crate) mod browser_devices;
 pub(crate) mod desktop_host;

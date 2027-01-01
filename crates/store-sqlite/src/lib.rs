@@ -400,21 +400,7 @@ impl Store {
                 .map_err(db)?
                 .flatten();
         if let Some(device) = &device {
-            sqlx::query("DELETE FROM push_subscriptions WHERE device_id=?")
-                .bind(device)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            sqlx::query("UPDATE browser_devices SET revoked_at=unixepoch() WHERE id=? AND revoked_at IS NULL")
-                .bind(device)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
-            sqlx::query("DELETE FROM auth_sessions WHERE token_hash IN (SELECT token_hash FROM browser_device_sessions WHERE device_id=?)")
-                .bind(device)
-                .execute(&mut *tx)
-                .await
-                .map_err(db)?;
+            browser_devices::end_device(&mut tx, device).await?;
         }
         sqlx::query("DELETE FROM auth_sessions WHERE token_hash=?")
             .bind(digest(token))

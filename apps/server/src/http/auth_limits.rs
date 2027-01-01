@@ -61,6 +61,10 @@ pub(crate) struct AuthBudgets {
     pub(crate) setup: Arc<AuthLimits>,
     pub(crate) password: Arc<AuthLimits>,
     pub(crate) service: Arc<AuthLimits>,
+    /// One-time codes of the phone app.
+    pub(crate) app_code: Arc<AuthLimits>,
+    /// The proxy's question about a request of the phone app.
+    pub(crate) app_gate: Arc<AuthLimits>,
     trusted_proxies: Arc<HashSet<IpAddr>>,
 }
 

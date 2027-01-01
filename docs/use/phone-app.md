@@ -5,12 +5,36 @@ The phone app uses the routes of the website. `GET /api/v2/health` lists
 
 ## Sign-in
 
-The app sends the owner's name and password to `POST /api/v2/browser/session`
-with `"app": true`. Its session is a remembered device: it is in the list of
-signed-in devices (`GET /api/v2/browser/devices`), and ending it there signs the
-app out at once. It lasts 400 days from its last use and has no other end.
-It may do what the website can. `"app": true` chooses this kind of session; only
-the password is proof, and nothing proves that the app itself sent the request.
+`app_connect_v1` in the health answer. The app never sees the password:
+
+1. It makes a secret (PKCE) and opens `GET /api/v2/app/connect?challenge=…&state=…`
+   in the browser's sign-in window. A host can keep this page behind its own gate.
+2. The page names the account. The owner taps "Connect this iPhone"; a browser
+   that is not signed in asks for name and password first.
+3. The browser returns to `com.orkestr.hush:/connected?code=…&state=…`. The code
+   works once, for 60 seconds, with the app's secret, and only while the session
+   that approved it lives. Core keeps its hash in memory; a restart forgets it.
+4. `POST /api/v2/app/session` with `{"code": "…", "verifier": "…"}` gives the
+   session cookie and the CSRF token. Every wrong try gets the same answer.
+
+For the Watch, the signed-in iPhone asks `POST /api/v2/app/codes` with the
+`challenge` that the Watch made; the Watch exchanges the code itself. An iPhone has
+one Watch, which ends with it.
+
+The session is a remembered device: it is in the list of signed-in devices
+(`GET /api/v2/browser/devices`), and ending it there signs the app out at once. It
+lasts 90 days from its last use and has no other end. It may do what the website can.
+
+### Behind a gate
+
+Where a proxy lets only signed-in browsers reach `/api/v2`, two things let the app in:
+
+- `POST /api/v2/app/session` passes without the gate.
+- For requests with the header `X-Orkestr-App: 1` the proxy first asks
+  `GET /api/v2/app/gate`, with the request's cookie, `X-Forwarded-Method` and
+  `X-Forwarded-Uri` (Caddy: `forward_auth`), and passes only what gets a 2xx answer.
+  Core says yes for a live session of the app on one of the app's routes. The header
+  itself proves nothing. Only its 401 (`app_session_ended`) means that the session is over.
 
 ## Answers and dictated words
 
@@ -48,5 +72,5 @@ Finished work and problems of the server make none.
 Core needs Apple's push key in `apple-push.json` in its home folder (mode 0600:
 `key_id`, `team_id`, `key`) and keeps the addresses in `app-push.json` beside it.
 At the start it logs `app push: on`, or why it sends nothing. Only a device that
-signed in with `"app": true` can register; the address of a signed-out device is
+was connected as above can register; the address of a signed-out device is
 deleted within seconds, also without a key.

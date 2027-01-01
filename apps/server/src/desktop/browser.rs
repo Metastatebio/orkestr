@@ -116,6 +116,7 @@ pub(crate) async fn guard(
     if [
         crate::mcp_oauth::REVOKE_FORM,
         crate::mcp_oauth::VOICE_KEY_FORM,
+        crate::app_connect::APPROVE,
     ]
     .contains(&path)
         && *method == Method::POST
@@ -124,7 +125,11 @@ pub(crate) async fn guard(
         // the handler checks with `form_token_matches`.
         return same_origin(state, headers);
     }
-    if path == SESSION_PATH && *method == Method::POST {
+    if path == crate::app_connect::EXCHANGE && *method == Method::POST {
+        // No session belongs here; the handler refuses any.
+        return Ok(());
+    }
+    if [SESSION_PATH, crate::app_connect::LOGIN].contains(&path) && *method == Method::POST {
         // Credentials bootstrap browser authority; there is no CSRF token before login.
         same_origin(state, headers)?;
         if headers.contains_key(header::AUTHORIZATION) {
@@ -188,9 +193,6 @@ pub struct BrowserLogin {
     pub(crate) password: String,
     #[serde(default)]
     pub(crate) remember: bool,
-    /// The phone app signs in: always remembered, and as long as it is used.
-    #[serde(default)]
-    pub(crate) app: bool,
 }
 pub async fn login(
     State(state): State<AppState>,
@@ -198,32 +200,22 @@ pub async fn login(
     headers: HeaderMap,
     login: Result<Json<BrowserLogin>, JsonRejection>,
 ) -> Result<Response, auth_limits::AuthError> {
-    let (credentials, remember, app) = match login {
+    let (credentials, remember) = match login {
         Ok(Json(login)) => (
             Ok(Json(Credentials {
                 username: login.username,
                 password: login.password,
             })),
-            login.remember || login.app,
-            login.app,
+            login.remember,
         ),
-        Err(rejection) => (Err(rejection), false, false),
+        Err(rejection) => (Err(rejection), false),
     };
     let (owner, verified_hash) = auth::verify_credentials(&state, peer, credentials).await?;
     let value = session_token();
     // Ordinary sign-in keeps its fixed lifetime; a remembered one gets a device.
     let ttl = if remember {
-        let (policy, label) = if app {
-            (
-                orkestr_v2_store_sqlite::browser_devices::DevicePolicy::APP,
-                crate::browser_devices::app_label(&headers),
-            )
-        } else {
-            (
-                crate::browser_devices::policy(),
-                crate::browser_devices::label(&headers),
-            )
-        };
+        let policy = crate::browser_devices::policy();
+        let label = crate::browser_devices::label(&headers);
         state
             .store
             .save_verified_device_session(&stored(&value), &owner, &verified_hash, &label, policy)
@@ -249,6 +241,27 @@ pub async fn login(
         body(&state, &owner, &value).await?,
     )
         .into_response())
+}
+/// An ordinary browser session for verified credentials, which replaces this
+/// browser's old one. Gives its cookie; `None` if the password changed meanwhile.
+pub(crate) async fn open_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    owner: &OwnerId,
+    verified_hash: &str,
+) -> Result<Option<String>, Error> {
+    let value = session_token();
+    if !state
+        .store
+        .save_verified_session(&stored(&value), owner, verified_hash)
+        .await?
+    {
+        return Ok(None);
+    }
+    if let Ok(old) = token(headers) {
+        state.store.revoke_session(&stored(&old)).await?;
+    }
+    Ok(Some(cookie(state, &value, TTL)))
 }
 pub async fn session(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, Error> {
     let owner = owner(&state, &headers).await?;

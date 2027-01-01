@@ -33,7 +33,6 @@ pub(super) async fn login(state: &AppState) -> HeaderMap {
                 username: c.username,
                 password: c.password,
                 remember: false,
-                app: false,
             }
         })),
     )

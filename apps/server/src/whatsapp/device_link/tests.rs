@@ -62,7 +62,6 @@ impl Fixture {
                 username: "owner".into(),
                 password: password.into(),
                 remember: false,
-                app: false,
             })),
         )
         .await
