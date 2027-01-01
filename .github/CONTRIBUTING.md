@@ -1,8 +1,7 @@
 # Contributing to Orkestr
 
-Open pull requests against `integration`. Say what changes for the user and which
-checks you ran. A release takes one exact commit from `integration`. `main` moves to
-the same commit once it works in production.
+Open pull requests against the default branch. Say what changes for the user and which
+checks you ran. A release takes one exact commit from it; `prod` is the newest release.
 
 ## Rules
 

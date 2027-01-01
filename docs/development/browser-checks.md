@@ -18,12 +18,12 @@ JavaScript syntax checks and workflow policy checks do not establish a browser
 pass. Managed-desktop, interactive authentication, physical-device and native
 iOS acceptance remain separate pending gates.
 
-Pull requests targeting `integration` run the workflow when browser,
+Pull requests against the default branch run the workflow when browser,
 workspace or build inputs change. Draft pull requests skip the browser job.
-Marking a pull request ready for review starts the applicable checks. Integration
+Marking a pull request ready for review starts the applicable checks. Its
 pushes use the same path filters. Merge groups test the combined candidate SHA.
 The workflow also supports manual dispatch on a selected branch.
 
 Per-workflow/per-PR concurrency cancels only superseded PR runs. Configured manual
-and integration push runs use unique run IDs and are never cancelled by that
+and push runs use unique run IDs and are never cancelled by that
 group. There are no skip-as-success conditions.

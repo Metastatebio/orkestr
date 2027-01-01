@@ -107,7 +107,7 @@ function field(text, context) {
 
 const format = (template, ...args) => String(template).replace(/\{(\d+)\}/g, (_, n) => stringify(args[Number(n)]));
 const startsWith = (text, prefix) => stringify(text).toLowerCase().startsWith(stringify(prefix).toLowerCase());
-const expressionContext = (github, extra = {}) => ({ values: { github, ...extra.values }, functions: { format, startsWith, ...extra.functions } });
+const expressionContext = (github, extra = {}) => ({ values: { github: { ref_name: github.ref.replace(/^refs\/(heads|tags)\//, ""), ...github, event: { repository: { default_branch: "integration" }, ...github.event } }, ...extra.values }, functions: { format, startsWith, ...extra.functions } });
 
 const events = {
   pr: (run, number = 12) => ({ event_name: "pull_request", ref: `refs/pull/${number}/merge`, run_id: run, event: { pull_request: { number, draft: false } } }),
@@ -153,6 +153,21 @@ for (const name of ["ci.yml", "v2-rust.yml", "v2-browser.yml", "v2-image.yml"]) 
     for (const type of ["opened", "synchronize", "reopened", "ready_for_review"]) assert.ok(types.includes(type), type);
   });
 }
+
+test("both names of the work branch start the checks, and only the default branch saves caches", () => {
+  const workflows = path.resolve(import.meta.dirname, "../../../.github/workflows");
+  for (const name of fs.readdirSync(workflows).filter((file) => file.endsWith(".yml"))) {
+    const text = fs.readFileSync(path.join(workflows, name), "utf8");
+    for (const list of text.match(/branches: \[integration[^\]]*\]/g) || []) assert.match(list, /^branches: \[integration, main[,\]]/, name);
+    assert.doesNotMatch(text, /caches\?ref=refs\/heads\/integration|github\.ref == 'refs\/heads\/integration'/, name);
+  }
+  const saves = "github.ref_name == github.event.repository.default_branch";
+  for (const branch of ["integration", "main"]) {
+    const event = { repository: { default_branch: branch } };
+    for (const pushed of ["integration", "main"])
+      assert.equal(evaluate(saves, expressionContext({ event_name: "push", ref: `refs/heads/${pushed}`, run_id: 1, event })), pushed === branch);
+  }
+});
 
 test("owner UI changes trigger browser PR checks and integration builds", () => {
   const filters = [
