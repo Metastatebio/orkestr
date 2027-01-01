@@ -1,5 +1,6 @@
 // Real WASM view acceptance, called by the existing isolated workspace harness.
 import assert from 'node:assert/strict';
+import { openAdvanced } from '../chats/open-advanced.mjs';
 
 export async function virtualDesksAndAccountSettings({page, state, conversation, clickText, clickWithin, waitText, screenshot, label}) {
     const before = {bindings:state.bindingPuts.length, settings:state.settingsPuts.length, windows:state.windowPosts.length};
@@ -278,7 +279,7 @@ export async function virtualDesksAndAccountSettings({page, state, conversation,
 async function orkestrSettings({page, conversation, clickText, screenshot, label}) {
     const owner = '.owner-password, .credentials-entry, .provider-sign-in, [aria-label="Account settings"], [aria-label="About Orkestr"]';
     assert.equal(await page.$$eval(owner, nodes => nodes.length), 0, 'account and server-wide settings are not under the chat');
-    await page.click('.chat-settings-advanced > summary');
+    await openAdvanced(page);
     await clickText('Open Orkestr settings');
     await page.waitForSelector('[aria-label="Account settings"] .owner-password');
     const shown = () => page.evaluate(() => ({
@@ -347,7 +348,7 @@ async function deskSharing({page,state,clickText,waitText,screenshot,label,row})
     await screenshot(label, 'virtual-desks-shared');
     await conversationTab(page, clickText, 'Chat settings');
     await page.waitForSelector('#settings-model');
-    await page.click('.chat-settings-advanced > summary');
+    await openAdvanced(page);
     await page.waitForFunction(() => document.querySelector('.desk-sharing-help')?.textContent.startsWith('All desks are shared with all chats: workers of this chat may reserve any desk'), {timeout:15000});
     assert.ok(!(await page.$eval('body', el => el.textContent)).includes('Every desktop must be granted to the V1 thread in V1.'));
     assert.equal(await page.$eval('label[for="desktop-slugs"]', el => el.textContent), 'Desktops (optional, all desks are shared)');

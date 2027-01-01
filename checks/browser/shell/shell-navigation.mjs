@@ -14,6 +14,7 @@ import { ledgerToday } from '../tasks/ledger-today.mjs';
 import { taskCenter } from '../tasks/task-center.mjs';
 import { currentWork } from '../tasks/thread-goals.mjs';
 import { sidebarDesktop, sidebarRows } from './shell-sidebar.mjs';
+import { openAdvanced } from '../chats/open-advanced.mjs';
 
 assert.equal(process.env.CI, 'true', 'Run only in isolated CI');
 assert.ok(process.env.UI_BUNDLE_DIR, 'UI_BUNDLE_DIR is required');
@@ -233,7 +234,7 @@ async function everyRouteBookmarkable() {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#settings-model', { timeout: 20000 });
   assert.equal(await page.$$eval(OWNER_PANELS, n => n.length), 0, 'no account or server-wide panel under the chat');
-  await page.click('.chat-settings-advanced > summary');
+  await openAdvanced(page);
   const globalSettings = '.chat-settings-advanced[open] .advanced-settings-body > button';
   await page.waitForSelector(globalSettings, { visible: true });
   assert.equal(await page.$eval(globalSettings, button => button.textContent), 'Open Orkestr settings');

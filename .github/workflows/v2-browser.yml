@@ -6,7 +6,7 @@ on:
     paths: ['apps/**', 'crates/**', 'checks/**', 'packaging/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml', '.github/workflows/v2-image.yml', '.github/workflows/v2-rust.yml']
   pull_request:
     branches: [integration, 'v2/**']
-    paths: ['apps/**', 'crates/**', 'checks/ci/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
+    paths: ['apps/**', 'crates/**', 'checks/browser/**', 'checks/ci/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-browser.yml']
     # Draft PRs skip the job; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
