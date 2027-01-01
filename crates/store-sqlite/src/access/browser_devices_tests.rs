@@ -623,7 +623,8 @@ async fn an_app_device_needs_a_live_approving_session() {
     assert_eq!(store.app_device(&remembered).await.unwrap(), None);
     // A browser connects no Watch, and the app no further iPhone.
     for (session, device) in [(&browser, AppDevice::Watch), (&phone, AppDevice::Phone)] {
-        let refused = store.save_approved_app_session(&late, &Approver::of(session), device);
+        let approver = Approver::of(session);
+        let refused = store.save_approved_app_session(&late, &approver, device);
         assert_eq!(refused.await.unwrap(), None);
     }
     store.revoke_session(&browser).await.unwrap();
@@ -646,15 +647,16 @@ async fn an_iphone_has_one_watch_and_both_end_together() {
             (&first, &phone, AppDevice::Watch),
             (&second, &phone, AppDevice::Watch),
         ] {
-            let made = store.save_approved_app_session(session, &Approver::of(by), device);
+            let approver = Approver::of(by);
+            let made = store.save_approved_app_session(session, &approver, device);
             assert!(made.await.unwrap().is_some());
         }
         assert_eq!(store.authenticate(&first).await.unwrap(), None, "replaced");
         let devices = store.list_devices(&owner, &phone).await.unwrap();
         assert_eq!(devices.len(), 2);
         // A Watch connects nothing.
-        let refused =
-            store.save_approved_app_session(&first, &Approver::of(&second), AppDevice::Watch);
+        let watch = Approver::of(&second);
+        let refused = store.save_approved_app_session(&first, &watch, AppDevice::Watch);
         assert_eq!(refused.await.unwrap(), None);
         if by_list {
             let phone = devices.iter().find(|device| device.current).unwrap();

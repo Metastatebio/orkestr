@@ -268,7 +268,8 @@ async fn the_iphone_connects_its_watch_and_the_watch_nobody() {
     let watch = redeem(&case, &code, VERIFIER).await;
     assert_eq!(watch.status, 200);
     let (session, token) = (token_in(&watch), watch.json()["csrf_token"].clone());
-    let label = case.state.store.app_device(&browser::stored(&session));
+    let credential = browser::stored(&session);
+    let label = case.state.store.app_device(&credential);
     assert_eq!(
         label.await.unwrap().as_deref(),
         Some(AppDevice::Watch.label())
