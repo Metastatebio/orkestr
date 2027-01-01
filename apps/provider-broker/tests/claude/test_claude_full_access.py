@@ -269,6 +269,39 @@ class FullAccessCodecTests(unittest.TestCase):
         self.assertEqual(terminal["params"]["frame"]["terminal_reason"], "aborted_streaming")
         self.assertTrue(channel.terminal)
 
+    def test_stop_accepts_what_the_installed_cli_sends(self):
+        # Message and field names as Claude CLI 2.1.318 sent them after an interrupt,
+        # once while it wrote an answer and once during a tool call. Values are synthetic.
+        account = dict.fromkeys(("duration_ms", "duration_api_ms", "num_turns", "total_cost_usd",
+            "safety_stops", "queued_turn_count", "result_index"), 1) | dict.fromkeys(("usage",
+            "modelUsage", "subagent_stats", "model_usage_since_last_result"), {}) | dict.fromkeys((
+            "fast_mode_state", "fast_mode_disabled_reason", "credential_expires_at"), "synthetic private")
+        for reason, stop_reason in (("aborted_streaming", None), ("aborted_tools", "tool_use")):
+            with self.subTest(reason=reason):
+                channel, native, frames = tool_turn(True)
+                own = lambda extra=(), **fields: dict(extra, **fields, session_id=native, uuid=str(uuid.uuid4()))
+                if reason == "aborted_tools":
+                    channel.provider(frames[0])
+                channel.client({"id": 4, "method": "CancelExecution", "params": {
+                    "owned_handle": channel.handle, "frame": {"type": "control_request",
+                    "request_id": "interrupt:4", "request": {"subtype": "interrupt",
+                    "cancel_queued": False, "for_user_message_uuids": [INPUT]}}}})
+                sent = [channel.provider(frame) for frame in (
+                    {"type": "control_response", "response": {"subtype": "success", "request_id": "interrupt:4",
+                     "response": {"still_queued": [], "turn": "stopped"}}},
+                    dict(frames[2], aborted=True, user_message_uuid=INPUT, user_message_uuids=[INPUT])
+                    if stop_reason is None else dict(frames[1], tool_result_meta=[{"id": "toolu_1"}]),
+                    own(type="user", parent_tool_use_id=None, timestamp="synthetic", message={"role": "user",
+                        "content": [{"type": "text", "text": "synthetic private"}]}),
+                    own(account, type="result", subtype="error_during_execution", is_error=True,
+                        terminal_reason=reason, stop_reason=stop_reason, errors=["synthetic private"],
+                        permission_denials=[], user_message_uuid=INPUT, user_message_uuids=[INPUT]),
+                    own(type="command_lifecycle", command_uuid=INPUT, state="cancelled"))]
+                self.assertEqual([frame and frame["params"]["frame"]["type"] for frame in sent],
+                                 ["control_response", None, None, "result", None])
+                self.assertEqual(sent[3]["params"]["frame"]["terminal_reason"], "aborted_streaming")
+                self.assertNotIn("synthetic private", str(sent))
+
 
 class ProviderFrameBoundTests(unittest.TestCase):
     def test_only_provider_source_uses_larger_opt_in_bound(self):

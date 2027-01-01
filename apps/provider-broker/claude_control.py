@@ -3,12 +3,6 @@ import json
 import uuid
 from protocol import MAX_OUTPUT_FRAME, MAX_REPLY_BYTES, clip_with_note, exact, require
 
-# Bounded native result telemetry; validated by size only and never forwarded.
-TELEMETRY = frozenset({'fast_mode_disabled_reason', 'queued_turn_count', 'result_index',
-    'safety_stops', 'subagent_stats', 'api_error_status', 'first_content_frame_ms',
-    'first_request_input_tokens', 'request_sent_wall_ms', 'time_to_request_ms',
-    'ttft_ms', 'ttft_stream_ms'})
-
 
 def text_blocks(content, tools=False):
     """Closed content: forward text only; drop bounded reasoning blocks.
@@ -92,23 +86,8 @@ class ClaudeControl:
         value = canonical(frame.get('uuid'))
         require(value not in (self.native, self.message) and value not in telemetry
                 and value not in self.notice_ids)
-        required = {'type','uuid','session_id','user_message_uuid','subtype','is_error','terminal_reason'}
-        optional = {'user_message_uuids','result','errors','duration_ms','duration_api_ms',
-                    'num_turns','total_cost_usd','usage','modelUsage','permission_denials',
-                    'stop_reason','fast_mode_state'} | TELEMETRY
-        require(required <= set(frame) and set(frame) <= required | optional)
-        require(len(json.dumps(frame, allow_nan=False).encode()) <= MAX_OUTPUT_FRAME)
-        if 'result' in frame:require(isinstance(frame['result'], str) and len(frame['result'].encode()) <= MAX_REPLY_BYTES)
-        if 'errors' in frame:
-            require(isinstance(frame['errors'], list) and len(frame['errors']) <= 128
-                    and all(isinstance(v,str) and len(v.encode()) <= 8192 for v in frame['errors']))
-        for key in ('duration_ms','duration_api_ms','num_turns','total_cost_usd'):
-            if key in frame:require(type(frame[key]) in (int,float) and frame[key] >= 0)
-        for key in ('usage','modelUsage'):
-            if key in frame:require(isinstance(frame[key],dict))
-        if 'permission_denials' in frame:require(frame['permission_denials'] == [])
-        for key in ('stop_reason','fast_mode_state'):
-            if key in frame:require(frame[key] is None or isinstance(frame[key],str) and len(frame[key]) <= 128)
+        # Everything else in the frame is the CLI's own account of the turn. It
+        # is dropped below, so a newer CLI may add to it.
         # A full-access turn interrupted during a tool call reports aborted_tools;
         # both are the native interrupted terminal for this exact input.
         reasons = ('aborted_streaming', 'aborted_tools') if self.tools else ('aborted_streaming',)

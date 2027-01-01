@@ -114,13 +114,12 @@ class ClaudeControlTests(unittest.TestCase):
             notice['uuid']=str(uuid.uuid4());self.channel.provider(notice)
         with self.assertRaises(Refused):self.channel.provider(notice)
 
-    def test_terminal_metadata_is_bounded_and_closed(self):
-        for key,value in (('errors','raw'),('result',{}),('duration_ms',True),
-                ('duration_api_ms',-1),('usage',[]),('permission_denials',[{}]),
-                ('unknown_control',True),('fast_mode_state',{})):
+    def test_terminal_needs_its_evidence_and_drops_the_rest(self):
+        self.channel.client(self.request());plain=self.channel.provider(self.terminal())
+        for key,value in (('errors','raw'),('result',{}),('usage',[]),('permission_denials',[{}]),
+                ('a_field_of_a_newer_cli',True)):
             self.setUp();self.channel.client(self.request());frame=self.terminal();frame[key]=value
-            with self.assertRaises(Refused):self.channel.provider(frame)
-            self.assertFalse(self.channel.terminal)
+            self.assertEqual(self.channel.provider(frame)['params']['frame'],plain['params']['frame'])
         for field in ('uuid','session_id','user_message_uuid','subtype','is_error','terminal_reason'):
             self.setUp();self.channel.client(self.request());frame=self.terminal();del frame[field]
             with self.assertRaises(Refused):self.channel.provider(frame)
