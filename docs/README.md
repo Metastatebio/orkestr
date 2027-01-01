@@ -7,7 +7,6 @@ What is planned: [task list, goals, automation](roadmap.md).
 ## Install and run
 
 - [Set up with Docker](install/docker.md), [back up and upgrade](install/upgrade.md)
-- [Install without Docker](install/without-docker.md)
 - [Open it at another address](install/public-address.md), [listen inside a container](install/container-bind.md)
 - [Install as an app on your device](install/installable-web-app.md)
 - [Owner password and service credentials](install/owner-password.md)
@@ -19,7 +18,7 @@ What is planned: [task list, goals, automation](roadmap.md).
 - Timers: [calendar timers](use/calendar-timers.md), [timers an agent sets](use/agent-timers.md), [timers in the web app](use/timers-in-the-web-app.md), [how a timer runs](use/how-a-timer-runs.md)
 - Files: [files panel](use/workspace-files.md), [viewer](use/file-viewer.md), [folder on your computer](use/local-files.md), [encrypted uploads](use/encrypted-uploads.md), [encryption at rest](use/attachment-encryption.md)
 - Logins: [credentials](use/credentials.md), [vault](use/vault.md)
-- [Inbox and alerts](use/inbox-and-alerts.md), [apps page](use/apps-page.md), [sites](use/sites.md)
+- [Inbox and alerts](use/inbox-and-alerts.md), [phone app](use/phone-app.md), [apps page](use/apps-page.md), [sites](use/sites.md)
 
 ## WhatsApp
 

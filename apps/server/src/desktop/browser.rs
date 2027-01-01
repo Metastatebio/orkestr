@@ -188,6 +188,9 @@ pub struct BrowserLogin {
     pub(crate) password: String,
     #[serde(default)]
     pub(crate) remember: bool,
+    /// The phone app signs in: always remembered, and as long as it is used.
+    #[serde(default)]
+    pub(crate) app: bool,
 }
 pub async fn login(
     State(state): State<AppState>,
@@ -195,30 +198,35 @@ pub async fn login(
     headers: HeaderMap,
     login: Result<Json<BrowserLogin>, JsonRejection>,
 ) -> Result<Response, auth_limits::AuthError> {
-    let (credentials, remember) = match login {
+    let (credentials, remember, app) = match login {
         Ok(Json(login)) => (
             Ok(Json(Credentials {
                 username: login.username,
                 password: login.password,
             })),
-            login.remember,
+            login.remember || login.app,
+            login.app,
         ),
-        Err(rejection) => (Err(rejection), false),
+        Err(rejection) => (Err(rejection), false, false),
     };
     let (owner, verified_hash) = auth::verify_credentials(&state, peer, credentials).await?;
     let value = session_token();
     // Ordinary sign-in keeps its fixed lifetime; a remembered one gets a device.
     let ttl = if remember {
-        let policy = crate::browser_devices::policy();
+        let (policy, label) = if app {
+            (
+                orkestr_v2_store_sqlite::browser_devices::DevicePolicy::APP,
+                crate::browser_devices::app_label(&headers),
+            )
+        } else {
+            (
+                crate::browser_devices::policy(),
+                crate::browser_devices::label(&headers),
+            )
+        };
         state
             .store
-            .save_verified_device_session(
-                &stored(&value),
-                &owner,
-                &verified_hash,
-                &crate::browser_devices::label(&headers),
-                policy,
-            )
+            .save_verified_device_session(&stored(&value), &owner, &verified_hash, &label, policy)
             .await?
             .ok_or_else(unauthorized)?;
         u32::try_from(policy.sliding_secs).unwrap_or(TTL)

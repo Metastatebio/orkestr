@@ -208,8 +208,15 @@ pub(super) fn answers<'a>(c: &'a Case, ingress: &Ingress) -> CommandAnswers<'a> 
         audience: Audience { scrub_paths: true },
         relay: relay(),
         footer: DebugFooter::default(),
+        app: None,
     }
 }
+
+/// `/model` without a catalog, Claude turns and a server address.
+const MODEL_LIST: &str = "This chat uses the default model (gpt-6.2-sol).\n\n\
+    1. default (gpt-6.2-sol) (now)\n\n\
+    The list of Codex models can't be read right now. Please try again in a minute.\n\n\
+    Write /model and the number or the name. An effort can follow.";
 
 fn effect(kind: &str, command: &str, message: &MessageId) -> String {
     let command = capture(command, false).unwrap();
@@ -275,11 +282,7 @@ async fn captured_commands_get_one_reply_and_no_queue_intent() {
             ),
             (
                 effect("cmd_model", "/model", &model),
-                format!(
-                    "fixture: {}{}",
-                    commands::MODEL_REPLY,
-                    commands::SWITCH_FOOTER
-                )
+                format!("fixture: {}{}", MODEL_LIST, commands::SWITCH_FOOTER)
             ),
         ]
     );
@@ -347,10 +350,10 @@ async fn captured_goal_change_replays_its_receipt() {
 async fn a_command_started_before_a_restart_is_still_answered() {
     let c = Case::new(true).await;
     let mut ingress = Ingress::new(&c).await;
-    let switch = admitted(&ingress.send(&c, OWNER, "/switch yes").await.unwrap());
+    let switch = admitted(&ingress.send(&c, OWNER, "/switch low").await.unwrap());
     let status = admitted(&ingress.send(&c, OWNER, "/status").await.unwrap());
     // The answerer stopped after it marked both started.
-    for (message, text) in [(&switch, "/switch yes"), (&status, "/status")] {
+    for (message, text) in [(&switch, "/switch low"), (&status, "/status")] {
         let command = capture(text, false).unwrap();
         c.bound
             .register_automatic_reply_input(
@@ -369,8 +372,8 @@ async fn a_command_started_before_a_restart_is_still_answered() {
         texts,
         vec![
             format!(
-                "fixture: {}{}",
-                commands::MODEL_REPLY,
+                "fixture: This chat now uses the default model (gpt-6.2-sol), low. \
+                 It counts from your next message.{}",
                 commands::SWITCH_FOOTER
             ),
             format!(

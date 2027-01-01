@@ -70,7 +70,7 @@ chat, also without an AI run: every open question with the name of its chat, the
 first, then the blockers on you in chats without a question. After 12 lines it gives only
 the number of the others. A question has its number in front: answer with it in the chat of
 the list (`12 - …`, one line for each question) and the chat that asked goes on with the
-answer, or answer in that chat in your own words. A reply that quotes the list works too.
+answer (or gets your question back), or answer in that chat in your own words. A reply that quotes the list works too.
 A chat name is shown without the reply prefix of the assistant (`name-garden` as
 `garden`), unless another chat would have the same name.
 
