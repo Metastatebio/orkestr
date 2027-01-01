@@ -73,17 +73,24 @@ pub fn BetaDiscoveryGate(
         }
     });
     rsx! {
-        p { role: "status", "{notice}" }
         if notice() == MODELS_NOT_CONNECTED {
-            p { a { id: "connect-models", href: "/setup/", "Connect models" } }
-            // A new owner lands here first: installing the app needs no models.
-            crate::install_hint_view::InstallHint {}
+            section { class: "first-step", "aria-labelledby": "first-step-title",
+                h2 { id: "first-step-title", "Connect a model to start" }
+                p { role: "status", "{notice}" }
+                p { class: "muted", "You sign in on the provider's own page. Then Orkestr opens your first chat." }
+                a { id: "connect-models", class: "first-step-go", href: "/setup/", "Connect models" }
+                // A new owner lands here first: installing the app needs no models.
+                crate::install_hint_view::InstallHint {}
+            }
+        } else {
+            p { role: "status", "{notice}" }
         }
     }
 }
 
 /// Signed-in first screen before any model is connected: tell the owner what to do.
-pub(crate) const MODELS_NOT_CONNECTED: &str = "Models are not connected yet. Open Connect models to sign in to Codex from this browser (Claude is optional); Orkestr then activates them and reloads.";
+pub(crate) const MODELS_NOT_CONNECTED: &str =
+    "Orkestr runs Codex with your own ChatGPT account. You need one to start; Claude is optional.";
 const DEEP_UNAVAILABLE: &str = "The agent is unavailable. Reload to check the server again.";
 
 fn unavailable_notice(status: u16, code: Option<&str>) -> &'static str {

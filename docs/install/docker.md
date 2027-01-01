@@ -1,76 +1,63 @@
 # Set up with Docker
 
-This change is for the next beta. The published beta.6 still requires the
-setup token from the container log.
+You need Docker with Compose, on Linux (x86_64 or ARM) or on a Mac with Apple
+Silicon. The first build takes 20 to 30 minutes on a small machine and needs
+about 10 GB of free disk. You also need a ChatGPT account: Orkestr runs Codex
+with your own sign-in. Claude is optional.
 
-## Prebuilt test images from CI
-
-The **V2 public-source Linux image** run linked from the pull request retains
-`v2-test-image-amd64-RUN_ID` and `v2-test-image-arm64-RUN_ID` artifacts for seven
-days. Choose amd64 for Intel/AMD Linux or arm64 for ARM Linux/Apple Silicon.
-These contain Docker images, exported after that architecture's fresh-install
-checks pass. Wait for all pull-request checks, including the separate browser
-workflow, to be green before owner acceptance.
-
-Download and extract the artifact using GitHub's run page (sign-in required).
-Check its accompanying SHA256 file, then import the image:
+## Start
 
 ```sh
-# Use arm64 instead of amd64 for Apple Silicon or ARM Linux.
-sha256sum -c orkestr-oss-test-amd64.tar.gz.sha256
-docker load -i orkestr-oss-test-amd64.tar.gz
-```
-
-On macOS, use `shasum -a 256 -c` in place of `sha256sum -c`.
-Docker prints the imported `orkestr-oss-test:COMMIT` tag. Use that exact tag
-with fresh test volumes:
-
-```sh
-docker run -d --name orkestr-simple-test --cap-add SYS_PTRACE \
-  -e ORKESTR_OSS_LOCAL_SETUP=1 -p 127.0.0.1:19822:19823 \
-  -v orkestr-simple-state:/state -v orkestr-simple-credentials:/credentials \
-  orkestr-oss-test:COMMIT
-```
-
-The image loads locally without a source build. These are candidate CI
-artifacts; a GHCR release remains a separate owner-approved operation.
-
-## Source builds
-
-For a source build of a checkout containing this change, the loopback-only
-Compose service enables local account setup automatically. Build and start
-that exact public commit:
-
-```sh
+git clone https://github.com/Metastatebio/orkestr.git
+cd orkestr
 printf 'ORKESTR_SOURCE_COMMIT=%s\n' "$(git rev-parse HEAD)" > packaging/oss/.env
 docker compose -f packaging/oss/compose.yaml up -d --build
 ```
 
-Open **http://127.0.0.1:19822**. The first screen is **Create your account**:
-choose a username and password of at least 12 characters, then continue.
-There is no setup token to copy and no separate sign-in step. Next, choose
-**Connect models**, sign in to Codex with ChatGPT, and activate the models.
+Docker builds exactly that public commit. Changes in your checkout are not part of it.
+To build faster, add `ORKESTR_BUILD_JOBS=4` (or your number of cores) to the `.env` file.
 
-After account creation or a restart, the page asks you to sign in. It cannot
-create a replacement owner or change an existing owner's password.
+Open **http://127.0.0.1:19822**. Use this address, not `localhost`.
 
-For a direct `docker run` of an image containing this change, enable
-`-e ORKESTR_OSS_LOCAL_SETUP=1` alongside `-p 127.0.0.1:19822:19823`.
-This option deliberately trusts the first person who can reach the local
-port. Only enable it with the loopback publishing shown here (an SSH tunnel
-to that loopback port is also supported). Container networking hides the
-original peer, so a request's Host header alone cannot prove it is local.
+1. **Create your account**: a username and a password of at least 12 characters.
+2. **Connect models**: sign in to Codex on OpenAI's own page with the code shown.
+   If you also want Claude, sign in there too.
+3. **Activate models**: type your Orkestr password once more. After about a minute
+   the page opens your first chat.
 
-Without this option, the ordinary bootstrap-token setup remains required.
-Do not enable it on a public or shared endpoint. The local account endpoint
-requires the exact loopback Host, same-origin browser writes and a custom
-request header; it grants no CORS permission. The bootstrap credential stays
-inside the container and is never returned to the browser or printed in the
-local-mode setup banner. Provider sign-in still requires the owner's session
-and CSRF token. Activation removes the setup service and its routes entirely.
+After a restart, the page asks you to sign in. Nobody can create a second owner.
 
-CI tests both setup modes on native amd64 and arm64. The local mode checks
-first-owner creation without a browser-supplied token, rejection of foreign
-origins, duplicate-owner protection, and ordinary sign-in after restart.
-These are synthetic tests; real-account chat acceptance remains a separate
-release gate.
+## Everyday commands
+
+```sh
+docker compose -f packaging/oss/compose.yaml logs
+docker compose -f packaging/oss/compose.yaml down    # stops it, keeps your data
+docker compose -f packaging/oss/compose.yaml up -d
+```
+
+Your chats and sign-ins are in two Docker volumes, `state` and `credentials`.
+`down -v` deletes them for good.
+
+## Who can create the account
+
+Compose publishes the port on `127.0.0.1` only and sets `ORKESTR_OSS_LOCAL_SETUP=1`.
+This setting trusts the first person who reaches that port, so never use it on a
+public or shared address. An SSH tunnel to the port is fine.
+
+Without the setting, Orkestr prints a first-time setup token to its log. Choose
+**First-time setup** and paste it. To use another port or your own domain, see
+[Open it at another address](public-address.md).
+
+## Without Compose
+
+With an image you have built:
+
+```sh
+docker run -d --name orkestr --cap-add SYS_PTRACE \
+  -e ORKESTR_OSS_LOCAL_SETUP=1 -p 127.0.0.1:19822:19823 \
+  -v orkestr-state:/state -v orkestr-credentials:/credentials \
+  orkestr-v2-beta:local
+```
+
+`SYS_PTRACE` lets the small root manager check which server program it started.
+The agents run as an ordinary user without any special rights.

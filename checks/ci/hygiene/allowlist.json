@@ -52,7 +52,6 @@
   ["rust-placement", "vendor/sqlx-sqlite-0.8.6/src/types/uuid.rs"],
   ["rust-placement", "vendor/sqlx-sqlite-0.8.6/src/value.rs"],
   ["shell-length", "apps/ui/scripts/bundle.sh"],
-  ["shell-length", "packaging/oss/install-local.sh"],
   ["shell-length", "packaging/tools/host-watchdog/install-resource-lifecycle-watchdog.sh"],
   ["sqlite-open", "apps/provider-broker/codex_service/ledger.py", "faf435b93fbe43020ce06d351cdcbba5f18e602efe85093c76d6b2836e385fe0"],
   ["sqlite-open", "packaging/tools/migration_pins.py", "7bbd48be4e3b8c06db406e21f9d0033c90e6c9034387496c5726f9961667f493"],
