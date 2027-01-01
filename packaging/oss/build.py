@@ -49,6 +49,8 @@ def main():
     (OUT / 'distribution/SHA256SUMS').write_text(''.join(
         hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in archives))
     run([sys.executable, '-I', '-S', '-B', str(ROOT / 'packaging/oss/fetch_providers.py')])
+    run([sys.executable, '-I', '-S', '-B', str(ROOT / 'packaging/oss/licenses.py'), str(ROOT), str(OUT / 'licenses')],
+        env=env)
 
 
 if __name__ == '__main__':

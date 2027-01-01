@@ -21,11 +21,25 @@ Open **http://127.0.0.1:19822**. Use this address, not `localhost`.
 
 1. **Create your account**: a username and a password of at least 12 characters.
 2. **Connect models**: sign in to Codex on OpenAI's own page with the code shown.
-   If you also want Claude, sign in there too.
+   If you also want Claude, sign in to it first ([below](#claude-optional)); it cannot be
+   added after the next step yet.
 3. **Activate models**: type your Orkestr password once more. After about a minute
    the page opens your first chat.
 
 After a restart, the page asks you to sign in. Nobody can create a second owner.
+
+## Claude (optional)
+
+Sign in with Anthropic's own program, in a terminal:
+
+```sh
+docker compose -f packaging/oss/compose.yaml exec orkestr orkestr-beta login claude
+```
+
+The first time, this downloads Claude Code from Anthropic (about 110 MB); it is not
+part of Orkestr. [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance)
+apply to it. For a Console account (pay per use), add `--console`. Orkestr does not see
+what you type there, and its web pages never ask for a Claude code.
 
 ## Everyday commands
 
@@ -61,3 +75,6 @@ docker run -d --name orkestr --cap-add SYS_PTRACE \
 
 `SYS_PTRACE` lets the small root manager check which server program it started.
 The agents run as an ordinary user without any special rights.
+
+The image has the licences of Orkestr's Rust and browser packages and of Codex in
+`/opt/orkestr/licenses`, and those of its Debian packages in `/usr/share/doc`.

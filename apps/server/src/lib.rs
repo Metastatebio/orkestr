@@ -283,9 +283,10 @@ impl AppState {
             manager_pid,
         )
         .map_err(|_| "beta manager identity refused")?;
-        self.provider_sign_in = Some(Arc::new(provider_sign_in_http::ManagerPort(
-            manager.clone(),
-        )));
+        self.provider_sign_in = provider_sign_in_http::port(
+            config.identity_split.is_some(),
+            Arc::new(provider_sign_in_http::ManagerPort(manager.clone())),
+        );
         self.voice_model = Some(Arc::new(manager.clone()));
         let controller = Arc::new(
             window_runtime::Controller::new(

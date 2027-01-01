@@ -8,9 +8,10 @@
 <script src="setup.js" defer></script>
 </head>
 <body>
+<header>Orkestr</header>
 <main>
   <h1>Connect models</h1>
-  <p id="intro">Orkestr uses your own Codex sign-in (required) and, optionally, Claude. You sign in on the provider's own website; Orkestr never sees your provider password.</p>
+  <p id="intro">Orkestr uses your own Codex sign-in (required) and, optionally, Claude. You sign in with the provider itself; Orkestr never sees your provider password.</p>
   <p id="notice" role="status">Checking setup…</p>
 
   <section id="signin" hidden>
@@ -35,17 +36,10 @@
   <section id="claude" hidden>
     <h2>Claude <span class="badge" id="claude-state"></span></h2>
     <div id="claude-start">
-      <p>Optional. When signed in, Claude also serves Fast replies.</p>
-      <button type="button" id="claude-button" class="secondary">Sign in to Claude</button>
-    </div>
-    <div id="claude-device" hidden>
-      <p>1. Open <a id="claude-link" target="_blank" rel="noopener noreferrer">the Claude sign-in page</a> and approve.</p>
-      <p>2. Paste the code it shows you:</p>
-      <form id="claude-form">
-        <input id="claude-code" autocomplete="off" spellcheck="false" aria-label="Claude code">
-        <button type="submit">Submit code</button>
-        <button type="button" id="claude-cancel" class="secondary">Cancel</button>
-      </form>
+      <p>Optional. Claude then also writes the quick replies. Do this before you activate the models; it cannot be added later yet.</p>
+      <p>Sign in with Anthropic's own program, in a terminal on the computer that runs Orkestr:</p>
+      <pre id="claude-command">docker compose -f packaging/oss/compose.yaml exec orkestr orkestr-beta login claude</pre>
+      <p class="muted">The first time, this downloads Claude Code from Anthropic (about 110 MB). For a Console account (pay per use), add <span class="word">--console</span>. Orkestr does not see what you type there. This page notices when you are signed in.</p>
     </div>
   </section>
 

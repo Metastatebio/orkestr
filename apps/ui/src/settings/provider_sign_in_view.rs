@@ -40,7 +40,7 @@ fn status_line(provider: &ProviderSignIn) -> String {
     if !provider.available {
         return match provider.reason {
             Some(SignInUnavailable::NotConfigured) => "Not enabled on this server.".into(),
-            _ => "Sign-in here is not available on this server.".into(),
+            _ => format!("Not in the browser. On the computer that runs Orkestr, use the command orkestr-beta login {}.", provider.provider.as_str()),
         };
     }
     match provider.signed_in {

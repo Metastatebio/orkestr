@@ -31,28 +31,25 @@ const ERRORS = {
   credentials_refused: 'That Orkestr username or password is not right.',
   owner_mismatch: 'Use the same Orkestr account you are signed in with.',
   provider_login_required: 'Sign in to Codex first.',
-  code_refused: 'That code was not accepted. Copy it again from the Claude page.',
   csrf_rejected: 'Your session changed. Reload this page.',
 };
 function explain(result) { return ERRORS[result.value.error] || 'Setup request refused (' + result.status + ').'; }
 
-function provider(name, data) {
+function codex(data) {
   const login = data.login;
-  const active = login && (login.state === 'waiting' || login.state === 'verifying');
+  const active = login && login.state === 'waiting';
   const failed = login && ['failed', 'expired'].includes(login.state);
-  $(name + '-state').textContent = data.signed_in ? 'signed in' : active ? 'waiting for you' :
+  $('codex-state').textContent = data.signed_in ? 'signed in' : active ? 'waiting for you' :
     login && login.state === 'starting' ? 'starting…' : failed && login.reason === 'upstream_rate_limited' ? 'the provider is limiting sign-ins; try again in a few minutes' :
     failed ? 'sign-in did not finish; try again' : 'not signed in';
-  $(name + '-start').hidden = data.signed_in || active;
-  $(name + '-device').hidden = data.signed_in || !active;
+  $('codex-start').hidden = data.signed_in || active;
+  $('codex-device').hidden = data.signed_in || !active;
   if (active) {
-    const link = $(name + '-link');
+    const link = $('codex-link');
     if (link.href !== login.link) link.href = login.link;
-    if (name === 'codex') {
-      link.textContent = login.link;
-      $('codex-code').textContent = login.code;
-      $('codex-expires').textContent = minutes(login.expires_in);
-    }
+    link.textContent = login.link;
+    $('codex-code').textContent = login.code;
+    $('codex-expires').textContent = minutes(login.expires_in);
   }
 }
 
@@ -70,8 +67,10 @@ async function refresh() {
   if (result.status !== 200) return notice('Setup is unavailable (' + result.status + '). Reload to try again.');
   const value = result.value;
   $('signin').hidden = true; $('codex').hidden = false; $('claude').hidden = false;
-  provider('codex', value.providers.codex);
-  provider('claude', value.providers.claude);
+  codex(value.providers.codex);
+  // Claude is signed in from a terminal; the page only shows the result.
+  $('claude-state').textContent = value.providers.claude.signed_in ? 'signed in' : 'not signed in';
+  $('claude-start').hidden = value.providers.claude.signed_in;
   $('finish').hidden = !value.providers.codex.signed_in;
   if (value.configuring) { finishing = true; return waitForRestart(); }
   notice(value.error ? 'Activation refused: ' + value.error :
@@ -93,33 +92,24 @@ async function waitForRestart() {
   } catch { /* restarting */ }
 }
 
-async function start(name) {
-  $(name + '-button').disabled = true;
-  const result = await call('POST', '/api/v2/oss-setup/login/' + name + '/start', {});
-  $(name + '-button').disabled = false;
+async function start() {
+  $('codex-button').disabled = true;
+  const result = await call('POST', '/api/v2/oss-setup/login/codex/start', {});
+  $('codex-button').disabled = false;
   if (result.status !== 202) flash(explain(result));
   refresh();
 }
 
-async function cancel(name) {
-  await call('POST', '/api/v2/oss-setup/login/' + name + '/cancel', {});
+async function cancel() {
+  await call('POST', '/api/v2/oss-setup/login/codex/cancel', {});
   refresh();
 }
 
 async function init() {
   const session = await call('GET', '/api/v2/browser/session');
   if (session.status === 200) csrf = session.value.csrf_token;
-  $('codex-button').addEventListener('click', () => start('codex'));
-  $('claude-button').addEventListener('click', () => start('claude'));
-  $('codex-cancel').addEventListener('click', () => cancel('codex'));
-  $('claude-cancel').addEventListener('click', () => cancel('claude'));
-  $('claude-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const result = await call('POST', '/api/v2/oss-setup/login/claude/code', { code: $('claude-code').value.trim() });
-    $('claude-code').value = '';
-    if (result.status !== 202) flash(explain(result));
-    refresh();
-  });
+  $('codex-button').addEventListener('click', start);
+  $('codex-cancel').addEventListener('click', cancel);
   $('finish-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     $('finish-button').disabled = true;

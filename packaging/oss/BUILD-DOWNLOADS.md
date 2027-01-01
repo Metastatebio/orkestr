@@ -50,8 +50,11 @@ Codex's four canonical asset URLs, digests and ELF checks remain in
 `fetch_providers.py`; an immutable mapping selects the corresponding official
 API asset IDs. The fallback is the canonical URL itself, so only reviewed
 assets can be fetched over it. Unknown assets for that release fail before
-downloading. Claude's npm URLs and integrity checks are unchanged and have no
-second route.
+downloading. The image build never fetches Claude Code. The user's own
+container does, with `orkestr-beta login claude`: Anthropic's npm package for its
+architecture, unmodified, with the pinned version and SHA-512. A failed check
+installs nothing. After an upgrade that names a newer version, the start fetches
+that one. There is no second route.
 
 The legacy image fixes cloudflared to 2026.10.7, the official release selected by
 `latest` when these pins were reviewed. Each supported architecture has an exact
