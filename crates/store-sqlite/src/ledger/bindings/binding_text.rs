@@ -298,7 +298,7 @@ fn folded(text: &str) -> String {
 pub(super) fn dropped(words: &str) -> bool {
     let words = folded(words);
     let mut phrases = words
-        .split(|ch: char| matches!(ch, '.' | ',' | ';' | '!' | '-' | '–' | '—' | '…' | '\n'))
+        .split(['.', ',', ';', '!', '-', '–', '—', '…', '\n'])
         .map(|phrase| phrase.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|phrase| !phrase.is_empty())
         .peekable();
