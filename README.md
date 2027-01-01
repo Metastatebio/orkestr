@@ -6,7 +6,9 @@ workspaces and timers on your own machine.
 
 ## Start it
 
-You need Docker with Compose.
+You need Docker with Compose, about 10 GB of free disk and a ChatGPT account:
+Orkestr runs Codex with your own sign-in. Claude is optional. The first build
+takes 20 to 30 minutes on a small machine.
 
 ```sh
 git clone https://github.com/Metastatebio/orkestr.git
@@ -14,8 +16,8 @@ cd orkestr
 ORKESTR_SOURCE_COMMIT=$(git rev-parse HEAD) docker compose -f packaging/oss/compose.yaml up -d --build
 ```
 
-Open <http://127.0.0.1:19822/>, create your account and connect a provider.
-The [setup guide](docs/install/docker.md) has the details.
+Open <http://127.0.0.1:19822/>, create your account and connect your
+models. The [setup guide](docs/install/docker.md) has the details.
 
 ## How it is built up
 
