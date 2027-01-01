@@ -180,7 +180,8 @@ async fn shorten(
 ) -> Result<()> {
     let prefix: Option<String> = sqlx::query_scalar(
         "SELECT reply_prefix FROM whatsapp_egress_policies
-         WHERE owner_id=? AND conversation_id=? AND reply_prefix IS NOT NULL LIMIT 1",
+         WHERE owner_id=? AND conversation_id=? AND reply_prefix IS NOT NULL
+         ORDER BY updated_ms DESC,binding_id LIMIT 1",
     )
     .bind(owner)
     .bind(setting.conversation.to_string())
@@ -224,14 +225,15 @@ fn compose(items: &[Item], list_link: &str) -> Result<Option<String>> {
         lines.push(format!("+{} more", items.len() - NAMED));
     }
     let numbered = named.iter().filter(|item| item.number.is_some()).count();
-    let mut how = Vec::new();
+    // Each on its own line: a list that only got shorter says nothing new.
+    let mut how = String::new();
     if numbered > 0 {
-        how.push("Put the number in front of your answer. Several at once is fine.");
+        how.push_str("Put the number in front of your answer. Several at once is fine.\n");
     }
     if numbered < named.len() {
-        how.push("Answer a line without a number in its chat.");
+        how.push_str("Answer a line without a number in its chat.\n");
     }
-    lines.push(format!("{}\nList: {list_link}", how.join(" ")));
+    lines.push(format!("{how}List: {list_link}"));
     // A blank line between the questions, for a phone.
     let text = lines.join("\n\n");
     orkestr_v2_contracts::valid_post_text(&text)

@@ -65,7 +65,7 @@ fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
     items[0].number = None;
     let text = compose(&items, LINK).unwrap().unwrap();
     assert!(
-        text.contains(" Several at once is fine. Answer a line without a number in its chat.\n")
+        text.contains(" Several at once is fine.\nAnswer a line without a number in its chat.\n")
     );
     for item in &mut items[..12] {
         item.number = None;
@@ -220,6 +220,12 @@ async fn only_what_still_waits_is_listed_and_only_when_something_is_new() {
     let again = draft(evening(4)).await.unwrap().1;
     assert!(again.contains(": Which value for form?\n"));
     assert!(again.lines().all(|line| text.contains(line)), "{again}");
+
+    // Only the blocker beside a question is gone: nothing new.
+    lab.agent("beside", named("another day")).await.unwrap();
+    assert!(write(evening(4)).await.contains("\nAnswer a line without"));
+    lab.agent("gone", named(&open.short_ref)).await.unwrap();
+    assert_eq!(draft(evening(5)).await, None);
 
     // The blocker is back when its question is answered.
     lab.owner(

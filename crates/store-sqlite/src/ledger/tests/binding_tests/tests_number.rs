@@ -493,6 +493,16 @@ async fn a_quote_of_the_list_as_whatsapp_shows_it_keeps_the_answer() {
         lab.c = asked;
         lab.finish().await;
     }
+    // The same for a question of the chat in which the list arrives.
+    let lab = Lab::new().await;
+    numbered(&lab, approval("send", None, 'a')).await;
+    arrived(&lab).await;
+    let quote = "helper: *Waiting for you*\n\n136 \u{b7} Other: Which\u{2026}";
+    let message = quoting(&lab, "m", "137 yes", quote, true).await;
+    native(&lab, message).await;
+    pass(lab.store()).await;
+    assert_eq!(outcome(&lab).await.0, "satisfied");
+    lab.finish().await;
 }
 
 #[tokio::test]
