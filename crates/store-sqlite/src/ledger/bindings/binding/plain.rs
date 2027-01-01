@@ -1,5 +1,6 @@
 //! An answer the owner starts with the question's plain number ("12 - Monday").
 //! It names an open question of its own chat, or it is ordinary text.
+use super::super::bind_answer::{quotes, revised_ms, shown};
 use super::super::binding_text::{answer_text, dropped, leads};
 use super::*;
 
@@ -23,17 +24,31 @@ impl Answer {
 }
 
 /// `None`: the words do not start with the number of an open question.
+/// A quote of something else, a second number, or a yes to an approval whose
+/// current text had not arrived leaves it to the agent.
 pub(super) async fn read(
     tx: &mut Transaction<'_, Sqlite>,
     owner: &str,
     conversation: &str,
-    words: &str,
+    input: &OwnerInput,
     accepted: i64,
 ) -> Result<Option<Answer>> {
-    let mut one = None;
+    let words = input.words();
+    let quote = input
+        .context
+        .as_ref()
+        .and_then(ReplyContext::quote_ref)
+        .filter(|quote| quote.is_own_reply && !quote.unavailable)
+        .map(|quote| unclipped_quote(&quote.text));
+    let mut one: Option<(Named, Box<LedgerRequest>, Option<Said>)> = None;
     let mut others = false;
     for lead in leads(words) {
         let number = lead.number;
+        // Also one of no open question: his own numbered list.
+        if let Some((first, ..)) = &one {
+            others |= first.number != number;
+            continue;
+        }
         let found = resolve(tx, owner, conversation, number, accepted, accepted).await?;
         let request = match found {
             Some((id, _)) => Some(load_request(tx, owner, id).await?),
@@ -45,19 +60,40 @@ pub(super) async fn read(
                 && super::super::whatsapp::answerable(request)
         });
         let (Some((id, revision)), Some(request)) = (found, request) else {
-            if one.is_none() {
-                return Ok(None);
-            }
-            continue;
+            return Ok(None);
         };
-        if one.is_some() {
-            others = true;
-            break;
-        }
-        let said = said(&request, lead.words, lead.bare);
+        let mut said = said(&request, lead.words, lead.bare);
         // "12 people" is a figure, "12 yes" an answer.
         if lead.bare && said.is_none() {
             return Ok(None);
+        }
+        if let Some(quote) = quote.filter(|quote| !quotes(quote, &request)) {
+            said = None;
+            others = !request_numbers(quote).is_empty();
+        }
+        if matches!(
+            &said,
+            Some(Said::Value(ResponseValue::Approval {
+                decision: ApprovalDecision::Approve,
+                ..
+            }))
+        ) {
+            let revised = revised_ms(tx, owner, &request).await?;
+            let channel = LedgerChannel::Whatsapp;
+            if accepted <= revised
+                || !shown(
+                    tx,
+                    owner,
+                    &request,
+                    conversation,
+                    channel,
+                    accepted,
+                    revised,
+                )
+                .await?
+            {
+                said = None;
+            }
         }
         let named = Named {
             number,

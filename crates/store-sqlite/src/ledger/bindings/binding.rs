@@ -214,7 +214,7 @@ async fn decide(
         return numbered::bind(tx, candidate, input, accepted, whatsapp).await;
     }
     // His own words name the question by its number: no quote is needed.
-    if let Some(answer) = plain::read(tx, owner, conversation, input.words(), accepted).await? {
+    if let Some(answer) = plain::read(tx, owner, conversation, input, accepted).await? {
         return plain::bind(tx, candidate, answer).await;
     }
     // Only the assistant's own reply can carry a request card.

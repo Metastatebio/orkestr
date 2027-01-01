@@ -83,7 +83,7 @@ pub(super) fn answerable(request: &LedgerRequest) -> bool {
 }
 
 /// The requests whose current text no footer of this chat has shown yet: each
-/// one is shown once, and the daily list reminds of it.
+/// one is shown once; the open questions stay in the app and the daily list.
 async fn not_shown(
     c: &mut SqliteConnection,
     owner: &str,
@@ -111,7 +111,7 @@ async fn not_shown(
     // since a repeated question is better than a lost one.
     let footers: Vec<(i64, String)> = sqlx::query_as(
         "SELECT created_ms,json_extract(action_json,'$.text') FROM whatsapp_sends
-         WHERE owner_id=? AND conversation_id=? AND created_ms>=? AND state!='refused'
+         WHERE owner_id=? AND conversation_id=? AND created_ms>=? AND state NOT IN ('refused','terminal_unknown')
            AND instr(json_extract(action_json,'$.text'),?)>0",
     )
     .bind(owner)

@@ -107,7 +107,14 @@ pub(crate) async fn answers_for_dispatch(
 
 pub(crate) fn annotate(answers: &[(String, String)], message: &str, text: String) -> String {
     match answers.iter().find(|(id, _)| id == message) {
-        Some((_, note)) => format!("{text}\n\n{note}"),
+        Some((_, note)) => {
+            let noted = format!("{text}\n\n{note}");
+            // The native refuses a longer input: the message goes without it.
+            match crate::source::validation::message("whatsapp-answer", &noted) {
+                Ok(()) => noted,
+                Err(_) => text,
+            }
+        }
         None => text,
     }
 }

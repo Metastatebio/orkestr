@@ -2,7 +2,7 @@
 //! starting his message with its plain number.
 use super::{
     tests_bind_approval::{said, sent},
-    tests_binding::{choice, link, pass},
+    tests_binding::{choice, link, pass, quoting},
     tests_fixture::*,
     *,
 };
@@ -35,6 +35,12 @@ async fn numbered(lab: &Lab, draft: RequestOpen) -> RequestRef {
         .await
         .unwrap();
     request
+}
+
+/// WhatsApp took the chat's answer with the footer.
+async fn arrived(lab: &Lab) {
+    let footer = footer(lab).await.unwrap();
+    sent(lab, &lab.c, &footer, Some(super::tests_fixture::lab_now())).await;
 }
 
 async fn outcome(lab: &Lab) -> (String, Option<String>) {
@@ -167,6 +173,7 @@ async fn a_refusal_closes_and_only_a_clear_yes_approves() {
     ] {
         let lab = Lab::new().await;
         numbered(&lab, draft).await;
+        arrived(&lab).await;
         said(&lab, "m", &format!("[WhatsApp: Group]\n\n{words}")).await;
         pass(lab.store()).await;
         assert_eq!(outcome(&lab).await.0, state, "{words}");
@@ -223,6 +230,61 @@ async fn a_figure_or_a_number_without_an_open_question_is_ordinary_text() {
         ("none".into(), None, None)
     );
     lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_yes_to_an_approval_that_had_not_arrived_approves_nothing() {
+    let lab = Lab::new().await;
+    // Core already sends this chat to WhatsApp.
+    let earlier = super::tests_fixture::lab_now();
+    sent(&lab, &lab.c, "Hello", Some(earlier)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    numbered(&lab, approval("send", None, 'a')).await;
+    let early = said(&lab, "early", "137 - yes").await;
+    pass(lab.store()).await;
+    assert_eq!(link(lab.store(), early).await.unwrap().0, "ambiguous");
+    assert_eq!(outcome(&lab).await.0, "open");
+    arrived(&lab).await;
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    said(&lab, "later", "137 - yes").await;
+    pass(lab.store()).await;
+    assert_eq!(outcome(&lab).await.0, "satisfied");
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_quote_of_something_else_or_the_owners_list_is_left_to_the_agent() {
+    let card = "\u{2014}\n*Needs you here (1)*\n137 \u{b7} Which value for journey?";
+    for (words, quote, state) in [
+        ("137 - by train", Some("R-5: How many days?"), "open"),
+        ("137 ok", Some("How many days?"), "open"),
+        ("137 - by train", Some(card), "satisfied"),
+        ("137: book the train\n138: then the room", None, "open"),
+    ] {
+        let lab = Lab::new().await;
+        numbered(&lab, ask("journey", None)).await;
+        match quote {
+            Some(quote) => quoting(&lab, "m", words, quote, true).await,
+            None => said(&lab, "m", words).await,
+        };
+        pass(lab.store()).await;
+        assert_eq!(outcome(&lab).await.0, state, "{words} {quote:?}");
+        lab.finish().await;
+    }
+}
+
+#[test]
+fn a_message_at_the_size_limit_keeps_its_words_without_the_note() {
+    let note = vec![("m".to_owned(), "[note]".to_owned())];
+    let long = "x".repeat(32_768 - 4);
+    assert_eq!(
+        super::whatsapp_turn::annotate(&note, "m", long.clone()),
+        long
+    );
+    assert_eq!(
+        super::whatsapp_turn::annotate(&note, "m", "x".into()),
+        "x\n\n[note]"
+    );
 }
 
 #[tokio::test]

@@ -98,7 +98,7 @@ async fn legacy_explicit(
     let words = input.words();
     if input.channel == LedgerChannel::Whatsapp {
         let (owner, conversation) = (&candidate.owner, &candidate.conversation);
-        if let Some(answer) = plain::read(tx, owner, conversation, words, accepted).await? {
+        if let Some(answer) = plain::read(tx, owner, conversation, input, accepted).await? {
             return Ok(answer.settles());
         }
     }
