@@ -232,7 +232,8 @@ fn pick<'a>(
     };
     let found: Vec<_> = match all.iter().find(|(_, model)| exact(model)) {
         Some(one) => vec![*one],
-        None if said.is_empty() => Vec::new(),
+        // Two letters fit by chance.
+        None if said.chars().count() < 3 => Vec::new(),
         None => all.iter().copied().filter(|(_, m)| part(m)).collect(),
     };
     match found[..] {

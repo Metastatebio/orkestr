@@ -101,7 +101,14 @@ fn what_is_unclear_or_not_allowed_changes_nothing() {
     assert!(refused("/model claude").contains("\n\n4. claude opus\n5. claude sonnet\n\n"));
     assert!(refused("/model codex").contains("\n\n1. gpt-6.3-astra\n"));
     assert!(refused("/model banana").starts_with("No model fits \"banana\".\n\n1. "));
-    assert!(refused("/model ???").starts_with("No model fits"));
+    for part in ["???", "op", "o p"] {
+        assert!(refused(&format!("/model {part}")).starts_with("No model fits"));
+    }
+    // An installation without Claude offers none.
+    let mut codex_only = choices();
+    (codex_only.claude, codex_only.provider_fixed) = (false, false);
+    let refused_there = plan("/model opus", &codex_only).unwrap_err();
+    assert!(refused_there.starts_with("No model fits \"opus\"."));
     for number in ["0", "7", "99999999999999999999999"] {
         let text = refused(&format!("/model {number}"));
         assert!(text.starts_with(&format!("There is no number {number}.")));
