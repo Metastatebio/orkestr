@@ -31,12 +31,16 @@ async fn ask(case: &Case, method: &str, cookie: &str, body: &str) -> u16 {
 
 /// A signed-in app; its cookie.
 async fn app(case: &Case, letter: char) -> String {
+    device(case, letter, "Orkestr app on iPhone").await
+}
+
+async fn device(case: &Case, letter: char, label: &str) -> String {
     let cookie = letter.to_string().repeat(64);
     let store = &case.state.store;
     let owner = store.credentials("synthetic-owner").await.unwrap().unwrap();
     let token = format!("browser:{cookie}");
     store
-        .save_verified_device_session(&token, &owner.0, &owner.1, "App", DevicePolicy::APP)
+        .save_verified_device_session(&token, &owner.0, &owner.1, label, DevicePolicy::APP)
         .await
         .unwrap()
         .unwrap();
@@ -83,6 +87,8 @@ async fn new_questions_make_one_push_without_their_text() {
         409,
         "a browser without a device"
     );
+    let browser = device(&case, 'c', "Safari on iPhone").await;
+    assert_eq!(ask(&case, "PUT", &browser, &address('1')).await, 409);
     assert_eq!(ask(&case, "PUT", &phone, &address('1')).await, 204);
     use std::os::unix::fs::PermissionsExt as _;
     let file = std::fs::metadata(case.root.join(ADDRESSES)).unwrap();
@@ -91,11 +97,12 @@ async fn new_questions_make_one_push_without_their_text() {
     let key = Apple::load(&case.root).unwrap().unwrap();
     let says = Arc::new(Lock::new((503, "")));
     let (connect, asked) = apple(says.clone());
+    let key = (key, connect);
     let store = &case.state.store;
     let mut waits = Waits::new();
     let now = now_ms();
     let go = async |waits: &mut Waits, later: i64| {
-        round(push, store, &key, &connect, waits, now + later)
+        round(push, store, Some(&key), waits, now + later)
             .await
             .unwrap();
         std::mem::take(&mut *asked.lock().unwrap())
@@ -105,6 +112,15 @@ async fn new_questions_make_one_push_without_their_text() {
     tokio::time::sleep(Duration::from_millis(5)).await;
     question(&case, "one").await;
     question(&case, "two").await;
+    // Core asks the chat this one, not the owner.
+    question(&case, "hop").await;
+    let core = sqlx::sqlite::SqliteConnectOptions::new().filename(case.root.join("core.sqlite3"));
+    let core = sqlx::SqlitePool::connect_with(core).await.unwrap();
+    let own =
+        "UPDATE ledger_requests SET request_key='system-hop:synthetic' WHERE request_key='hop'";
+    let changed = sqlx::query(own).execute(&core).await.unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+    core.close().await;
     assert!(go(&mut waits, 0).await.is_empty(), "more may come");
     assert_eq!(go(&mut waits, MINUTE).await.len(), 1);
     // Apple was busy: again later, not at once.
@@ -152,7 +168,13 @@ async fn a_signed_out_or_gone_device_is_forgotten() {
     let key = Apple::load(&case.root).unwrap().unwrap();
     let (connect, asked) = apple(Arc::new(Lock::new((410, ""))));
     let later = now_ms() + MINUTE;
-    round(push, store, &key, &connect, &mut Waits::new(), later)
+    // Also without a key of Apple.
+    assert_eq!(push.load().unwrap().len(), 2);
+    round(push, store, None, &mut Waits::new(), later)
+        .await
+        .unwrap();
+    assert_eq!(push.load().unwrap().len(), 1);
+    round(push, store, Some(&(key, connect)), &mut Waits::new(), later)
         .await
         .unwrap();
     assert_eq!(

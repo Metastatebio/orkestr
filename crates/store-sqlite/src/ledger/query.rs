@@ -90,12 +90,13 @@ pub(super) async fn first_questions(
     .map_err(unavailable)
 }
 
-/// When the open required questions of an owner were asked, oldest first.
+/// When the open required questions of an owner were asked, oldest first. Those
+/// that Core asks the chat are left out.
 pub(crate) async fn questions_asked(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<i64>> {
     let reminder = super::needs_you_chat::reminder_needed("?3");
-    sqlx::query_scalar(&format!(
+    let asked: Vec<(i64, String)> = sqlx::query_as(&format!(
         "{UNLISTED_CONVERSATIONS}
-         SELECT r.created_ms FROM ledger_requests r {NEEDS_YOU} AND {reminder}
+         SELECT r.created_ms,r.request_key FROM ledger_requests r {NEEDS_YOU} AND {reminder}
            AND r.blocking=1 AND r.state='open' AND coalesce(r.expires_ms>?2,1)
          ORDER BY r.created_ms"
     ))
@@ -104,7 +105,10 @@ pub(crate) async fn questions_asked(c: &mut Conn, owner: &str, now: i64) -> Resu
     .bind("{}")
     .fetch_all(c)
     .await
-    .map_err(unavailable)
+    .map_err(unavailable)?;
+    let owners = asked.into_iter();
+    let owners = owners.filter(|(_, key)| !super::system_limits::chat_decides(key));
+    Ok(owners.map(|(at, _)| at).collect())
 }
 
 pub(super) async fn needs_you(

@@ -94,12 +94,13 @@ impl AppPush {
     }
 }
 
-/// The app's device of this request: only a remembered sign-in has one.
+/// The device of this request, if the phone app signed in on it.
 async fn device(state: &AppState, headers: &HeaderMap) -> Result<String, Error> {
     let owner = browser::owner(state, headers).await?;
     let credential = browser::credential(headers)?;
     let devices = state.store.list_devices(&owner, &credential).await?;
-    let current = devices.into_iter().find(|device| device.current);
+    let mut devices = devices.into_iter();
+    let current = devices.find(|d| d.current && d.label.starts_with(browser_devices::APP));
     current.map(|device| device.id).ok_or(Error(
         StatusCode::CONFLICT,
         "app_device_required",
@@ -159,11 +160,11 @@ fn due(asked: &[i64], told_ms: i64, now: i64) -> Option<(usize, i64)> {
 /// When a device's next push may go, and how many failed in a row.
 type Waits = BTreeMap<String, (Instant, u32)>;
 
+/// Without `apple` it only forgets the devices that were signed out.
 async fn round(
     push: &AppPush,
     store: &Store,
-    apple: &Apple,
-    connect: &Connect,
+    apple: Option<&(Apple, Connect)>,
     waits: &mut Waits,
     now: i64,
 ) -> Result<(), &'static str> {
@@ -174,6 +175,9 @@ async fn round(
                 devices.remove(&id);
             })
             .await?;
+            continue;
+        };
+        let Some((apple, connect)) = apple else {
             continue;
         };
         let Some((new, last)) = due(&asked, device.told_ms, now) else {
@@ -229,27 +233,25 @@ impl AppState {
     /// Trusted startup: the rounds. Says whether pushes are sent.
     pub fn start_app_push(&self, home: &Path) -> &'static str {
         let _ = self.app_push.home.set(home.to_owned());
-        let apple = match Apple::load(home) {
-            Ok(Some(apple)) => apple,
-            Ok(None) => return "no_key",
-            Err(code) => return code,
-        };
-        let Ok(connect) = network() else {
-            return "tls_unavailable";
+        let (apple, says) = match (Apple::load(home), network()) {
+            (Ok(Some(apple)), Ok(connect)) => (Some((apple, connect)), "on"),
+            (Ok(Some(_)), Err(_)) => (None, "tls_unavailable"),
+            (Ok(None), _) => (None, "no_key"),
+            (Err(code), _) => (None, code),
         };
         let (push, store) = (self.app_push.clone(), self.store.clone());
         tokio::spawn(async move {
             let (mut waits, mut last) = (Waits::new(), Ok(()));
             loop {
                 tokio::time::sleep(ROUND).await;
-                let done = round(&push, &store, &apple, &connect, &mut waits, now_ms()).await;
+                let done = round(&push, &store, apple.as_ref(), &mut waits, now_ms()).await;
                 if done != last {
                     eprintln!("app push: {done:?}");
                 }
                 last = done;
             }
         });
-        "on"
+        says
     }
 }
 

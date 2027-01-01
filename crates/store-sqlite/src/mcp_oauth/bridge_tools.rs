@@ -417,7 +417,6 @@ pub(super) async fn summaries_on(
     Ok(summaries)
 }
 
-/// One page of a conversation's visible history: the newest messages, or those after `after`.
 /// Which page of a history.
 #[derive(Clone, Copy)]
 pub enum HistoryPage<'a> {
@@ -439,6 +438,7 @@ impl<'a> HistoryPage<'a> {
     }
 }
 
+/// One page of a conversation's visible history.
 pub(super) async fn history_on(
     conn: &mut SqliteConnection,
     owner: &str,

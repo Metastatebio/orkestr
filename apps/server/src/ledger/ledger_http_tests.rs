@@ -320,6 +320,89 @@ async fn an_agent_request_is_answered_once_by_the_owner_and_replays_its_receipt(
     assert!(events["events"].as_array().unwrap().len() >= 4);
 }
 
+/// The headers of a signed-in phone app.
+async fn phone_app(case: &Case) -> [String; 3] {
+    let app = "f".repeat(64);
+    let store = &case.state.store;
+    let owner = store.credentials("synthetic-owner").await.unwrap().unwrap();
+    store
+        .save_verified_device_session(
+            &format!("browser:{app}"),
+            &owner.0,
+            &owner.1,
+            "Orkestr app on iPhone",
+            orkestr_v2_store_sqlite::browser_devices::DevicePolicy::APP,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    browser_session(&app)
+}
+
+/// Words from the app's microphone come without `owner_input_source`. Nobody
+/// has proven to have typed them, so no agent can bind them as an approval.
+#[tokio::test]
+async fn words_dictated_in_the_app_approve_nothing() {
+    let case = fixture::running().await;
+    let grant = grant_header(&case).await;
+    enroll(&case).await;
+    let agent = case.path("/ledger/commands");
+    let digest = "a".repeat(64);
+    let open = json!({"command_id": "a-1", "command": {
+        "kind": "request.publish", "request": {
+            "request_key": "send-letter", "request_kind": "approval",
+            "question": "Send the synthetic letter as drafted?",
+            "action": {"digest": digest, "summary": "Send the synthetic letter"},
+            "after_answer": "Send it."}}});
+    let (status, opened) = send(&case.state, "POST", &agent, &[&grant], &open.to_string()).await;
+    assert_eq!(status, 201, "{opened}");
+    let id = opened["request"]["id"].as_str().unwrap();
+    let headers = phone_app(&case).await;
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    let read = case.path(&format!("/ledger/requests/{id}"));
+
+    let form = format!("R-1@1 approve: {digest}");
+    for (key, words, typed) in [
+        ("b-1", "yes", false),
+        ("b-2", form.as_str(), false),
+        ("b-3", "yes", true),
+    ] {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        let mut message = json!({
+            "client_message_id": uuid::Uuid::new_v4(), "text": words, "author": "owner"});
+        if typed {
+            message["owner_input_source"] = json!("web_composer");
+        }
+        let (status, sent) = send(
+            &case.state,
+            "POST",
+            &case.path("/messages"),
+            &headers,
+            &message.to_string(),
+        )
+        .await;
+        assert_eq!(status, 202, "{sent}");
+        let pass = case.state.store.ledger_bind_owner_messages(50).await;
+        assert_eq!(pass.unwrap(), 0, "{words}");
+        let bind = json!({"command_id": key, "command": {
+            "kind": "request.bind_message", "request_id": id, "expected_request_revision": 1,
+            "response": {"kind": "approval", "decision": "approve", "action_digest": digest},
+            "source_message_id": sent["message_id"]}});
+        let (status, bound) = send(&case.state, "POST", &agent, &[&grant], &bind.to_string()).await;
+        let (_, now) = send(&case.state, "GET", &read, &headers[..1], "").await;
+        let state = &now["item"]["request"]["state"];
+        if typed {
+            // The mark alone makes the difference.
+            assert_eq!((status, &bound["applied"]), (201, &json!(true)), "{bound}");
+            assert_eq!(state, "satisfied");
+        } else {
+            assert_eq!(status, 409, "{bound}");
+            assert_eq!(bound["code"], "ledger_source_not_owner");
+            assert_eq!(state, "open", "{words}");
+        }
+    }
+}
+
 /// The phone app answers on the website's route. A double tap and a retry after
 /// a lost reply carry the same command id.
 #[tokio::test]
@@ -338,21 +421,7 @@ async fn one_tap_in_the_app_answers_one_question_once() {
         assert_eq!(status, 201, "{opened}");
         asked.push(opened["request"]["id"].as_str().unwrap().to_owned());
     }
-    let app = "f".repeat(64);
-    let store = &case.state.store;
-    let owner = store.credentials("synthetic-owner").await.unwrap().unwrap();
-    store
-        .save_verified_device_session(
-            &format!("browser:{app}"),
-            &owner.0,
-            &owner.1,
-            "Orkestr app on iPhone",
-            orkestr_v2_store_sqlite::browser_devices::DevicePolicy::APP,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let headers = browser_session(&app);
+    let headers = phone_app(&case).await;
     let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
     let path = "/api/v2/ledger/commands";
     let tap = respond("app-1", &asked[1], 1, "Main street 1");

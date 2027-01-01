@@ -11,11 +11,14 @@ pub(crate) fn policy() -> DevicePolicy {
     DevicePolicy::default()
 }
 
+/// How the label of every device of the phone app starts. No browser gets it.
+pub(crate) const APP: &str = "Orkestr app";
+
 /// The label of the phone app, by its platform.
 pub(crate) fn app_label(headers: &HeaderMap) -> String {
     match label(headers).split_once(" on ") {
-        Some((_, platform)) => format!("Orkestr app on {platform}"),
-        None => "Orkestr app".to_owned(),
+        Some((_, platform)) => format!("{APP} on {platform}"),
+        None => APP.to_owned(),
     }
 }
 
