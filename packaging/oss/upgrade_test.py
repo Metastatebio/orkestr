@@ -64,10 +64,10 @@ class Installation:
         docker('stop', '-t', '45', self.name)
         docker('rm', self.name)
 
-    def request(self, path, body=None, headers=None, answer=json.loads):
+    def request(self, path, body=None, headers=None, answer=json.loads, method=None):
         request = urllib.request.Request(self.base + path, None if body is None else json.dumps(body).encode(),
                                          {'Content-Type': 'application/json', 'Host': '127.0.0.1:19822',
-                                          **self.headers, **(headers or {})})
+                                          **self.headers, **(headers or {})}, method=method)
         with urllib.request.urlopen(request, timeout=20) as response:
             value = answer(response.read())
             self.cookie = response.headers.get('set-cookie')
@@ -206,17 +206,22 @@ def main():
 
             with_claude.restore(a.new, folder)
             with_claude.volume_code(a.new, CLAUDE)
-            with_claude.start(a.new, a.source, unreachable=(*UNREACHABLE, 'registry.npmjs.org'))
-            with_claude.sign_in(credentials)
-            assert with_claude.chats() == before
-            assert 'starts with Codex only' in with_claude.logs()
-            passed('without the download, an installation that used Claude still starts')
-            with_claude.stop()
             with_claude.start(a.new, a.source)
             with_claude.sign_in(credentials)
             assert with_claude.chats() == before
             assert 'Downloading Claude Code' in with_claude.logs()
-            passed('an installation that used Claude fetches Claude Code at the next start')
+            settings = f'/api/v2/conversations/{chat}/settings'
+            with_claude.request(settings, {'expected_revision': with_claude.request(settings)['revision'],
+                                           'provider': 'claude', 'honor_no_reply': True}, method='PUT')
+            passed('an installation that used Claude fetches Claude Code at the first start')
+            with_claude.stop()
+            with_claude.volume_code(a.new, "import shutil; shutil.rmtree('/state/providers')")
+            with_claude.start(a.new, a.source, unreachable=(*UNREACHABLE, 'registry.npmjs.org'))
+            with_claude.sign_in(credentials)
+            assert with_claude.chats() == before
+            assert with_claude.request(settings)['provider'] == 'claude'
+            assert 'starts with Codex only' in with_claude.logs()
+            passed('without the download it still starts, also with a chat set to Claude')
             with_claude.stop()
 
             way_back.restore(a.old, folder)

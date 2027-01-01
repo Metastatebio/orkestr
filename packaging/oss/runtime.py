@@ -295,7 +295,8 @@ def prepare(owner):
         except RuntimeError as error:
             # Its own folder: the next start tries again and then uses Claude.
             claude, name = False, name + '-without-claude'
-            print(str(error) + ' Orkestr starts with Codex only; restart it to try again.', file=sys.stderr, flush=True)
+            print(str(error) + ' Orkestr starts with Codex only; chats set to Claude do not answer '
+                  'until a restart gets it.', file=sys.stderr, flush=True)
     output = STATE / 'releases' / name
     if output.exists():
         # Ordinary protected manager verifies the closed inventory before import.
