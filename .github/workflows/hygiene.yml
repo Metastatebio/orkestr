@@ -2,13 +2,13 @@ name: Repository hygiene
 
 on:
   pull_request:
-    branches: [integration]
+    branches: [integration, main]
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-    branches: [integration]
+    branches: [integration, main]
   push:
-    branches: [integration]
+    branches: [integration, main]
 
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
           if git cat-file -e "$DIFF_BASE:$scanner" 2>/dev/null; then
             git show "$DIFF_BASE:$scanner" > "$RUNNER_TEMP/ci_hygiene.py"
           else
-            # Bootstrap the scanner on its first PR and integration push.
+            # Bootstrap the scanner on its first PR and default-branch push.
             git show "$CANDIDATE:$scanner" > "$RUNNER_TEMP/ci_hygiene.py"
           fi
           python3 -I -S -B "$RUNNER_TEMP/ci_hygiene.py" "$DIFF_BASE" "$CANDIDATE"
@@ -59,7 +59,7 @@ jobs:
           if git cat-file -e "$DIFF_BASE:$scanner" 2>/dev/null; then
             git show "$DIFF_BASE:$scanner" > "$RUNNER_TEMP/ci_doc_history.py"
           else
-            # Bootstrap the checker on its first PR and integration push.
+            # Bootstrap the checker on its first PR and default-branch push.
             git show "$CANDIDATE:$scanner" > "$RUNNER_TEMP/ci_doc_history.py"
           fi
           python3 -I -S -B "$RUNNER_TEMP/ci_doc_history.py"
@@ -71,7 +71,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> ${{ runner.temp }}/hygiene-target
-          save-if: ${{ github.ref == 'refs/heads/integration' }}
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
       - name: Rust format and Clippy (zero findings)
         run: |
           cargo +1.99.1 fmt --all -- --check

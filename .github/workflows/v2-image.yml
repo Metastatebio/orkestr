@@ -1,25 +1,25 @@
 name: V2 public-source Linux image
 on:
   pull_request:
-    branches: [integration, 'v2/**']
+    branches: [integration, main, 'v2/**']
     # The required image status must appear on every pull request.
     # Draft PRs skip both image builds; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [integration, 'ci/image-cache/**']
+    branches: [integration, main, 'ci/image-cache/**']
     paths: ['apps/**', 'crates/**', 'checks/**', 'packaging/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-image.yml']
   merge_group:
     types: [checks_requested]
-    branches: [integration]
+    branches: [integration, main]
   workflow_dispatch:
 permissions:
   contents: read
 # A newer run replaces an older one for the same PR, and a newer push to
-# integration replaces the older integration run. Manual runs and the
+# the default branch replaces the older one. Manual runs and the
 # ci/image-cache/** branches keep a unique group and are never cancelled.
 concurrency:
-  group: v2-image-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/integration' && format('push-{0}', github.ref)) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
+  group: v2-image-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && format('push-{0}', github.ref)) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}
 jobs:
   queue:
     # A push of a commit that the merge queue has already built skips the builds:
@@ -43,6 +43,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Repository variable: "on" makes a push run these jobs anyway.
           RUN_EVERYTHING: ${{ vars.ORKESTR_PUSH_RUNS_EVERYTHING }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           INPUTS: ${{ hashFiles('packaging/oss/Dockerfile', 'rust-toolchain.toml', 'Cargo.lock', 'checks/ci/browser-dependencies/package-lock.json') }}
         run: |
           # Only a push saves the image dependency caches, so it still builds when
@@ -57,7 +58,7 @@ jobs:
               and .head_sha == $sha and .conclusion == "success")] | length')
           caches=0
           for arch in amd64 arm64; do
-            found=$(ask "caches?ref=refs/heads/integration&key=index-v2-image-v1-$arch-$INPUTS-&per_page=1" | jq .total_count)
+            found=$(ask "caches?ref=refs/heads/$DEFAULT_BRANCH&key=index-v2-image-v1-$arch-$INPUTS-&per_page=1" | jq .total_count)
             if [ "$found" -ge 1 ]; then caches=$((caches + 1)); fi
           done
           wanted=2
@@ -294,7 +295,7 @@ jobs:
     needs: queue
     # Native builds only (no QEMU). The runner selection is one of the exact
     # expressions the workflow policy allows (checks/security/workflow-policy.mjs).
-    # Pull requests build amd64 only; integration pushes, cache-warming pushes
+    # Pull requests build amd64 only; default-branch pushes, cache-warming pushes
     # and manual runs build both architectures (ORK-791).
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.queue.outputs.queue-tested != 'true' }}
     # Ephemeral AWS runner for trusted events, GitHub-hosted otherwise (ORK-774).

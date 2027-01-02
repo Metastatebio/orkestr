@@ -2,26 +2,26 @@ name: Orkestr 2.0 intake checks
 
 on:
   push:
-    branches: [integration]
+    branches: [integration, main]
     paths: ['apps/**', 'crates/**', 'checks/**', 'packaging/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-rust.yml']
   pull_request:
-    branches: [integration, 'v2/**']
+    branches: [integration, main, 'v2/**']
     # The required rust-v2 check must appear on every pull request.
     # Draft PRs run only the advisory scan; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-    branches: [integration]
+    branches: [integration, main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # A newer run replaces an older one for the same PR, and a newer push to
-# integration replaces the older integration run. Manual runs stay independent.
+# the default branch replaces the older one. Manual runs stay independent.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && github.ref == 'refs/heads/integration' && format('push-{0}', github.ref)) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && format('push-{0}', github.ref)) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}
 
 # One job used to run everything in sequence and took 30 to 47 minutes, most of
 # it in `cargo test --workspace`. The same steps now run side by side: lint,
@@ -89,6 +89,7 @@ jobs:
         if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           # The queue lands the commit it tested. Only a push may save the dependency
           # caches, so it still runs every part when one of the four is missing or
@@ -101,7 +102,7 @@ jobs:
             '[.workflow_runs[] | select(.path == ".github/workflows/v2-rust.yml" and .event == "merge_group"
               and .head_sha == $sha and .conclusion == "success")] | length')
           changed=$(git log --first-parent -1 --format=%ct -- Cargo.lock rust-toolchain.toml)
-          caches=$(ask "caches?ref=refs/heads/integration&key=v0-rust-&per_page=100" | jq --argjson changed "$changed" \
+          caches=$(ask "caches?ref=refs/heads/$DEFAULT_BRANCH&key=v0-rust-&per_page=100" | jq --argjson changed "$changed" \
             '[.actions_caches[] | select((.created_at | sub("\\.[0-9]+"; "") | fromdate) > $changed)
               | .key | capture("^v0-rust-(?<job>lint|service|http|rust-v2)-Linux-x64-").job] | unique | length')
           answer=false
@@ -135,8 +136,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> ../orkestr-v2-target
-          # Only the integration branch saves; PRs restore its dependency build.
-          save-if: ${{ github.ref == 'refs/heads/integration' }}
+          # Only the default branch saves; PRs restore its dependency build.
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
       - name: Rust format
         run: cargo +1.99.1 fmt --all -- --check
       - name: Rust lint
@@ -180,8 +181,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> ../orkestr-v2-target
-          # Only the integration branch saves; PRs restore its dependency build.
-          save-if: ${{ github.ref == 'refs/heads/integration' }}
+          # Only the default branch saves; PRs restore its dependency build.
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
       - name: Architecture boundaries
         run: python3 checks/ci/check_boundaries.py
       - name: Workspace test split regressions
@@ -340,8 +341,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> ../orkestr-v2-target
-          # Only the integration branch saves; PRs restore its dependency build.
-          save-if: ${{ github.ref == 'refs/heads/integration' }}
+          # Only the default branch saves; PRs restore its dependency build.
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
       - name: Locked build
         run: cargo +1.99.1 build --locked --workspace
       - name: Privileged password recovery over actual local socket and Core
@@ -479,8 +480,8 @@ jobs:
         with:
           workspaces: . -> ../orkestr-v2-target
           shared-key: rust-v2
-          # Only the integration branch saves, from one shard; every shard builds the same set.
-          save-if: ${{ github.ref == 'refs/heads/integration' && matrix.shard == 3 }}
+          # Only the default branch saves, from one shard; every shard builds the same set.
+          save-if: ${{ github.ref_name == github.event.repository.default_branch && matrix.shard == 3 }}
       - name: Build the workspace tests
         run: cargo +1.99.1 test --locked --workspace --no-run
       - name: Select this shard's tests

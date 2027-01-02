@@ -6,7 +6,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   push:
-    branches: [integration]
+    branches: [integration, main]
   schedule:
     - cron: '17 5 * * *'
 
@@ -14,12 +14,12 @@ permissions:
   contents: read
 
 # A newer run replaces an older one for the same PR, and a newer push to
-# integration replaces the older integration run. Tags, merge groups, schedules
+# the default branch replaces the older one. Tags, merge groups, schedules
 # and manual runs keep a unique group and are never cancelled.
 # PR numbers also keep identically named branches from different forks separate.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && github.ref == 'refs/heads/integration' && format('push-{0}', github.ref)) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration') }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && format('push-{0}', github.ref)) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}
 
 jobs:
   queue:

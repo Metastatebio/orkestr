@@ -41,10 +41,10 @@ pending and running checks for that PR; the current revision still runs the
 complete check set. The group uses the PR number, so matching branch names in
 different forks cannot cancel each other's checks.
 
-Pushes to `integration` also share one group per workflow. A newer merge
-cancels the older integration run: the release train needs complete checks on
+Pushes to the default branch also share one group per workflow. A newer merge
+cancels the older run: the release train needs complete checks on
 the commit it selects, which is normally the newest. Only a newer push to
-`integration` can cancel an integration run; PRs, manual runs and every other
+it can cancel such a run; PRs, manual runs and every other
 event use other groups. A commit whose run was cancelled has no complete
 checks. To qualify it anyway, start a `workflow_dispatch` run on it.
 
@@ -55,7 +55,8 @@ shared group with `cancel-in-progress: false` would still evict older pending
 runs, so these events use `github.run_id` instead. `v2-publish.yml` keeps its
 own per-tag group that never cancels.
 
-General CI accepts branch pushes only on `integration`. The image publisher
+General CI accepts branch pushes on `integration` and `main`; the one that is the default
+branch saves the caches. The image publisher
 has a separate beta-tag trigger. Feature branches run through `pull_request`,
 avoiding a duplicate push build for each PR update. Use `workflow_dispatch` when a branch needs an explicit independent
 run. These rules change scheduling only; job names, checkout refs,
@@ -84,7 +85,7 @@ succeeds. One document that a Rust test reads counts as code. Merge groups run
 the full set on the combined candidate SHA. Image publication
 uses the dedicated beta-tag workflow.
 
-The merge queue lands the commit it tested. A push to `integration` therefore
+The merge queue lands the commit it tested. A push to the default branch therefore
 skips the four Rust parts when a merge-queue run of that commit is green. It
 runs them when one of their dependency caches is missing or older than the last
 change to `Cargo.lock` or `rust-toolchain.toml`, because only a push may save
@@ -103,12 +104,12 @@ A release that imports the push run of a queue-checked commit needs "Re-run all
 jobs" on **both** `v2-image.yml` and `ci.yml`: the import requires the CI checks
 to have succeeded in the push run, not to be skipped. Merge nothing until both
 re-runs are done, because a re-run shares the concurrency group of pushes to
-`integration`: the next push cancels it, and it cancels a push run still in
+the default branch: the next push cancels it, and it cancels a push run still in
 progress.
 
 To make a push build its own files, set the repository variable
 `ORKESTR_PUSH_RUNS_EVERYTHING` to `on` before the commit is merged: every push
-to `integration` then builds the images and runs the browser and general checks;
+to the default branch then builds the images and runs the browser and general checks;
 the Rust parts keep their own rule. Remove it afterwards, as a step of the same
 release: nothing reminds anyone. The variable affects only runs that start after
 it is set.
