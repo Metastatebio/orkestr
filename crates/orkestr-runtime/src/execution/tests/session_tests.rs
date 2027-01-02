@@ -247,6 +247,7 @@ raise SystemExit"#,
         // The broker refuses the request and leaves: the provider never saw it.
         while !pump.source.unread() {
             assert!(Instant::now() < deadline);
+            pump.flush().unwrap();
             pump.step(&bound).await.unwrap();
             tokio::time::sleep(Duration::from_millis(2)).await;
         }

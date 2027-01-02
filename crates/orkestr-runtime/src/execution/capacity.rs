@@ -83,6 +83,10 @@ impl CapacityRetry {
     pub(super) fn set_policy(&mut self, policy: CapacityFallback) {
         self.policy = Some(policy);
     }
+    /// The one retry or a stall interrupt was prepared, or a stop owns the run.
+    pub(super) fn used(&self) -> bool {
+        self.attempted || self.stall_fired
+    }
     #[cfg(test)]
     pub(super) fn attempted(&self) -> bool {
         self.attempted

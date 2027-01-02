@@ -151,9 +151,12 @@ impl Provider for CodexOutput {
 
 impl CodexOutput {
     /// The process ended while the whole request was still here: the broker never
-    /// released it, and only Runtime writes it to the provider.
+    /// released it, and only Runtime writes it to the provider. A retry or a stall
+    /// interrupt waits in the same place, but the turn had begun by then.
     pub(super) fn unread(&self) -> bool {
-        self.eof && self.writing.as_ref().is_some_and(|write| !write.prepared())
+        self.eof
+            && !self.capacity.used()
+            && (self.writing.as_ref()).is_some_and(|write| !write.prepared())
     }
 
     fn acknowledge_prepared_frame(&mut self, bytes: &[u8]) -> Result<(), Blocker> {
