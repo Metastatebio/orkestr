@@ -96,6 +96,14 @@ async fn read(
 )> {
     let mut snapshot =
         super::agent_snapshot::read(c, owner, conversation, Some(run), Some(input), now).await?;
+    // A turn is told about the repair; the ledger helper reads its content.
+    for question in snapshot
+        .current_work
+        .iter_mut()
+        .flat_map(|work| &mut work.unpublished_questions)
+    {
+        question.repair = None;
+    }
     let selected: Vec<LedgerTaskId> = snapshot
         .current_work
         .as_ref()

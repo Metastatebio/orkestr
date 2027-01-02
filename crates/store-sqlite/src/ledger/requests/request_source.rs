@@ -149,7 +149,7 @@ pub(super) async fn attach(
     // by an agent. The complete original message remains in its source store.
     if !text.contains(&request.question)
         && !(command.source.kind == RequestSourceKind::Result
-            && opening_question(&text, &request.short_ref, &request.question))
+            && asks_question(&text, &request.short_ref, &request.question))
     {
         return Err(ResourceError::Conflict("ledger_question_not_in_source"));
     }

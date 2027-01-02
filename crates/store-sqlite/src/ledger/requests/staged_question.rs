@@ -2,11 +2,11 @@
 //! never an answerable request until the exact reply and outbox commit.
 use super::{command::Ctx, rows::load_task, *};
 
-const CAP: i64 = 3;
+pub(super) const CAP: i64 = 3;
 
 #[cfg(test)]
 #[path = "staged_question_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 pub(super) async fn stage(
     c: &mut Conn,
@@ -183,18 +183,19 @@ pub(super) async fn recover(
             .await
             .map_err(unavailable)?;
     let here: Uuid = conversation.parse().map_err(unavailable)?;
-    if source.kind != RequestSourceKind::Result
-        || !sources
-            .get(&staged.run_id)
-            .is_some_and(|(own, anchor, text)| {
-                *own == here
-                    && anchor.completion_event_id.0 == source.id
-                    && matches_question(text, staged)
-            })
-    {
+    let Some((_, anchor, _)) = sources.get(&staged.run_id).filter(|(own, anchor, text)| {
+        source.kind == RequestSourceKind::Result
+            && *own == here
+            && anchor.completion_event_id.0 == source.id
+            && matches_question(text, staged)
+    }) else {
         return Err(ResourceError::Conflict(
             "ledger_question_source_unavailable",
         ));
+    };
+    // What he wrote may already answer it, and is never bound afterwards.
+    if super::unrecorded_question::owner_wrote(c, conversation, anchor).await? {
+        return Err(ResourceError::Conflict("ledger_question_owner_wrote_since"));
     }
     publish(
         c,
@@ -286,12 +287,6 @@ pub(crate) async fn publish(
     };
     for (command_id, payload) in rows {
         let question: StagedQuestion = serde_json::from_str(&payload).map_err(unavailable)?;
-        let task = load_task(
-            c,
-            &me,
-            question.draft.task_id.ok_or(ResourceError::Invalid)?.0,
-        )
-        .await?;
         let now = now_ms();
         let event = if !sources
             .get(&run)
@@ -299,27 +294,10 @@ pub(crate) async fn publish(
                 *source_conversation == conversation.0 && matches_question(text, &question)
             }) {
             "request.publication_source_missing"
-        } else if question
-            .draft
-            .expires_ms
-            .is_some_and(|expires| expires <= now)
-        {
-            "request.publication_expired"
-        } else if !enrolled(c, &me, &here).await?
-            || task.conversation_id != conversation.0
-            || task.lifecycle.is_closed()
-            || task.control != TaskControl::Enabled
-            || task.revision != question.task_revision
-            || task_links::goal_for_task(c, &me, &task.id.to_string()).await?
-                != Some(question.goal_id)
-            || active_goal_revision(c, &me, &here, question.goal_id).await?
-                != Some(question.goal_revision)
-        {
-            "request.publication_obsolete"
-        } else if request_exists(c, &me, &here, &question.draft.request_key).await? {
-            "request.publication_key_conflict"
         } else {
-            "request.publication_committed"
+            refused(c, &me, &here, &question, now)
+                .await?
+                .unwrap_or("request.publication_committed")
         };
         let valid = event == "request.publication_committed";
         if valid {
@@ -366,65 +344,39 @@ pub(crate) async fn publish(
     Ok(())
 }
 
-fn matches_question(text: &str, staged: &StagedQuestion) -> bool {
-    let reference = request_ref(staged.number);
-    opening_question(text, &reference, &staged.draft.question)
-}
-
-/// Agent-only readback. A failed stage is repair work, not an owner card.
-pub(super) async fn awaiting_publication(
+/// Why a question that was asked cannot be recorded. Later changes of its task
+/// or goal do not matter: the owner has read it and may answer it, so it only
+/// needs an open task and an active goal.
+pub(super) async fn refused(
     c: &mut Conn,
     owner: &str,
     conversation: &str,
-) -> Result<Vec<UnpublishedQuestion>> {
-    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "WITH stages AS (
-           SELECT command_id,json_extract(receipt,'$.staged_question') AS stage,
-                  row_number() OVER (PARTITION BY json_extract(receipt,'$.staged_question.id')
-                    ORDER BY created_ms DESC,rowid DESC) AS position
-           FROM ledger_command_receipts WHERE owner_id=?1 AND scope=?2 AND kind='request.stage'
-             AND json_extract(receipt,'$.applied')=1
-         )
-         SELECT stages.stage,coalesce(r.state,'unknown'),
-             (SELECT e.event FROM ledger_events e WHERE e.owner_id=?1 AND e.conversation_id=?3
-               AND e.entity='request' AND e.entity_id=json_extract(stages.stage,'$.id')
-               AND e.command_id=stages.command_id AND e.event GLOB 'request.publication_*'
-               ORDER BY e.sequence DESC LIMIT 1)
-         FROM stages
-         LEFT JOIN production_runs r ON r.id=json_extract(stages.stage,'$.run_id')
-              AND r.owner_id=?1 AND r.conversation_id=?3
-         WHERE stages.position=1 AND NOT EXISTS(SELECT 1 FROM ledger_requests q
-             WHERE q.owner_id=?1 AND q.conversation_id=?3
-              AND q.id=json_extract(stages.stage,'$.id'))
-         ORDER BY (r.state IN ('starting','running','awaiting_acceptance')) IS TRUE DESC,
-           json_extract(stages.stage,'$.number') DESC LIMIT ?4",
-    )
-    .bind(owner)
-    .bind(format!("agent:{conversation}"))
-    .bind(conversation)
-    .bind(CAP)
-    .fetch_all(c)
-    .await
-    .map_err(unavailable)?;
-    rows.iter()
-        .map(|(value, state, event)| {
-            let staged: StagedQuestion = serde_json::from_str(value).map_err(unavailable)?;
-            Ok(UnpublishedQuestion {
-                short_ref: request_ref(staged.number),
-                task_id: staged.draft.task_id,
-                request_key: staged.draft.request_key,
-                run_id: staged.run_id,
-                receipt_event: event.clone(),
-                state: match state.as_str() {
-                    "starting" | "running" | "awaiting_acceptance" => {
-                        QuestionPublicationState::PendingSource
-                    }
-                    "succeeded" | "failed" | "blocked" | "cancelled" => {
-                        QuestionPublicationState::PublicationUnverified
-                    }
-                    _ => QuestionPublicationState::Unknown,
-                },
-            })
-        })
-        .collect()
+    question: &StagedQuestion,
+    now: i64,
+) -> Result<Option<&'static str>> {
+    let draft = &question.draft;
+    if draft.expires_ms.is_some_and(|expires| expires <= now) {
+        return Ok(Some("request.publication_expired"));
+    }
+    let task = load_task(c, owner, draft.task_id.ok_or(ResourceError::Invalid)?.0).await?;
+    if !enrolled(c, owner, conversation).await?
+        || task.conversation_id.to_string() != conversation
+        || task.lifecycle.is_closed()
+        || task.control != TaskControl::Enabled
+        || task_links::goal_for_task(c, owner, &task.id.to_string()).await?
+            != Some(question.goal_id)
+        || active_goal_revision(c, owner, conversation, question.goal_id)
+            .await?
+            .is_none()
+    {
+        return Ok(Some("request.publication_obsolete"));
+    }
+    Ok(request_exists(c, owner, conversation, &draft.request_key)
+        .await?
+        .then_some("request.publication_key_conflict"))
+}
+
+pub(super) fn matches_question(text: &str, staged: &StagedQuestion) -> bool {
+    let reference = request_ref(staged.number);
+    asks_question(text, &reference, &staged.draft.question)
 }

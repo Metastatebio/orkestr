@@ -54,10 +54,12 @@ Rules
   still names who, what and how much.
 - For a new blocking information or choice question on a task linked to an
   active goal, use request-open --in-thread with the task, exact question,
-  context and after-answer. Place the exact R-n lines together in the first
-  plain block of the final reply. The card
-  appears only when Core accepts that reply. Check unpublished questions in
-  snapshot before retrying. Do not also use request-publish for that key.
+  context and after-answer. Put each exact R-n line on its own line of the
+  final reply, without indentation and outside code and quotes. The card
+  appears only when Core accepts that reply. Do not also use request-publish
+  for that key. If Core says that a question is not recorded, do what it says:
+  request-record R-n records it without asking again, as long as the owner has
+  not written since. If he has, his message may be the answer.
 - For other new questions, use request-publish: Core records the question in
   this conversation and its delivery journal in the same transaction. Include
   a task link and useful context. Do not repeat it in your final reply.
@@ -178,6 +180,9 @@ HINTS = {
     'deadline_needs_timezone': 'Give --deadline and --timezone together.',
     'deadline_command_unknown': 'Nothing was saved: this server does not know task-set-deadline yet. It comes with '
                                 'the next version; say so in your reply.',
+    'ledger_question_owner_wrote_since': 'The owner has written since this question, so it was not recorded. If he '
+                                         'answered it, go on with his answer; else ask again with the same key.',
+    'question_has_no_repair': 'Nothing to record: see what snapshot says about this question.',
     'ledger_question_publication_pending': 'This key is prepared for an accepted reply. Check snapshot; '
                                            'do not publish a second question or post.',
     'ledger_question_publication_unverified': 'The accepted question is obsolete or cannot be published. '
@@ -372,8 +377,7 @@ def receipt_lines(receipt):
     if stage and receipt.get('duplicate'):
         lines.append('Existing preparation receipt. Check the current run in snapshot before using it.')
     elif stage:
-        lines.append('Prepared question. Put this exact question in the first plain block '
-                     'of your final reply:')
+        lines.append('Prepared question. Put this exact line in your final reply, outside code and quotes:')
         lines.append(f'R-{stage["number"]} {stage["draft"]["question"]}')
     note = receipt.get('note')
     if receipt.get('applied') and note in NOTES:
@@ -398,7 +402,8 @@ def input_lines(snapshot):
     for item in work.get('unassigned_work') or []:
         lines.append(f'Unassigned work (input {item["source_message_id"]}): {item["next_action"]}')
     for question in work.get('unpublished_questions') or []:
-        lines.append(f'{question["ref"]} [{question["state"]}] agent publication follow-through')
+        lines.append(question.get('notice') or
+                     f'{question["ref"]} [{question["state"]}] agent publication follow-through')
     return lines
 
 
@@ -415,6 +420,8 @@ REQUEST_ACTIONS = ('request-open', 'request-publish', 'request-attach-source')
 
 def add_request_parsers(mutation, kinds):
     add_adoption_parser(mutation)
+    mutation('request-record', 'Record a question of your accepted reply that Core did not record, '
+             'without asking it again.').add_argument('reference', metavar='R-n')
     for action in ('request-open', 'request-publish'):
         p = mutation(action)
         p.add_argument('--key', required=True, help='stable request key')
@@ -455,6 +462,14 @@ def bound_response(args, owner_text, is_digest, error):
     if args.note is not None:
         raise error(0, 'note_needs_choice')
     return {'kind': 'text', 'text': owner_text}
+
+
+def record_command(reference, work, error):
+    """The repair that Core prepared for a question which is not recorded."""
+    for question in work.get('unpublished_questions') or []:
+        if question['ref'] == reference.upper() and question.get('repair'):
+            return {'kind': 'request.publish', **question['repair']}
+    raise error(0, 'question_has_no_repair')
 
 
 def request_command(args, uuid_arg, instant_ms, parse_option, is_digest, error):

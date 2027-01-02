@@ -48,6 +48,7 @@ TASK_REF = {'id': TASK, 'short_ref': 'T-1', 'revision': 1, 'lifecycle': 'active'
 class FakeV2(http.server.BaseHTTPRequestHandler):
     calls = []
     busy = []
+    work = {}
     answer = (201, receipt(task=TASK_REF))
 
     def log_message(self, *_):
@@ -73,6 +74,8 @@ class FakeV2(http.server.BaseHTTPRequestHandler):
             return self._reply(200, snapshot())
         if self.path == PREFIX + '/work?task=' + TASK and self.command == 'GET':
             return self._reply(200, {'tasks': [{'id': TASK}], 'run_id': MESSAGE})
+        if self.path == PREFIX + '/work' and self.command == 'GET':
+            return self._reply(200, FakeV2.work)
         if self.path == PREFIX + '/commands' and self.command == 'POST':
             return self._reply(*(FakeV2.busy.pop() if FakeV2.busy else FakeV2.answer))
         return self._reply(404, {'code': 'ledger_not_found'})
@@ -185,6 +188,24 @@ class LedgerCli(unittest.TestCase):
         FakeV2.calls = []
         self.assertEqual(self.run_cli(*args)[0], 0)
         self.assertNotEqual(first, self.sent()['command_id'])
+
+    def test_an_unrecorded_question_is_recorded_with_the_repair_core_prepared(self):
+        repair = {'request': {'request_key': 'synthetic-format', 'question': 'Which format?'},
+                  'source': {'kind': 'result', 'id': MESSAGE}}
+        question = {'ref': 'R-4', 'state': 'publication_unverified', 'notice': 'R-4 is not recorded.'}
+        self.assertIn('R-4 is not recorded.', LEDGER.snapshot_text(
+            dict(snapshot(), current_work={'state': 'available', 'unpublished_questions': [question]})))
+        FakeV2.work = {'unpublished_questions': [question]}
+        code, _, err = self.run_cli('request-record', 'R-4')
+        self.assertEqual(code, 1)
+        self.assertIn('question_has_no_repair', err)
+        FakeV2.calls, FakeV2.work = [], {'unpublished_questions': [{**question, 'repair': repair}]}
+        FakeV2.answer = (201, receipt(kind='request.publish', request=REQ_REF, note='no message sent'))
+        code, _, err = self.run_cli('request-record', 'r-4')
+        self.assertEqual(code, 0)
+        self.assertIn('no message sent', err)
+        FakeV2.calls.pop(0)
+        self.assertEqual(self.sent()['command'], {'kind': 'request.publish', **repair})
 
     def test_historical_adoption_submits_provenance_without_delivery_prompt(self):
         FakeV2.answer = (201, receipt(kind='request.adopt_question', request=REQ_REF))

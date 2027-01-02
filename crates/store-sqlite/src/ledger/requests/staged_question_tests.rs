@@ -2,7 +2,7 @@ use super::*;
 use crate::ledger::tests_fixture::*;
 use orkestr_v2_contracts::InputAuthor;
 
-async fn task_with_goal(lab: &Lab) -> LedgerTaskId {
+pub(in crate::ledger) async fn task_with_goal(lab: &Lab) -> LedgerTaskId {
     lab.store()
         .set_task_center_goals(lab.case.browser(), lab.case.owner(), &lab.c, true)
         .await
@@ -50,7 +50,7 @@ async fn task_with_goal(lab: &Lab) -> LedgerTaskId {
 }
 
 #[test]
-fn only_the_first_plain_question_block_can_publish() {
+fn a_prepared_question_publishes_only_from_its_own_plain_line() {
     let draft = StagedQuestion {
         id: LedgerRequestId(Uuid::new_v4()),
         number: 2,
@@ -79,8 +79,8 @@ fn only_the_first_plain_question_block_can_publish() {
         ),
         &draft,
     ));
-    assert!(!matches_question(
-        &format!("R-1 Which color?\n\n{question}"),
+    assert!(matches_question(
+        &format!("R-1 Which color?\n\nIntroduction\n{question}"),
         &draft
     ));
 }
@@ -298,7 +298,7 @@ async fn staged_question_failure_does_not_roll_back_the_accepted_reply() {
     lab.message(
         "retry-after-retirement",
         "Check publication",
-        Some(InputAuthor::Owner),
+        Some(InputAuthor::V1Agent),
     )
     .await;
     lab.case.dispatch_next(&lab.c, "turn-2").await;
@@ -417,7 +417,7 @@ async fn staged_wait_remains_pending_until_its_original_question_is_published() 
         let reply = if visible {
             question
         } else {
-            format!("Quoted context:\n{question}")
+            format!("> Quoted context:\n{question}")
         };
         lab.case
             .finish_turn_with_parts(&lab.c, "staged-wait", &[&reply])
@@ -447,39 +447,50 @@ async fn staged_wait_remains_pending_until_its_original_question_is_published() 
 }
 
 #[tokio::test]
-async fn staged_question_is_fenced_by_a_later_goal_revision() {
-    let lab = Lab::new().await;
-    let task = task_with_goal(&lab).await;
-    let ask = RequestOpen {
-        context: Some("The original objective requires a specific format.".into()),
-        ..ask("synthetic-obsolete-goal", Some(task))
-    };
-    let stage = lab
-        .agent(
-            "stage-goal-revision",
-            LedgerCommand::RequestStage(ask.clone()),
+async fn staged_question_outlives_a_goal_change_but_not_its_end() {
+    for (status, recorded, event) in [
+        ("active", 1, "request.publication_committed"),
+        ("paused", 0, "request.publication_obsolete"),
+    ] {
+        let lab = Lab::new().await;
+        let task = task_with_goal(&lab).await;
+        let ask = RequestOpen {
+            context: Some("The original objective requires a specific format.".into()),
+            ..ask("synthetic-changed-goal", Some(task))
+        };
+        let stage = lab
+            .agent(
+                "stage-goal-revision",
+                LedgerCommand::RequestStage(ask.clone()),
+            )
+            .await
+            .unwrap()
+            .staged_question
+            .unwrap();
+        sqlx::query(
+            "UPDATE ledger_goals SET revision=revision+1,
+                     state=json_set(state,'$.objective','A new report objective','$.status',?) WHERE id=?",
         )
+        .bind(status)
+        .bind(stage.goal_id.to_string())
+        .execute(&lab.store().pool)
         .await
-        .unwrap()
-        .staged_question
         .unwrap();
-    sqlx::query(
-        "UPDATE ledger_goals SET revision=revision+1,
-                 state=json_set(state,'$.objective','A new report objective') WHERE id=?",
-    )
-    .bind(stage.goal_id.to_string())
-    .execute(&lab.store().pool)
-    .await
-    .unwrap();
-    let answer = format!("{} {}", request_ref(stage.number), ask.question);
-    lab.case
-        .finish_turn_with_parts(&lab.c, "turn-1", &[&answer])
-        .await;
-    assert_eq!(lab.count("SELECT count(*) FROM ledger_requests").await, 0);
-    assert_eq!(
-        lab.count("SELECT count(*) FROM ledger_events WHERE event='request.publication_obsolete'")
+        let answer = format!("{} {}", request_ref(stage.number), ask.question);
+        lab.case
+            .finish_turn_with_parts(&lab.c, "turn-1", &[&answer])
+            .await;
+        assert_eq!(
+            lab.count("SELECT count(*) FROM ledger_requests").await,
+            recorded
+        );
+        assert_eq!(
+            lab.count(&format!(
+                "SELECT count(*) FROM ledger_events WHERE event='{event}'"
+            ))
             .await,
-        1
-    );
-    lab.finish().await;
+            1
+        );
+        lab.finish().await;
+    }
 }
