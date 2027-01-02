@@ -33,6 +33,7 @@ fn edit(task: &TaskRef, status: Option<OwnerTaskStatus>) -> TaskOwnerEdit {
         expected_revision: task.revision,
         title: None,
         status,
+        outcome: None,
         done_when: None,
         due_ms: None,
         goal_id: None,
@@ -179,6 +180,7 @@ async fn task_registration_owner_edits_scope_cas_and_grouping() {
     waiting.title = Some("Check the updated sample".into());
     waiting.due_ms = Some(None);
     waiting.done_when = Some("Log pass or fail".into());
+    waiting.outcome = Some("A checked sample".into());
     assert!(matches!(
         lab.agent("agent-edit", LedgerCommand::TaskOwnerEdit(waiting.clone()))
             .await,
@@ -191,6 +193,8 @@ async fn task_registration_owner_edits_scope_cas_and_grouping() {
         .task
         .unwrap();
     assert_eq!(waiting.control, TaskControl::Paused);
+    let saved = lab.detail(waiting.id).await.task;
+    assert_eq!(saved.outcome, "A checked sample");
     let grouped = lab
         .store()
         .task_center_conversation_tasks(

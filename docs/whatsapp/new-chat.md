@@ -95,7 +95,8 @@ the binding needs no slugs: it reaches every desk.
 
 ## Name and group picture
 
-Both take the owner's password-signed-in browser session and CSRF. They are the
+Chat settings in the app have a name field and a button for the group picture.
+Both routes take the owner's password-signed-in browser session and CSRF. They are the
 only way Orkestr changes a group that holds other people.
 
 - `PUT /api/v2/conversations/{id}/name` with `{"name": "Chat name"}` (1 to 100

@@ -140,6 +140,7 @@ pub fn ChatSettings(
     rsx! {
         section { class: "chat-settings", "aria-label": "Chat settings",
             h2 { "Chat settings" }
+            crate::chat_name_view::ChatName { conversation: conversation.clone(), csrf: csrf.clone(), session_scope, onexpired }
             if let Some(current) = current.clone() {
                 form { id: "chat-settings-form", class: "settings-form", "aria-label": "Thread settings", onsubmit: save,
                     label { r#for: "settings-model", "Model" }

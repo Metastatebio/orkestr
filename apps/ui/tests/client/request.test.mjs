@@ -57,7 +57,7 @@ test('chat model reads and the Fast model change keep fixed conversation paths a
     const root='/api/v2/conversations/00000000-0000-4000-8000-000000000001';
     for(const [method,path] of [['GET',root+'/settings'],['GET',root+'/settings?include_default_model=true'],
         ['GET',root+'/settings/models'],['GET',root+'/settings?include_goal_footer=true'],['PUT',root+'/settings?include_goal_footer=true'],
-        ['GET',root+'/archive'],['GET',root+'/fast/settings'],['PUT',root+'/fast/settings'],['GET',root+'/execution'],['GET',root+'/intelligence']]) {
+        ['GET',root+'/archive'],['PUT',root+'/name'],['PUT',root+'/group-picture'],['GET',root+'/fast/settings'],['PUT',root+'/fast/settings'],['GET',root+'/execution'],['GET',root+'/intelligence']]) {
         await execute({recv:async()=>({...base,method,path,csrf:'synthetic-csrf',body:method==='PUT'?{expected_revision:0,model:'synthetic-model',reasoning_effort:'low'}:null})},async(actual,options)=>{
             assert.equal(actual,path);assert.equal(options.credentials,'same-origin');
             assert.equal(options.headers['x-orkestr-csrf'],method==='PUT'?'synthetic-csrf':undefined);
