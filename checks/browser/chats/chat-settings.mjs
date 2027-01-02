@@ -89,7 +89,8 @@ async function renameChat(page, state) {
   const says = text => page.waitForFunction(text =>
     document.querySelector('.chat-name-status')?.textContent === text, {}, text);
   await page.waitForFunction(() => document.querySelector('#settings-name')?.value === 'Assistant');
-  await page.click('#settings-name', { clickCount: 3 });
+  await page.focus('#settings-name');
+  await page.$eval('#settings-name', field => field.select());
   await page.type('#settings-name', ' Synthetic new name ');
   await page.click('.chat-name button[type="submit"]');
   await says('Chat renamed. The WhatsApp group has the new name.');
