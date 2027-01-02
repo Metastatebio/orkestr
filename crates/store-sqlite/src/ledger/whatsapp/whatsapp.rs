@@ -5,8 +5,6 @@ use serde::Serialize;
 
 pub(super) const WEB_LINK: &str = "All open: app.orkestr.de › Needs you";
 const HEADER: &str = "*Needs you here (";
-const QUESTION_MAX: usize = 300;
-const OPTION_LABEL_MAX: usize = 48;
 
 #[derive(Debug, Serialize)]
 pub struct WhatsappLedgerFooter {
@@ -172,7 +170,7 @@ fn render(requests: &[LedgerRequest], final_text: &str) -> Option<WhatsappLedger
         } else {
             ""
         };
-        let question = short_line(&request.question, QUESTION_MAX);
+        let question = one_line(&request.question);
         let line = format!("{number}{attribution} · {question} {options}");
         lines.push(line.trim_end().to_owned());
         items.push(WhatsappLedgerItem {
@@ -199,7 +197,7 @@ pub(super) fn options(request: &LedgerRequest) -> String {
         if option.key.eq_ignore_ascii_case(&option.label) {
             option.key.clone()
         } else {
-            let label = short_line(&option.label, OPTION_LABEL_MAX);
+            let label = one_line(&option.label);
             format!("{}) {label}", option.key)
         }
     };
@@ -216,8 +214,12 @@ pub(super) fn question_words(text: &str) -> String {
     format!(" {} ", words.to_lowercase())
 }
 
+pub(super) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub(super) fn short_line(text: &str, max_chars: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = one_line(text);
     match line.char_indices().nth(max_chars) {
         Some((end, _)) => format!("{}…", line[..end].trim_end()),
         None => line,

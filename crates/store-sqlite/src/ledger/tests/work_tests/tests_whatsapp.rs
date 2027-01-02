@@ -100,6 +100,24 @@ async fn direction_and_recovery_only_link_to_the_web() {
     lab.finish().await;
 }
 
+/// A long question and its choices are whole.
+#[tokio::test]
+async fn the_footer_shortens_no_question() {
+    let lab = Lab::new().await;
+    let mut long = choice("mode", None);
+    long.question = format!("Which\nvalue {}?", "word ".repeat(300).trim_end());
+    long.options[0].label = "A choice that says more than a few words about what it does".into();
+    let (question, label) = (
+        long.question.replace('\n', " "),
+        long.options[0].label.clone(),
+    );
+    lab.open("long", long).await;
+    let footer = footer(&lab, "Done.").await.unwrap();
+    let line = format!("1 · {question} a) {label} / b) Robustness");
+    assert_eq!(footer.text, format!("—\n*Needs you here (1)*\n{line}"));
+    lab.finish().await;
+}
+
 pub(super) fn footer_request(
     key: &str,
     text: &str,

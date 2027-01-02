@@ -116,7 +116,7 @@ fn all(texts: &[String], expected: &[(&str, usize)]) {
     }
 }
 
-/// The owner's own group: each message once, shortened, then its answer. A
+/// The owner's own group: each message once, whole, then its answer. A
 /// message from before the first start with this stays out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_owners_group_sees_an_apps_message_and_its_answer_once() {
@@ -156,7 +156,7 @@ async fn the_owners_group_sees_an_apps_message_and_its_answer_once() {
     // The app repeats a request whose answer it did not get.
     app.write("first", "What do the numbers say?").await;
 
-    let long: Vec<String> = (1..=9).map(|n| format!("Line number {n}.")).collect();
+    let long: Vec<String> = (1..=900).map(|n| format!("Line number {n}.")).collect();
     app.write("long", &long.join("\n")).await;
     deep.answer("NO_REPLY").await;
     // The app asks for the delivery itself: still one answer.
@@ -189,9 +189,9 @@ async fn the_owners_group_sees_an_apps_message_and_its_answer_once() {
             ("before the start.", 0),
             ("What do the numbers say?", 1),
             ("The numbers say seven.", 1),
-            ("Line number 6.", 1),
-            ("Line number 7.", 0),
-            ("Full text in the app", 1),
+            ("Line number 1.\n", 1),
+            ("Line number 900.", 1),
+            ("Full text in the app", 0),
             ("NO_REPLY", 0),
             ("Tell the group.", 1),
             ("The group is told.", 1),

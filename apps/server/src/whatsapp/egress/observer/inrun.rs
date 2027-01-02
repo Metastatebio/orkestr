@@ -25,8 +25,8 @@ use super::super::kinds;
 use super::super::notices;
 use super::super::producer::Output;
 use super::super::recovery::DEEP_TERMINAL_PHASES;
-use super::super::relay::{self, ChunkInput, Delivery, Entry};
-use super::super::sources::{RelaySettings, SourceError};
+use super::super::relay::{self, ChunkInput, Delivery};
+use super::super::sources::{self, RelaySettings, SourceError};
 use super::ledger::recall_progress;
 use super::view::{matching_run_ids, CoreView};
 use super::{Action, BindingPolicy, Decision, EgressLedger, ObserverError, Pass};
@@ -705,13 +705,7 @@ pub fn route_progress(
         message_id: None,
     })
     .map_err(|_| SourceError::Unsupported("group_footer_too_large"))?;
-    let mut parts = Vec::with_capacity(entries.len());
-    for entry in entries {
-        match entry {
-            Entry::Text(text) => parts.push(text),
-            Entry::Document { .. } => return Err(SourceError::Unsupported("reply_long_document")),
-        }
-    }
+    let (parts, document) = sources::split_entries(entries);
     if parts.is_empty() {
         return Ok(None);
     }
@@ -720,7 +714,7 @@ pub fn route_progress(
         export_id: emit.export_id,
         parts,
         quote: None,
-        document: None,
+        document,
     }))
 }
 

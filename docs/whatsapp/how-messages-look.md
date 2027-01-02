@@ -21,6 +21,15 @@ settings revision. The check runs before prefix, footer, or other
 decoration for every WhatsApp audience and either `honor_no_reply` value.
 A reply containing other text is rendered normally.
 
+## Length
+
+What the chat gets is complete. An answer, post, timer result, progress note or
+message from the app is one WhatsApp message of up to 20,000 characters, plus its
+footer. A longer one comes as a Markdown file with the whole text, below a message
+with its beginning. A chat with other people still gets only one line about a
+connected app's message. The limit is `PART_CHARS` in the
+[relay](../../apps/server/src/whatsapp/egress/relay.rs).
+
 ## Verify the renderer
 
 The [fixtures](../../checks/tests/contracts/whatsapp/v1/rendering-baseline.json)

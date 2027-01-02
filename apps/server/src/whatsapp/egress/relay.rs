@@ -9,14 +9,18 @@
 use sha2::{Digest, Sha256};
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Reply budget when neither the relay config nor the environment sets one.
-pub const DEFAULT_REPLY_CHARS: usize = 40_000;
+/// Reply budget when neither the relay config nor the environment sets one: a
+/// reply up to here is one message, a longer one goes as a document.
+pub const DEFAULT_REPLY_CHARS: usize = PART_CHARS;
 /// Smallest configurable reply budget.
 pub const MIN_REPLY_CHARS: usize = 1_000;
 /// Largest configurable reply budget.
 pub const MAX_REPLY_CHARS: usize = 60_000;
-/// One WhatsApp message of a longer reply, label included (footer excluded).
-pub const PART_CHARS: usize = 4_000;
+/// One WhatsApp message, label included (footer excluded). WhatsApp takes about
+/// 65,000 characters; messages of this length are known to arrive.
+pub const PART_CHARS: usize = 20_000;
+/// The message above the document of a reply over the budget.
+const PREVIEW_CHARS: usize = 4_000;
 /// Numbered parts of one reply at most; more goes as a document instead.
 pub const MAX_PARTS: usize = 16;
 /// Largest footer (supplied or embedded) that rides on a message.
@@ -235,6 +239,10 @@ pub fn needs_you_part(entries: &[Entry], text: &str) -> Option<Option<usize>> {
 
 /// The entries the relay sends for one reply, in order (empty for a blank reply).
 pub fn chunks(input: &ChunkInput<'_>) -> Result<Vec<Entry>, FooterTooLarge> {
+    chunks_of(input, PART_CHARS)
+}
+
+fn chunks_of(input: &ChunkInput<'_>, size: usize) -> Result<Vec<Entry>, FooterTooLarge> {
     let text = utf16(input.text);
     let needs_you = input
         .delivery
@@ -286,7 +294,7 @@ pub fn chunks(input: &ChunkInput<'_>) -> Result<Vec<Entry>, FooterTooLarge> {
         suffix = [&PARAGRAPH[..], block, &suffix[..]].concat();
     }
     let body = trim(&content);
-    let part = input.limit.min(PART_CHARS);
+    let part = input.limit.min(size);
     if body.len() <= part {
         return Ok(vec![text_entry(&[body, &suffix[..]])]);
     }
@@ -321,7 +329,7 @@ pub fn chunks(input: &ChunkInput<'_>) -> Result<Vec<Entry>, FooterTooLarge> {
             return Ok(entries);
         }
     }
-    let first = preview16(lead, part.saturating_sub(marker.len()));
+    let first = preview16(lead, part.min(PREVIEW_CHARS).saturating_sub(marker.len()));
     let whole = trim(&clean);
     let full = if whole.len() > DOCUMENT_MAX_CHARS {
         let note = utf16(TRUNCATED_NOTE);
@@ -758,6 +766,8 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
 
+    /// The part size of the pinned JS.
+    const PINNED_PART: usize = 4_000;
     const FIXTURE: &str =
         include_str!("../../../../../checks/tests/contracts/whatsapp/v1/egress/relay.json");
 
@@ -840,7 +850,7 @@ mod tests {
             footer: footer.as_deref(),
             message_id,
         };
-        match chunks(&input) {
+        match chunks_of(&input, PINNED_PART) {
             Ok(entries) => {
                 let part = match needs_you_part(&entries, needs_you_text) {
                     None => Value::Null,
@@ -936,6 +946,44 @@ mod tests {
             cases.len(),
             failures.join("\n")
         );
+    }
+
+    /// Every character of a reply arrives: in one message, or above the limit
+    /// in the document.
+    #[test]
+    fn a_reply_is_one_message_or_a_document() {
+        let send = |text: &str| {
+            chunks(&ChunkInput {
+                text,
+                delivery: Delivery::Final,
+                reply_prefix: "",
+                limit: reply_limit(None, None),
+                strip_footer: true,
+                footer: Some("dbg: fixture"),
+                message_id: None,
+            })
+            .unwrap()
+        };
+        let one = |text: &str| vec![Entry::Text(format!("{text}\n\ndbg: fixture"))];
+        // One, two and more UTF-16 units, and a sign of several characters.
+        for sign in ["x", "ü", "語", "🧠", "👨‍👩‍👧‍👦"] {
+            let units = sign.encode_utf16().count();
+            let fits = sign.repeat(PART_CHARS / units);
+            for text in [sign, &sign.repeat(4_001 / units), &fits] {
+                assert_eq!(send(text), one(text), "{sign}");
+            }
+            let long = format!("{fits}{sign}");
+            let entries = send(&long);
+            let [Entry::Text(first), Entry::Document { text, .. }] = &entries[..] else {
+                panic!("{sign}: {} entries", entries.len());
+            };
+            assert_eq!(text, &long);
+            let end = format!("\n\n{ATTACHED_MARKER}\n\ndbg: fixture");
+            let shown = first.strip_suffix(&end).unwrap();
+            assert!(shown.encode_utf16().count() <= PREVIEW_CHARS);
+            assert_eq!(shown.len() % sign.len(), 0, "{sign} was cut");
+            assert!(long.starts_with(shown));
+        }
     }
 
     #[test]

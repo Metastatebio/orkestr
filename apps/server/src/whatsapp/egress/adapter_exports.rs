@@ -17,9 +17,6 @@ use uuid::Uuid;
 
 /// `ledger.TIMER_TEXT_LIMIT`: characters kept of a pseudo parent label.
 pub const TIMER_TEXT_LIMIT: usize = 500;
-/// `ledger.WEB_TEXT_LIMIT` and `worker.PROGRESS_MAX_CHARS`.
-pub const WEB_TEXT_LIMIT: usize = 3500;
-pub const PROGRESS_MAX_CHARS: usize = 3500;
 /// `ledger.WEB_EXCERPT_CHARS`.
 pub const WEB_EXCERPT_CHARS: usize = 60;
 /// `ledger.WEB_LABEL`.
@@ -280,15 +277,8 @@ pub fn web_text(text: &str, attachments: bool) -> String {
             format!("{body}\n\n{note}")
         };
     }
-    if body.chars().count() > WEB_TEXT_LIMIT {
-        body = format!("{} \u{2026}", py_rstrip(&take_chars(&body, WEB_TEXT_LIMIT)));
-    }
     body
 }
-
-/// What the chat sees of a connected app's message at most.
-const APP_LINES: usize = 6;
-const APP_CHARS: usize = 500;
 
 /// The label of an app's connection on one line. The app chose it itself, so
 /// it cannot bring WhatsApp formatting or a second line.
@@ -308,21 +298,13 @@ pub fn app_notice(app: &str) -> String {
     format!("From {app}: new message, text in the app")
 }
 
-/// A connected app's message for WhatsApp, a long one shortened.
+/// A connected app's message for WhatsApp.
 pub fn app_text(app: &str, text: &str, attachments: bool) -> String {
     let body = web_text(text, attachments);
     if body.is_empty() {
         return app_notice(app);
     }
-    let lines: Vec<&str> = body.lines().take(APP_LINES).collect();
-    let short = take_chars(&lines.join("\n"), APP_CHARS);
-    if short.chars().count() == body.chars().count() {
-        return format!("From {app}: {body}");
-    }
-    format!(
-        "From {app}: {} \u{2026}\n\nFull text in the app",
-        py_rstrip(&short)
-    )
+    format!("From {app}: {body}")
 }
 
 /// `Ledger.enqueue_web` excerpt: whitespace runs collapsed, at most 60
@@ -401,14 +383,6 @@ pub fn web_progress(
     audience: Audience,
     agent: ExportIdentity,
 ) -> PseudoExport {
-    let text = if text.chars().count() > PROGRESS_MAX_CHARS {
-        format!(
-            "{} \u{2026}",
-            py_rstrip(&take_chars(text, PROGRESS_MAX_CHARS))
-        )
-    } else {
-        text.to_owned()
-    };
     let key = format!("{}:{payload_id}", watch.message_id);
     PseudoExport {
         id: web_progress_id(watch, payload_id),
@@ -423,7 +397,7 @@ pub fn web_progress(
             .to_owned(),
             post_author: None,
         },
-        text: scrub_twice(&text, audience),
+        text: scrub_twice(text, audience),
         notice: false,
         source: "rust-v2-web-mirror",
         identity: agent,
