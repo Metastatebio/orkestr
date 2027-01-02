@@ -79,6 +79,8 @@ pub struct TaskOwnerEdit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<OwnerTaskStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_when: Option<String>,
     #[serde(
         default,
@@ -109,10 +111,10 @@ impl TaskOwnerEdit {
                 .title
                 .as_deref()
                 .is_none_or(|v| valid_ledger_text(v, LEDGER_TITLE_MAX))
-            && self
-                .done_when
-                .as_deref()
-                .is_none_or(|v| valid_ledger_text(v, LEDGER_TEXT_MAX))
+            && [&self.outcome, &self.done_when]
+                .into_iter()
+                .flatten()
+                .all(|v| valid_ledger_text(v, LEDGER_TEXT_MAX))
             && self.due_ms.flatten().is_none_or(|due| due > 0)
             && self.goal_id.flatten().is_none_or(|goal| !goal.0.is_nil())
     }

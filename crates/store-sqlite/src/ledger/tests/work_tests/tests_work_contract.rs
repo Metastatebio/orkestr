@@ -173,6 +173,7 @@ async fn work_contract_conflict_safe_updates_preserve_the_owner_edit() {
             expected_revision: revision,
             title: Some("New owner direction".into()),
             status: None,
+            outcome: None,
             done_when: None,
             due_ms: None,
             goal_id: None,

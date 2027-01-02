@@ -170,7 +170,14 @@ export async function conversationApi(state, req, res, url) {
       // Not a dropped connection: Chromium would send the request again itself.
       if (archive.loseAnswer) return res.writeHead(502).end();
     }
-    return json(res, 200, { name: names[id], archived: archive.ids.has(id) });
+    return json(res, 200, { name: names[id], archived: archive.ids.has(id), whatsapp_link: true });
+  }
+  if (['/name', '/group-picture'].includes(rest) && req.method === 'PUT') {
+    if (req.headers['x-orkestr-csrf'] !== 'synthetic-csrf') return json(res, 403, { code: 'csrf_rejected', message: 'Browser request rejected' });
+    const update = JSON.parse(await body(req));
+    const profile = state.profile ??= { puts: [], group: 'changed' };
+    profile.puts.push([rest, update]);
+    return json(res, 200, { name: update.name ?? names[id], group: profile.group });
   }
   if (rest === '/fast/settings' && req.method === 'GET') return json(res, 200, { ...state.fastSettings, conversation_id: id });
   if (rest === '/fast/settings' && req.method === 'PUT') {

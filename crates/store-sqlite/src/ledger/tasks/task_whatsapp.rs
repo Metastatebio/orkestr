@@ -343,6 +343,7 @@ async fn task_command(
                 WhatsappTaskCommandKind::Done => OwnerTaskStatus::Done,
                 WhatsappTaskCommandKind::Drop => OwnerTaskStatus::Dropped,
             }),
+            outcome: None,
             done_when: None,
             due_ms: None,
             goal_id: None,

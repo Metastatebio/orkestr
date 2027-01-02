@@ -34,6 +34,8 @@ mod build_badge;
 mod chat_files_view;
 #[path = "composer/chat_input_view.rs"]
 mod chat_input_view;
+#[path = "chats/chat_name_view.rs"]
+mod chat_name_view;
 #[path = "chats/chat_settings_view.rs"]
 mod chat_settings_view;
 #[path = "composer/composer.rs"]

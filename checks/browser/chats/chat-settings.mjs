@@ -40,7 +40,7 @@ export async function chatModelSettings({ page, state, origin }) {
   const advanced = `${settings} > details`;
   assert.deepEqual(await page.$$eval(`${settings} > *`, children => children.map(el =>
     el.getAttribute('aria-label') ?? el.querySelector('summary')?.textContent ?? el.textContent)), [
-    'Chat settings', 'Thread settings', 'Stop', 'Archive', 'Background work settings', 'Advanced',
+    'Chat settings', 'Name', 'Thread settings', 'Stop', 'Archive', 'Background work settings', 'Advanced',
   ]);
   assert.equal(await page.$eval(advanced, el => el.open), false);
   assert.equal(await page.$(`${settings} #settings-provider, ${settings} #desktop-thread`), null);
@@ -70,16 +70,35 @@ export async function chatModelSettings({ page, state, origin }) {
   await page.waitForSelector(`${advanced}:not([open])`);
   assert.doesNotMatch(await page.$eval(settings, section => section.innerText), /Custom model/);
 
+  await renameChat(page, state);
   await archiveChat(page, state);
   state.catalogUnavailable = true;
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.querySelector('.settings-form')?.textContent.includes('Codex catalog unavailable'));
+  await page.waitForFunction(() => document.querySelector('#chat-settings-form')?.textContent.includes('Codex catalog unavailable'));
   assert.equal(await page.$eval('#settings-model', field => field.value), 'synthetic-next-model');
   await page.click(`${advanced} > summary`);
   await page.waitForSelector('#settings-custom-model', { visible: true });
   state.catalogUnavailable = false;
   state.taskCenter = taskCenter;
   state.settings = prior;
+}
+
+// The chat is renamed with its group, and the page says what WhatsApp did.
+async function renameChat(page, state) {
+  const profile = state.profile = { puts: [], group: 'changed' };
+  const says = text => page.waitForFunction(text =>
+    document.querySelector('.chat-name-status')?.textContent === text, {}, text);
+  await page.waitForFunction(() => document.querySelector('#settings-name')?.value === 'Assistant');
+  await page.focus('#settings-name');
+  await page.$eval('#settings-name', field => field.select());
+  await page.type('#settings-name', ' Synthetic new name ');
+  await page.click('.chat-name button[type="submit"]');
+  await says('Chat renamed. The WhatsApp group has the new name.');
+  assert.equal(await page.$eval('#settings-name', field => field.value), 'Synthetic new name');
+  profile.group = 'refused';
+  await page.click('.chat-name button[type="button"]');
+  await says("WhatsApp did not accept the group picture. Orkestr's number may not be allowed to change this group.");
+  assert.deepEqual(profile.puts, [['/name', { name: 'Synthetic new name' }], ['/group-picture', {}]]);
 }
 
 // One confirmation names the chat; a refusal leaves the chat as it is, and a

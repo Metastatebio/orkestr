@@ -252,16 +252,18 @@ pub(super) async fn edit(
         None => StatusChange::default(),
     };
     let title = cmd.title.as_deref().unwrap_or(&task.title);
+    let outcome = cmd.outcome.as_deref().unwrap_or(&task.outcome);
     let acceptance = cmd.done_when.as_deref().unwrap_or(&task.acceptance);
     let deadline = cmd.due_ms.unwrap_or(task.deadline_ms);
     let moved = deadline != task.deadline_ms;
-    let fields_changed = title != task.title || acceptance != task.acceptance || moved;
+    let fields_changed =
+        title != task.title || outcome != task.outcome || acceptance != task.acceptance || moved;
     if fields_changed {
         sqlx::query(
-            "UPDATE ledger_tasks SET title=?,acceptance=?,deadline_ms=?,
+            "UPDATE ledger_tasks SET title=?,outcome=?,acceptance=?,deadline_ms=?,
                  deadline_timezone=CASE WHEN deadline_ms IS ? THEN deadline_timezone END WHERE id=?",
         )
-        .bind(title).bind(acceptance).bind(deadline).bind(deadline).bind(task.id.to_string())
+        .bind(title).bind(outcome).bind(acceptance).bind(deadline).bind(deadline).bind(task.id.to_string())
         .execute(&mut *c).await.map_err(unavailable)?;
     }
     let goal_changed = match cmd.goal_id {

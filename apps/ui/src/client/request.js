@@ -3,7 +3,7 @@ const input = await dioxus.recv();
 const route = /^\/api\/v2\/(?:setup|browser\/session|projects|conversations\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:\/messages|\/message-attachments)?)(?:\?after=[0-9]+&limit=100|\?before=[1-9][0-9]{0,18}&limit=100)?$/;
 // Owner management of one conversation: settings (Deep and Fast), the latest
 // Deep run's status (its reported model), timers, desktops, posts.
-const manage = /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/(?:settings|archive|fast\/settings|execution|provider-handoffs(?:\/[A-Za-z0-9._:-]{1,128})?|timers|desktops(?:\/[a-z0-9_.-]{1,128}\/open)?|desktop-binding|message-times\?after=[0-9]{1,18}&limit=200|posts\?limit=50)$/;
+const manage = /^\/api\/v2\/conversations\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/(?:settings|archive|name|group-picture|fast\/settings|execution|provider-handoffs(?:\/[A-Za-z0-9._:-]{1,128})?|timers|desktops(?:\/[a-z0-9_.-]{1,128}\/open)?|desktop-binding|message-times\?after=[0-9]{1,18}&limit=200|posts\?limit=50)$/;
 // Editing reads one current timer on demand; writes retain their separate bridge.
 const timerDetail = input.method === 'GET' && /^\/api\/v2\/timers\/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(input.path);
 // Sidebar observation, read marks, old V1 deep links.
@@ -80,7 +80,7 @@ const etags = (globalThis.__orkestrEtags ??= new Map());
 const revalidate = input.method === "GET" ? etags.get(input.path) : undefined;
 if (revalidate) headers["If-None-Match"] = revalidate.etag;
 const controller = new AbortController();
-const timer = setTimeout(() => controller.abort(), /\/desktops\/[^/]+\/(?:open|acquire|reset|start|stop|link)$/.test(input.path) ? 65000 : 15000);
+const timer = setTimeout(() => controller.abort(), /\/(?:desktops\/[^/]+\/(?:open|acquire|reset|start|stop|link)|name|group-picture)$/.test(input.path) ? 65000 : 15000);
 try {
     const response = await fetch(input.path, {
         method: input.method, headers, credentials: "same-origin", cache: "no-store",
