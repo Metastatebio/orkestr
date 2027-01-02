@@ -5,6 +5,9 @@ use crate::whatsapp::leaf_link::{FrameWriter, LeafHandle, LeafLink};
 use axum::body::to_bytes;
 use orkestr_v2_contracts::whatsapp_transport::group::{GroupEnvelopeV1, GroupSource};
 use orkestr_v2_contracts::whatsapp_transport::{Decimal, FailureCode};
+use orkestr_v2_store_sqlite::whatsapp_ingress::{
+    BindingScope, ChatKind, EventKind, Observation, Session,
+};
 use orkestr_v2_store_sqlite::whatsapp_switch::{RouteManifest, MANIFEST_FORMAT};
 use sqlx::Connection;
 use std::collections::HashMap;
@@ -337,17 +340,15 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
         ),
         (24, true)
     );
-    assert_eq!(enrolled.binding.aliases.len(), 1);
-    let alias = &enrolled.binding.aliases[0];
+    let senders: Vec<_> = enrolled.binding.aliases.iter().collect();
     assert_eq!(
-        (
-            alias.sender_id.as_str(),
-            alias.participant_id.as_str(),
-            alias.role,
-            alias.label.as_str()
-        ),
-        ("synthetic-owner", "owner", ManifestRole::Owner, "Owner")
+        senders.iter().map(|a| &a.sender_id).collect::<Vec<_>>(),
+        ["10000000001@c.us", "synthetic-owner"]
     );
+    assert!(senders.iter().all(|a| {
+        (a.participant_id.as_str(), a.role, a.label.as_str())
+            == ("owner", ManifestRole::Owner, "Owner")
+    }));
     // Its rules and grant.
     let rules = std::fs::read_to_string(
         f.rules_dir
@@ -383,9 +384,118 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
     let found = members_of(&f.state, &f.headers, &chat.client_request_id)
         .await
         .unwrap();
-    assert!(found.owner_only);
+    assert!(found.owner_only && found.owner_sender);
     assert_eq!(found.creator_id.as_deref(), Some("10000000009@c.us"));
     assert!(found.members.iter().all(|m| m.owner && m.admin));
+    f.state.store.close().await;
+    std::fs::remove_dir_all(&f.root).unwrap();
+}
+
+/// A chat created with these owner settings on a connected leaf.
+async fn created_with(
+    participants: &[&str],
+    principals: &[&str],
+) -> (CoreFixture, StdArc<FakeLeaf>, WhatsAppChatProvision) {
+    let mut f = core_fixture().await;
+    f.state.whatsapp_chats = Some(Arc::new(
+        chats::synthetic().with_owner(participants, principals),
+    ));
+    let leaf = FakeLeaf::new();
+    connect(&f.handle, leaf.clone(), 7);
+    let (_, chat) = http::post(&f.state, &f.headers, http::request(21, "Synthetic owner")).await;
+    (f, leaf, chat)
+}
+
+#[tokio::test]
+async fn a_new_chat_takes_messages_from_the_owners_number_and_its_private_id() {
+    // The second number is named in both lists: one alias.
+    let (f, _leaf, chat) = created_with(
+        &["10000000001@c.us", "10000000002@c.us"],
+        &["scoped-owner:synthetic", "10000000002@c.us"],
+    )
+    .await;
+    assert_eq!(chat.stage, WhatsAppChatStage::Ready, "{chat:?}");
+    let store = &f.state.store;
+    let peer = "a".repeat(64);
+    let epoch = store.begin_whatsapp_session(&peer, ACCOUNT).await.unwrap();
+    let session = Session {
+        peer_id: &peer,
+        account_id: ACCOUNT,
+        epoch,
+    };
+    let scope = BindingScope {
+        binding_id: &chat.remote_thread_id,
+        chat_id: GROUP,
+        chat_kind: ChatKind::Group,
+    };
+    let reserve = async |id: &str, sender: &str| {
+        let observation = Observation {
+            event_id: id,
+            provider_message_id: id,
+            sender_id: sender,
+            from_me: false,
+            expects_media: false,
+            placeholder: false,
+            kind: EventKind::Message,
+            observed_at_ms: 1,
+            replay_only: false,
+        };
+        store
+            .reserve_whatsapp_ingress(&session, &scope, &observation)
+            .await
+            .map(|reserved| reserved.unwrap().sequence)
+    };
+    assert_eq!(reserve("number", "10000000001@c.us").await.unwrap(), 1);
+    // The private ID is taken once WhatsApp names the owner's number for it.
+    let (private, other) = ("500000000000001@lid", "500000000000002@lid");
+    assert!(reserve("early", private).await.is_err());
+    for (sender, phone, known) in [
+        (private, "10000000001@c.us", true),
+        (other, "10000000077@c.us", false),
+    ] {
+        assert_eq!(
+            store
+                .match_whatsapp_sender(&session, &scope, sender, Some(phone))
+                .await
+                .unwrap(),
+            known
+        );
+    }
+    assert_eq!(reserve("private", private).await.unwrap(), 2);
+    assert!(reserve("other", other).await.is_err());
+    let aliases = store
+        .enrolled_whatsapp_binding(&chat.remote_thread_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .binding
+        .aliases;
+    assert_eq!(aliases.len(), 4);
+    assert!(aliases.iter().all(|a| a.participant_id == "owner"));
+    // The chat enrolled before keeps its own list.
+    let existing = store
+        .enrolled_whatsapp_binding(&Uuid::from_u128(901).to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(existing.binding.aliases.len(), 1);
+    f.state.store.close().await;
+    std::fs::remove_dir_all(&f.root).unwrap();
+}
+
+#[tokio::test]
+async fn a_chat_without_an_owner_address_is_not_created() {
+    let (f, leaf, chat) =
+        created_with(&["10000000001@s.whatsapp.net"], &["scoped-owner:synthetic"]).await;
+    assert_eq!(
+        (chat.stage, chat.error.as_deref(), chat.chat_id.as_deref()),
+        (
+            WhatsAppChatStage::Settings,
+            Some("whatsapp_owner_address_missing"),
+            None
+        )
+    );
+    assert_eq!(leaf.create_commands(), 0);
     f.state.store.close().await;
     std::fs::remove_dir_all(&f.root).unwrap();
 }

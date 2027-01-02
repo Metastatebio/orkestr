@@ -11,9 +11,10 @@ const MAX_PARTICIPANTS: usize = 16;
 /// Installed files carry keys Core does not know: unknown keys are ignored.
 #[derive(Deserialize)]
 struct FileConfig {
-    /// Owner WhatsApp ids added to every new group (`<digits>@c.us`).
+    /// Owner WhatsApp ids added to every new group (`<digits>@c.us`) and accepted
+    /// as its senders.
     participants: Vec<String>,
-    /// Principals allowed to instruct the conversation.
+    /// Further sender ids allowed to instruct the conversation.
     allowed_principals: Vec<String>,
     #[serde(default = "default_outstanding")]
     max_outstanding_inputs: u32,
@@ -222,12 +223,12 @@ impl WhatsAppChats {
         self.participants.len() as u32
     }
 
-    /// Owner numbers added to and promoted in every new group.
+    /// Owner numbers added to and promoted in every new group, and its owner aliases.
     pub(crate) fn participants(&self) -> &[String] {
         &self.participants
     }
 
-    /// Principals allowed to instruct a new chat: its owner aliases.
+    /// Further owner aliases of a new chat.
     pub(crate) fn allowed_principals(&self) -> &[String] {
         &self.allowed_principals
     }
@@ -525,6 +526,11 @@ pub(crate) fn synthetic() -> WhatsAppChats {
 
 #[cfg(test)]
 impl WhatsAppChats {
+    pub(crate) fn with_owner(mut self, participants: &[&str], principals: &[&str]) -> Self {
+        self.participants = participants.iter().map(|p| (*p).into()).collect();
+        self.allowed_principals = principals.iter().map(|p| (*p).into()).collect();
+        self
+    }
     pub(crate) fn with_rules_dir(mut self, dir: &str) -> Self {
         self.rules_dir = Some(dir.into());
         self
