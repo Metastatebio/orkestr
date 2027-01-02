@@ -163,6 +163,14 @@ test("only the default branch saves and looks up caches", () => {
     assert.equal(evaluate(saves, expressionContext({ event_name: "push", ref: `refs/heads/${pushed}`, run_id: 1, event: {} })), pushed === "main");
 });
 
+test("every check starts for main", () => {
+  const filtered = { "ci.yml": ["push"], "hygiene.yml": ["pull_request", "push", "merge_group"] };
+  for (const name of ["v2-browser.yml", "v2-image.yml", "v2-rust.yml"]) filtered[name] = ["pull_request", "push", "merge_group"];
+  for (const [name, triggers] of Object.entries(filtered))
+    for (const trigger of triggers) assert.ok(load(name).on[trigger].branches.includes("main"), `${name} / ${trigger}`);
+  for (const trigger of ["pull_request", "merge_group"]) assert.equal(load("ci.yml").on[trigger]?.branches, undefined, `ci.yml / ${trigger}`);
+});
+
 test("owner UI changes trigger browser PR checks and main builds", () => {
   const filters = [
     ["v2-browser.yml", ["pull_request", "push"]],
