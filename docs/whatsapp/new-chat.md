@@ -70,7 +70,8 @@ binding. Each member carries `admin` and `owner`. Owner accounts are the
 configured owner numbers and the group's creator, which is the account Core
 created the group with. `owner_only` is true when every member is an owner
 account. `owner_sender` is true when the chat's sender list holds an owner's `@c.us`
-or `@lid` address. The operator's finish helper uses both for its member check.
+or `@lid` address. `name` is the chat's present name; the provision keeps the name
+it was created with. The operator's finish helper uses all three.
 
 ## Chat rules
 

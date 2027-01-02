@@ -449,6 +449,9 @@ pub(crate) struct ChatMember {
 /// `GET /api/v2/whatsapp-chats/{request}/members`.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct ChatMembers {
+    /// The chat's present name; the provision keeps the one it was created with.
+    #[serde(default)]
+    pub name: String,
     pub chat_id: String,
     pub creator_id: Option<String>,
     pub members: Vec<ChatMember>,
@@ -480,6 +483,7 @@ pub(crate) fn chat_members(
         })
         .collect();
     ChatMembers {
+        name: String::new(),
         chat_id: chat_id.to_owned(),
         creator_id: creator.map(|c| c.as_str().to_owned()),
         owner_only: !members.is_empty() && members.iter().all(|m| m.owner),
@@ -569,6 +573,12 @@ pub(super) async fn members(
                 && binding.egress_matches
         })
         .ok_or_else(|| failure(ResourceError::NotFound))?;
+    let name = state
+        .store
+        .sidebar_name(&credential, &owner, &provision.conversation_id)
+        .await
+        .map_err(failure)?
+        .unwrap_or(provision.name);
     let Some(leaf) = state.whatsapp_leaf.as_ref() else {
         return Err(not_core());
     };
@@ -603,6 +613,7 @@ pub(super) async fn members(
             members,
             ..
         }) => Ok(Json(ChatMembers {
+            name,
             owner_sender: has_owner_address(&binding.binding),
             ..chat_members(&config, &chat_id, creator_id.as_ref(), &members)
         })
