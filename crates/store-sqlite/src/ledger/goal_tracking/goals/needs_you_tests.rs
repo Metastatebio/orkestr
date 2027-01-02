@@ -52,6 +52,7 @@ fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
             number: Some(n),
             chat: "Synthetic\nchat".to_owned(),
             text: format!("Question {n}? ä"),
+            choices: String::new(),
         })
         .collect();
     let text = compose(&items, LINK).unwrap().unwrap();
@@ -67,9 +68,13 @@ fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
     assert!(compose(&items, LINK).unwrap().unwrap().contains(&long));
     for item in &mut items[1..8] {
         item.text = long.clone();
+        item.choices = "a) Yes / b) No".to_owned();
     }
     let text = compose(&items, LINK).unwrap().unwrap();
-    assert!(text.contains(&format!("2 · Synthetic chat: {}…", "ä".repeat(600))));
+    assert!(text.contains(&format!(
+        "2 · Synthetic chat: {}… a) Yes / b) No",
+        "ä".repeat(600)
+    )));
     // No number is shown: the line about numbers goes too.
     items[0].number = None;
     let text = compose(&items, LINK).unwrap().unwrap();
@@ -111,6 +116,7 @@ async fn a_chat_has_its_short_name_only_where_it_stays_unique() {
         number: Some(1),
         chat: chat.to_owned(),
         text: String::new(),
+        choices: String::new(),
     };
     let setting = setting(lab.c.clone());
     let chats = async |c: &mut Conn| {

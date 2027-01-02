@@ -91,8 +91,8 @@ pub fn output_kind(command: &Command) -> &'static Kind {
 }
 
 /// The relay route path for one command reply: the export scrub when the
-/// kind scrubs, the reply prefix, numbered parts over 4,000 units and the
-/// compact notice footer on the last part.
+/// kind scrubs, the reply prefix and the compact notice footer. No command
+/// reply reaches the default budget; over a smaller one it is refused.
 pub fn command_output(
     command: &Command,
     message_id: Uuid,
