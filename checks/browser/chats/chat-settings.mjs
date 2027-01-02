@@ -74,7 +74,7 @@ export async function chatModelSettings({ page, state, origin }) {
   await archiveChat(page, state);
   state.catalogUnavailable = true;
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.querySelector('.settings-form')?.textContent.includes('Codex catalog unavailable'));
+  await page.waitForFunction(() => document.querySelector('#chat-settings-form')?.textContent.includes('Codex catalog unavailable'));
   assert.equal(await page.$eval('#settings-model', field => field.value), 'synthetic-next-model');
   await page.click(`${advanced} > summary`);
   await page.waitForSelector('#settings-custom-model', { visible: true });
