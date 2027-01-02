@@ -18,7 +18,7 @@
 use crate::ledger::RaisedSignalCache;
 use orkestr_v2_contracts::ConversationId;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -65,6 +65,8 @@ struct FeedState {
     /// What the WhatsApp recovery still follows, by conversation: when its
     /// last whole pass began (unix ms) and the messages it had not closed.
     recovery_open: Mutex<HashMap<String, (i64, Vec<String>)>>,
+    /// Runs whose process ended before their request was handed to the provider.
+    unread: Mutex<HashSet<String>>,
     /// Committed write transactions on the pooled connections.
     write_commits: AtomicU64,
     /// Explicit transaction rollbacks (of read or write transactions).
@@ -103,6 +105,7 @@ impl Default for ChangeFeed {
                 last: AtomicU64::default(),
                 cut_released: Mutex::default(),
                 recovery_open: Mutex::default(),
+                unread: Mutex::default(),
                 write_commits: AtomicU64::default(),
                 rollbacks: AtomicU64::default(),
             }),
@@ -186,6 +189,17 @@ impl ChangeFeed {
                 .get(conversation)
                 .is_some_and(|(at, open)| *at > since_ms && !open.iter().any(|m| m == message))
         })
+    }
+    /// The process of `run` ended and its request was never handed over. Only this process
+    /// knows it: after a restart of Core the owner decides (Start again).
+    pub fn note_unread(&self, run: &orkestr_v2_contracts::RunId) {
+        if let Ok(mut unread) = self.state.unread.lock() {
+            unread.insert(run.to_string());
+        }
+    }
+    /// Whether `note_unread` named `run`; told once.
+    pub fn take_unread(&self, run: &orkestr_v2_contracts::RunId) -> bool {
+        (self.state.unread.lock()).is_ok_and(|mut unread| unread.remove(&run.to_string()))
     }
     pub(crate) fn raised_signals(&self) -> &RaisedSignalCache {
         &self.state.raised_signals

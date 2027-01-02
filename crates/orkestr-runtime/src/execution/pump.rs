@@ -150,6 +150,12 @@ impl Provider for CodexOutput {
 }
 
 impl CodexOutput {
+    /// The process ended while the whole request was still here: the broker never
+    /// released it, and only Runtime writes it to the provider.
+    pub(super) fn unread(&self) -> bool {
+        self.eof && self.writing.as_ref().is_some_and(|write| !write.prepared())
+    }
+
     fn acknowledge_prepared_frame(&mut self, bytes: &[u8]) -> Result<(), Blocker> {
         if !serde_json::from_slice::<serde_json::Value>(bytes)
             .ok()
@@ -333,14 +339,18 @@ impl CodexPump {
             }
         }
         let admission = &self.admission;
-        supervisor::step_before_append(
+        let step = supervisor::step_before_append(
             store,
             &mut self.source,
             admission,
             &mut self.cursor,
             async |source, event| source.plans.flush(store, admission, event).await,
         )
-        .await
+        .await;
+        if self.source.unread() {
+            store.changes().note_unread(&admission.run.run_id);
+        }
+        step
     }
     #[cfg(test)]
     pub(super) fn prepared_for_provider_write(&self) -> bool {

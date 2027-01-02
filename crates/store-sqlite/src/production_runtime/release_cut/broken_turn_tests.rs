@@ -84,30 +84,35 @@ async fn a_broken_timer_turn_starts_again_once_with_the_order_to_check_first() {
     case.finish().await;
 }
 
-#[tokio::test]
-async fn a_lost_process_says_so_and_a_refusal_is_not_offered() {
-    let case = LedgerCase::new().await;
-    let (c, run) = timer_turn(&case).await;
-    case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
+/// The stopped turn `run` becomes one whose process went away.
+async fn lose_process(case: &LedgerCase, run: Uuid) {
     let delete = "DROP TRIGGER IF EXISTS production_cancellations_no_delete";
-    execute(&case, delete, &[]).await;
+    execute(case, delete, &[]).await;
     let id = [run.to_string()];
     execute(
-        &case,
+        case,
         "DELETE FROM production_cancellations WHERE run_id=?",
         &id,
     )
     .await;
-    assert!(shown(&case, soon()).await.is_empty());
+    assert!(shown(case, soon()).await.is_empty());
     let now = crate::conversation_resources::now_ms().to_string();
     execute(
-        &case,
+        case,
         "INSERT INTO production_run_lapses SELECT r.id,'w',r.owner_id,r.conversation_id,'server','lease_expired_process_gone',
           'running',r.event_id,r.lease_generation,r.dispatch_fence,1,r.binding_generation,CAST(?2 AS INTEGER)
          FROM production_runs r WHERE r.id=?1",
         &[run.to_string(), now],
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_lost_process_says_so_and_a_refusal_is_not_offered() {
+    let case = LedgerCase::new().await;
+    let (c, run) = timer_turn(&case).await;
+    case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
+    lose_process(&case, run).await;
     assert_eq!(shown(&case, soon()).await[0].1, BrokenCause::Interrupted);
     let class =
         "INSERT OR REPLACE INTO production_failure_classes(event_id,run_id,class) VALUES('e',?,?)";
@@ -115,6 +120,50 @@ async fn a_lost_process_says_so_and_a_refusal_is_not_offered() {
     assert_eq!(shown(&case, soon()).await[0].1, BrokenCause::Interrupted);
     execute(&case, class, &[run.to_string(), "policy".into()]).await;
     assert!(shown(&case, soon()).await.is_empty(), "a refusal");
+    case.finish().await;
+}
+
+#[tokio::test]
+async fn a_turn_that_never_got_its_request_starts_again_by_itself_once() {
+    let case = LedgerCase::new().await;
+    let c = case.conversation("Unread").await;
+    let key = "automatic-host-result-synthetic";
+    case.message(&c, key, "The result", None, true).await;
+    case.start_turn(&c, "turn-1").await;
+    let run = case.running_run(&c).await.0;
+    case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
+    lose_process(&case, run).await;
+    let again = async |run: Uuid| {
+        (case.store())
+            .start_unread_turn_again(case.browser(), &c, &RunId(run))
+            .await
+            .unwrap()
+    };
+    let note = |run: Uuid| case.store().changes().note_unread(&RunId(run));
+    assert!(!again(run).await, "nobody proved it");
+    note(run);
+    assert!(!again(run).await, "it had begun");
+    let began = "DELETE FROM production_observations WHERE run_id=?";
+    execute(&case, began, &[run.to_string()]).await;
+    assert!(!again(run).await, "the proof counts once");
+    note(run);
+    assert!(again(run).await);
+    note(run);
+    assert!(!again(run).await, "twice");
+    let text = case.start_turn_text(&c, "turn-2").await;
+    assert!(text.contains("before you got the request"), "{text}");
+    assert!(text.ends_with("The result"), "{text}");
+    // The same again: now only the owner starts it.
+    let second = case.running_run(&c).await.0;
+    case.stop_turn(&c, SHUTDOWN, Cut::Platform).await;
+    lose_process(&case, second).await;
+    execute(&case, began, &[second.to_string()]).await;
+    note(second);
+    assert!(!again(second).await);
+    assert_eq!(
+        shown(&case, soon()).await,
+        [(second, BrokenCause::Interrupted, true)]
+    );
     case.finish().await;
 }
 

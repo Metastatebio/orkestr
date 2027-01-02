@@ -5,6 +5,10 @@
 // cannot prove what such a turn did outside, so it never continues one alone. The owner's
 // **Start again** admits the same continuation as after a release cut (`cut_turn.rs`): same native
 // session, and a key and a source fence that name the broken run, so there is one per run.
+//
+// One case is proven: Runtime still held the whole request when the process ended
+// (`ChangeFeed::note_unread`). Core starts such a turn again itself, once
+// (`start_unread_turn_again`).
 use super::cut_release::occurred_ms;
 use super::cut_turn::{first_message, over, revoked_firing, CutTurn};
 use super::*;
@@ -29,6 +33,11 @@ your earlier steps in this session did. 2. Check at the receiver what already we
 the rest. If you cannot tell whether something went out, do nothing and say so in one line. This \
 repetition approves nothing.]\n\n";
 
+pub(super) const UNREAD_NOTE: &str =
+    "[Automatic message from the system: your turn for the request below \
+broke off before you got the request, so nothing was done for it. Read the current state and do it \
+now. This repetition approves nothing.]\n\n";
+
 pub(crate) struct BrokenTurn {
     pub conversation_id: String,
     pub run_id: RunId,
@@ -41,8 +50,9 @@ pub(crate) struct BrokenTurn {
     message: sqlx::sqlite::SqliteRow,
 }
 
-/// ?1 owner, ?2 now, ?3 one chat or NULL. From the ready main session of each chat to its last
-/// turn: a newer turn moves the session on, so an older one is never looked at.
+/// ?1 owner, ?2 now, ?3 one chat or NULL, ?4 a run that is proven unread or NULL. From the ready
+/// main session of each chat to its last turn: a newer turn moves the session on, so an older one
+/// is never looked at.
 fn broken_sql() -> String {
     format!(
         "WITH turns AS (
@@ -71,8 +81,8 @@ fn broken_sql() -> String {
  SELECT r.id,r.owner_id,r.conversation_id,r.message_id,r.input_key AS request_key,r.at_ms,r.time_limit,r.whatsapp,r.class,r.paused
  FROM known r
  WHERE r.at_ms>?2-{SHOWN_MS}
-  AND r.at_ms<=?2-CASE WHEN r.cut_key='execution-window-work-deadline' THEN {HOST_JOB_MS} ELSE {SETTLE_MS} END
-  AND (r.time_limit OR r.input_key GLOB 'timer:*' OR r.input_key GLOB 'ledger-system:*'
+  AND (r.id=?4 OR r.at_ms<=?2-CASE WHEN r.cut_key='execution-window-work-deadline' THEN {HOST_JOB_MS} ELSE {SETTLE_MS} END)
+  AND (r.id=?4 OR r.time_limit OR r.input_key GLOB 'timer:*' OR r.input_key GLOB 'ledger-system:*'
     OR r.input_key GLOB 'automatic-host-result-*' OR r.input_key GLOB 'deadline-continuation-*')
   AND r.class IS NOT 'policy'
   AND NOT EXISTS(SELECT 1 FROM production_observations o WHERE o.run_id=r.id AND o.kind='completed_proposal')
@@ -95,10 +105,21 @@ pub(crate) async fn broken_turns(
     now: i64,
     chat: Option<&ConversationId>,
 ) -> Result<Vec<BrokenTurn>> {
+    find(c, owner, now, chat, None).await
+}
+
+async fn find(
+    c: &mut SqliteConnection,
+    owner: &str,
+    now: i64,
+    chat: Option<&ConversationId>,
+    unread: Option<&RunId>,
+) -> Result<Vec<BrokenTurn>> {
     let rows = sqlx::query(&broken_sql())
         .bind(owner)
         .bind(now)
         .bind(chat.map(ToString::to_string))
+        .bind(unread.map(ToString::to_string))
         .fetch_all(&mut *c)
         .await
         .map_err(db)?;
@@ -150,13 +171,52 @@ impl Store {
     ) -> Result<bool> {
         let (mut tx, owner) = self.browser_writer(credential, conversation).await?;
         let turns = broken_turns(&mut tx, &owner.to_string(), now_ms, Some(conversation)).await?;
+        self.go_on(tx, turns, run, NOTE).await
+    }
+
+    /// Start the turn `run` again by itself when its process ended before it got the request.
+    /// Once: the turn that goes on is never started again this way.
+    pub async fn start_unread_turn_again(
+        &self,
+        credential: &str,
+        conversation: &ConversationId,
+        run: &RunId,
+    ) -> Result<bool> {
+        if !self.changes.take_unread(run) {
+            return Ok(false);
+        }
+        let (mut tx, owner) = self.browser_writer(credential, conversation).await?;
+        // A turn that began read something, whatever Runtime says.
+        let unread: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM production_runs r JOIN messages m ON m.id=r.message_id WHERE r.id=?1
+  AND substr(m.request_key,1,length(?2))<>?2 AND NOT EXISTS(SELECT 1 FROM production_observations o WHERE o.run_id=r.id AND o.kind<>'lost'))")
+            .bind(run.to_string())
+            .bind(super::cut_turn::CONTINUATION_PREFIX)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        if !unread {
+            return Ok(false);
+        }
+        let now = crate::conversation_resources::now_ms();
+        let me = owner.to_string();
+        let turns = find(&mut tx, &me, now, Some(conversation), Some(run)).await?;
+        self.go_on(tx, turns, run, UNREAD_NOTE).await
+    }
+
+    async fn go_on(
+        &self,
+        mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
+        turns: Vec<BrokenTurn>,
+        run: &RunId,
+        note: &str,
+    ) -> Result<bool> {
         let Some(turn) = (turns.iter()).find(|turn| turn.can_start && turn.run_id == *run) else {
             return Ok(false);
         };
         let provider_generation: Option<i64> = sqlx::query_scalar(
             "SELECT provider_generation FROM conversation_settings WHERE conversation_id=?",
         )
-        .bind(conversation.to_string())
+        .bind(&turn.conversation_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(db)?;
@@ -164,7 +224,7 @@ impl Store {
             source_run_id: run.clone(),
             provider_generation: provider_generation.unwrap_or(0),
         };
-        let done = self.admit_continuation(tx, &turn.message, &grant, NOTE);
+        let done = self.admit_continuation(tx, &turn.message, &grant, note);
         Ok(matches!(done.await?, CutTurn::Continued(_)))
     }
 }
