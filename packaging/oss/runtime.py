@@ -12,6 +12,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from capabilities import drop_child_capabilities, set_no_new_privileges
+from fetch_providers import CLAUDE_VERSION, claude_program, install_claude
 from public_origin import NAME as PUBLIC_URL, authority, is_loopback, public_origin
 
 ROOT = Path('/opt/orkestr')
@@ -86,6 +87,7 @@ def initialize():
         private_directory(STATE / 'native' / role)
         private_directory(STATE / 'workspaces' / role)
     private_directory(STATE / 'releases', 0, 0o755)
+    private_directory(STATE / 'providers', 0, 0o755)
     token = STATE / 'bootstrap.token'
     if not token.exists() and not token.is_symlink():
         write_private(token, secrets.token_urlsafe(48))
@@ -119,22 +121,43 @@ def setup_environment():
     return env
 
 
-def login(provider):
+def provider_program(provider):
+    return claude_program(STATE) if provider == 'claude' else ROOT / 'providers' / provider
+
+
+def ensure_claude():
+    """Claude Code is not in the image: fetch Anthropic's own program, unmodified."""
+    import http.client
+    if claude_program(STATE).is_file():
+        return
+    print('Downloading Claude Code ' + CLAUDE_VERSION + ' from Anthropic (about 110 MB). '
+          'Anthropic\'s terms apply: https://code.claude.com/docs/en/legal-and-compliance', flush=True)
+    try:
+        install_claude(STATE)
+    except (OSError, ValueError, http.client.HTTPException):
+        raise RuntimeError('Claude Code could not be downloaded; nothing was installed. '
+                           'Check the internet connection and try again.') from None
+
+
+def login(provider, console=False):
     initialize()
+    if provider == 'claude':
+        ensure_claude()
     drop_child_capabilities()
     env = dropped_environment()
     if provider == 'codex':
-        argv = [str(ROOT / 'providers/codex'), 'login', '--device-auth']
+        argv = [str(provider_program(provider)), 'login', '--device-auth']
     else:
         env['CLAUDE_CONFIG_DIR'] = '/credentials/claude'
-        argv = [str(ROOT / 'providers/claude'), 'auth', 'login']
+        argv = [str(provider_program(provider)), 'auth', 'login'] + (['--console'] if console else [])
+    # Anthropic's own program talks to the terminal directly.
     # TTY belongs to the user; tokens are never read, copied or printed by us.
     return subprocess.call(argv, env=env, user=UID, group=GID, extra_groups=[], cwd='/credentials/home')
 
 
 def logged_in(provider):
     env = dropped_environment()
-    argv = [str(ROOT / 'providers' / provider)]
+    argv = [str(provider_program(provider))]
     if provider == 'codex':
         argv += ['login', 'status']
     else:
@@ -220,7 +243,7 @@ def configure():
     require(browser['global_conversation_id'] == machine['global_conversation_id'], 'conversation identity mismatch')
     record_configuration(browser['owner_id'], browser['global_conversation_id'], machine['token'], claude)
     print('Owner scope verified. Providers: Codex' + (' and Claude.' if claude else
-          ' only (Claude not signed in; Fast uses Codex).'))
+          ' only (Claude not signed in).'))
     print('Orkestr activates the provider configuration automatically within a few seconds.')
 
 
@@ -265,7 +288,16 @@ def prepare(owner):
     claude = owner.pop('claude', True)
     require(type(claude) is bool and set(owner) == {'owner_id', 'conversation_id'}, 'owner scope refused')
     pair = json.loads((ROOT / 'paired-artifacts.json').read_text())
-    output = STATE / 'releases' / pair['source_commit']
+    name = pair['source_commit']
+    if claude:
+        try:
+            ensure_claude()  # a newer image may name a newer version
+        except RuntimeError as error:
+            # Its own folder: the next start tries again and then uses Claude.
+            claude, name = False, name + '-without-claude'
+            print(str(error) + ' Orkestr starts with Codex only; chats set to Claude do not answer '
+                  'until a restart gets it.', file=sys.stderr, flush=True)
+    output = STATE / 'releases' / name
     if output.exists():
         # Ordinary protected manager verifies the closed inventory before import.
         require(not output.is_symlink(), 'release alias refused')
@@ -291,14 +323,14 @@ def prepare(owner):
             'host_full_access': {'providers': True, 'environment': dropped_environment()},
             'code_mode_host': str(ROOT / 'providers/codex-code-mode-host'),
             'code_mode_host_sha256': digest(ROOT / 'providers/codex-code-mode-host'),
-            'claude': {'executable': str(ROOT / 'providers/claude'), 'account': '/credentials/claude',
+            'claude': {'executable': str(provider_program('claude')), 'account': '/credentials/claude',
                        'workspace': str(STATE / 'workspaces/claude'), 'home': str(STATE / 'claude-home'),
                        'temporary': str(STATE / 'claude-tmp'), 'fast': True, 'default': False},
             'timer_config': str(STATE / 'timer.json')}
     if not claude:
         del plan['claude']
     # Root-generated closed plan, no operator executable/path/env selectors.
-    plan_file = STATE / ('plan-' + pair['source_commit'] + '.json')
+    plan_file = STATE / ('plan-' + name + '.json')
     write_private(plan_file, json.dumps(plan), 0)
     subprocess.run(['/usr/bin/python3', '-I', '-S', '-B',
                     str(SOURCE / 'packaging/service/selected.py'), '--plan', str(plan_file)],
@@ -414,17 +446,20 @@ def main():
     p.add_argument('action', choices=('serve', 'login', 'configure', 'health', 'create-owner'), nargs='?', default='serve')
     p.add_argument('provider', choices=('codex', 'claude'), nargs='?')
     p.add_argument('--username', help='create-owner: the owner username (asked when omitted)')
+    p.add_argument('--console', action='store_true',
+                   help='login claude: use an Anthropic Console account (API billing) instead of a subscription')
     p.add_argument('--password-stdin', action='store_true',
                    help='create-owner: read the password from the first line of standard input')
     a = p.parse_args()
     require(a.action == 'create-owner' or (a.username is None and not a.password_stdin),
             '--username and --password-stdin belong to create-owner')
+    require(not a.console or (a.action == 'login' and a.provider == 'claude'), '--console belongs to login claude')
     set_no_new_privileges()
     if a.action == 'health':
         require(request('/api/v2/health')['status'] == 'ok', 'health refused')
     elif a.action == 'login':
         require(a.provider is not None, 'provider required')
-        return login(a.provider)
+        return login(a.provider, a.console)
     elif a.action == 'configure':
         configure()
     elif a.action == 'create-owner':

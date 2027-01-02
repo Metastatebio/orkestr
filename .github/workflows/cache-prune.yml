@@ -7,7 +7,7 @@ name: Cache prune
 # under the budget. A Rust dependency cache that a newer one of the same job has
 # replaced on the same ref goes first. Caches of a ref with a queued or running
 # workflow run are otherwise kept while they were used in the last 24 hours;
-# `integration` almost always has a live run, so without the age limit none of
+# The default branch almost always has a live run, so without the age limit none of
 # its caches could ever be deleted. Only this workflow holds actions: write.
 on:
   schedule:

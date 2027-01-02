@@ -118,6 +118,9 @@ async fn words_after_the_plain_number_answer_the_question() {
         ("137: by train", "by train"),
         ("R-137 by train", "by train"),
         ("#137 by train", "by train"),
+        ("137-We go by train", "We go by train"),
+        ("137 -> by train", "by train"),
+        ("137-> 12", "12"),
         ("137 no", "no"),
         (
             "137 - by train\n\nAnd 12 people come",
@@ -606,28 +609,103 @@ async fn states(lab: &Lab) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn every_numbered_line_is_an_answer_of_its_own_or_none_is() {
+async fn every_numbered_line_is_an_answer_of_its_own() {
     let open = ["open"; 3];
     for (words, expected) in [
         (
-            "137 - yes\n138 - b\n139 - by train\nwith 12 people",
+            "137 - yes\n138 - b\n139 - by train",
             ["satisfied", "satisfied", "satisfied"],
         ),
         ("137 no\n\n138 drop it", ["declined", "cancelled", "open"]),
         ("R-138 a\n#137 - yes", ["satisfied", "satisfied", "open"]),
-        // One line that does not fit keeps all of them open.
+        // The forms he types.
+        (
+            "137->yes\n138-b\n139-We go by train",
+            ["satisfied", "satisfied", "satisfied"],
+        ),
+        (
+            "139-We got it\n138 -> the blue one\n137 no",
+            ["declined", "open", "satisfied"],
+        ),
+        // A line that is no answer, or has a wrong number, stays alone.
+        (
+            "139 - by train\n138 - the blue one",
+            ["open", "open", "satisfied"],
+        ),
+        ("137 - yes\n140 - no", ["satisfied", "open", "open"]),
+        (
+            "23 -> Yes, send it\n137 - yes",
+            ["satisfied", "open", "open"],
+        ),
+        (
+            "137 - yes\n138 - which ones?\n139 no",
+            ["satisfied", "open", "satisfied"],
+        ),
+        // A yes waits for the agent if another line can be its condition.
         ("137 - yes\n138 - the blue one", open),
-        ("137 - yes\n140 - no", open),
+        ("137 - yes\n150 - euros at most", open),
+        ("137 - yes\n150: maximum", open),
+        (
+            "137 - yes\n150 -> at most\n138 b",
+            ["open", "satisfied", "open"],
+        ),
+        ("137 - yes\n#150 at most", open),
+        ("137 - yes\n150 - no more than that", open),
+        ("137 - yes\n138 euros at most", open),
+        ("137 - yes\n138 - b, but R-137 only if it is cheap", open),
+        ("137 - yes\n138 - b\nBut both only below 50 euros", open),
+        (
+            "137 - yes\n138 - which ones?\nBoth only below 50 euros",
+            open,
+        ),
+        ("137 - yes\n23 - yes\nBoth only below 50 euros", open),
+        (
+            "137 - yes\n139 - by train\nBut both only below 50 euros",
+            ["open", "open", "satisfied"],
+        ),
+        (
+            "139 - by train\n\nBoth only below 50 euros\n137 - yes",
+            ["open", "open", "satisfied"],
+        ),
+        (
+            "137 - yes\n139 - by train\n12 people at most",
+            ["open", "open", "satisfied"],
+        ),
+        ("137 - yes\n138 - only below 50 euros\nok?", open),
+        (
+            "137 no\n139 - by train\nwith 12 people",
+            ["declined", "open", "satisfied"],
+        ),
+        ("50 euros at most:\n137 - yes", open),
+        ("50 - euros at most\n137 - yes", open),
+        // A small letter after the hyphen: a compound.
+        (
+            "138 - b\n139-page report is attached",
+            ["open", "satisfied", "open"],
+        ),
+        ("139 - by train\n140 no", ["open", "open", "satisfied"]),
+        (
+            "137 - yes, but is it ready?\n138 - b",
+            ["open", "satisfied", "open"],
+        ),
+        // What may be a condition of the yes above it is not cut off.
         ("137 - yes\n2. Book the room", open),
+        ("137 - yes\n2 - only the room", open),
+        ("137 - yes\n12 people at most", open),
+        (
+            "139 - by train\n12 people come",
+            ["open", "open", "satisfied"],
+        ),
+        // Two answers to one question are none.
         ("137 - yes\n137 - no", open),
-        // 140 is no open question, 12 no question at all.
-        ("139 - by train\n140 no", open),
-        ("139 - by train\n12 people come", open),
+        (
+            "139 - by train\n138 - b\n139 - by bus",
+            ["open", "satisfied", "open"],
+        ),
         // A number alone on its line.
-        ("137\n  138 - b", open),
-        ("137:\n 138: b", open),
-        ("139:\n138: b", open),
-        ("139 - by train\n138 - b\n139 - by bus", open),
+        ("137\n  138 - b", ["open", "satisfied", "open"]),
+        ("137:\n 138: b", ["open", "satisfied", "open"]),
+        ("139:\n138: b", ["open", "satisfied", "open"]),
         // His own list.
         ("1. Book the train\n2. Book the room", open),
         ("1 - Book the train\n2 - Book the room", open),
@@ -688,5 +766,113 @@ async fn the_agent_reads_every_answer_of_the_message() {
     assert_eq!(text.matches("[Task ledger: ").count(), 3, "{text}");
     assert!(text.contains("answered R-137 (") && text.contains("answered R-139 ("));
     assert!(text.contains("refused the question R-138 ("));
+    lab.finish().await;
+}
+
+/// The inputs of the chat that asked, with the key of a question passed back.
+async fn passed(lab: &Lab) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT m.text FROM messages m JOIN execution_window_queue q ON q.message_id=m.id AND q.state='queued'
+         WHERE m.conversation_id=? AND m.request_key GLOB 'ledger-word:*'",
+    )
+    .bind(lab.c.to_string())
+    .fetch_all(&lab.store().pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_question_back_goes_to_the_chat_that_asked_and_answers_nothing() {
+    for draft in [
+        approval("send", None, 'a'),
+        choice("format", None),
+        ask("journey", None),
+    ] {
+        let lab = Lab::new().await;
+        numbered(&lab, draft).await;
+        let other = list_chat(&lab, LIST).await;
+        let words = "137 -> Yes, but is it ready?\nAnd call the dentist";
+        let message = said_in(&lab, &other, words).await;
+        pass(lab.store()).await;
+        pass(lab.store()).await;
+        assert_eq!(outcome(&lab).await, ("open".into(), None));
+        assert_eq!(link(lab.store(), message).await.unwrap().0, "ambiguous");
+        assert_eq!(
+            passed(&lab).await,
+            ["[Task ledger] The owner asks about R-137 (revision 1): Yes, but is it ready?\n\n\
+              This is no answer: nothing is recorded and the question stays open. Reply to him in this chat."]
+        );
+        // What he says later still answers it.
+        let owner = Some(orkestr_v2_contracts::InputAuthor::Owner);
+        let later = lab.case.message(&other, "later", "137 - no", owner, true);
+        native(&lab, later.await).await;
+        pass(lab.store()).await;
+        assert_ne!(outcome(&lab).await.0, "open");
+        assert_eq!(passed(&lab).await.len(), 1);
+        lab.finish().await;
+    }
+    // In the chat that asked, its agent reads the message itself.
+    let lab = Lab::new().await;
+    numbered(&lab, approval("send", None, 'a')).await;
+    arrived(&lab).await;
+    said(&lab, "m", "137 -> is it ready?").await;
+    pass(lab.store()).await;
+    assert_eq!(outcome(&lab).await.0, "open");
+    assert!(passed(&lab).await.is_empty());
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn the_agent_of_the_list_chat_reads_what_happened_to_each_line() {
+    let lab = Lab::new().await;
+    three(&lab).await;
+    let list = "*Waiting for you*\n137 \u{b7} A: x\n138 \u{b7} B: y\n139 \u{b7} C: z";
+    let other = list_chat(&lab, list).await;
+    let words = "139-We got it\n137 -> is it ready?\n23 -> go\n138 -> the blue one";
+    said_in(&lab, &other, words).await;
+    let text = lab.case.start_turn_text(&other, "there").await;
+    let notes: Vec<&str> = text
+        .lines()
+        .filter(|l| l.starts_with("[Task ledger"))
+        .collect();
+    assert_eq!(notes.len(), 3, "{text}");
+    assert!(notes[0].contains("answered R-139 ("));
+    assert!(
+        notes[1].contains("asks about R-137 (") && notes[1].ends_with("do not answer it here.]")
+    );
+    assert!(notes[2].contains("for the lines that start with 23, 138: "));
+    assert_eq!(states(&lab).await, ["open", "open", "satisfied"]);
+    lab.finish().await;
+}
+
+#[tokio::test]
+async fn a_full_queue_stops_no_clear_answer() {
+    let lab = Lab::new().await;
+    three(&lab).await;
+    let list = "*Waiting for you*\n137 \u{b7} A: x\n138 \u{b7} B: y\n139 \u{b7} C: z";
+    let other = list_chat(&lab, list).await;
+    said_in(&lab, &other, "138 - drop it\n137 -> is it ready?").await;
+    let owner = lab.case.owner();
+    let rows = orkestr_v2_contracts::MAX_QUEUED_WINDOW_REQUESTS;
+    for n in 0..rows {
+        let input = orkestr_v2_contracts::MessageInput {
+            client_message_id: format!("fill-{n}"),
+            text: "x".into(),
+        };
+        let mut tx = lab.store().pool.begin().await.unwrap();
+        let chat = &lab.c;
+        let admitted = crate::intake::admit_in_transaction(&mut tx, owner, chat, &input)
+            .await
+            .unwrap();
+        let receipt = &admitted.receipt;
+        let queued = crate::source_continuation::enqueue(&mut tx, owner, chat, &input, receipt);
+        if queued.await.is_err() {
+            break;
+        }
+        tx.commit().await.unwrap();
+    }
+    pass(lab.store()).await;
+    assert_eq!(states(&lab).await, ["open", "cancelled", "open"]);
+    assert!(passed(&lab).await.is_empty());
     lab.finish().await;
 }

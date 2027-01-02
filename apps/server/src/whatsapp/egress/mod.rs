@@ -21,6 +21,8 @@ pub mod identity;
 pub mod inrun;
 pub mod kinds;
 pub mod local_reply_mirror;
+#[path = "commands/model_command.rs"]
+pub mod model_command;
 #[path = "notices/notices.rs"]
 pub mod notices;
 pub mod observer;

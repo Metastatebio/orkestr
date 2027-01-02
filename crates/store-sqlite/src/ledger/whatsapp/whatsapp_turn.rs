@@ -70,7 +70,7 @@ pub(crate) async fn answers_for_dispatch(
     };
     bind_through(tx, owner, conversation, *through).await?;
     let mut answers = Vec::new();
-    for (message, ..) in candidates {
+    for (message, _, text, _) in candidates {
         // One message can answer several questions: its link names the first.
         let found: Vec<Found> = sqlx::query_as(
             "SELECT q.number,q.question,q.state,l.binding,
@@ -98,12 +98,72 @@ pub(crate) async fn answers_for_dispatch(
         .fetch_all(&mut **tx)
         .await
         .map_err(unavailable)?;
-        let notes: Vec<String> = found.iter().filter_map(note).collect();
+        let (passed, numbers) = passed_on(tx, owner, &message, &text).await?;
+        let mut notes: Vec<String> = found
+            .iter()
+            .filter(|question| !passed.iter().any(|(number, _)| *number == question.0))
+            .filter_map(note)
+            .collect();
+        let mut left = numbers;
+        left.retain(|n| {
+            !found.iter().any(|question| question.0 == *n)
+                && !passed.iter().any(|(number, _)| number == n)
+        });
+        notes.extend(passed.into_iter().map(|(_, note)| note));
+        if !notes.is_empty() && !left.is_empty() {
+            let left: Vec<String> = left.iter().map(i64::to_string).collect();
+            notes.push(format!(
+                "[Task ledger: Nothing is recorded for the lines that start with {}: no such question is open here, or the line is no clear answer. Read them, and ask him if one is unclear.]",
+                left.join(", ")
+            ));
+        }
         if !notes.is_empty() {
             answers.push((message, notes.join("\n")));
         }
     }
     Ok(answers)
+}
+
+/// The questions of other chats that got his words as a question back, each with
+/// what the agent here reads, and the numbers in front of his lines.
+async fn passed_on(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    message: &str,
+    text: &str,
+) -> Result<(Vec<(i64, String)>, Vec<i64>)> {
+    let words = body(text);
+    let mut lines = leads(words);
+    if lines.is_empty() {
+        lines = leads(words.split_once(": ").map_or("", |(_, words)| words));
+    }
+    let mut numbers: Vec<i64> = lines.iter().map(|(_, lead)| lead.number).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    let mut passed = Vec::new();
+    for number in &numbers {
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT q.question,coalesce(d.name,'') FROM ledger_requests q
+             JOIN messages m ON m.owner_id=q.owner_id AND m.conversation_id=q.conversation_id
+               AND m.request_key=?1||?2||':'||q.id
+             LEFT JOIN conversation_directory d ON d.conversation_id=q.conversation_id AND d.owner_id=q.owner_id
+             WHERE q.owner_id=?3 AND q.number=?4",
+        )
+        .bind(super::binding::PASSED_KEY)
+        .bind(message)
+        .bind(owner)
+        .bind(number)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(unavailable)?;
+        if let Some((question, chat)) = row {
+            let marker = marker(*number, &question, "asks about");
+            let (marker, name) = (marker.trim_end_matches('.'), short_line(&chat, 80));
+            let note = format!("{marker} of the chat \u{201c}{name}\u{201d}. That chat got his words and replies to him. The question stays open: do not answer it here.]");
+            passed.push((*number, note));
+        }
+    }
+    Ok((passed, numbers))
 }
 
 type Found = (

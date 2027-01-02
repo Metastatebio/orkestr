@@ -1,6 +1,11 @@
 use crate::conversation_resources_http::tests::{case, send};
 use serde_json::{json, Value};
 
+fn messages_last(page: &Value) -> String {
+    let last = page["messages"].as_array().unwrap().last().unwrap();
+    last["id"].as_str().unwrap().to_owned()
+}
+
 #[tokio::test]
 async fn an_owner_reads_his_chats() {
     let case = case().await;
@@ -54,7 +59,18 @@ async fn an_owner_reads_his_chats() {
     assert_eq!(texts(&page), ["Message of a local agent"]);
     assert_eq!(page["hasMore"], true);
 
+    let last = messages_last(&get(&path).await.1);
+    let (_, page) = get(&format!("{path}?before={last}&limit=2")).await;
+    assert_eq!(texts(&page), ["Message of a local agent", note]);
+    assert_eq!(page["hasMore"], true);
+    let (_, page) = get(&format!("{path}?before={last}")).await;
+    assert_eq!(texts(&page).len(), 3);
+    assert_eq!(page["hasMore"], false);
+
     for (path, status) in [
+        (format!("{path}?before=unknown"), 409),
+        (format!("{path}?before="), 400),
+        (format!("{path}?before={last}&after={first}"), 400),
         (format!("{path}?limit=101"), 400),
         (format!("{path}?after=unknown"), 409),
         (

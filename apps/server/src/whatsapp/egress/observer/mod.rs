@@ -262,6 +262,7 @@ async fn drive_with_effects<V: ExtrasView>(
         audience: binding.audience,
         relay: binding.relay.clone(),
         footer: binding.footer.clone(),
+        app: effects.app,
     };
     if let Err(error) = commands.drive(&mut state.commands).await {
         report.errors.push(("commands", error.into()));

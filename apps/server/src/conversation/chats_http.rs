@@ -4,11 +4,12 @@
 use crate::archived_history_http::owner_credential;
 use crate::*;
 use axum::extract::{rejection::QueryRejection, Path, Query};
-use orkestr_v2_store_sqlite::ResourceError;
+use orkestr_v2_store_sqlite::{mcp_oauth::HistoryPage, ResourceError};
 
 /// - `GET /api/v2/chats`: every chat that is neither hidden nor archived.
 /// - `GET /api/v2/chats/{id}/messages?after=ID&limit=N`: the newest messages, or
-///   those after `after`. Results of host tools are left out.
+///   those after `after`. Results of host tools are left out. With `before=ID`
+///   it gives those in front of `before`, and `hasMore` means older ones.
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v2/chats", get(list))
@@ -20,6 +21,7 @@ pub(crate) fn router() -> Router<AppState> {
 struct Page {
     #[serde(default)]
     after: String,
+    before: Option<String>,
     #[serde(default = "page_size")]
     limit: u32,
 }
@@ -68,9 +70,15 @@ async fn messages(
 ) -> Result<Response, Error> {
     let (owner, credential) = owner_credential(&state, &headers).await?;
     let Query(page) = page.map_err(|_| failure(ResourceError::Invalid))?;
+    let pick = match &page.before {
+        None if page.after.is_empty() => HistoryPage::Newest,
+        None => HistoryPage::After(&page.after),
+        Some(id) if page.after.is_empty() && !id.is_empty() => HistoryPage::Before(id),
+        Some(_) => return Err(failure(ResourceError::Invalid)),
+    };
     let history = state
         .store
-        .chat_history(&credential, &owner, &id, &page.after, page.limit)
+        .chat_history(&credential, &owner, &id, pick, page.limit)
         .await
         .map_err(failure)?;
     Ok(Json(history).into_response())

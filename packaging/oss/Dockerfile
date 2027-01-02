@@ -104,8 +104,8 @@ COPY --from=build /artifacts/server /opt/orkestr/server
 COPY --from=build /artifacts/ui /opt/orkestr/ui
 COPY --from=build /artifacts/paired-artifacts.json /opt/orkestr/paired-artifacts.json
 COPY --from=build /artifacts/providers /opt/orkestr/providers
+COPY --from=build /artifacts/licenses /opt/orkestr/licenses
 RUN ln -s /opt/orkestr/providers/codex /usr/local/bin/codex \
-    && ln -s /opt/orkestr/providers/claude /usr/local/bin/claude \
     && install -m 0555 /opt/orkestr/source/packaging/oss/orkestr-beta /usr/local/bin/orkestr-beta
 EXPOSE 19823
 # Same probe as compose.yaml, so a plain `docker run` reports health too.

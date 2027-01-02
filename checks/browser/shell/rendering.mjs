@@ -108,7 +108,7 @@ try {
     if (expected) assert.deepEqual(mode, expected, 'Discovery changed across authentication/reload');
     if (mode.kind === 'configured') await page.waitForSelector('#composer');
     else {
-      await page.waitForFunction(() => document.body.textContent.includes('Models are not connected yet. Open Connect models'));
+      await page.waitForFunction(() => document.body.textContent.includes('Connect a model to start'));
       assert.equal(await page.$('#composer'), null, 'Unconfigured beta exposed composer');
       assert.equal(await page.$('nav[aria-label="Conversation"]'), null, 'Unconfigured beta exposed scoped navigation');
     }
@@ -204,7 +204,7 @@ try {
   assert.notEqual(replacement.value, session.value, 'Login reused revoked session');
   // Install hint on the real bundle: a secure loopback page that is not installed
   // offers an install path and never claims an installation. Without models the
-  // app stays on the 'Models are not connected' screen, which shows the hint;
+  // app stays on the 'Connect a model' screen, which shows the hint;
   // configured, it is under Orkestr settings > This device (header button).
   stage = 'install-hint';
   if (mode.kind === 'configured') {

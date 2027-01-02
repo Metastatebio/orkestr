@@ -117,6 +117,13 @@ requires the original provider event.
 - `Store::whatsapp_ingress_commands` lists the captured commands in binding
   sequence. The in-process status, goals and tasks entry points accept
   only a command the binding's verified owner sent.
+- `/model` and `/switch` are the same. Alone they show the chat's model and a
+  numbered list with the models of its settings page; a number, a name, a family
+  name (`astra`: its newest model) or a part that fits only one changes the model,
+  and an effort can follow. The change has
+  the checks of the settings page and counts from the next turn. Between Codex
+  and Claude a chat that has already worked is not changed here: the reply links
+  to its settings.
 - `Store::whatsapp_ingress_refusals` lists refused messages. The egress
   refusal answerer maps each Core refusal point to the adapter's intake code
   and queues the relay's refusal text.

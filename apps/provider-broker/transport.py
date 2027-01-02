@@ -209,14 +209,18 @@ class Pump:
             if response is not None:
                 self.queue(self.outgoing, response)
 
-    def capacity(self):
+    def capacity(self, source):
+        # A refused frame ends this broker and drops what is still queued. So
+        # the end of a turn is written before anything after it is looked at.
+        if source != self.incoming and getattr(self.channel, "terminal", False) and self.queues[self.outgoing]:
+            return False
         # Every source operation emits at most one frame per sink. Pause source
         # processing at the existing bound; never turn a healthy burst into loss.
         return all(len(queue) < MAX_PENDING for queue in self.queues.values())
 
     def drain_buffer(self, fd):
         buffer = self.buffers.get(fd, b"")
-        while b"\n" in buffer and self.capacity():
+        while b"\n" in buffer and self.capacity(fd):
             raw, buffer = buffer.split(b"\n", 1)
             if fd != self.incoming:
                 self.last_provider_frame_bytes = len(raw)
@@ -233,7 +237,7 @@ class Pump:
             self.read_stderr(fd)
             return True  # Stderr EOF is never a provider EOF or readiness.
         self.drain_buffer(fd)
-        if not self.capacity() or b"\n" in self.buffers[fd]:
+        if not self.capacity(fd) or b"\n" in self.buffers[fd]:
             return True
         try:
             chunk = os.read(fd, min(self.limit(fd) + 1 - len(self.buffers[fd]), 1024 * 1024))
@@ -294,7 +298,7 @@ class Pump:
                 sources.append(self.child.stdout.fileno())
             for source in sources:
                 self.drain_buffer(source)
-                if self.capacity() and b"\n" not in self.buffers[source]:
+                if self.capacity(source) and b"\n" not in self.buffers[source]:
                     self.watch(source, selectors.EVENT_READ)
                 elif source in self.selector.get_map():
                     self.selector.unregister(source)

@@ -5,11 +5,15 @@ from test_protocol import opened, ready, request, turn
 
 
 class ContinuationTests(unittest.TestCase):
-    def previous(self):
+    def running(self):
         channel, _ = opened()
         ready(channel)
         request(channel, turn(), "CommitExecution", 6)
         channel.provider({"id":4,"result":{"turn":{"id":"old-turn","status":"inProgress"}}})
+        return channel
+
+    def previous(self):
+        channel = self.running()
         channel.provider({"method":"turn/completed","params":{"threadId":channel.native,
             "turn":{"id":"old-turn","status":"completed"}}})
         return channel

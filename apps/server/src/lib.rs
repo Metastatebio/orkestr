@@ -39,7 +39,7 @@ use deploy::{
 };
 pub use deploy::{build_identity, cut_release, deploy_drain};
 use desktop::{
-    browser, browser_devices, desktop_host, desktop_http, desktop_inventory_http,
+    app_connect, browser, browser_devices, desktop_host, desktop_http, desktop_inventory_http,
     desktop_open_http, desktop_owner_actions_http, desktop_page, desktop_proxy_http,
     desktop_reservation_http, desktop_sharing_http,
 };
@@ -110,6 +110,9 @@ pub struct AppState {
     window_controller: Option<Arc<window_runtime::Controller>>,
     voice_calls: mcp_oauth::bridge::VoiceCalls,
     voice_push: Arc<mcp_oauth::bridge::VoicePush>,
+    app_push: Arc<push::app_push::AppPush>,
+    /// One-time codes that wait for the phone app.
+    app_codes: Arc<app_connect::Codes>,
     voice_model: Option<Arc<dyn mcp_oauth::bridge::VoiceModel>>,
     bootstrap_token: Arc<String>,
     origin: Arc<String>,
@@ -283,9 +286,10 @@ impl AppState {
             manager_pid,
         )
         .map_err(|_| "beta manager identity refused")?;
-        self.provider_sign_in = Some(Arc::new(provider_sign_in_http::ManagerPort(
-            manager.clone(),
-        )));
+        self.provider_sign_in = provider_sign_in_http::port(
+            config.identity_split.is_some(),
+            Arc::new(provider_sign_in_http::ManagerPort(manager.clone())),
+        );
         self.voice_model = Some(Arc::new(manager.clone()));
         let controller = Arc::new(
             window_runtime::Controller::new(
@@ -469,7 +473,9 @@ impl AppState {
             initial_window: None,
             window_controller: None,
             voice_calls: Default::default(),
+            app_codes: Default::default(),
             voice_push: Default::default(),
+            app_push: Default::default(),
             voice_model: None,
             bootstrap_token: Arc::new(bootstrap_token),
             origin: Arc::new(origin),
@@ -796,7 +802,7 @@ pub fn whatsapp_egress_blockers() -> Vec<&'static str> {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_retries_v1","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity(),"cut_turns":state.cut_turns()})) }))
+        .route("/api/v2/health",get(|State(state): State<AppState>| async move { Json(serde_json::json!({"status":"ok","product":"orkestr-v2","contract_version":0,"fixture_mode":false,"features":native_attach_http::features(&state,&["message_author","message_local_origin_spans_v1","message_retries_v1","agent_timers","source_receipts_v1","root_intake_v1","fast_run_receipts_v1","provider_quotas_v1","provider_sign_in_v1","local_files_v1","vault_v1","held_input_lookup_v1","credentials_v1","sites_v1","app_links_v1","history_before_v1","request_metrics_v1","workspace_files_v1","run_updates_v1","live_channel_v1","browser_devices_v1","app_session_v1","app_connect_v1","task_ledger_v1","ledger_needs_you_v2","whatsapp_needs_you_v1","whatsapp_activity_v1"]),"build":build_identity::identity(),"deployment":deployment_identity::identity(),"cut_turns":state.cut_turns()})) }))
         .route("/api/v2/setup",get(auth::setup_status).post(auth::setup))
         .route("/api/v2/session",post(auth::session))
         .route("/api/v2/machine/session",post(auth::session))
@@ -807,6 +813,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v2/browser/service-credentials/{id}",delete(service_credentials::revoke))
         .route("/api/v2/browser/devices",get(browser_devices::list))
         .route("/api/v2/browser/devices/{id}",delete(browser_devices::revoke))
+        .route("/api/v2/app/push",axum::routing::put(push::app_push::keep).delete(push::app_push::stop))
         .route("/api/v2/push/vapid-key",get(push_http::vapid_key))
         .route("/api/v2/push/needs-you",get(push_http::needs_you))
         .route("/api/v2/push/subscription",get(push_http::status).put(push_http::subscribe).delete(push_http::unsubscribe))
@@ -867,6 +874,7 @@ pub fn router(state: AppState) -> Router {
         .merge(desktop_reservation_http::router())
         .merge(desktop_proxy_http::router())
         .merge(desktop_page::router())
+        .merge(app_connect::router())
         .merge(sidebar_http::router())
         .merge(chats_http::router())
         .merge(message_attachments::router())

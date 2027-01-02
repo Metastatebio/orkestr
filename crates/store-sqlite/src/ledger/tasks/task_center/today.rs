@@ -8,8 +8,8 @@ use orkestr_v2_contracts::{
         BlockedOn, GoalBlocker, GoalState, RecordedCondition, ResponsibleParty, LEDGER_PAGE_MAX,
     },
     task_center::{
-        ActionAlert, Blocked, BrokenRun, NeedsOwner, NotInList, NotStarted, OwnerQuestion,
-        RunningChat, SignalKind, StuckChat, TaskCenterConversation, Today,
+        ActionAlert, Blocked, BrokenRun, Finished, NeedsOwner, NotInList, NotStarted,
+        OwnerQuestion, RunningChat, SignalKind, StuckChat, TaskCenterConversation, Today,
     },
     ConversationId, MessageId, OwnerId,
 };
@@ -17,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 const ALERTS: i64 = 20;
+const FINISHED: usize = 50;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 impl Store {
     pub async fn today(&self, credential: &str, owner: &OwnerId, cuts: &[String]) -> Result<Today> {
@@ -32,6 +34,7 @@ impl Store {
         let running = running(c, &me, &names).await.ok();
         let not_in_list = not_in_list(c, &me).await.ok();
         let blocked = blocked(c, &me, now, &names).await.ok();
+        let finished = finished(c, &me, now, &names).await.ok();
         tx.commit().await.map_err(unavailable)?;
 
         // One line per chat: a question goes before a message that never started,
@@ -60,6 +63,7 @@ impl Store {
             }),
             blocked,
             not_in_list,
+            finished,
         })
     }
 }
@@ -278,6 +282,41 @@ async fn not_in_list(c: &mut Conn, owner: &str) -> Result<Vec<NotInList>> {
         })
     })
     .collect()
+}
+
+/// What chats finished in the last 24 hours. Core's own tasks are left out.
+async fn finished(
+    c: &mut Conn,
+    owner: &str,
+    now: i64,
+    names: &HashMap<Uuid, String>,
+) -> Result<Vec<Finished>> {
+    // `updated_ms` is never older than the completion and has an index.
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT conversation_id,title,json_extract(completion,'$.completed_ms') AS done
+         FROM ledger_tasks
+         WHERE owner_id=?1 AND lifecycle='completed' AND created_by<>'system'
+           AND updated_ms>?2 AND done>?2 ORDER BY done DESC,id",
+    )
+    .bind(owner)
+    .bind(now - DAY_MS)
+    .fetch_all(c)
+    .await
+    .map_err(unavailable)?;
+    let mut finished = Vec::new();
+    for (id, title, finished_ms) in rows {
+        let id = Uuid::parse_str(&id).map_err(unavailable)?;
+        let Some(name) = names.get(&id) else { continue };
+        finished.push(Finished {
+            conversation: conversation(id, name),
+            title,
+            finished_ms,
+        });
+        if finished.len() == FINISHED {
+            break;
+        }
+    }
+    Ok(finished)
 }
 
 /// The first fault of each chat. A turn that broke goes first: the owner can start it again.

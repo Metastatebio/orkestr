@@ -342,6 +342,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     state.remove_mcp_end_dates().await;
     // Late voice answers, and pushes about them if Apple's key is here.
     eprintln!("voice push: {}", state.start_voice_push(&home));
+    eprintln!("app push: {}", state.start_app_push(&home));
     eprintln!("mcp oauth: {}", state.mcp_oauth_status());
     // Optional: the host's sites catalog (ORK-834), read per request; a
     // missing file lists no sites.

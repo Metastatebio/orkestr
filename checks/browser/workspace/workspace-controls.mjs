@@ -7,6 +7,7 @@ import { sitesPage } from '../shell/sites.mjs';
 import { appsPage } from '../shell/apps.mjs';
 import { providerSignIn } from '../accounts/provider-sign-in.mjs';
 import { chatModelSettings } from '../chats/chat-settings.mjs';
+import { openAdvanced } from '../chats/open-advanced.mjs';
 
 export function controlsScenarios({ page, state, origin, text, waitText, clickText, openDrawer, rowText, choose, screenshot, clickWithin, noHorizontalScroll }) {
   return [
@@ -113,7 +114,7 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       });
       assert.ok(wraps, 'the versioned model label wraps in a narrow heading');
       await page.$eval('.heading-models', button => button.click());
-      await page.click('.chat-settings-advanced > summary');
+      await openAdvanced(page);
       await page.waitForSelector('.model-summary[aria-label="Model"]');
       assert.doesNotMatch(await text('.model-summary'), /Deep|Fast/);
       assert.equal(await page.$('#fast-model'), null);
@@ -140,7 +141,7 @@ export function controlsScenarios({ page, state, origin, text, waitText, clickTe
       await page.waitForSelector('#settings-model');
       assert.equal(new URL(page.url()).hash, `#conversation/${A}/settings`);
       assert.equal(await page.$eval('#settings-model', n => n.value), 'synthetic-model');
-      await page.click('.chat-settings-advanced > summary');
+      await openAdvanced(page);
       await page.waitForSelector('.model-summary[aria-label="Model"]');
       const facts = () => page.$eval('.model-summary[aria-label="Model"]', n => [...n.querySelectorAll('dd')].map(d => d.textContent));
       assert.deepEqual(await facts(), ['codex', 'synthetic-model', 'medium', 'not reported yet']);

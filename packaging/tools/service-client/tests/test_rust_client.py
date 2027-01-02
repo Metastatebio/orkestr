@@ -466,7 +466,7 @@ class ClientTests(unittest.TestCase):
     def test_a_stream_read_returns_the_whole_page_core_wrote_not_its_first_frame(self):
         """Core writes each frame of a page separately, then keeps the stream
         open. Before, a read ended at the first frame: about one event per
-        pass after a burst (moteks, 2026-10-27)."""
+        pass after a burst."""
         journal = [self.event(s) for s in range(5, 505)]
         original = self.respond
 

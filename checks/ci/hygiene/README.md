@@ -1,9 +1,9 @@
 # Integration hygiene
 
-The `hygiene` check compares the integration base with GitHub's PR merge
-commit, the merge group commit, or the integration push. It checks added and
+The `hygiene` check compares the base branch with GitHub's PR merge
+commit, the merge group commit, or the push to the work branch. It checks added and
 modified paths, including the destinations of renames. Deletions can resolve
-exceptions. Once the scanner is on integration, the check uses its scanner
+exceptions. Once the scanner is on the base branch, the check uses its scanner
 and placement rules from the base commit.
 
 ## Placement
@@ -39,16 +39,16 @@ rejects new entries, including duplicate entries that increase a count.
 An entry follows its file through a Git rename with the same rule and
 fingerprint; a copy or a new file does not inherit it.
 
-Run the check locally with committed changes, using the integration commit
+Run the check locally with committed changes, using the base commit
 that your candidate is based on.
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B checks/ci/ci_hygiene.py origin/integration HEAD
+PYTHONDONTWRITEBYTECODE=1 python3 -I -S -B checks/ci/ci_hygiene.py origin/HEAD HEAD
 ```
 
 Omit the candidate commit to print the full inventory for the specified
-tree. Use the resulting diff to identify entries to remove. The integration
-base remains the ceiling for every PR and merge group.
+tree. Use the resulting diff to identify entries to remove. The base
+commit remains the ceiling for every PR and merge group.
 
 [lint-baseline.json](lint-baseline.json) records the zero-finding baselines
 for the existing workspace Rust format check and Clippy with warnings denied.

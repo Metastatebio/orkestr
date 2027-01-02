@@ -1,6 +1,7 @@
 // CI-only form and lost-response check against synthetic browser responses.
 import assert from 'node:assert/strict';
 import { A } from '../mocks/workspace-mock.mjs';
+import { openAdvanced } from '../chats/open-advanced.mjs';
 
 export async function providerHandoff({ page, state, label, openDrawer, choose, clickText, waitText, screenshot, noHorizontalScroll }) {
   const prior = { settings: structuredClone(state.settings), window: structuredClone(state.window[A]) };
@@ -31,7 +32,7 @@ export async function providerHandoff({ page, state, label, openDrawer, choose, 
   try {
     await openDrawer(label); await choose('Assistant');
     await page.waitForSelector('#composer'); await clickText('Chat settings');
-    await page.click('.chat-settings-advanced > summary');
+    await openAdvanced(page);
     await clickText('Change provider with context');
     await page.waitForSelector('.provider-handoff textarea');
     await waitText(`Current provider: ${prior.settings.provider}`);

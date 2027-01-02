@@ -1,7 +1,7 @@
 //! What the voice assistant is told: a few KB of the owner's reachable chats,
 //! without anything that looks like a password or a secret.
 use super::{
-    bridge_tools::{history_on, summaries_on, ToolResult, FAILED},
+    bridge_tools::{history_on, summaries_on, HistoryPage, ToolResult, FAILED},
     voice::{earlier, reachable, still, voice_on, VoiceKey},
     BridgeConversation,
 };
@@ -194,7 +194,15 @@ impl Store {
         let mut tx = self.pool.begin().await.map_err(|_| FAILED)?;
         let voice = voice_on(&mut tx, key, resource, now_ms).await?;
         still(&mut tx, &voice, chat).await?;
-        let history = history_on(&mut tx, &voice.grant.owner_id, chat, "", 8, true).await?;
+        let history = history_on(
+            &mut tx,
+            &voice.grant.owner_id,
+            chat,
+            HistoryPage::Newest,
+            8,
+            true,
+        )
+        .await?;
         let newest = history.messages.iter().rev().map(
             |message| json!({"role":message.role,"at":message.created_at,"text":clean(&message.text, 700)}),
         );

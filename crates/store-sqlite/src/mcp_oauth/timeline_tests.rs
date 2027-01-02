@@ -153,11 +153,27 @@ async fn pages_of_any_size_give_the_same_timeline() {
                 seen.extend(page);
             }
             assert_eq!(seen, all, "pages of {limit}");
+            let mut seen = vec![all[all.len() - 1].clone()];
+            loop {
+                let page = timeline.before(&mut db, &seen[0], limit).await;
+                let page = ids(&page.unwrap().expect("the entry is there"));
+                assert!(page.len() as i64 <= limit);
+                if page.is_empty() {
+                    break;
+                }
+                seen.splice(0..0, page);
+            }
+            assert_eq!(seen, all, "pages of {limit} back");
             let newest = ids(&timeline.newest(&mut db, limit).await.unwrap());
             assert_eq!(newest, all[all.len().saturating_sub(limit as usize)..]);
         }
         for unknown in ["none", "completion-6", "old-9"] {
             assert!(timeline.after(&mut db, unknown, 1).await.unwrap().is_none());
+            assert!(timeline
+                .before(&mut db, unknown, 1)
+                .await
+                .unwrap()
+                .is_none());
         }
     }
     let hidden = timeline(true).after(&mut db, "agent-0", 1).await.unwrap();
@@ -187,15 +203,19 @@ async fn a_page_is_read_along_the_indexes() {
     for (part, pick, step) in [
         (Part::Archive, Pick::Newest, "a USING INDEX sqlite_autoindex_archived_history_messages_2 (source_row=?)"),
         (Part::Archive, Pick::After, "a USING INDEX sqlite_autoindex_archived_history_messages_2 (source_row=? AND source_position>?)"),
+        (Part::Archive, Pick::Before, "a USING INDEX sqlite_autoindex_archived_history_messages_2 (source_row=? AND source_position<?)"),
         (Part::Archive, Pick::Id, "a USING INDEX sqlite_autoindex_archived_history_messages_1 (source_row=? AND source_message_id=?)"),
         (Part::Messages, Pick::Newest, "e USING INDEX capability_read_inputs (conversation_id=?)"),
         (Part::Messages, Pick::After, "e USING INDEX capability_read_inputs (conversation_id=? AND sequence>?)"),
+        (Part::Messages, Pick::Before, "e USING INDEX capability_read_inputs (conversation_id=? AND sequence<?)"),
         (Part::Messages, Pick::Id, "e USING INDEX message_accepted_event (message_id=?)"),
         (Part::Answers, Pick::Newest, "e USING INDEX sqlite_autoindex_events_2 (conversation_id=?)"),
         (Part::Answers, Pick::After, "e USING INDEX sqlite_autoindex_events_2 (conversation_id=? AND sequence>?)"),
+        (Part::Answers, Pick::Before, "e USING INDEX sqlite_autoindex_events_2 (conversation_id=? AND sequence<?)"),
         (Part::Answers, Pick::Id, "a USING INDEX sqlite_autoindex_production_acceptances_2 (completion_event_id=?)"),
         (Part::Comments, Pick::Newest, "c USING INDEX mcp_bridge_comments_history (owner_id=? AND conversation_id=?)"),
         (Part::Comments, Pick::After, "c USING INDEX mcp_bridge_comments_history (owner_id=? AND conversation_id=? AND (created_at_ms,message_id)>(?,?))"),
+        (Part::Comments, Pick::Before, "c USING INDEX mcp_bridge_comments_history (owner_id=? AND conversation_id=? AND (created_at_ms,message_id)<(?,?))"),
         (Part::Comments, Pick::Id, "c USING INDEX sqlite_autoindex_mcp_bridge_comments_1 (message_id=?)"),
     ] {
         let query = format!("EXPLAIN QUERY PLAN {}", sql(part, pick, true));

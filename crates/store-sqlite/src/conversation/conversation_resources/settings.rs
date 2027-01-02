@@ -3,6 +3,7 @@ use super::{goal_footer, now_ms, unavailable, ResourceError, Result};
 use crate::Store;
 use orkestr_v2_contracts::*;
 use sqlx::{Row, Sqlite, Transaction};
+use uuid::Uuid;
 
 pub(crate) async fn current(
     tx: &mut Transaction<'_, Sqlite>,
@@ -71,6 +72,19 @@ pub(crate) async fn deep_grouping(
     Ok(value.is_none_or(|value| value != 0))
 }
 
+/// Whether the chat has worked with its provider: then a change of the
+/// provider needs a hand-over.
+async fn has_history(
+    tx: &mut Transaction<'_, Sqlite>,
+    conversation: &ConversationId,
+) -> Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM execution_windows WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM session_bindings WHERE conversation_id=?1 AND native_session_id IS NOT NULL)")
+        .bind(conversation.to_string())
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(unavailable)
+}
+
 /// Launch parameters for the next Deep/Worker turn of `conversation`, read
 /// inside the caller's dispatch transaction. Absent settings mean defaults.
 pub(crate) async fn turn_launch(
@@ -128,18 +142,100 @@ impl Store {
         if !update.is_valid() {
             return Err(ResourceError::Invalid);
         }
-        let mut tx = self
+        let tx = self
             .owner_scope(credential, owner, conversation, true)
             .await?;
+        self.replace_settings(tx, owner, conversation, update).await
+    }
+
+    /// The chat's settings for a `/model` its verified owner sent at WhatsApp
+    /// ingress (`message`), and whether a provider change needs a hand-over.
+    pub async fn whatsapp_command_settings(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        message: Uuid,
+    ) -> Result<(ConversationSettings, bool)> {
+        let mut tx = self
+            .command_scope(owner, conversation, message, "BEGIN")
+            .await?;
+        let settings = current(&mut tx, conversation).await?;
+        let fixed = has_history(&mut tx, conversation).await?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok((settings, fixed))
+    }
+
+    /// Set model and effort as the settings page does, for the owner's
+    /// `/model` (`message`). A command answered again writes nothing.
+    pub async fn whatsapp_command_model_change(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        message: Uuid,
+        provider: ConversationProvider,
+        model: Option<String>,
+        reasoning_effort: Option<String>,
+    ) -> Result<()> {
+        let mut tx = self
+            .command_scope(owner, conversation, message, "BEGIN IMMEDIATE")
+            .await?;
+        let now = current(&mut tx, conversation).await?;
+        if (now.provider, &now.model, &now.reasoning_effort)
+            == (provider, &model, &reasoning_effort)
+        {
+            return Ok(());
+        }
+        let update = ConversationSettingsUpdate {
+            expected_revision: now.revision,
+            provider,
+            model,
+            reasoning_effort,
+            honor_no_reply: now.honor_no_reply,
+            reply_prefix: now.reply_prefix,
+            reply_footer: now.reply_footer,
+            review_before_accepting: now.review_before_accepting,
+            deep_grouping: None,
+            parallel_deep: None,
+            goal_footer: None,
+        };
+        if !update.is_valid() {
+            return Err(ResourceError::Invalid);
+        }
+        self.replace_settings(tx, owner, conversation, &update)
+            .await?;
+        Ok(())
+    }
+
+    async fn command_scope(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        message: Uuid,
+        begin: &'static str,
+    ) -> Result<Transaction<'_, Sqlite>> {
+        let mut tx = self.pool.begin_with(begin).await.map_err(unavailable)?;
+        if crate::whatsapp_ingress::command::owner_command(&mut tx, owner, conversation, message)
+            .await
+            .map_err(unavailable)?
+        {
+            Ok(tx)
+        } else {
+            Err(ResourceError::Unauthorized)
+        }
+    }
+
+    /// The checked replacement inside the caller's authorized write transaction.
+    async fn replace_settings(
+        &self,
+        mut tx: Transaction<'_, Sqlite>,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        update: &ConversationSettingsUpdate,
+    ) -> Result<ConversationSettings> {
         let mut before = current(&mut tx, conversation).await?;
         before.goal_footer = goal_footer::read(&mut tx, owner, conversation).await?;
-        if before.provider != update.provider {
-            let history: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM execution_windows WHERE conversation_id=?) + (SELECT count(*) FROM session_bindings WHERE conversation_id=? AND native_session_id IS NOT NULL)")
-                .bind(conversation.to_string()).bind(conversation.to_string())
-                .fetch_one(&mut *tx).await.map_err(unavailable)?;
-            if history != 0 {
-                return Err(ResourceError::Conflict("provider_handoff_required"));
-            }
+        if before.provider != update.provider && has_history(&mut tx, conversation).await? {
+            return Err(ResourceError::Conflict("provider_handoff_required"));
         }
         let same = |s: &ConversationSettings| {
             s.provider == update.provider

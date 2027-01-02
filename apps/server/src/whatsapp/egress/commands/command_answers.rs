@@ -19,10 +19,12 @@ use super::commands::{
     TransportError,
 };
 use super::kinds::{self, Kind};
+use super::model_command::{self, Choices};
 use super::producer::{self, Output};
 use super::relay::{self, ChunkInput, Delivery, Entry};
 use super::sources::{RelaySettings, SourceError};
 use crate::whatsapp::rendering::DebugFooter;
+use crate::AppState;
 use orkestr_v2_application::runtime::RuntimeStoreError;
 use orkestr_v2_contracts::ledger::{
     whatsapp_goals::{WhatsappGoalCommandEnvelope, WhatsappGoalCommandRequest},
@@ -64,6 +66,8 @@ pub struct CommandAnswers<'a> {
     pub audience: Audience,
     pub relay: RelaySettings,
     pub footer: DebugFooter,
+    /// The model catalog and the settings link; `None` in a store-only pass.
+    pub app: Option<&'a AppState>,
 }
 
 /// The output kind of one captured command.
@@ -292,6 +296,12 @@ impl CommandAnswers<'_> {
         match command.kind {
             CommandKind::Switch => match commands::switch_reply(&command.text, author) {
                 Some(text) => text,
+                None if !commands::is_status(&command.text) => {
+                    let text = self.model(&command.text, message).await;
+                    model_command::with_footer(
+                        text.as_deref().unwrap_or(model_command::MODEL_FAILED),
+                    )
+                }
                 None => {
                     let response = if author == Author::Owner {
                         self.store
@@ -322,6 +332,46 @@ impl CommandAnswers<'_> {
                 )
             }
         }
+    }
+
+    /// The owner's `/model` or `/switch`: the list, a refusal or the saved change.
+    async fn model(&self, text: &str, message: Uuid) -> Result<String, ResourceError> {
+        let (owner, conversation) = (&self.owner, &self.conversation);
+        let (settings, provider_fixed) = self
+            .store
+            .whatsapp_command_settings(owner, conversation, message)
+            .await?;
+        let catalog = match self.app.and_then(|app| app.window_controller.as_ref()) {
+            Some(controller) => controller.codex_model_catalog().await,
+            None => None,
+        };
+        let choices = Choices {
+            provider: settings.provider,
+            model: settings.model,
+            effort: settings.reasoning_effort,
+            codex_default: orkestr_v2_store_sqlite::codex_default_model(),
+            codex: catalog.map(|c| c.models).filter(|m| !m.is_empty()),
+            claude: self.app.is_some_and(|app| app.claude_turns),
+            provider_fixed,
+            settings_link: self
+                .app
+                .map(|app| format!("{}/#conversation/{conversation}/settings", app.origin)),
+        };
+        let change = match model_command::plan(text, &choices) {
+            Ok(change) => change,
+            Err(reply) => return Ok(reply),
+        };
+        self.store
+            .whatsapp_command_model_change(
+                owner,
+                conversation,
+                message,
+                change.provider,
+                change.model.clone(),
+                change.effort.clone(),
+            )
+            .await?;
+        Ok(model_command::changed(&change, &choices.codex_default))
     }
 
     /// Run Core's side of a goals or tasks plan in-process.

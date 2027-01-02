@@ -11,6 +11,9 @@ pub(crate) fn policy() -> DevicePolicy {
     DevicePolicy::default()
 }
 
+/// How the label of every device of the phone app starts. No browser gets it.
+pub(crate) const APP: &str = "Orkestr app";
+
 /// A short device label from the browser family and platform only, never the
 /// raw User-Agent.
 pub(crate) fn label(headers: &HeaderMap) -> String {
