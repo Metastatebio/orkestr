@@ -419,3 +419,5 @@ mod model_rejection;
 
 #[path = "stranded_lapse_tests/stored_worker_tests.rs"]
 mod stored_workers_at_start;
+#[path = "stranded_lapse_tests/unread_request_tests.rs"]
+mod unread_request;

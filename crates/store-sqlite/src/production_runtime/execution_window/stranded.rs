@@ -257,6 +257,16 @@ impl Store {
             }
         }
         released_resume::report(&released, p.window_id, id);
+        if let Some(run) = &receipt.prior_run_id {
+            // The caller still keeps the dispatcher from a newer input.
+            match self.start_unread_turn_again(credential, conversation, run).await {
+                Ok(false) => {}
+                Ok(true) => eprintln!("orkestr-v2-server unread_turn_started_again run={run}"),
+                Err(error) => eprintln!(
+                    "ALERT orkestr-v2-server unread_turn_not_started_again run={run} error={error:?}"
+                ),
+            }
+        }
         Ok(receipt)
     }
 }

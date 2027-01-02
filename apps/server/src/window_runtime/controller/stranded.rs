@@ -465,16 +465,6 @@ impl Controller {
                 .await
                 .map_err(|_| "stranded window reconciliation refused")?,
         };
-        if let Some(run) = &receipt.prior_run_id {
-            // Before the dispatcher, which waits for the same lock, looks at newer inputs.
-            match (self.store.start_unread_turn_again(browser, conversation, run)).await {
-                Ok(false) => {}
-                Ok(true) => eprintln!("orkestr-v2-server unread_turn_started_again run={run}"),
-                Err(error) => eprintln!(
-                    "ALERT orkestr-v2-server unread_turn_not_started_again run={run} error={error:?}"
-                ),
-            }
-        }
         if receipt.open_failure_cause.is_some() && !receipt.duplicate {
             // Every failed open, whatever opened the window, reaches the
             // operator once: the committed decision is the single place
