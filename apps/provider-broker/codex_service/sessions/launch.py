@@ -33,10 +33,6 @@ PRUNE_EVERY_S = 3600
 SCAN_BATCH = 256
 PRUNE_BATCH = 32
 STEP_S = 0.05
-# Claude starts a process for every turn. The manager refuses the next start, and Core then
-# continues in a new window. Every start reads all launch files, so this stays far below
-# the 8192 files the Fast sampler reads.
-MAX_WINDOW_LAUNCHES = 256
 # What names a claim: one launch per exact setup in this window. Claims of
 # earlier releases may also carry `workspace_worker`; it is part of their name.
 CLAIM_FIELDS = ('window_id', 'generation', 'conversation_id', 'role', 'mode', 'setup', 'workspace_worker', 'server')
@@ -228,12 +224,6 @@ class Handle:
         self.native_io=native_io
 
 
-def window_room(records, window):
-    """Claims count towards the bound of their window even when the outcome is unknown."""
-    count = sum(1 for record in records if record.get('window_id') == window)
-    require(count < MAX_WINDOW_LAUNCHES, 'launch_window_bound')
-
-
 class Launcher:
     def __init__(self,package,server):
         require(os.geteuid()==0 and package.identity_split,'split_root_launcher_required')
@@ -302,7 +292,9 @@ class Launcher:
         records=[json.loads(p.read_text()) for p in self.directory.glob('*.json')]
         require(not any(record.get('proxy_pid')==proxy['pid'] and record.get('proxy_start')==proxy['start']
                         for record in records),'launch_proxy_already_claimed')
-        window_room(records,request['window_id'])
+        # Bound claims per window even when launch outcomes are unknown.
+        count=sum(1 for record in records if record.get('window_id')==request['window_id'])
+        require(count<32,'launch_window_bound')
         record={**frozen,'state':'claimed','manager_pid':os.getpid(),
                 'preferences':request['preferences'],
                 'proxy_pid':proxy['pid'],'proxy_start':proxy['start']}
