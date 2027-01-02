@@ -33,6 +33,12 @@ def request():
 
 
 class LaunchTransportTests(unittest.TestCase):
+    def test_a_busy_window_starts_far_more_than_32_processes_and_has_a_bound(self):
+        from codex_service.launch import window_room
+        records=[{'window_id':'other'}]*256+[{'window_id':'busy'}]*255
+        window_room(records,'busy')
+        with self.assertRaisesRegex(Refused,'launch_window_bound'):window_room(records+[{'window_id':'busy'}],'busy')
+
     def test_a_launch_that_asks_for_a_removed_place_or_command_is_refused(self):
         from codex_service.contract import decode, HEADER
         value=request();value['role']='worker-0';value['setup']['role']='worker'

@@ -176,7 +176,7 @@ impl Store {
 
     /// Start the turn `run` again by itself when its process ended before it got the request.
     /// Once: the turn that goes on is never started again this way.
-    pub async fn start_unread_turn_again(
+    pub(crate) async fn start_unread_turn_again(
         &self,
         credential: &str,
         conversation: &ConversationId,
