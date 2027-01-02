@@ -4,6 +4,7 @@
 pub mod automatic_reply_transport;
 pub(crate) mod device_link;
 pub mod egress;
+pub(crate) mod group_profile_http;
 pub mod ingress_peer;
 pub mod leaf_link;
 #[cfg(unix)]

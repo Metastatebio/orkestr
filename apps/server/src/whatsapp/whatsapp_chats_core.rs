@@ -18,6 +18,7 @@
 //! participant `owner` and label `Owner`, and no member aliases.
 use super::{failure, invalid, request_key, unconfigured};
 use crate::archived_history_http::owner_credential;
+use crate::whatsapp::group_profile_http::set_icon;
 use crate::whatsapp::leaf_link::{LeafLinks, LinkError};
 use crate::whatsapp_chats::{self as chats, StageError, WhatsAppChats};
 use crate::*;
@@ -388,6 +389,13 @@ pub(super) async fn create(
             provision = advance(S::Ready, None, None)
                 .await
                 .map_err(|_| (S::AdapterBinding, StageError("store_unavailable")))?;
+            tokio::spawn(new_group_icon(
+                route.links.clone(),
+                route.account.clone(),
+                config.clone(),
+                chat_id,
+                provision.name.clone(),
+            ));
         }
         Ok(())
     }
@@ -450,6 +458,38 @@ pub(crate) fn chat_members(
         creator_id: creator.map(|c| c.as_str().to_owned()),
         owner_only: !members.is_empty() && members.iter().all(|m| m.owner),
         members,
+    }
+}
+
+/// Give a chat that just became ready its icon, once and outside the request. A
+/// failure changes nothing: the owner can set the picture later. Groups with
+/// other people are never changed without the owner asking for it.
+async fn new_group_icon(
+    links: LeafLinks,
+    account: String,
+    config: Arc<WhatsAppChats>,
+    chat_id: String,
+    name: String,
+) {
+    let Ok(id) = WireId::try_from(chat_id.clone()) else {
+        return;
+    };
+    let command = GroupCommand::GroupMetadata { chat_id: id };
+    let owner_only = match links.group(&account, command, MEMBERS_DEADLINE).await {
+        Ok(GroupResult::Metadata {
+            creator_id,
+            members,
+            ..
+        }) => chat_members(&config, &chat_id, creator_id.as_ref(), &members).owner_only,
+        _ => false,
+    };
+    let change = if owner_only {
+        set_icon(&links, &account, &chat_id, &name).await
+    } else {
+        GroupChange::Unavailable
+    };
+    if change != GroupChange::Changed {
+        eprintln!("whatsapp_new_chat_picture owner_only={owner_only} state={change:?}");
     }
 }
 

@@ -5,7 +5,7 @@ import type { LaunchOptions } from 'puppeteer';
 import type { Chat, GroupChat, Message, MessageMedia, MessageSendOptions } from 'whatsapp-web.js';
 import { browserMarkRead, browserTyping } from './chat-page.mjs';
 import type { ChatSignalProvider } from './chat-signals.mjs';
-import { browserGroupCreate, browserLogout, browserPhoneNumberIds } from './group-page.mjs';
+import { browserGroupCreate, browserImageDraws, browserLogout, browserPhoneNumberIds } from './group-page.mjs';
 
 export const { ACK_SERVER, ACK_PLAYED } = whatsapp.MessageAck;
 
@@ -55,6 +55,10 @@ export interface GroupProvider {
   promoteParticipants(chatId: string, participantIds: readonly string[]): Promise<void>;
   /** Resolves false when the account may not change the setting. */
   setMessagesAdminsOnly(chatId: string, adminsOnly: boolean): Promise<boolean>;
+  /** Resolves false when WhatsApp refuses the name. */
+  setGroupSubject(chatId: string, title: string): Promise<boolean>;
+  /** Resolves false when the page cannot draw the image or WhatsApp refuses it. The page turns the base64 image into a JPEG. */
+  setGroupPicture(chatId: string, mime: string, data: string): Promise<boolean>;
 }
 
 export interface Provider extends GroupProvider, ChatSignalProvider {
@@ -246,6 +250,18 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
       const chat = await groupChat(chatId);
       if (!chat) throw new Error('whatsapp_group_missing');
       return chat.setMessagesAdminsOnly(adminsOnly);
+    },
+    setGroupSubject: async (chatId, title) => {
+      const chat = await groupChat(chatId);
+      if (!chat) throw new Error('whatsapp_group_missing');
+      return chat.setSubject(title);
+    },
+    setGroupPicture: async (chatId, mime, data) => {
+      const chat = await groupChat(chatId);
+      if (!chat) throw new Error('whatsapp_group_missing');
+      if (!client.pupPage) throw new Error('whatsapp_page_unavailable');
+      if (!await client.pupPage.evaluate(browserImageDraws, `data:${mime};base64,${data}`)) return false;
+      return chat.setPicture(new whatsapp.MessageMedia(mime, data));
     },
   };
 }

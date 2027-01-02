@@ -121,3 +121,10 @@ export function browserPhoneNumberIds(ids: string[]): string[] {
 export async function browserLogout(): Promise<void> {
   await (globalThis as unknown as PageModules).require('WAWebSocketModel').Socket.logout();
 }
+
+/** Whether the page can draw an image, checked before anything is sent to WhatsApp. */
+export async function browserImageDraws(source: string): Promise<boolean> {
+  const image = new (globalThis as unknown as { Image: new () => { src: string; decode(): Promise<void> } }).Image();
+  image.src = source;
+  return image.decode().then(() => true, () => false);
+}

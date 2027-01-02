@@ -664,7 +664,7 @@ async fn guard(
         mcp_oauth::bridge::VOICE_LIMIT
     } else if request.uri().path() == mcp_oauth::bridge::PATH {
         Duration::from_secs(145)
-    } else if desktop_slow_path(request.uri().path()) {
+    } else if slow_path(request.uri().path()) {
         Duration::from_secs(60)
     } else {
         Duration::from_secs(10)
@@ -747,25 +747,29 @@ fn encrypted_upload_attachment_deadline_is_exact_post_and_valid_scopes_only() {
         )
     ));
 }
-/// Starting, stopping or restarting a desk waits for its units.
-fn desktop_slow_path(path: &str) -> bool {
+/// Starting, stopping or restarting a desk waits for its units, and a chat's
+/// name or group picture for WhatsApp.
+fn slow_path(path: &str) -> bool {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     matches!(
         parts.as_slice(),
         ["api", "v2", "conversations", _, "desktops", _, "reset"]
             | ["api", "v2", "desktops", _, "start" | "stop"]
+            | ["api", "v2", "conversations", _, "name" | "group-picture"]
     )
 }
 
 #[cfg(test)]
 #[test]
-fn only_desk_lifecycle_routes_get_the_long_deadline() {
+fn only_routes_that_wait_for_a_desk_or_whatsapp_get_the_long_deadline() {
     for path in [
         "/api/v2/conversations/c/desktops/pa/reset",
         "/api/v2/desktops/pa/start",
         "/api/v2/desktops/pa/stop",
+        "/api/v2/conversations/c/name",
+        "/api/v2/conversations/c/group-picture",
     ] {
-        assert!(desktop_slow_path(path), "{path}");
+        assert!(slow_path(path), "{path}");
     }
     for path in [
         "/api/v2/conversations/c/desktops/pa/acquire",
@@ -773,7 +777,7 @@ fn only_desk_lifecycle_routes_get_the_long_deadline() {
         "/api/v2/desktops/pa/link",
         "/api/v2/conversations/c/messages",
     ] {
-        assert!(!desktop_slow_path(path), "{path}");
+        assert!(!slow_path(path), "{path}");
     }
 }
 
@@ -893,6 +897,7 @@ pub fn router(state: AppState) -> Router {
         .merge(whatsapp_chats_http::router())
         .merge(whatsapp::device_link::router())
         .merge(whatsapp::presentation_http::router())
+        .merge(whatsapp::group_profile_http::router())
         .merge(vault_http::router())
         .merge(credentials_http::router())
         .merge(google_connect::router())

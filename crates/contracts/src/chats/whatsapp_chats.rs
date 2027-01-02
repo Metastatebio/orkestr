@@ -159,6 +159,48 @@ pub struct WhatsAppChatDirectory {
     pub provisions: Vec<WhatsAppChatProvision>,
 }
 
+/// `PUT /api/v2/conversations/{id}/name`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationRename {
+    pub name: String,
+}
+
+/// `PUT /api/v2/conversations/{id}/group-picture`. Without `png` (base64) the
+/// group gets the chat's Orkestr icon.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupPictureRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png: Option<String>,
+}
+
+/// What happened to the chat's WhatsApp group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupChange {
+    /// The chat has no WhatsApp group.
+    NoGroup,
+    /// The chat has several WhatsApp groups; none was changed.
+    SeveralGroups,
+    Changed,
+    /// WhatsApp did not accept it, the sending account is not in the group, or
+    /// the picture cannot be drawn.
+    Refused,
+    /// Nothing was sent: WhatsApp is not connected or did not show the group.
+    Unavailable,
+    /// Sent without a clear answer. It may be repeated.
+    Unknown,
+}
+
+/// The chat's name and what happened to its group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationProfile {
+    pub name: String,
+    pub group: GroupChange,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,9 +1,13 @@
 use super::super::tests as http;
 use super::super::{archive, create, directory};
 use super::*;
+use crate::whatsapp::group_profile_http as profile;
 use crate::whatsapp::leaf_link::{FrameWriter, LeafHandle, LeafLink};
 use axum::body::to_bytes;
-use orkestr_v2_contracts::whatsapp_transport::group::{GroupEnvelopeV1, GroupSource};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use orkestr_v2_contracts::whatsapp_transport::group::{
+    GroupEnvelopeV1, GroupPictureMime, GroupSource,
+};
 use orkestr_v2_contracts::whatsapp_transport::{Decimal, FailureCode};
 use orkestr_v2_store_sqlite::whatsapp_switch::{RouteManifest, MANIFEST_FORMAT};
 use sqlx::Connection;
@@ -30,6 +34,8 @@ struct FakeLeaf {
     groups: StdMutex<HashMap<String, String>>,
     provider_creates: StdMutex<usize>,
     commands: StdMutex<Vec<GroupCommand>>,
+    /// Answer of the next name or picture command instead of `updated`.
+    change: StdMutex<Option<(FailureCode, DispatchState)>>,
 }
 
 impl FakeLeaf {
@@ -39,11 +45,23 @@ impl FakeLeaf {
             groups: StdMutex::new(HashMap::new()),
             provider_creates: StdMutex::new(0),
             commands: StdMutex::new(Vec::new()),
+            change: StdMutex::new(None),
         })
     }
 
     fn creates(&self) -> usize {
         *self.provider_creates.lock().unwrap()
+    }
+
+    /// Wait for the commands of a new chat's icon, which follows the answer.
+    async fn reached(&self, count: usize) {
+        for _ in 0..500 {
+            if self.commands.lock().unwrap().len() >= count {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{count} commands expected");
     }
 
     fn create_commands(&self) -> usize {
@@ -93,6 +111,16 @@ impl FakeLeaf {
                         member("10000000009@c.us", true),
                         member("10000000001@c.us", true),
                     ],
+                };
+                (Some(result), false)
+            }
+            GroupCommand::SetGroupSubject { chat_id, .. }
+            | GroupCommand::SetGroupPicture { chat_id, .. } => {
+                let result = match self.change.lock().unwrap().take() {
+                    Some((code, dispatch)) => GroupResult::Failed { code, dispatch },
+                    None => GroupResult::Updated {
+                        chat_id: chat_id.clone(),
+                    },
                 };
                 (Some(result), false)
             }
@@ -294,10 +322,14 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
     assert_eq!(chat.chat_id.as_deref(), Some(GROUP));
     assert_eq!(chat.remote_thread_id, waiting.remote_thread_id);
     assert!(chat.error.is_none() && chat.is_valid());
-    // The leaf got exactly one create with the owner numbers as admins.
+    // The leaf got exactly one create with the owner numbers as admins, and
+    // the owner-only group got the chat's icon.
+    leaf.reached(3).await;
     {
         let commands = leaf.commands.lock().unwrap();
-        assert_eq!(commands.len(), 1);
+        assert_eq!(commands.len(), 3);
+        assert!(matches!(commands[1], GroupCommand::GroupMetadata { .. }));
+        assert_eq!(picture_of(&commands[2]), (GROUP, icon("Synthetic chat")));
         let GroupCommand::CreateGroup {
             request_id,
             title,
@@ -368,7 +400,7 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
         (status, again.stage),
         (StatusCode::CREATED, WhatsAppChatStage::Ready)
     );
-    assert_eq!(leaf.commands.lock().unwrap().len(), 1);
+    assert_eq!(leaf.commands.lock().unwrap().len(), 3);
     // The same id for another chat is a conflict.
     let error = create(
         State(f.state.clone()),
@@ -740,6 +772,7 @@ async fn group_metadata_uses_the_verified_binding_account() {
     let leaf = FakeLeaf::new();
     connect(&f.handle, leaf.clone(), 7);
     let (_, chat) = http::post(&f.state, &f.headers, http::request(8, "Synthetic scoped")).await;
+    leaf.reached(3).await;
     assert_eq!(chat.stage, WhatsAppChatStage::Ready);
 
     // Change the configured default and register another leaf. The provision
@@ -757,7 +790,7 @@ async fn group_metadata_uses_the_verified_binding_account() {
             .unwrap()
             .owner_only
     );
-    assert_eq!(leaf.commands.lock().unwrap().len(), 2);
+    assert_eq!(leaf.commands.lock().unwrap().len(), 4);
     assert!(other_leaf.commands.lock().unwrap().is_empty());
 
     f.state.store.close().await;
@@ -788,4 +821,219 @@ async fn create_reaches_its_configuration_gate_without_a_provision_read() {
     db.close().await;
     state.store.close().await;
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+fn icon(name: &str) -> (GroupPictureMime, String) {
+    (
+        GroupPictureMime::Svg,
+        STANDARD.encode(crate::thread_icons::svg(name)),
+    )
+}
+
+fn picture_of(command: &GroupCommand) -> (&str, (GroupPictureMime, String)) {
+    let GroupCommand::SetGroupPicture {
+        chat_id,
+        mime,
+        data,
+    } = command
+    else {
+        panic!("set_group_picture expected: {command:?}")
+    };
+    (chat_id.as_str(), (*mime, data.clone()))
+}
+
+async fn rename(f: &CoreFixture, id: &ConversationId, name: &str) -> ConversationProfile {
+    let body = Ok(Json(ConversationRename { name: name.into() }));
+    profile::name(
+        State(f.state.clone()),
+        f.headers.clone(),
+        Path(id.to_string()),
+        body,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{}", e.1))
+    .0
+}
+
+async fn set_picture(
+    f: &CoreFixture,
+    id: &ConversationId,
+    png: Option<String>,
+) -> Result<ConversationProfile, &'static str> {
+    profile::picture(
+        State(f.state.clone()),
+        f.headers.clone(),
+        Path(id.to_string()),
+        Ok(Json(GroupPictureRequest { png })),
+    )
+    .await
+    .map(|value| value.0)
+    .map_err(|error| error.1)
+}
+
+fn png(side: u32) -> String {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    bytes.extend(side.to_be_bytes());
+    bytes.extend(side.to_be_bytes());
+    bytes.extend([0; 16]);
+    STANDARD.encode(bytes)
+}
+
+#[tokio::test]
+async fn the_owner_renames_a_chat_and_sets_its_group_picture() {
+    let f = core_fixture().await;
+    let leaf = FakeLeaf::new();
+    connect(&f.handle, leaf.clone(), 7);
+    let (_, chat) = http::post(&f.state, &f.headers, http::request(20, "Old name")).await;
+    let id = chat.conversation_id.clone();
+    leaf.reached(3).await;
+    leaf.commands.lock().unwrap().clear();
+
+    let done = rename(&f, &id, " New name ").await;
+    assert_eq!(
+        (done.name.as_str(), done.group),
+        ("New name", GroupChange::Changed)
+    );
+    assert!(matches!(&leaf.commands.lock().unwrap()[..],
+        [GroupCommand::SetGroupSubject { chat_id, title }] if chat_id.as_str() == GROUP && title == "New name"));
+    // The icon follows the new name, and a picture of the owner is passed on.
+    for (png, expected) in [
+        (None, icon("New name")),
+        (Some(png(640)), (GroupPictureMime::Png, png(640))),
+    ] {
+        leaf.commands.lock().unwrap().clear();
+        let done = set_picture(&f, &id, png).await.unwrap();
+        assert_eq!(
+            (done.name.as_str(), done.group),
+            ("New name", GroupChange::Changed)
+        );
+        assert_eq!(
+            picture_of(&leaf.commands.lock().unwrap()[0]),
+            (GROUP, expected)
+        );
+    }
+    // The chat's own name changes whatever WhatsApp answers, and the answer says so.
+    for (name, code, dispatch, expected) in [
+        (
+            "Refused",
+            FailureCode::ProviderRejected,
+            DispatchState::NotAttempted,
+            GroupChange::Refused,
+        ),
+        (
+            "Unclear",
+            FailureCode::TransportTimeout,
+            DispatchState::Unknown,
+            GroupChange::Unknown,
+        ),
+        (
+            "Offline",
+            FailureCode::SessionUnavailable,
+            DispatchState::NotAttempted,
+            GroupChange::Unavailable,
+        ),
+    ] {
+        *leaf.change.lock().unwrap() = Some((code, dispatch));
+        let done = rename(&f, &id, name).await;
+        assert_eq!((done.name.as_str(), done.group), (name, expected));
+        let stored = f
+            .state
+            .store
+            .sidebar_name(&f.credential, &f.owner, &id)
+            .await;
+        assert_eq!(stored.unwrap().as_deref(), Some(name));
+    }
+    // The creation request still finds its chat after the rename.
+    let (status, again) = http::post(&f.state, &f.headers, http::request(20, "Old name")).await;
+    assert_eq!(
+        (status, again.conversation_id),
+        (StatusCode::CREATED, id.clone())
+    );
+
+    // Bad input, a chat without a group, a machine token and an archived chat.
+    leaf.commands.lock().unwrap().clear();
+    for bad in ["", "QQ==", &png(191), &png(4097), "no base64"] {
+        assert_eq!(
+            set_picture(&f, &id, Some(bad.into())).await,
+            Err("invalid_chat_profile")
+        );
+    }
+    let (plain, _) = f
+        .state
+        .store
+        .create_conversation_authenticated(
+            &f.credential,
+            &ConversationInput {
+                client_request_id: "plain".into(),
+                name: "Plain".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rename(&f, &plain.conversation_id, "Plainer").await.group,
+        GroupChange::NoGroup
+    );
+    let call = |headers: HeaderMap, name: &str| {
+        profile::name(
+            State(f.state.clone()),
+            headers,
+            Path(id.to_string()),
+            Ok(Json(ConversationRename { name: name.into() })),
+        )
+    };
+    for name in ["  ", "two\nlines", &"x".repeat(101)] {
+        assert_eq!(
+            call(f.headers.clone(), name).await.err().unwrap().1,
+            "invalid_chat_profile"
+        );
+    }
+    let mut machine = HeaderMap::new();
+    machine.insert("host", "127.0.0.1:19881".parse().unwrap());
+    machine.insert(
+        "authorization",
+        format!("Bearer {}", "c".repeat(64)).parse().unwrap(),
+    );
+    assert!(call(machine, "Machine").await.is_err());
+    f.state
+        .store
+        .archive_conversation(&f.credential, &f.owner, &id)
+        .await
+        .unwrap();
+    assert_eq!(
+        call(f.headers.clone(), "Late").await.err().unwrap().1,
+        "conversation_archived"
+    );
+    assert!(leaf.commands.lock().unwrap().is_empty());
+    f.state.store.close().await;
+    std::fs::remove_dir_all(&f.root).unwrap();
+}
+
+#[tokio::test]
+async fn a_new_group_with_other_people_gets_no_picture_by_itself() {
+    let f = core_fixture().await;
+    let leaf = FakeLeaf::new();
+    connect(&f.handle, leaf.clone(), 7);
+    http::post(&f.state, &f.headers, http::request(21, "First")).await;
+    leaf.reached(3).await;
+    leaf.commands.lock().unwrap().clear();
+    // The fake leaf reports another member in every group but the first.
+    let (status, chat) = http::post(&f.state, &f.headers, http::request(22, "Shared")).await;
+    assert_eq!(
+        (status, chat.stage),
+        (StatusCode::CREATED, WhatsAppChatStage::Ready)
+    );
+    leaf.reached(2).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!leaf
+        .commands
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|c| matches!(c, GroupCommand::SetGroupPicture { .. })));
+    // The owner asking for it is enough.
+    let done = set_picture(&f, &chat.conversation_id, None).await.unwrap();
+    assert_eq!(done.group, GroupChange::Changed);
+    f.state.store.close().await;
+    std::fs::remove_dir_all(&f.root).unwrap();
 }

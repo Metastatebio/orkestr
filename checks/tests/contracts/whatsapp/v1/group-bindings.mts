@@ -2,6 +2,8 @@
 
 export type WireId = string;
 
+export type GroupPictureMime = "image/svg+xml" | "image/png";
+
 export interface GroupCommandCreateGroup {
   admins: Array<WireId>;
   participants: Array<WireId>;
@@ -15,7 +17,20 @@ export interface GroupCommandGroupMetadata {
   type: "group_metadata";
 }
 
-export type GroupCommand = GroupCommandCreateGroup | GroupCommandGroupMetadata;
+export interface GroupCommandSetGroupSubject {
+  chat_id: WireId;
+  title: string;
+  type: "set_group_subject";
+}
+
+export interface GroupCommandSetGroupPicture {
+  chat_id: WireId;
+  data: string;
+  mime: GroupPictureMime;
+  type: "set_group_picture";
+}
+
+export type GroupCommand = GroupCommandCreateGroup | GroupCommandGroupMetadata | GroupCommandSetGroupSubject | GroupCommandSetGroupPicture;
 
 export type VersionV1 = 1;
 
@@ -47,13 +62,18 @@ export interface GroupResultMetadata {
   state: "metadata";
 }
 
+export interface GroupResultUpdated {
+  chat_id: WireId;
+  state: "updated";
+}
+
 export interface GroupResultFailed {
   code: FailureCode;
   dispatch: DispatchState;
   state: "failed";
 }
 
-export type GroupResult = GroupResultCreated | GroupResultMetadata | GroupResultFailed;
+export type GroupResult = GroupResultCreated | GroupResultMetadata | GroupResultUpdated | GroupResultFailed;
 
 export interface GroupEnvelopeV1GroupCommand {
   account_id: WireId;

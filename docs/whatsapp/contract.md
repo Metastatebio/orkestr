@@ -95,8 +95,8 @@ run them against `group-exchange.json`.
 
 | Kind | Direction | Content |
 | --- | --- | --- |
-| `group_command` | Core → Leaf | Account, session epoch, command ID and one command: `create_group` with request ID, title, participants and admins, or `group_metadata` with the chat ID |
-| `group_result` | Leaf → Core | The same account, epoch and command ID, observation time and one result: `created` with request ID, chat ID, source and members, `metadata` with chat ID, creator and members, or `failed` with a failure code and dispatch state |
+| `group_command` | Core → Leaf | Account, session epoch, command ID and one command: `create_group` with request ID, title, participants and admins, `group_metadata` with the chat ID, `set_group_subject` with chat ID and title, or `set_group_picture` with chat ID and a base64 SVG or PNG |
+| `group_result` | Leaf → Core | The same account, epoch and command ID, observation time and one result: `created` with request ID, chat ID, source and members, `metadata` with chat ID, creator and members, `updated` with the chat ID, or `failed` with a failure code and dispatch state |
 
 - The leaf answers every command with exactly one result. A command for
   another epoch is `failed` with `session_fence_mismatch` and `not_attempted`.
@@ -111,3 +111,9 @@ run them against `group-exchange.json`.
 - Core sends titles of 1 to 100 characters without control characters or
   surrounding whitespace, 1 to 16 unique participants, and admins that are
   participants. Members carry the provider's admin flag.
+- `set_group_subject` and `set_group_picture` only set a value, so Core may
+  repeat one. `provider_rejected` with `not_attempted` means that WhatsApp
+  refused it or the account is not in the group, `unknown` that it may be set.
+- A leaf closes the connection on a command it does not know. Install a leaf
+  that knows a new command before the Core that sends it, and take it back only
+  after that Core.
