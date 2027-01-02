@@ -1,6 +1,6 @@
 //! The owner changes a chat's name or its WhatsApp group's picture.
-// - `PUT /api/v2/conversations/{id}/name`: rename the chat, then its group.
-// - `PUT /api/v2/conversations/{id}/group-picture`: the chat's Orkestr icon or a given PNG.
+// - `PUT /api/conversations/{id}/name`: rename the chat, then its group.
+// - `PUT /api/conversations/{id}/group-picture`: the chat's Orkestr icon or a given PNG.
 // Only the owner's own password sign-in may: other people can be in the group.
 
 use crate::whatsapp::leaf_link::{LeafLinks, LinkError};
@@ -14,6 +14,7 @@ use orkestr_v2_contracts::whatsapp_transport::{DispatchState, FailureCode, WireI
 use orkestr_v2_store_sqlite::{archive_conflicts::ARCHIVED_CONFLICT, ResourceError};
 use std::time::Duration;
 
+/// Below the request limit of these routes, so that the owner gets the answer.
 const DEADLINE: Duration = Duration::from_secs(45);
 /// Picture sides WhatsApp can use; the leaf's browser has to decode them.
 const PNG_SIDES: std::ops::RangeInclusive<u32> = 192..=4096;
@@ -58,7 +59,7 @@ async fn change(
             dispatch: DispatchState::Unknown,
             ..
         })
-        | Err(LinkError::Unanswered) => GroupChange::Unknown,
+        | Err(LinkError::Unanswered | LinkError::Invalid) => GroupChange::Unknown,
         Ok(GroupResult::Failed {
             code: FailureCode::ProviderRejected,
             ..

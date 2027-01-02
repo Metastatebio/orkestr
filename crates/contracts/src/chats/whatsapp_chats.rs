@@ -184,9 +184,10 @@ pub enum GroupChange {
     /// The chat has several WhatsApp groups; none was changed.
     SeveralGroups,
     Changed,
-    /// WhatsApp refused, or the sending account is not in the group.
+    /// WhatsApp did not accept it, the sending account is not in the group, or
+    /// the picture cannot be drawn.
     Refused,
-    /// WhatsApp is not connected; nothing was sent.
+    /// Nothing was sent: WhatsApp is not connected or did not show the group.
     Unavailable,
     /// Sent without a clear answer. It may be repeated.
     Unknown,

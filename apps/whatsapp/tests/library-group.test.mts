@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import puppeteer from 'puppeteer';
 import whatsapp from 'whatsapp-web.js';
+import { browserImageDraws } from '../src/group-page.mjs';
 
 const library = createRequire(createRequire(import.meta.url).resolve('whatsapp-web.js'));
 const { LoadUtils } = createRequire(library.resolve('./src/Client.js'))('./util/Injected/Utils') as { LoadUtils: () => void };
@@ -42,9 +43,11 @@ test('in Chrome, an SVG icon and a PNG reach WhatsApp as a 640 px and a 96 px JP
     Object.assign(group, { id: { _serialized: chatId }, client: { pupPage: tab } });
     const jpeg = 'data:image/jpeg;base64,';
     for (const [mime, data] of [['image/svg+xml', Buffer.from(svg).toString('base64')], ['image/png', png]] as const) {
+      assert.equal(await tab.evaluate(browserImageDraws, `data:${mime};base64,${data}`), true);
       assert.equal(await group.setPicture(new whatsapp.MessageMedia(mime, data)), true);
       assert.deepEqual(await tab.evaluate('sent.pop()'), [chatId, 96, 96, jpeg, 640, 640, jpeg]);
     }
+    assert.equal(await tab.evaluate(browserImageDraws, `data:image/png;base64,${png.slice(0, 48)}`), false);
     await tab.evaluate('allowed = false');
     assert.equal(await group.setPicture(new whatsapp.MessageMedia('image/png', png)), false);
     assert.deepEqual(await tab.evaluate('sent'), []);

@@ -53,6 +53,17 @@ impl FakeLeaf {
         *self.provider_creates.lock().unwrap()
     }
 
+    /// Wait for the commands of a new chat's icon, which follows the answer.
+    async fn reached(&self, count: usize) {
+        for _ in 0..500 {
+            if self.commands.lock().unwrap().len() >= count {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{count} commands expected");
+    }
+
     fn create_commands(&self) -> usize {
         self.commands
             .lock()
@@ -313,6 +324,7 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
     assert!(chat.error.is_none() && chat.is_valid());
     // The leaf got exactly one create with the owner numbers as admins, and
     // the owner-only group got the chat's icon.
+    leaf.reached(3).await;
     {
         let commands = leaf.commands.lock().unwrap();
         assert_eq!(commands.len(), 3);
@@ -760,6 +772,7 @@ async fn group_metadata_uses_the_verified_binding_account() {
     let leaf = FakeLeaf::new();
     connect(&f.handle, leaf.clone(), 7);
     let (_, chat) = http::post(&f.state, &f.headers, http::request(8, "Synthetic scoped")).await;
+    leaf.reached(3).await;
     assert_eq!(chat.stage, WhatsAppChatStage::Ready);
 
     // Change the configured default and register another leaf. The provision
@@ -873,6 +886,7 @@ async fn the_owner_renames_a_chat_and_sets_its_group_picture() {
     connect(&f.handle, leaf.clone(), 7);
     let (_, chat) = http::post(&f.state, &f.headers, http::request(20, "Old name")).await;
     let id = chat.conversation_id.clone();
+    leaf.reached(3).await;
     leaf.commands.lock().unwrap().clear();
 
     let done = rename(&f, &id, " New name ").await;
@@ -1001,6 +1015,7 @@ async fn a_new_group_with_other_people_gets_no_picture_by_itself() {
     let leaf = FakeLeaf::new();
     connect(&f.handle, leaf.clone(), 7);
     http::post(&f.state, &f.headers, http::request(21, "First")).await;
+    leaf.reached(3).await;
     leaf.commands.lock().unwrap().clear();
     // The fake leaf reports another member in every group but the first.
     let (status, chat) = http::post(&f.state, &f.headers, http::request(22, "Shared")).await;
@@ -1008,6 +1023,8 @@ async fn a_new_group_with_other_people_gets_no_picture_by_itself() {
         (status, chat.stage),
         (StatusCode::CREATED, WhatsAppChatStage::Ready)
     );
+    leaf.reached(2).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(!leaf
         .commands
         .lock()

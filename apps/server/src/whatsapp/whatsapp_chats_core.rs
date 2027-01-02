@@ -389,15 +389,13 @@ pub(super) async fn create(
             provision = advance(S::Ready, None, None)
                 .await
                 .map_err(|_| (S::AdapterBinding, StageError("store_unavailable")))?;
-            // Once, when the chat becomes ready. A failure never undoes that: the
-            // owner can set the picture later.
-            if owner_only_group(&route, &config, &chat_id).await {
-                let change =
-                    set_icon(&route.links, &route.account, &chat_id, &provision.name).await;
-                if change != GroupChange::Changed {
-                    eprintln!("whatsapp_new_chat_picture state={change:?}");
-                }
-            }
+            tokio::spawn(new_group_icon(
+                route.links.clone(),
+                route.account.clone(),
+                config.clone(),
+                chat_id,
+                provision.name.clone(),
+            ));
         }
         Ok(())
     }
@@ -463,18 +461,36 @@ pub(crate) fn chat_members(
     }
 }
 
-/// Whether the leaf reports only owner accounts as members. Groups with other
-/// people are never changed without the owner asking for it.
-async fn owner_only_group(route: &CoreRoute, config: &WhatsAppChats, chat_id: &str) -> bool {
-    let Ok(id) = WireId::try_from(chat_id.to_owned()) else {
-        return false;
+/// Give a chat that just became ready its icon, once and outside the request. A
+/// failure changes nothing: the owner can set the picture later. Groups with
+/// other people are never changed without the owner asking for it.
+async fn new_group_icon(
+    links: LeafLinks,
+    account: String,
+    config: Arc<WhatsAppChats>,
+    chat_id: String,
+    name: String,
+) {
+    let Ok(id) = WireId::try_from(chat_id.clone()) else {
+        return;
     };
     let command = GroupCommand::GroupMetadata { chat_id: id };
-    matches!(
-        route.links.group(&route.account, command, MEMBERS_DEADLINE).await,
-        Ok(GroupResult::Metadata { creator_id, members, .. })
-            if chat_members(config, chat_id, creator_id.as_ref(), &members).owner_only
-    )
+    let owner_only = match links.group(&account, command, MEMBERS_DEADLINE).await {
+        Ok(GroupResult::Metadata {
+            creator_id,
+            members,
+            ..
+        }) => chat_members(&config, &chat_id, creator_id.as_ref(), &members).owner_only,
+        _ => false,
+    };
+    let change = if owner_only {
+        set_icon(&links, &account, &chat_id, &name).await
+    } else {
+        GroupChange::Unavailable
+    };
+    if change != GroupChange::Changed {
+        eprintln!("whatsapp_new_chat_picture owner_only={owner_only} state={change:?}");
+    }
 }
 
 fn not_core() -> Error {

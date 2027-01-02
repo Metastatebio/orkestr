@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import whatsapp from 'whatsapp-web.js';
 import type { Chat } from 'whatsapp-web.js';
-import { browserGroupCreate, browserPhoneNumberIds } from '../src/group-page.mjs';
+import { browserGroupCreate, browserImageDraws, browserPhoneNumberIds } from '../src/group-page.mjs';
 import { EXIT_CONFIG, EXIT_OK, runLeaf } from '../src/launcher.mjs';
 import type { ProviderMessage } from '../src/provider.mjs';
 import { CUT_CURSOR_FORMAT, RECOVERY_STATE_FILE } from '../src/recovery.mjs';
@@ -292,6 +292,7 @@ test('group commands reach the session and each gets one result with its command
       pupPage: {
         evaluate: async (page: unknown, argument: unknown) => {
           if (page === browserPhoneNumberIds) return argument;
+          if (page === browserImageDraws) return argument === 'data:image/png;base64,QQ==';
           assert.equal(page, browserGroupCreate);
           creates.push(argument);
           return { ok: true, gid: chatId, protocol: {} };
@@ -341,6 +342,8 @@ test('group commands reach the session and each gets one result with its command
   assert.deepEqual((await result('group-5', { type: 'set_group_subject', chat_id: chatId, title: 'Synthetic new name' })).result, updated);
   assert.equal(groupChat.name, 'Synthetic new name');
   assert.deepEqual((await result('group-6', { type: 'set_group_picture', chat_id: chatId, mime: 'image/png', data: 'QQ==' })).result, updated);
+  const broken = await result('group-7', { type: 'set_group_picture', chat_id: chatId, mime: 'image/png', data: 'QUE=' });
+  assert.deepEqual(broken.result, { state: 'failed', code: 'provider_rejected', dispatch: 'not_attempted' });
   assert.deepEqual(pictures, [['image/png', 'QQ==']]);
   assert.deepEqual(creates, [{ title, participantIds: [member] }]);
   const journal = join(fixture.dir, 'state', 'group-journal');
