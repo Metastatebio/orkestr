@@ -20,7 +20,7 @@ const DAY_MS: i64 = 86_400_000;
 /// Starts for alerts that may wait in one chat.
 const WAITING_MAX: i64 = 3;
 /// `ledger_tasks t` that Core made for an alert.
-const MADE: &str = "t.created_by='system' AND t.task_key GLOB 'alert:*'";
+pub(super) const MADE: &str = "t.created_by='system' AND t.task_key GLOB 'alert:*'";
 const OPEN: &str = "t.lifecycle IN ('planned','active')";
 /// The id of the alert in the key.
 const ALERT: &str = "substr(t.task_key,7,36)";

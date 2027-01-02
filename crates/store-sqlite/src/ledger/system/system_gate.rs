@@ -144,8 +144,9 @@ pub(crate) async fn gate(c: &mut Conn, owner: &OwnerId, due: &Due, facts: &Facts
         needs_direction(c, &me, task.id).await?
     };
     if asked || chain(c, &me, &conversation).await? >= i64::from(limits.max_hops) {
-        // A deadline asks nothing: the task shows that its start is held back.
-        if deadline.is_some() {
+        // A deadline asks nothing: the task shows that its start is held back. An alert asks
+        // nothing either: it stays in the Inbox, and its start waits until the alert closes.
+        if deadline.is_some() || alert.is_some() {
             let held = (SystemDeferral::NeedsDirection, DEFERRED);
             defer(c, &me, due, held, now + 5 * MINUTE_MS, now).await?;
             return Ok(Gate::Deferred);

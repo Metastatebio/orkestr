@@ -64,7 +64,8 @@ is over, a dependency is satisfied, or the deadline of an open task is near.
 - Default limits per chat: 6 per hour, 24 per day, and 3 in a row. The owner can
   change them up to 12, 48 and 5; 0 switches automatic runs off.
 - At the hourly or daily limit the run waits for a free place. At the limit for runs
-  in a row Core asks the owner for direction.
+  in a row Core asks for direction. A start for a deadline or for an alert asks nothing:
+  it waits until the owner writes in the chat, and ends with the deadline or the alert.
 - A deadline gives one start: a day before it, or halfway when less than a day was left
   when it was set. The setting plans the start as a `task.deadline_start:<ms>` event;
   dates saved before that existed, or in a turn that another person of a group started,

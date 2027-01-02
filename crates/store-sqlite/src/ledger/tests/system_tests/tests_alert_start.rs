@@ -257,6 +257,45 @@ async fn a_dropped_start_counts_for_no_limit() {
 }
 
 #[tokio::test]
+async fn a_start_past_the_limit_waits_and_asks_nothing() {
+    let (mut lab, supervisor) = lab().await;
+    set_limits(&lab, "6,24,1,1").await;
+    report(&lab, "a", Severity::Warn).await;
+    assert_eq!(pass(&supervisor).await.admitted, 1);
+    lab.next_turn("start").await;
+    let retry = async || {
+        sqlx::query("UPDATE ledger_system_continuations SET retry_ms=1 WHERE state='scheduled'")
+            .execute(&lab.store().pool)
+            .await
+            .unwrap();
+        pass(&supervisor).await.admitted
+    };
+    let waiting = "SELECT count(*) FROM ledger_system_continuations
+        WHERE state='scheduled' AND deferral='needs_direction'";
+    let questions = "SELECT count(*) FROM ledger_requests";
+    for source in ["b", "c"] {
+        report(&lab, source, Severity::Warn).await;
+        assert_eq!(pass(&supervisor).await.admitted, 0);
+        assert_eq!(retry().await, 0);
+    }
+    assert_eq!(lab.count(waiting).await, 2);
+    assert_eq!(lab.count(questions).await, 0);
+    let mut db = lab.store().pool.acquire().await.unwrap();
+    let owner = lab.case.owner().to_string();
+    let stopped = super::system_limits::stopped(&mut db, &owner).await;
+    assert!(stopped.unwrap().is_empty(), "nothing for the owner to do");
+    drop(db);
+    // One closes, the other starts once the owner wrote.
+    report(&lab, "b", Severity::Ok).await;
+    assert_eq!(retry().await, 0);
+    assert_eq!(lab.count(waiting).await, 1);
+    lab.message("go", "Hello", Some(InputAuthor::Owner)).await;
+    assert_eq!(retry().await, 1);
+    assert_eq!(lab.count(questions).await, 0);
+    lab.finish().await;
+}
+
+#[tokio::test]
 async fn a_start_in_line_does_not_run_once_the_chat_may_not_start() {
     let (lab, supervisor) = lab().await;
     let set_grant = async |value: &str| {
