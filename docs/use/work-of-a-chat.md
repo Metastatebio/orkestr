@@ -13,7 +13,8 @@ execution, unread messages, current questions and Stop remain available.
 
 Today is the one list of all threads that are neither archived nor restricted.
 Core takes each of them into the ledger by itself within seconds, without a
-footer and without automatic continuations; only the owner's opt-out in the
+footer (a new chat of "New WhatsApp chat" starts with it) and without automatic
+continuations; only the owner's opt-out in the
 chat's settings keeps one out, and then it is listed under Not in the list with
 the reason:
 Needs you (open required questions, and Inbox entries that ask for an action),

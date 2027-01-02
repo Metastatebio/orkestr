@@ -71,7 +71,10 @@ configured owner numbers and the group's creator, which is the account Core
 created the group with. `owner_only` is true when every member is an owner
 account. `owner_sender` is true when the chat's sender list holds an owner's `@c.us`
 or `@lid` address. `name` is the chat's present name; the provision keeps the name
-it was created with. The operator's finish helper uses all three.
+it was created with. `status_footer` and `task_line` say whether its messages
+carry the debug footer and the line with goals, tasks and questions
+(`status_footer` is `null` while the chat has no stored policy). The operator's
+finish helper uses all of these.
 
 ## Chat rules
 
@@ -141,6 +144,11 @@ browser session; a machine token is refused.
   `409 whatsapp_send_open`: a message is still queued or on its way and would
   be lost; try again.
 - `404`: the owner has no such conversation with a WhatsApp chat on Core.
+
+A new chat that holds only the owner starts with the debug footer, also when
+the route manifest's `default_egress_policy` has `footer_suppressed: true`;
+`append_debug_footer: false` there keeps it off for every new chat. The task
+line of a new chat is on as well; the chat's settings turn it off.
 
 The debug footer shows the owner's provider quota. Check `owner_only` before
 turning it on. Work notices only appear in an owner-only chat. Switching them

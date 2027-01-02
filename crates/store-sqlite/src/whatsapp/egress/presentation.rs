@@ -106,6 +106,24 @@ impl Store {
         Ok(shown(policy))
     }
 
+    /// Whether the chat's messages carry the status footer. `None` when the
+    /// conversation has no single WhatsApp chat with a stored policy.
+    pub async fn whatsapp_status_footer(
+        &self,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+    ) -> Outcome<Option<bool>> {
+        let mut connection = self.pool.acquire().await.map_err(db)?;
+        match stored_in(&mut connection, owner, conversation).await {
+            Ok((_, policy)) => {
+                let shown = policy.settings.presentation;
+                Ok(Some(shown.append_debug_footer && !shown.footer_suppressed))
+            }
+            Err(PresentationRefusal::NotFound | PresentationRefusal::Ambiguous) => Ok(None),
+            Err(refusal) => Err(refusal),
+        }
+    }
+
     /// Correct the presentation of the owner's WhatsApp chat of
     /// `conversation`, in one writer transaction. The producer reloads the
     /// policy at the new revision.

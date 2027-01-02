@@ -54,12 +54,21 @@ pub async fn whatsapp_chat_enrollable(
     Ok(open.is_none() || default_policy(&owner.to_string(), account).is_some())
 }
 
+/// The policy of a chat created now. The manifest's template comes from the
+/// move to Core, when every chat had its footer held back. A chat that holds
+/// only the owner starts with it, like the owner's other chats; with other
+/// members it stays held back, because it shows the owner's provider quota.
+/// `append_debug_footer=false` still turns it off for the whole account.
 fn default_policy(owner: &str, account: &str) -> Option<ManifestEgressPolicy> {
-    DEFAULT_POLICIES
+    let mut policy = DEFAULT_POLICIES
         .lock()
         .unwrap()
         .get(&policy_key(owner, account))
-        .cloned()
+        .cloned()?;
+    if policy.owner_only_verified && !policy.has_listed_participants {
+        policy.footer_suppressed = false;
+    }
+    Some(policy)
 }
 use orkestr_v2_application::{Result, StoreError};
 use serde::Serialize;
@@ -508,6 +517,39 @@ mod tests {
         }
     }
 
+    /// ORK-1169: the manifest's template held the footer back for new chats.
+    #[test]
+    fn a_new_chat_of_only_the_owner_starts_with_the_footer() {
+        let owner = Uuid::new_v4().to_string();
+        let held = ManifestEgressPolicy {
+            append_debug_footer: true,
+            footer_suppressed: true,
+            ..template()
+        };
+        let with_member = ManifestEgressPolicy {
+            has_listed_participants: true,
+            ..held.clone()
+        };
+        let not_verified = ManifestEgressPolicy {
+            owner_only_verified: false,
+            ..held.clone()
+        };
+        for (given, suppressed) in [(&held, false), (&with_member, true), (&not_verified, true)] {
+            register_default_egress_policy(&owner, ACCOUNT, Some(given.clone()));
+            let policy = default_policy(&owner, ACCOUNT).unwrap();
+            assert_eq!(
+                policy,
+                ManifestEgressPolicy {
+                    footer_suppressed: suppressed,
+                    ..given.clone()
+                },
+                "nothing else changes"
+            );
+        }
+        register_default_egress_policy(&owner, ACCOUNT, None);
+        assert!(default_policy(&owner, ACCOUNT).is_none());
+    }
+
     #[tokio::test]
     async fn a_chat_created_after_the_cut_joins_it_under_the_default_policy_or_not_at_all() {
         let scratch = crate::test_template::Scratch::new();
@@ -553,7 +595,11 @@ mod tests {
         );
 
         // With the manifest's template it joins the same cut with its policy.
-        register_default_egress_policy(&owner.to_string(), ACCOUNT, Some(template()));
+        let held = ManifestEgressPolicy {
+            footer_suppressed: true,
+            ..template()
+        };
+        register_default_egress_policy(&owner.to_string(), ACCOUNT, Some(held));
         store
             .enroll_whatsapp_binding(ACCOUNT, &owner, &new)
             .await
@@ -569,10 +615,25 @@ mod tests {
         assert_eq!(
             count(
                 &store,
-                "SELECT count(*) FROM whatsapp_egress_policies WHERE binding_id='fixture-binding-new' AND revision=1"
+                "SELECT count(*) FROM whatsapp_egress_policies WHERE binding_id='fixture-binding-new' AND revision=1
+                 AND footer_suppressed=0"
             )
             .await,
             1
+        );
+        let id = orkestr_v2_contracts::ConversationId(fresh.parse().unwrap());
+        // This template has `append_debug_footer: false`: off for the account.
+        assert_eq!(
+            store.whatsapp_status_footer(&owner, &id).await.unwrap(),
+            Some(false)
+        );
+        sqlx::query("UPDATE whatsapp_egress_policies SET append_debug_footer=1 WHERE binding_id='fixture-binding-new'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.whatsapp_status_footer(&owner, &id).await.unwrap(),
+            Some(true)
         );
         // A repeat is idempotent, and a restart accepts the cut with the
         // chat its handover does not name.
