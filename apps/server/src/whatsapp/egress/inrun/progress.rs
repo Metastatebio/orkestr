@@ -14,7 +14,7 @@ use super::super::adapter_exports;
 use super::super::identity::{uuid5, NOTICE};
 use super::super::text::{py_rstrip, py_strip};
 use super::ledger::{self, RecordKind};
-use super::pytext::{int, len};
+use super::pytext::int;
 use super::questions::{export_question, repeats_question, QUESTION_PREFIX};
 use super::run::{provider_identity, PayloadRead, RunStatus};
 use super::state::{Added, Hold, InputState, WebWatchState};
@@ -27,8 +27,6 @@ pub const PROGRESS_LIMIT: usize = 3;
 pub const PROGRESS_INTERVAL_S: f64 = 60.0;
 /// The pace after the first [`PROGRESS_LIMIT`] notes of a long task.
 pub const PROGRESS_LATER_S: f64 = 600.0;
-/// `worker.PROGRESS_MAX_CHARS`.
-pub const PROGRESS_MAX_CHARS: usize = 3500;
 /// `outbound_text.PROGRESS_HOLD_S`: an unfinished snapshot is sent once it
 /// stayed the latest this long.
 pub const PROGRESS_HOLD_S: f64 = 20.0;
@@ -78,16 +76,6 @@ pub fn hold_s(hold: &Hold) -> f64 {
 /// The held snapshot `payload_id` is still within its hold.
 pub fn still_held(hold: Option<&Hold>, payload_id: &str, now: f64) -> bool {
     hold.is_some_and(|hold| hold.payload_id == payload_id && now - hold.since < hold_s(hold))
-}
-
-/// `text[:3500].rstrip() + " …"` for a text over the limit.
-pub fn cut(text: &str) -> String {
-    if len(text) > PROGRESS_MAX_CHARS {
-        let head: String = text.chars().take(PROGRESS_MAX_CHARS).collect();
-        format!("{} \u{2026}", py_rstrip(&head))
-    } else {
-        text.to_owned()
-    }
 }
 
 /// `ledger.no_reply`.
@@ -200,7 +188,6 @@ pub fn capture_progress(
     }) else {
         return Ok(());
     };
-    let text = cut(text);
     // `Ledger.add_progress`: at most three progress notes per input.
     if !answers_added
         && !policy.long_task_notes
@@ -224,7 +211,7 @@ pub fn capture_progress(
         progress: true,
         phase: "commentary",
         source: "rust-v2-adapter",
-        text: adapter_exports::scrub(&text, policy.audience()),
+        text: adapter_exports::scrub(text, policy.audience()),
         identity,
         created_at: now,
     };

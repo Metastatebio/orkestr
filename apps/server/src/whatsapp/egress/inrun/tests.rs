@@ -617,8 +617,6 @@ fn constants_match_the_pinned_modules() {
         json!([
             n(updates::FIRST_AFTER_S),
             n(updates::INTERVAL_S),
-            updates::MAX_CHARS,
-            updates::WORD_SLACK_CHARS,
             updates::PREFIX,
             n(updates::AFTER_STATUS_S),
             updates::DIGEST_LIMIT,
@@ -632,7 +630,6 @@ fn constants_match_the_pinned_modules() {
         constants["progress"],
         json!([
             n(progress::PROGRESS_INTERVAL_S),
-            progress::PROGRESS_MAX_CHARS,
             progress::PROGRESS_LIMIT,
             n(progress::PROGRESS_HOLD_S),
             n(progress::PROGRESS_SETTLE_S),

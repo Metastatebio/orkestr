@@ -52,6 +52,7 @@ fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
             number: Some(n),
             chat: "Synthetic\nchat".to_owned(),
             text: format!("Question {n}? ä"),
+            choices: String::new(),
         })
         .collect();
     let text = compose(&items, LINK).unwrap().unwrap();
@@ -60,8 +61,21 @@ fn a_long_list_is_cut_and_an_empty_one_says_nothing() {
     assert!(text.ends_with(&format!(
         "ä\n\n+2 more\n\nPut the number in front of your answer. Several at once is fine.\nList: {LINK}"
     )));
-    // No number is shown: the line about numbers goes too.
     let mut items = items;
+    // A long text is whole, and shorter only in a list that is too long for a post.
+    let long = "ä".repeat(1_900);
+    items[0].text = long.clone();
+    assert!(compose(&items, LINK).unwrap().unwrap().contains(&long));
+    for item in &mut items[1..8] {
+        item.text = long.clone();
+        item.choices = "a) Yes / b) No".to_owned();
+    }
+    let text = compose(&items, LINK).unwrap().unwrap();
+    assert!(text.contains(&format!(
+        "2 · Synthetic chat: {}… a) Yes / b) No",
+        "ä".repeat(600)
+    )));
+    // No number is shown: the line about numbers goes too.
     items[0].number = None;
     let text = compose(&items, LINK).unwrap().unwrap();
     assert!(
@@ -102,6 +116,7 @@ async fn a_chat_has_its_short_name_only_where_it_stays_unique() {
         number: Some(1),
         chat: chat.to_owned(),
         text: String::new(),
+        choices: String::new(),
     };
     let setting = setting(lab.c.clone());
     let chats = async |c: &mut Conn| {

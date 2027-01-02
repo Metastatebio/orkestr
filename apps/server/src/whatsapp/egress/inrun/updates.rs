@@ -1,10 +1,9 @@
 //! Throttled `Update:` lines of a long Deep run (`deep_updates.py`).
 //!
 //! While the input's own Deep run runs, the chat gets that run's latest
-//! progress text, prefixed `Update:` and cut near 600 characters: the first
-//! once the run has run 15 minutes, then at most one every 30 minutes, never
-//! within two minutes of the input's heartbeat and never a text the input
-//! already sent. A person's input gets the line as its own progress; a timer
+//! progress text, prefixed `Update:`: the first once the run has run
+//! 15 minutes, then at most one every 30 minutes, never within two minutes of
+//! the input's heartbeat and never a text the input already sent. A person's input gets the line as its own progress; a timer
 //! run or a locally made request mirrored to the group gets a group copy on a
 //! `status` parent as well. The input's final retires every line not sent
 //! yet.
@@ -27,10 +26,6 @@ use sha2::{Digest, Sha256};
 pub const FIRST_AFTER_S: f64 = 900.0;
 /// `deep_updates.INTERVAL_S`.
 pub const INTERVAL_S: f64 = 1800.0;
-/// `deep_updates.MAX_CHARS`.
-pub const MAX_CHARS: usize = 600;
-/// `deep_updates.WORD_SLACK_CHARS`.
-pub const WORD_SLACK_CHARS: usize = 120;
 /// `deep_updates.PREFIX`.
 pub const PREFIX: &str = "Update:";
 /// `deep_updates.AFTER_STATUS_S`.
@@ -57,16 +52,6 @@ pub fn body(text: Option<&str>) -> Option<String> {
         if text.is_empty() {
             return None;
         }
-    }
-    if len(&text) > MAX_CHARS {
-        let cut: Vec<char> = text.chars().take(MAX_CHARS).collect();
-        let end = cut.iter().rposition(|c| *c == ' ' || *c == '\n');
-        let mut cut: String = match end {
-            Some(end) if end >= MAX_CHARS - WORD_SLACK_CHARS => cut[..end].iter().collect(),
-            _ => cut.into_iter().collect(),
-        };
-        cut = super::super::text::py_rstrip(&cut).to_owned();
-        text = format!("{cut} \u{2026}");
     }
     Some(format!("{PREFIX} {text}"))
 }

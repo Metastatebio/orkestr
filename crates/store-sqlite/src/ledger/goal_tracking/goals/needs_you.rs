@@ -9,7 +9,7 @@ use crate::{
     ledger::{
         needs_you_chat, query, system_limits,
         task_center::visible,
-        whatsapp::{answerable, options},
+        whatsapp::{answerable, one_line, options},
     },
     timers::zoned,
 };
@@ -23,6 +23,8 @@ const WRITE_MS: i64 = 30 * 60 * 1000;
 /// A list that waited longer for WhatsApp could name what is answered by now.
 const SEND_MS: i64 = 4 * 60 * 60 * 1000;
 const NAMED: usize = 12;
+/// Characters of a text, each next one for a list that is still too long for a post.
+const TEXT_MAX: [usize; 3] = [usize::MAX, 600, 200];
 /// An open question is listed again after three days, also when nothing is new. The two
 /// hours allow for the time of writing and a change of the clock.
 const AGAIN_MS: i64 = (3 * 24 - 2) * 60 * 60 * 1000;
@@ -40,6 +42,8 @@ struct Item {
     number: Option<i64>,
     chat: String,
     text: String,
+    /// Of a question: what it offers.
+    choices: String,
 }
 
 fn due(setting: &WeeklyOverview, now: i64) -> Result<Option<String>> {
@@ -108,14 +112,16 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<Item>> {
             && !system_limits::chat_decides(&request.request_key)
         {
             let number = parse_request_ref(&request.short_ref).filter(|_| answerable(&request));
-            let text = format!("{} {}", short(&request.question, 200), options(&request));
+            let choices = options(&request);
+            let text = one_line(&request.question);
             asked.insert((request.conversation_id.to_string(), request.short_ref));
             let chat = card.conversation_title.unwrap_or_default();
             items.push(Item {
                 question: true,
                 number,
                 chat,
-                text: text.trim_end().to_owned(),
+                text,
+                choices,
             });
         }
     }
@@ -125,6 +131,7 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<Item>> {
         number: None,
         chat,
         text: stopped_line(last),
+        choices: String::new(),
     }));
     let goals: Vec<(String, String, String)> = sqlx::query_as(&visible(&format!(
         "SELECT g.conversation_id,v.name,g.state
@@ -153,7 +160,8 @@ async fn open(c: &mut Conn, owner: &str, now: i64) -> Result<Vec<Item>> {
                     question: false,
                     number: None,
                     chat: chat.clone(),
-                    text: short(blocker.text(), 200),
+                    text: one_line(blocker.text()),
+                    choices: String::new(),
                 });
             }
         }
@@ -209,17 +217,30 @@ async fn shorten(
     Ok(())
 }
 
-/// `None` when nothing is open.
+/// `None` when nothing is open. The texts are whole, unless the list would be too long
+/// for a post.
 fn compose(items: &[Item], list_link: &str) -> Result<Option<String>> {
     if items.is_empty() {
         return Ok(None);
     }
+    TEXT_MAX
+        .into_iter()
+        .map(|max| write(items, list_link, max))
+        .find(|text| orkestr_v2_contracts::valid_post_text(text))
+        .map(Some)
+        .ok_or(ResourceError::Invalid)
+}
+
+fn write(items: &[Item], list_link: &str, text_max: usize) -> String {
     let mut lines = vec![HEADER.to_owned()];
     let named = &items[..items.len().min(NAMED)];
     lines.extend(named.iter().map(|item| {
         let number = item.number.map(|number| format!("{number} ·"));
         let mark = number.as_deref().unwrap_or("-");
-        format!("{mark} {}: {}", short(&item.chat, 80), item.text)
+        let (chat, text) = (short(&item.chat, 80), short(&item.text, text_max));
+        format!("{mark} {chat}: {text} {}", item.choices)
+            .trim_end()
+            .to_owned()
     }));
     if items.len() > NAMED {
         lines.push(format!("+{} more", items.len() - NAMED));
@@ -235,10 +256,7 @@ fn compose(items: &[Item], list_link: &str) -> Result<Option<String>> {
     }
     lines.push(format!("{how}List: {list_link}"));
     // A blank line between the questions, for a phone.
-    let text = lines.join("\n\n");
-    orkestr_v2_contracts::valid_post_text(&text)
-        .then_some(Some(text))
-        .ok_or(ResourceError::Invalid)
+    lines.join("\n\n")
 }
 
 #[cfg(test)]

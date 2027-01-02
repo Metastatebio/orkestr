@@ -185,10 +185,10 @@ pub fn status_reply(author: Author, response: Option<&Value>) -> String {
 // ------------------------------------------------------------------ /goal, /task, /tasks
 
 const MAX_GOALS_COMMAND_CHARS: usize = 1000;
-const MAX_TITLE_CHARS: usize = 240;
 const GOAL_TITLE_BYTES: usize = 200;
 const GOAL_CONDITION_BYTES: usize = 2000;
-const MAX_GOALS_REPLY_CHARS: usize = 4300;
+/// With its footer one message: [`super::super::relay::PART_CHARS`].
+const MAX_GOALS_REPLY_CHARS: usize = 18_000;
 const GOAL_LIMIT: usize = 8;
 const TASK_LIMIT: usize = 10;
 const GOAL_USAGE: &str =
@@ -914,7 +914,7 @@ pub(super) fn compact(text: &str, limit: usize, rewrite: &dyn Fn(&str) -> String
 }
 
 fn sentence(text: &str, rewrite: &dyn Fn(&str) -> String) -> String {
-    let text = compact(text, MAX_TITLE_CHARS - 1, rewrite);
+    let text = compact(text, usize::MAX, rewrite);
     if text.ends_with(['.', '!', '?', '\u{2026}']) {
         text
     } else {
@@ -1015,7 +1015,7 @@ fn tasks_list(rows: &[Value], rewrite: &dyn Fn(&str) -> String) -> String {
         };
         let title = compact(
             row["title"].as_str().unwrap_or_default(),
-            MAX_TITLE_CHARS,
+            usize::MAX,
             rewrite,
         );
         lines.push(format!(
@@ -1493,11 +1493,21 @@ mod tests {
              2. Goal. Active, no date.\n3. Goal. Active.\n5. Goal. Done.\n+1 more"
         );
         // Long texts: rows stay whole and what is hidden is counted.
-        let long = "x".repeat(300);
-        let rows: Vec<Value> = (1..=9)
-            .map(|n| json!({"n": n, "title": long, "target": long, "next_step": long, "status": "done"}))
-            .collect();
-        let list = goals_list(&rows, &|text| text.to_owned());
+        let goals = |length: usize| {
+            let long = "x".repeat(length);
+            let rows: Vec<Value> = (1..=9)
+                .map(|n| json!({"n": n, "title": long, "target": long, "next_step": long, "status": "done"}))
+                .collect();
+            goals_list(&rows, &|text| text.to_owned())
+        };
+        let list = goals(500);
+        assert_eq!(
+            list.matches(&format!(" Next: {}.", "x".repeat(500)))
+                .count(),
+            8
+        );
+        assert!(list.ends_with("\n+1 more"));
+        let list = goals(1_200);
         assert!(char_len(&list) <= MAX_GOALS_REPLY_CHARS);
         let shown = list.matches(" Target: ").count();
         assert!(

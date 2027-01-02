@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn long_answer_is_numbered_and_no_reply_is_silent() {
+    fn long_answer_is_one_message_and_no_reply_is_silent() {
         let footer = DebugFooter::default();
         let body = "Sentence number one is here. ".repeat(400);
         let output = reply_final(
@@ -198,9 +198,11 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!(output.parts.len() > 1);
-        assert!(output.parts[0].starts_with("assistant: (1/"));
-        assert!(output.parts.last().unwrap().contains("help:/help"));
+        let [text] = &output.parts[..] else {
+            panic!("{} parts", output.parts.len());
+        };
+        assert!(text.starts_with(&format!("assistant: {}", body.trim_end())));
+        assert!(text.contains("help:/help") && output.document.is_none());
         let silent = reply_final(
             Uuid::nil(),
             destination(),

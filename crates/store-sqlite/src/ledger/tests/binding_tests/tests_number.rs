@@ -60,13 +60,8 @@ async fn a_question_is_shown_once_for_each_of_its_texts() {
     let request = lab.open("venue", draft.clone()).await;
     let first = answers(&lab).await.unwrap();
     let line = first.lines().nth(2).unwrap();
-    assert!(first.starts_with(
-        "\u{2014}\n*Needs you here (1)*\n1 \u{b7} Did you already book the long room"
-    ));
-    assert!(
-        line.chars().count() > 290 && line.ends_with('\u{2026}'),
-        "{line}"
-    );
+    assert!(first.starts_with("\u{2014}\n*Needs you here (1)*\n1 \u{b7} "));
+    assert_eq!(line, format!("1 \u{b7} {}", draft.question));
     assert!(!first.contains("Reply"));
     for _ in 0..3 {
         assert_eq!(answers(&lab).await, None);

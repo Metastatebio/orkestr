@@ -1,6 +1,6 @@
 //! Messages the owner's connected apps wrote into the conversation.
 //!
-//! The chat gets each one once, shortened, under the app's label, and then the
+//! The chat gets each one once, whole, under the app's label, and then the
 //! answer. A chat with other people gets one line without the text and no
 //! answer: what the app wrote, or the answer to it, can be private. Whether the
 //! chat has other people is read when the message is shown and again before

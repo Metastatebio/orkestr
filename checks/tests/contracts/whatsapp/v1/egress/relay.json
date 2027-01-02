@@ -2,7 +2,7 @@
 "source": "Legacy v1-live-connectors-20261217 packages/connectors/src: whatsapp-scoped-group-formatting.js, whatsapp-scoped-remote-timer-replies.js (timer text join), whatsapp-formatting.js (stripWhatsAppDebugFooter)",
 "lossy": ["header_label_cut_in_surrogate", "preview_limit_one_lone_surrogate"],
 "cases": [
-{"name": "limit_default", "fn": "limit", "config": null, "env": null, "expect": 40000},
+{"name": "limit_default", "fn": "limit", "config": null, "env": null, "expect": 20000},
 {"name": "limit_config", "fn": "limit", "config": "8000", "env": null, "expect": 8000},
 {"name": "limit_blank_config_env", "fn": "limit", "config": "  ", "env": "9000", "expect": 9000},
 {"name": "limit_nan_config_env", "fn": "limit", "config": "abc", "env": "7000", "expect": 7000},
@@ -12,7 +12,7 @@
 {"name": "limit_exponent", "fn": "limit", "config": "1e4", "env": null, "expect": 10000},
 {"name": "limit_fraction_padded", "fn": "limit", "config": " 2500.9 ", "env": null, "expect": 2500},
 {"name": "limit_infinity_skipped", "fn": "limit", "config": "Infinity", "env": "3000", "expect": 3000},
-{"name": "limit_separator_nan", "fn": "limit", "config": "1_000", "env": null, "expect": 40000},
+{"name": "limit_separator_nan", "fn": "limit", "config": "1_000", "env": null, "expect": 20000},
 {"name": "limit_binary", "fn": "limit", "config": "0b11111010000", "env": null, "expect": 2000},
 {"name": "limit_octal", "fn": "limit", "config": "0o17500", "env": null, "expect": 8000},
 {"name": "limit_plus", "fn": "limit", "config": "+3000", "env": null, "expect": 3000},
@@ -20,10 +20,10 @@
 {"name": "limit_trailing_dot", "fn": "limit", "config": "5.", "env": null, "expect": 1000},
 {"name": "limit_nbsp_bom_padded", "fn": "limit", "config": " 4000﻿", "env": null, "expect": 4000},
 {"name": "limit_negative", "fn": "limit", "config": "-5", "env": null, "expect": 1000},
-{"name": "limit_nel_not_space", "fn": "limit", "config": null, "env": " 5000", "expect": 40000},
+{"name": "limit_nel_not_space", "fn": "limit", "config": null, "env": " 5000", "expect": 20000},
 {"name": "limit_overflow_env", "fn": "limit", "config": "1e400", "env": "2000", "expect": 2000},
-{"name": "limit_bare_hex_prefix", "fn": "limit", "config": "0x", "env": null, "expect": 40000},
-{"name": "limit_signed_hex_nan", "fn": "limit", "config": "-0x10", "env": null, "expect": 40000},
+{"name": "limit_bare_hex_prefix", "fn": "limit", "config": "0x", "env": null, "expect": 20000},
+{"name": "limit_signed_hex_nan", "fn": "limit", "config": "-0x10", "env": null, "expect": 20000},
 {"name": "limit_config_beats_env", "fn": "limit", "config": "2000", "env": "1000", "expect": 2000},
 {"name": "limit_env_only", "fn": "limit", "config": null, "env": "12000", "expect": 12000},
 {"name": "header_uuid", "fn": "header", "label": "Daily digest", "timerId": "123e4567-e89b-12d3-a456-426614174000", "expect": "⏰ Daily digest"},
