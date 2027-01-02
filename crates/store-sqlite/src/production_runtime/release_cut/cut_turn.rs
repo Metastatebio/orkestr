@@ -462,7 +462,8 @@ async fn request_of(
 
 /// `request` under one note, also when it is a continuation itself.
 fn under_note(note: &str, request: &str) -> String {
-    let request = [NOTE, super::broken_turn::NOTE]
+    use super::broken_turn::{NOTE as BROKEN, UNREAD_NOTE};
+    let request = [NOTE, BROKEN, UNREAD_NOTE]
         .iter()
         .find_map(|earlier| request.strip_prefix(earlier))
         .unwrap_or(request);

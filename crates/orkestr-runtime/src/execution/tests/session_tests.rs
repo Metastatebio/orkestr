@@ -109,6 +109,20 @@ for line in frames():"#,
         let packaged_modules = root.join("broker");
         std::os::unix::fs::symlink(modules, &packaged_modules).unwrap();
         let wrapper=format!("#!/usr/bin/python3\nimport sys\nsys.path.insert(0,{})\nfrom server import main\nraise SystemExit(main({}))\n",serde_json::to_string(&packaged_modules).unwrap(),serde_json::to_string(&config).unwrap());
+        let wrapper = if stop_mode == 15 {
+            wrapper.replace(
+                "raise SystemExit",
+                r#"import protocol
+client=protocol.Channel.client
+def refuse(self,request):
+ if request['method']=='CommitExecution': raise protocol.Refused('synthetic')
+ return client(self,request)
+protocol.Channel.client=refuse
+raise SystemExit"#,
+            )
+        } else {
+            wrapper
+        };
         std::fs::write(&launcher, wrapper).unwrap();
     }
     let store = Store::open(&root.join("state.sqlite3")).await.unwrap();
@@ -229,6 +243,31 @@ for line in frames():"#,
     let original_scope = pump.source.scope.clone();
     // Mode 14 waits out one SQLite busy_timeout (5 s) inside the loop.
     let deadline = Instant::now() + Duration::from_secs(if stop_mode == 14 { 20 } else { 5 });
+    if stop_mode == 15 {
+        // The broker refuses the request and leaves: the provider never saw it.
+        while !pump.source.unread() {
+            assert!(Instant::now() < deadline);
+            pump.flush().unwrap();
+            pump.step(&bound).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let run = &result.provider.run.run_id;
+        assert!(store.changes().take_unread(run));
+        assert!(!store.changes().take_unread(run), "told once");
+        let methods = std::fs::read_to_string(root.join("workspace/native-methods.log")).unwrap();
+        assert!(!methods.lines().any(|method| method == "turn/start"));
+        let status = store.execution_status(&owner, &conversation).await;
+        assert_eq!(
+            status.unwrap().unwrap().phase,
+            orkestr_v2_contracts::ExecutionPhase::Blocked
+        );
+        drop(pump);
+        drop(authority);
+        drop(bound);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    }
     loop {
         if (stop_mode == 1 && pump.prepared_for_provider_write())
             || (stop_mode == 2 && pump.provider_offset() > 0)
@@ -571,6 +610,11 @@ async fn same_owned_broker_setup_consume_attach_and_durable_progress() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn standalone_broker_and_ordinary_store_preserve_same_child_dispatch() {
     exercise(true, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_the_broker_refused_is_reported_as_unread() {
+    exercise(true, 15).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
