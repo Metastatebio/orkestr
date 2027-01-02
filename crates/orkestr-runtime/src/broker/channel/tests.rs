@@ -323,6 +323,34 @@ fn continuation_requires_terminal_and_rejects_late_previous_turn() {
 }
 
 #[test]
+fn a_busy_chat_keeps_one_process_for_hundreds_of_turns() {
+    let mut c = channel();
+    for turn in 0..600_u64 {
+        let id = 7 + turn;
+        if turn == 0 {
+            c.reserve_execution(id).unwrap();
+        } else {
+            c.reserve_continuation(id).unwrap();
+        }
+        let name = format!("turn-{turn}");
+        c.receive(
+            json!({"id":2 + turn,"result":{"owned_handle":"synthetic_owned","frame":{
+            "id":id,"result":{"turn":{"id":name,"status":"inProgress"}}}}})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        c.receive(
+            json!({"method":"BrokerOutput","params":{"owned_handle":"synthetic_owned","frame":{
+            "method":"turn/completed","params":{"turn":{"id":name,"status":"completed"}}}}})
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
 fn continuation_refuses_prepared_or_writing_without_terminal() {
     for writing in [false, true] {
         let mut c = channel();
