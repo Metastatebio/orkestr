@@ -835,29 +835,34 @@ async fn a_retry_keeps_settings_grant_group_and_edited_rules() {
     std::fs::remove_dir_all(&f.root).unwrap();
 }
 
+/// Headers of a host tool's session, such as the finish helper's.
+async fn service_session(f: &CoreFixture) -> HeaderMap {
+    let (service, cookie) = ("d".repeat(64), "e".repeat(64));
+    f.state
+        .store
+        .create_service_credential(&f.credential, "synthetic-hash", "fixture", &service)
+        .await
+        .unwrap();
+    f.state
+        .store
+        .exchange_service_session(&service, &format!("browser:{cookie}"))
+        .await
+        .unwrap();
+    let mut headers = f.headers.clone();
+    headers.insert(
+        "cookie",
+        format!("orkestr_v2_session={cookie}").parse().unwrap(),
+    );
+    headers
+}
+
 #[tokio::test]
 async fn service_browser_cannot_start_a_core_group_provision() {
     let f = core_fixture().await;
     let leaf = FakeLeaf::new();
     connect(&f.handle, leaf.clone(), 7);
 
-    let service = "d".repeat(64);
-    f.state
-        .store
-        .create_service_credential(&f.credential, "synthetic-hash", "fixture", &service)
-        .await
-        .unwrap();
-    let cookie = "e".repeat(64);
-    f.state
-        .store
-        .exchange_service_session(&service, &format!("browser:{cookie}"))
-        .await
-        .unwrap();
-    let mut service_headers = f.headers.clone();
-    service_headers.insert(
-        "cookie",
-        format!("orkestr_v2_session={cookie}").parse().unwrap(),
-    );
+    let service_headers = service_session(&f).await;
     assert_eq!(
         browser::owner(&f.state, &service_headers).await.ok(),
         Some(f.owner.clone())
@@ -1006,6 +1011,14 @@ async fn the_owner_renames_a_chat_and_sets_its_group_picture() {
     );
     assert!(matches!(&leaf.commands.lock().unwrap()[..],
         [GroupCommand::SetGroupSubject { chat_id, title }] if chat_id.as_str() == GROUP && title == "New name"));
+    // The finish helper reads the present name; the request keeps its own.
+    let service = service_session(&f).await;
+    let found = members_of(&f.state, &service, &chat.client_request_id)
+        .await
+        .unwrap();
+    assert_eq!(found.name, "New name");
+    let listed = listing(&f.state, &service).await.provisions;
+    assert_eq!(listed[0].name, "Old name");
     // The icon follows the new name, and a picture of the owner is passed on.
     for (png, expected) in [
         (None, icon("New name")),
