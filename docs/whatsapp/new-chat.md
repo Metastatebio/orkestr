@@ -47,11 +47,15 @@ names are from the time of the older runtime and stay as stored.
 - `remote_thread_id` holds the Core binding id. `v1_thread_id` holds
   `whatsapp-core:<binding id>`. Thread ids of the older runtime never contain
   `:`, so the two cannot collide.
-- Every configured `allowed_principals` entry becomes an owner alias with
-  participant `owner` and label `Owner`. There are no member aliases, and no
+- Every configured `participants` and `allowed_principals` entry becomes an owner
+  alias with participant `owner` and label `Owner`, each once. So the chat takes
+  messages from the numbers that Core added to the group, also when WhatsApp
+  names them by their private `@lid` ID. `ready` needs at least one `@c.us` or
+  `@lid` alias. Existing chats keep their aliases. There are no member aliases, and no
   verified owner-only membership is recorded. An operator records it after a
   fresh membership read shows only the owner's accounts.
-- Codes: `whatsapp_leaf_unavailable` (no leaf session; nothing was sent),
+- Codes: `whatsapp_owner_address_missing` (no configured `@c.us` or `@lid` owner
+  address; no group was created), `whatsapp_leaf_unavailable` (no leaf session; nothing was sent),
   `whatsapp_group_unconfirmed` (the command was sent and no result came back;
   the retry asks the leaf journal), `whatsapp_group_outcome_unknown` (the leaf
   cannot prove whether a group exists), `whatsapp_group_failed`,
@@ -65,7 +69,8 @@ through the leaf (`group_metadata`) for the account on the verified chat
 binding. Each member carries `admin` and `owner`. Owner accounts are the
 configured owner numbers and the group's creator, which is the account Core
 created the group with. `owner_only` is true when every member is an owner
-account. The operator's finish helper uses it for its member check.
+account. `owner_sender` is true when the chat's sender list holds an owner's `@c.us`
+or `@lid` address. The operator's finish helper uses both for its member check.
 
 ## Chat rules
 
@@ -157,7 +162,7 @@ The packager copies only the path.
 
 ```json
 {"participants": ["<owner number>@c.us"],
- "allowed_principals": ["<owner principal>"],
+ "allowed_principals": ["<owner number>@c.us"],
  "max_outstanding_inputs": 24, "attachments": true,
  "rules_dir": "/absolute/rules/dir",
  "agent_timers": {"grant_dir": "/absolute/private/grant/dir",

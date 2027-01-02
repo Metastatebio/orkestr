@@ -14,8 +14,9 @@
 //!
 //! A provision stores the Core binding id as `remote_thread_id` and
 //! `whatsapp-core:<binding id>` as `v1_thread_id`. No thread id of the older runtime contains
-//! `:`, so the two never collide. Its owner aliases are the configured principals with
-//! participant `owner` and label `Owner`, and no member aliases.
+//! `:`, so the two never collide. Its owner aliases are the configured principals and the
+//! owner's WhatsApp addresses added to the group, all with participant `owner` and label
+//! `Owner`, and no member aliases.
 use super::{failure, invalid, request_key, unconfigured};
 use crate::archived_history_http::owner_credential;
 use crate::whatsapp::group_profile_http::set_icon;
@@ -31,6 +32,7 @@ use orkestr_v2_store_sqlite::whatsapp_switch::{
 };
 use orkestr_v2_store_sqlite::{ResourceError, WhatsAppChatIdentity};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// Prefix of `v1_thread_id` for provisions of the Core route.
@@ -98,17 +100,30 @@ pub(crate) fn binding(
         instructions_path: None,
         label_owner: false,
         egress_policy: None,
+        // Every form is the one owner. An address named in both lists counts once.
         aliases: config
             .allowed_principals()
             .iter()
-            .map(|principal| ManifestAlias {
-                sender_id: principal.clone(),
+            .chain(config.participants())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|sender| ManifestAlias {
+                sender_id: sender.clone(),
                 participant_id: OWNER_PARTICIPANT.into(),
                 role: ManifestRole::Owner,
                 label: OWNER_LABEL.into(),
             })
             .collect(),
     }
+}
+
+/// Whether a message the owner types in WhatsApp can reach the binding: the
+/// leaf reports senders only as `@c.us` or `@lid`.
+fn has_owner_address(binding: &ManifestBinding) -> bool {
+    binding.aliases.iter().any(|alias| {
+        alias.role == ManifestRole::Owner
+            && (alias.sender_id.ends_with("@c.us") || alias.sender_id.ends_with("@lid"))
+    })
 }
 
 fn wire(value: &str) -> Result<WireId, StageError> {
@@ -302,6 +317,14 @@ pub(super) async fn create(
         if !is_core(&provision) && provision.chat_id.is_none() {
             return Err((provision.stage, StageError("whatsapp_route_changed")));
         }
+        // Checked before the group exists: a chat that would refuse its owner's
+        // messages is never created, nor reported ready.
+        if provision.stage < S::Ready && !has_owner_address(&binding(&config, "", "", "")) {
+            return Err((
+                provision.stage,
+                StageError("whatsapp_owner_address_missing"),
+            ));
+        }
         if provision.stage < S::V1Thread {
             provision = advance(S::V1Thread, None, None)
                 .await
@@ -431,6 +454,9 @@ pub(crate) struct ChatMembers {
     pub members: Vec<ChatMember>,
     /// Every member is the creating account or a configured owner number.
     pub owner_only: bool,
+    /// The chat accepts messages from an owner's WhatsApp address.
+    #[serde(default)]
+    pub owner_sender: bool,
 }
 
 /// The owner-only test of the finish helper on the leaf's metadata: owner
@@ -457,6 +483,7 @@ pub(crate) fn chat_members(
         chat_id: chat_id.to_owned(),
         creator_id: creator.map(|c| c.as_str().to_owned()),
         owner_only: !members.is_empty() && members.iter().all(|m| m.owner),
+        owner_sender: false,
         members,
     }
 }
@@ -575,12 +602,10 @@ pub(super) async fn members(
             creator_id,
             members,
             ..
-        }) => Ok(Json(chat_members(
-            &config,
-            &chat_id,
-            creator_id.as_ref(),
-            &members,
-        ))
+        }) => Ok(Json(ChatMembers {
+            owner_sender: has_owner_address(&binding.binding),
+            ..chat_members(&config, &chat_id, creator_id.as_ref(), &members)
+        })
         .into_response()),
         Err(LinkError::NoSession) => Err(Error(
             StatusCode::SERVICE_UNAVAILABLE,
