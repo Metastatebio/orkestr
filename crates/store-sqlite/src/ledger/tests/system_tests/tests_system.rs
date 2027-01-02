@@ -480,6 +480,11 @@ async fn continuations_that_unblock_each_other_stop_at_the_hop_limit() {
     let dependency = &detail.dependencies[0];
     assert_eq!(dependency.state, DependencyState::Satisfied);
     assert!(dependency.satisfied_system_id.is_some());
+    assert!(
+        asked.question.starts_with("This chat ran automatically 3"),
+        "{}",
+        asked.question
+    );
 
     // The chat counts as stopped, also after it withdrew the question.
     let owner = lab.case.owner().to_string();

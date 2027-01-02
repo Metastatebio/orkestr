@@ -110,14 +110,14 @@ pub(crate) async fn chain(c: &mut Conn, owner: &str, conversation: &str) -> Resu
 
 /// Chats whose automatic work is stopped by the chain limit now, with the time of the last run:
 /// since then Core asked for a direction for an open task, or dropped or holds back its
-/// continuation, and the owner wrote nothing.
+/// continuation, and the owner wrote nothing. A start for an alert does not count: the Inbox shows it.
 pub(crate) async fn stopped(c: &mut Conn, owner: &str) -> Result<Vec<(String, i64)>> {
-    let chats: Vec<(String, String, i64)> = sqlx::query_as(&super::task_center::visible(
+    let chats: Vec<(String, String, i64)> = sqlx::query_as(&super::task_center::visible(&format!(
         "SELECT v.conversation_id,v.name,x.at FROM visible v JOIN (
            SELECT conversation_id AS id,max(admitted_ms) AS at FROM ledger_system_continuations
            WHERE owner_id=?1 AND admitted_ms IS NOT NULL GROUP BY 1) x ON x.id=v.conversation_id
          WHERE EXISTS(SELECT 1 FROM ledger_tasks t WHERE t.owner_id=?1 AND t.conversation_id=x.id
-           AND t.lifecycle IN ('planned','active') AND (
+           AND t.lifecycle IN ('planned','active') AND NOT ({MADE}) AND (
              EXISTS(SELECT 1 FROM ledger_requests r WHERE r.owner_id=?1 AND r.task_id=t.id
                AND substr(r.request_key,1,11)='system-hop:' AND (r.state='open' OR r.created_ms>=x.at))
              OR EXISTS(SELECT 1 FROM ledger_system_continuations s WHERE s.owner_id=?1 AND s.task_id=t.id
@@ -125,7 +125,8 @@ pub(crate) async fn stopped(c: &mut Conn, owner: &str) -> Result<Vec<(String, i6
                  WHERE e.owner_id=?1 AND e.entity='continuation' AND e.entity_id=s.id
                    AND e.event='continuation.system_replaced_by_direction' AND e.occurred_ms>=x.at)))))
          ORDER BY v.name",
-    ))
+        MADE = super::alert_start::MADE,
+    )))
     .bind(owner)
     .fetch_all(&mut *c)
     .await
@@ -195,7 +196,7 @@ pub(crate) async fn open_direction(
         return load_request(c, owner, Uuid::parse_str(&id).map_err(unavailable)?).await;
     }
     let question = format!(
-        "{} was continued automatically {max_hops} times in a row without you; the next step was {step}. Should it continue, and how?",
+        "This chat ran automatically {max_hops} times in a row without you. The next step of {} was {step}. Should it continue, and how?",
         task.short_ref
     );
     let context = "Automatic continuations stop at this limit so they cannot loop. Nothing reserved to you was approved by them. Any message of the owner in this chat lifts the limit; what was stopped does not come back by itself: then plan the checks that are still needed again and withdraw this question.";
