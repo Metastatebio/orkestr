@@ -258,16 +258,23 @@ class FullAccessCodecTests(unittest.TestCase):
     def test_interrupt_during_tool_reports_aborted_tools(self):
         channel, native, frames = tool_turn(True)
         channel.provider(frames[0])
-        channel.client({"id": 4, "method": "CancelExecution", "params": {
+        stop = {"id": 4, "method": "CancelExecution", "params": {
             "owned_handle": channel.handle, "frame": {"type": "control_request",
             "request_id": "interrupt:4", "request": {"subtype": "interrupt",
-            "cancel_queued": False, "for_user_message_uuids": [INPUT]}}}})
+            "cancel_queued": False, "for_user_message_uuids": [INPUT]}}}}
+        channel.client(stop)
         self.assertIsNone(channel.provider(frames[1]))
-        terminal = channel.provider({"type": "result", "uuid": str(uuid.uuid4()),
+        result = {"type": "result", "uuid": str(uuid.uuid4()),
             "session_id": native, "user_message_uuid": INPUT, "subtype": "error_during_execution",
-            "is_error": True, "terminal_reason": "aborted_tools"})
+            "is_error": True, "terminal_reason": "aborted_tools"}
+        terminal = channel.provider(result)
         self.assertEqual(terminal["params"]["frame"]["terminal_reason"], "aborted_streaming")
         self.assertTrue(channel.terminal)
+        channel, _, frames = tool_turn(True)
+        channel.provider(frames[0])
+        channel.client(stop | {"params": dict(stop["params"], owned_handle=channel.handle)})
+        with self.assertRaises(Refused):  # A subagent's end is not the end of the run.
+            channel.provider(dict(result, parent_tool_use_id="toolu_1"))
 
     def test_stop_accepts_what_the_installed_cli_sends(self):
         # Message and field names as Claude CLI 2.1.318 sent them after an interrupt,
