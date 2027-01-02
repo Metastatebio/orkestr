@@ -55,8 +55,8 @@ shared group with `cancel-in-progress: false` would still evict older pending
 runs, so these events use `github.run_id` instead. `v2-publish.yml` keeps its
 own per-tag group that never cancels.
 
-General CI accepts branch pushes on `integration` and `main`; the one that is the default
-branch saves the caches. The image publisher
+General CI accepts branch pushes on `main`, the default branch, and only these save
+the caches. The image publisher
 has a separate beta-tag trigger. Feature branches run through `pull_request`,
 avoiding a duplicate push build for each PR update. Use `workflow_dispatch` when a branch needs an explicit independent
 run. These rules change scheduling only; job names, checkout refs,
@@ -122,7 +122,7 @@ tests. Each eligible job holds read-only permissions. Publishing, cache pruning
 and external reachability use GitHub-hosted runners.
 
 With `ORKESTR_AWS_RUNNERS=on`, the workflow expressions select AWS for
-`Metastatebio/orkestr` pushes and merge groups for `integration`, `prod` or
+`Metastatebio/orkestr` pushes and merge groups for `prod` or
 `main`. Each AWS job requests a run-specific label and a run-specific
 architecture label. Pull requests, manual runs, schedules, and other events
 use the pinned hosted Ubuntu 24.04 image for the job's architecture.
@@ -153,7 +153,7 @@ prerequisite and never changes the host.
 2. Update the inventory and every corresponding workflow SHA and version comment
    together. Do not substitute a moving tag, local action or permission exception.
 3. Run `node checks/security/workflow-policy.mjs` and the workflow/secret/dependency security
-   tests. Run the exact candidate's CI before requesting integration.
+   tests. Run the exact candidate's CI before requesting a merge.
 4. Revert through a reviewed commit restoring the previous known-good pin and
    inventory together. Do not bypass failures by granting write credentials.
 

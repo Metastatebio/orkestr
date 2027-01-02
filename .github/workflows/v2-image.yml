@@ -1,16 +1,16 @@
 name: V2 public-source Linux image
 on:
   pull_request:
-    branches: [integration, main, 'v2/**']
+    branches: [main, 'v2/**']
     # The required image status must appear on every pull request.
     # Draft PRs skip both image builds; ready_for_review starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [integration, main, 'ci/image-cache/**']
+    branches: [main, 'ci/image-cache/**']
     paths: ['apps/**', 'crates/**', 'checks/**', 'packaging/**', 'vendor/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/v2-image.yml']
   merge_group:
     types: [checks_requested]
-    branches: [integration, main]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -76,8 +76,8 @@ jobs:
     runs-on: >-
       ${{ fromJSON(
       vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
-      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
       format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 75
     permissions:
@@ -302,8 +302,8 @@ jobs:
     runs-on: >-
       ${{ fromJSON(
       vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
-      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
       format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-arm64"]', github.run_id) || '"ubuntu-24.04-arm"') }}
     timeout-minutes: 75
     permissions:
@@ -525,8 +525,8 @@ jobs:
     runs-on: >-
       ${{ fromJSON(
       vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
-      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
       format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     steps:
       - name: Require each applicable image build

@@ -107,20 +107,20 @@ function field(text, context) {
 
 const format = (template, ...args) => String(template).replace(/\{(\d+)\}/g, (_, n) => stringify(args[Number(n)]));
 const startsWith = (text, prefix) => stringify(text).toLowerCase().startsWith(stringify(prefix).toLowerCase());
-const expressionContext = (github, extra = {}) => ({ values: { github: { ref_name: github.ref.replace(/^refs\/(heads|tags)\//, ""), ...github, event: { repository: { default_branch: "integration" }, ...github.event } }, ...extra.values }, functions: { format, startsWith, ...extra.functions } });
+const expressionContext = (github, extra = {}) => ({ values: { github: { ref_name: github.ref.replace(/^refs\/(heads|tags)\//, ""), ...github, event: { repository: { default_branch: "main" }, ...github.event } }, ...extra.values }, functions: { format, startsWith, ...extra.functions } });
 
 const events = {
   pr: (run, number = 12) => ({ event_name: "pull_request", ref: `refs/pull/${number}/merge`, run_id: run, event: { pull_request: { number, draft: false } } }),
-  integration: (run) => ({ event_name: "push", ref: "refs/heads/integration", run_id: run, event: {} }),
+  main: (run) => ({ event_name: "push", ref: "refs/heads/main", run_id: run, event: {} }),
   tag: (run) => ({ event_name: "push", ref: "refs/tags/v1.2.3", run_id: run, event: {} }),
   imageCache: (run) => ({ event_name: "push", ref: "refs/heads/ci/image-cache/warm", run_id: run, event: {} }),
-  dispatch: (run) => ({ event_name: "workflow_dispatch", ref: "refs/heads/integration", run_id: run, event: {} }),
+  dispatch: (run) => ({ event_name: "workflow_dispatch", ref: "refs/heads/main", run_id: run, event: {} }),
   schedule: (run) => ({ event_name: "schedule", ref: "refs/heads/main", run_id: run, event: {} }),
   mergeGroup: (run) => ({
     event_name: "merge_group",
-    ref: "refs/heads/gh-readonly-queue/integration/pr-12",
+    ref: "refs/heads/gh-readonly-queue/main/pr-12",
     run_id: run,
-    event: { merge_group: { base_ref: "refs/heads/integration" } },
+    event: { merge_group: { base_ref: "refs/heads/main" } },
   }),
 };
 
@@ -130,10 +130,10 @@ function concurrency(workflow, github) {
 }
 
 for (const name of ["ci.yml", "v2-rust.yml", "v2-browser.yml", "v2-image.yml"]) {
-  test(`${name}: a newer PR or integration push cancels only its own older run`, () => {
+  test(`${name}: a newer PR or main push cancels only its own older run`, () => {
     const workflow = load(name);
     const at = (event, run, ...args) => concurrency(workflow, events[event](run, ...args));
-    for (const event of ["pr", "integration"]) {
+    for (const event of ["pr", "main"]) {
       assert.equal(at(event, 101).group, at(event, 102).group, `${event} runs share one group`);
       assert.equal(at(event, 101).cancel, true, `${event} cancels the older run`);
     }
@@ -143,9 +143,9 @@ for (const name of ["ci.yml", "v2-rust.yml", "v2-browser.yml", "v2-image.yml"]) 
       assert.notEqual(at(event, 101).group, at(event, 102).group, `${event} runs keep a unique group`);
       assert.equal(at(event, 101).cancel, false, `${event} never cancels`);
     }
-    // The newest integration run can be replaced only by a newer integration push.
-    const integration = at("integration", 101).group;
-    for (const event of ["pr", ...isolated]) assert.notEqual(at(event, 101).group, integration, event);
+    // The newest main run can be replaced only by a newer main push.
+    const newest = at("main", 101).group;
+    for (const event of ["pr", ...isolated]) assert.notEqual(at(event, 101).group, newest, event);
   });
 
   test(`${name}: marking a draft ready starts a run`, () => {
@@ -154,22 +154,16 @@ for (const name of ["ci.yml", "v2-rust.yml", "v2-browser.yml", "v2-image.yml"]) 
   });
 }
 
-test("both names of the work branch start the checks, and only the default branch saves caches", () => {
+test("only the default branch saves and looks up caches", () => {
   const workflows = path.resolve(import.meta.dirname, "../../../.github/workflows");
-  for (const name of fs.readdirSync(workflows).filter((file) => file.endsWith(".yml"))) {
-    const text = fs.readFileSync(path.join(workflows, name), "utf8");
-    for (const list of text.match(/branches: \[integration[^\]]*\]/g) || []) assert.match(list, /^branches: \[integration, main[,\]]/, name);
-    assert.doesNotMatch(text, /caches\?ref=refs\/heads\/integration|github\.ref == 'refs\/heads\/integration'/, name);
-  }
+  for (const name of fs.readdirSync(workflows).filter((file) => file.endsWith(".yml")))
+    assert.doesNotMatch(fs.readFileSync(path.join(workflows, name), "utf8"), /caches\?ref=refs\/heads\/main|github\.ref == 'refs\/heads\/main'/, name);
   const saves = "github.ref_name == github.event.repository.default_branch";
-  for (const branch of ["integration", "main"]) {
-    const event = { repository: { default_branch: branch } };
-    for (const pushed of ["integration", "main"])
-      assert.equal(evaluate(saves, expressionContext({ event_name: "push", ref: `refs/heads/${pushed}`, run_id: 1, event })), pushed === branch);
-  }
+  for (const pushed of ["main", "prod"])
+    assert.equal(evaluate(saves, expressionContext({ event_name: "push", ref: `refs/heads/${pushed}`, run_id: 1, event: {} })), pushed === "main");
 });
 
-test("owner UI changes trigger browser PR checks and integration builds", () => {
+test("owner UI changes trigger browser PR checks and main builds", () => {
   const filters = [
     ["v2-browser.yml", ["pull_request", "push"]],
     ["v2-rust.yml", ["push"]],
@@ -195,9 +189,8 @@ test("product CI routes only protected branch pushes and merge groups to AWS", (
   const allowedPR = { pull_request: { head: { repo: { full_name: repository } } } };
   const forkPR = { pull_request: { head: { repo: { full_name: fork } } } };
   const eventCases = [
-    ["integration push", events.integration(1), true],
-    ["prod push", { ...events.integration(1), ref: "refs/heads/prod" }, true],
-    ["main push", { ...events.integration(1), ref: "refs/heads/main" }, true],
+    ["prod push", { ...events.main(1), ref: "refs/heads/prod" }, true],
+    ["main push", events.main(1), true],
     ["tag push", events.tag(1), false],
     ["feature push", events.imageCache(1), false],
     ["merge queue", events.mergeGroup(1), true],
@@ -207,9 +200,9 @@ test("product CI routes only protected branch pushes and merge groups to AWS", (
     ["same-repo PR", { ...events.pr(1), event: allowedPR }, false],
     ["fork PR", { ...events.pr(1), event: forkPR }, false],
     ["deleted head repo", events.pr(1), false],
-    ["fork repository", { ...events.integration(1), repository: fork }, false],
+    ["fork repository", { ...events.main(1), repository: fork }, false],
     ["PR target", { ...events.pr(1), event_name: "pull_request_target", event: allowedPR }, false],
-    ["workflow run", { ...events.integration(1), event_name: "workflow_run" }, false],
+    ["workflow run", { ...events.main(1), event_name: "workflow_run" }, false],
   ];
   const files = ["ci.yml", "hygiene.yml", "v2-rust.yml", "v2-image.yml", "v2-browser.yml"];
   for (const file of files) {
@@ -269,12 +262,12 @@ test("general CI runs the same policy checks on every event", () => {
   for (const event of [pr(true), pr(false), events.schedule(7), events.mergeGroup(7), events.dispatch(7)]) {
     assert.deepEqual(runningJobs(workflow, event), ciChecks);
   }
-  assert.deepEqual(runningJobs(workflow, events.integration(7)), ["dependency-policy", "queue", "secret-policy", "secret-scan", "syntax", "tests"]);
-  assert.deepEqual(runningJobs(workflow, events.integration(7), { queue: { "queue-tested": "true" } }), ["queue"]);
+  assert.deepEqual(runningJobs(workflow, events.main(7)), ["dependency-policy", "queue", "secret-policy", "secret-scan", "syntax", "tests"]);
+  assert.deepEqual(runningJobs(workflow, events.main(7), { queue: { "queue-tested": "true" } }), ["queue"]);
 });
 
 // Pull requests build the amd64 image only; the arm64 image is built on every
-// other event, so each integration push still produces both (ORK-791).
+// other event, so each main push still produces both (ORK-791).
 const prSkips = { "v2-image.yml": ["linux-image-arm64", "queue"], "v2-browser.yml": ["queue"] };
 // The short job that decides whether the parts are needed runs on pull requests and pushes only.
 const decides = { "v2-rust.yml": ["changes"], "v2-image.yml": ["queue"], "v2-browser.yml": ["queue"] };
@@ -287,16 +280,16 @@ for (const [name, cheap] of [["v2-rust.yml", ["cargo-advisories", "cargo-policy"
     const all = Object.keys(workflow.jobs).sort();
     assert.deepEqual(runningJobs(workflow, pr(true)), cheap);
     assert.deepEqual(runningJobs(workflow, pr(false), code), all.filter((job) => !(prSkips[name] || []).includes(job)));
-    for (const event of ["integration", "imageCache", "dispatch", "mergeGroup"])
-      assert.deepEqual(runningJobs(workflow, events[event](7)), all.filter((job) => ["integration", "imageCache"].includes(event) || !(decides[name] || []).includes(job)), event);
+    for (const event of ["main", "imageCache", "dispatch", "mergeGroup"])
+      assert.deepEqual(runningJobs(workflow, events[event](7)), all.filter((job) => ["main", "imageCache"].includes(event) || !(decides[name] || []).includes(job)), event);
   });
 }
 
-test("v2-image.yml: pull requests build amd64 only, integration pushes both architectures", () => {
+test("v2-image.yml: pull requests build amd64 only, main pushes both architectures", () => {
   const workflow = load("v2-image.yml");
   assert.equal(workflow.on.pull_request.paths, undefined);
   assert.deepEqual(runningJobs(workflow, pr(false)), ["image", "linux-image-amd64"]);
-  assert.deepEqual(runningJobs(workflow, events.integration(7)), ["image", "linux-image-amd64", "linux-image-arm64", "queue"]);
+  assert.deepEqual(runningJobs(workflow, events.main(7)), ["image", "linux-image-amd64", "linux-image-arm64", "queue"]);
 });
 
 const rust = load("v2-rust.yml");
@@ -317,9 +310,9 @@ test("rust-v2 reports on every pull request and builds nothing for documents", (
 
 test("a push skips the Rust parts only when the merge queue has tested the commit", () => {
   const short = ["cargo-advisories", "cargo-policy", "changes", "rust-v2"];
-  assert.deepEqual(runningJobs(rust, events.integration(7), queueTested), short);
+  assert.deepEqual(runningJobs(rust, events.main(7), queueTested), short);
   for (const answer of [{}, { changes: { "queue-tested": "false" } }])
-    assert.deepEqual(runningJobs(rust, events.integration(7), answer), Object.keys(rust.jobs).sort());
+    assert.deepEqual(runningJobs(rust, events.main(7), answer), Object.keys(rust.jobs).sort());
 });
 
 test("rust-v2 fails unless every part passed, only documents changed or the queue tested the push", () => {
@@ -435,8 +428,8 @@ test("the queue has tested a push only with a green run of the same commit and c
 
 test("a push skips the image and browser builds only when the merge queue built the commit", () => {
   const built = { queue: { "queue-tested": "true" } };
-  assert.deepEqual(runningJobs(load("v2-image.yml"), events.integration(7), built), ["image", "queue"]);
-  assert.deepEqual(runningJobs(load("v2-browser.yml"), events.integration(7), built), ["queue"]);
+  assert.deepEqual(runningJobs(load("v2-image.yml"), events.main(7), built), ["image", "queue"]);
+  assert.deepEqual(runningJobs(load("v2-browser.yml"), events.main(7), built), ["queue"]);
 });
 
 test("the image gate accepts skipped builds only for a queue-built push", () => {
