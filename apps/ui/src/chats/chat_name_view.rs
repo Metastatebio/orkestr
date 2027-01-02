@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 fn outcome(what: &str, group: GroupChange) -> String {
     let saved = if what == "name" { "Chat renamed. " } else { "" };
     let group = match group {
-        GroupChange::NoGroup => String::new(),
+        GroupChange::NoGroup if what == "name" => String::new(),
+        GroupChange::NoGroup => "This chat has no WhatsApp group.".to_owned(),
         GroupChange::SeveralGroups => {
             format!("It has several WhatsApp groups; no group {what} was changed.")
         }
@@ -109,7 +110,7 @@ pub fn ChatName(
             input { id: "settings-name", value: "{name}", maxlength: 100, disabled: busy(),
                 oninput: move |e| name.set(e.value()) }
             if group {
-                p { class: "field-help", "The WhatsApp group gets the same name. Everyone in it sees the change." }
+                p { class: "field-help", "The WhatsApp group gets the same name. Everyone in it sees the change. The icon button replaces the group's present picture; it cannot be brought back from here." }
             }
             button { r#type: "submit", disabled: busy() || name().trim().is_empty(), "Rename" }
             if group {
@@ -130,6 +131,10 @@ mod tests {
     #[test]
     fn the_outcome_never_claims_more_than_whatsapp_confirmed() {
         assert_eq!(outcome("name", GroupChange::NoGroup), "Chat renamed.");
+        assert_eq!(
+            outcome("picture", GroupChange::NoGroup),
+            "This chat has no WhatsApp group."
+        );
         assert_eq!(
             outcome("name", GroupChange::Changed),
             "Chat renamed. The WhatsApp group has the new name."
