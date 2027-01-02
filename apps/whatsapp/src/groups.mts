@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type {
-  DispatchState, FailureCode, GroupCommand, GroupCommandCreateGroup, GroupMember, GroupResult, GroupResultFailed,
-  GroupSource,
+  DispatchState, FailureCode, GroupCommand, GroupCommandCreateGroup, GroupCommandSetGroupPicture,
+  GroupCommandSetGroupSubject, GroupMember, GroupResult, GroupResultFailed, GroupSource,
 } from '../../../checks/tests/contracts/whatsapp/v1/group-bindings.mjs';
 import type { GroupJournal, GroupRecord, GroupSetup } from './group-journal.mjs';
 import type { GroupProvider, ProviderGroup } from './provider.mjs';
@@ -23,7 +23,7 @@ export interface GroupCommandsOptions {
   timeoutMs: number;
   lookupDelayMs?: number;
   now?: () => number;
-  /** Receives each provider create call so the session can let it finish before closing the browser. */
+  /** Receives each provider call that changes a group so the session can let it finish before closing the browser. */
   track?: (call: Promise<unknown>) => void;
 }
 
@@ -59,8 +59,8 @@ function members(group: ProviderGroup): GroupMember[] {
  * account and request ID: the attempt is journaled before the provider is
  * called, a repeat is answered from the journal, and an attempt without a
  * recorded result is settled only by reading the account's groups back. A
- * request with a journal record is never created again. Creates run one at a
- * time; metadata reads run concurrently.
+ * request with a journal record is never created again. Creates and changes of
+ * a group run one at a time; metadata reads run concurrently.
  */
 export class GroupCommands {
   #tail: Promise<unknown> = Promise.resolve();
@@ -72,7 +72,7 @@ export class GroupCommands {
     if (command.type === 'group_metadata') {
       return this.#metadata(command.chat_id, signal).catch(error => failed(failureCode(error), 'not_attempted'));
     }
-    const next = this.#tail.then(() => this.#create(command, signal))
+    const next = this.#tail.then(() => command.type === 'create_group' ? this.#create(command, signal) : this.#change(command, signal))
       .catch(() => failed('transport_unavailable', 'unknown'));
     this.#tail = next;
     return next;
@@ -83,6 +83,33 @@ export class GroupCommands {
     const group = await timed(() => this.options.provider.getGroup(chatId), signal, this.options.timeoutMs);
     if (!group || group.id !== chatId) return failed('provider_rejected', 'not_attempted');
     return { state: 'metadata', chat_id: chatId, creator_id: wireId(group.ownerId) ? group.ownerId : null, members: members(group) };
+  }
+
+  // Sets a name or picture once. Both only set a value, so nothing is journaled
+  // and Core may repeat an unclear one. A name is settled by reading it back.
+  async #change(command: GroupCommandSetGroupSubject | GroupCommandSetGroupPicture, signal: AbortSignal): Promise<GroupResult> {
+    const { provider, timeoutMs } = this.options;
+    const chatId = command.chat_id;
+    const updated: GroupResult = { state: 'updated', chat_id: chatId };
+    const read = () => timed(() => provider.getGroup(chatId), signal, timeoutMs);
+    const named = (group?: ProviderGroup) => command.type === 'set_group_subject' && group?.name === command.title;
+    let called = false;
+    try {
+      const group = await read();
+      if (!GROUP_ID.test(chatId) || group?.id !== chatId) return failed('provider_rejected', 'not_attempted');
+      if (named(group)) return updated;
+      const accepted = await timed(() => {
+        called = true;
+        const call = command.type === 'set_group_subject' ? provider.setGroupSubject(chatId, command.title)
+          : provider.setGroupPicture(chatId, command.mime, command.data);
+        this.options.track?.(call);
+        return call;
+      }, signal, timeoutMs);
+      return accepted ? updated : failed('provider_rejected', 'not_attempted');
+    } catch (error) {
+      if (!called) return failed(failureCode(error), 'not_attempted');
+      return named(await read().catch(() => undefined)) ? updated : failed(failureCode(error), 'unknown');
+    }
   }
 
   async #create(command: GroupCommandCreateGroup, signal: AbortSignal): Promise<GroupResult> {

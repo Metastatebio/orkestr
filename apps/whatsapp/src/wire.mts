@@ -15,6 +15,7 @@ export const validateGroupEnvelope = ajv.compile<GroupEnvelopeV1>(groupSchema);
 
 export const MAX_GROUP_TITLE_CHARS = 100;
 export const MAX_GROUP_PARTICIPANTS = 16;
+export const MAX_GROUP_PICTURE_CHARS = 200 * 1024;
 
 /** 1 to 100 characters, no control characters and no leading or trailing whitespace. */
 export function validGroupTitle(title: string) {
@@ -26,7 +27,11 @@ export function validGroupTitle(title: string) {
 export function groupCommand(value: unknown): value is GroupEnvelopeV1GroupCommand {
   if (!validateGroupEnvelope(value) || value.kind !== 'group_command') return false;
   const { command } = value;
-  if (command.type !== 'create_group') return true;
+  if (command.type === 'group_metadata') return true;
+  if (command.type !== 'create_group') {
+    return command.chat_id.endsWith('@g.us') && (command.type === 'set_group_subject' ? validGroupTitle(command.title)
+      : command.data.length <= MAX_GROUP_PICTURE_CHARS && /^[A-Za-z0-9+/=]+$(?![\s\S])/.test(command.data));
+  }
   const participants = new Set(command.participants);
   return validGroupTitle(command.title) && participants.size === command.participants.length &&
     command.participants.every(id => /^[0-9]{5,24}@(c\.us|lid|s\.whatsapp\.net)$(?![\s\S])/.test(id)) &&

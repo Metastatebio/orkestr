@@ -42,7 +42,7 @@ names are from the time of the older runtime and stay as stored.
 | `group` (3) | the leaf runs `create_group` with the provision's request id, the name as title and the owner numbers as participants and admins. The leaf journals the request and answers a retry from that journal, or settles an earlier attempt by reading the account's groups back. It never creates a second group for a request |
 | `adapter_binding` (4) | with `agent_timers`, the conversation's agent-timer grant (issued once, `<grant_dir>/<conversation>.grant`, 0600); with `rules_dir`, the generated rules file `<rules_dir>/chat-<conversation>.md` (create-only, 0640); then Core enrolls the binding: ingress binding, owner aliases and egress binding in one transaction |
 | `relay_pending` (5) | passed over |
-| `ready` (6) | the binding is enrolled and the leaf reported the group |
+| `ready` (6) | the binding is enrolled and the leaf reported the group. A group that holds only owner accounts then gets the chat's Orkestr icon as its picture, once. If that fails, the chat is ready all the same |
 
 - `remote_thread_id` holds the Core binding id. `v1_thread_id` holds
   `whatsapp-core:<binding id>`. Thread ids of the older runtime never contain
@@ -92,6 +92,32 @@ chat's rules file.
 While the owner shares all desks with all chats
 ([conversation resources](../use/conversation-resources.md#sharing-all-desks-with-all-chats)),
 the binding needs no slugs: it reaches every desk.
+
+## Name and group picture
+
+Both take the owner's password-signed-in browser session and CSRF. They are the
+only way Orkestr changes a group that holds other people.
+
+- `PUT /api/v2/conversations/{id}/name` with `{"name": "Chat name"}` (1 to 100
+  characters) renames the chat and then its WhatsApp group.
+- `PUT /api/v2/conversations/{id}/group-picture` with `{}` sets the chat's
+  Orkestr icon, drawn from its current name. `{"png": "<base64>"}` sets a PNG
+  of at most 150 KB and 192 to 4096 pixels a side; WhatsApp shows its middle
+  square.
+
+The answer is the chat's `name` and what happened to the `group`:
+
+| `group` | Meaning |
+| --- | --- |
+| `changed` | the group has the new name or picture |
+| `refused` | WhatsApp refused, mostly because the sending account may not change this group or is not in it |
+| `unknown` | sent without a clear answer; it can be repeated |
+| `unavailable` | WhatsApp is not connected, so nothing was sent |
+| `no_group`, `several_groups` | the chat has no WhatsApp group, or more than one; no group was changed |
+
+The chat's own name changes in every case. A rename does not redraw the group's
+picture. An archived chat answers `409 conversation_archived`. The chat's rules
+file and its creation record keep the first name.
 
 ## Presentation
 

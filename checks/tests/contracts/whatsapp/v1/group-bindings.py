@@ -3,6 +3,8 @@ from typing import Literal, NotRequired, TypedDict
 
 WireId = str
 
+GroupPictureMime = Literal["image/svg+xml", "image/png"]
+
 GroupCommandCreateGroup = TypedDict("GroupCommandCreateGroup", {
     "admins": list[WireId],
     "participants": list[WireId],
@@ -16,7 +18,20 @@ GroupCommandGroupMetadata = TypedDict("GroupCommandGroupMetadata", {
     "type": Literal["group_metadata"],
 })
 
-GroupCommand = GroupCommandCreateGroup | GroupCommandGroupMetadata
+GroupCommandSetGroupSubject = TypedDict("GroupCommandSetGroupSubject", {
+    "chat_id": WireId,
+    "title": str,
+    "type": Literal["set_group_subject"],
+})
+
+GroupCommandSetGroupPicture = TypedDict("GroupCommandSetGroupPicture", {
+    "chat_id": WireId,
+    "data": str,
+    "mime": GroupPictureMime,
+    "type": Literal["set_group_picture"],
+})
+
+GroupCommand = GroupCommandCreateGroup | GroupCommandGroupMetadata | GroupCommandSetGroupSubject | GroupCommandSetGroupPicture
 
 VersionV1 = Literal[1]
 
@@ -45,12 +60,16 @@ class GroupResultMetadata(TypedDict):
     members: list[GroupMember]
     state: Literal["metadata"]
 
+class GroupResultUpdated(TypedDict):
+    chat_id: WireId
+    state: Literal["updated"]
+
 class GroupResultFailed(TypedDict):
     code: FailureCode
     dispatch: DispatchState
     state: Literal["failed"]
 
-GroupResult = GroupResultCreated | GroupResultMetadata | GroupResultFailed
+GroupResult = GroupResultCreated | GroupResultMetadata | GroupResultUpdated | GroupResultFailed
 
 class GroupEnvelopeV1GroupCommand(TypedDict):
     account_id: WireId

@@ -272,6 +272,7 @@ test('group commands reach the session and each gets one result with its command
   const member = '10000000001@c.us';
   const title = 'Synthetic new chat';
   const creates: unknown[] = [];
+  const pictures: unknown[] = [];
   const participants = [
     { id: { _serialized: ownId }, isAdmin: false, isSuperAdmin: true },
     { id: { _serialized: member }, isAdmin: false, isSuperAdmin: false },
@@ -283,6 +284,8 @@ test('group commands reach the session and each gets one result with its command
       return { status: 200 };
     },
     setMessagesAdminsOnly: async () => true,
+    setSubject: async (name: string) => { groupChat.name = name; return true; },
+    setPicture: async (media: whatsapp.MessageMedia) => { pictures.push([media.mimetype, media.data]); return true; },
   };
   mockBrowser(t, fixture.events, client => {
     Object.assign(client, {
@@ -334,6 +337,11 @@ test('group commands reach the session and each gets one result with its command
     ...envelope, session_epoch: '999', command_id: 'group-4',
     result: { state: 'failed', code: 'session_fence_mismatch', dispatch: 'not_attempted' },
   });
+  const updated = { state: 'updated', chat_id: chatId };
+  assert.deepEqual((await result('group-5', { type: 'set_group_subject', chat_id: chatId, title: 'Synthetic new name' })).result, updated);
+  assert.equal(groupChat.name, 'Synthetic new name');
+  assert.deepEqual((await result('group-6', { type: 'set_group_picture', chat_id: chatId, mime: 'image/png', data: 'QQ==' })).result, updated);
+  assert.deepEqual(pictures, [['image/png', 'QQ==']]);
   assert.deepEqual(creates, [{ title, participantIds: [member] }]);
   const journal = join(fixture.dir, 'state', 'group-journal');
   assert.equal((await lstat(journal)).mode & 0o777, 0o700);

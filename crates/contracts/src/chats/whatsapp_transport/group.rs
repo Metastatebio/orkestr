@@ -8,7 +8,8 @@
 //! answers a repeat from that journal, or from an exact lookup of a group this
 //! account created after the attempt, before it would ever create again. A
 //! result it cannot prove is `failed` with dispatch `unknown`, and the leaf
-//! never creates a second group for that request.
+//! never creates a second group for that request. `set_group_subject` and
+//! `set_group_picture` only set a value, so an unclear one may be repeated.
 use super::{Decimal, DispatchState, FailureCode, VersionV1, WireId};
 #[cfg(test)]
 use schemars::JsonSchema;
@@ -20,6 +21,8 @@ pub const MAX_GROUP_TITLE_CHARS: usize = 100;
 pub const MAX_GROUP_PARTICIPANTS: usize = 16;
 /// Members reported for one group (WhatsApp's own group size limit).
 pub const MAX_GROUP_MEMBERS: usize = 1024;
+/// Largest base64 picture, so that its command fits one control frame.
+pub const MAX_GROUP_PICTURE_CHARS: usize = 200 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -57,6 +60,23 @@ pub enum GroupCommand {
     },
     /// Read a group's current members.
     GroupMetadata { chat_id: WireId },
+    /// Set a group's name.
+    SetGroupSubject { chat_id: WireId, title: String },
+    /// Set a group's picture from a base64 image.
+    SetGroupPicture {
+        chat_id: WireId,
+        mime: GroupPictureMime,
+        data: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub enum GroupPictureMime {
+    #[serde(rename = "image/svg+xml")]
+    Svg,
+    #[serde(rename = "image/png")]
+    Png,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -97,7 +117,11 @@ pub enum GroupResult {
         creator_id: Option<WireId>,
         members: Vec<GroupMember>,
     },
-    /// The command did not complete. `unknown` means a group may exist; the
+    /// The group has the name or picture of the command.
+    Updated { chat_id: WireId },
+    /// The command did not complete. A changed name or picture WhatsApp refused
+    /// is `provider_rejected` and `not_attempted`; `unknown` means it may be set.
+    /// For `create_group`, `unknown` means a group may exist; the
     /// leaf keeps the journal entry and Core must not treat it as absent.
     Failed {
         code: FailureCode,
@@ -133,6 +157,16 @@ impl GroupCommand {
                     && promoted.is_subset(&unique)
             }
             Self::GroupMetadata { .. } => true,
+            Self::SetGroupSubject { chat_id, title } => {
+                chat_id.as_str().ends_with("@g.us") && valid_group_title(title)
+            }
+            Self::SetGroupPicture { chat_id, data, .. } => {
+                chat_id.as_str().ends_with("@g.us")
+                    && (1..=MAX_GROUP_PICTURE_CHARS).contains(&data.len())
+                    && data
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+            }
         }
     }
 }
@@ -170,6 +204,11 @@ impl GroupResult {
                 },
                 GroupCommand::GroupMetadata { chat_id: asked },
             ) => chat_id == asked && members_valid(members),
+            (
+                Self::Updated { chat_id },
+                GroupCommand::SetGroupSubject { chat_id: asked, .. }
+                | GroupCommand::SetGroupPicture { chat_id: asked, .. },
+            ) => chat_id == asked,
             _ => false,
         }
     }
@@ -316,6 +355,50 @@ mod tests {
     }
 
     #[test]
+    fn name_and_picture_commands_are_checked() {
+        let id = |value: &str| WireId::try_from(value.to_owned()).unwrap();
+        let subject = |chat: &str, title: &str| GroupCommand::SetGroupSubject {
+            chat_id: id(chat),
+            title: title.into(),
+        };
+        let picture = |chat: &str, data: String| GroupCommand::SetGroupPicture {
+            chat_id: id(chat),
+            mime: GroupPictureMime::Png,
+            data,
+        };
+        let commands = [
+            subject("1-2@g.us", "Chat"),
+            picture("1-2@g.us", "A".repeat(MAX_GROUP_PICTURE_CHARS)),
+        ];
+        for command in &commands {
+            assert!(command.is_valid());
+            assert!(GroupResult::Updated {
+                chat_id: id("1-2@g.us")
+            }
+            .answers(command));
+            assert!(!GroupResult::Updated {
+                chat_id: id("1-3@g.us")
+            }
+            .answers(command));
+        }
+        // The largest picture still fits one control frame.
+        assert!(
+            serde_json::to_vec(&commands[1]).unwrap().len() + 4096
+                < super::super::ingress::MAX_CONTROL_BYTES
+        );
+        for bad in [
+            subject("1@c.us", "Chat"),
+            subject("1-2@g.us", " Chat"),
+            picture("1@c.us", "QQ==".into()),
+            picture("1-2@g.us", String::new()),
+            picture("1-2@g.us", "not base64!".into()),
+            picture("1-2@g.us", "A".repeat(MAX_GROUP_PICTURE_CHARS + 1)),
+        ] {
+            assert!(!bad.is_valid());
+        }
+    }
+
+    #[test]
     fn unknown_fields_and_kinds_are_refused() {
         let (wire, _) = &envelopes()[0];
         let mut extra = wire.clone();
@@ -325,7 +408,8 @@ mod tests {
         kind["kind"] = json!("send");
         assert!(serde_json::from_value::<GroupEnvelopeV1>(kind).is_err());
         let mut picture = wire.clone();
-        picture["command"] = json!({"type": "set_group_picture", "chat_id": "1-2@g.us"});
+        picture["command"] = json!({"type": "set_group_picture", "chat_id": "1-2@g.us",
+            "mime": "image/gif", "data": "QQ=="});
         assert!(serde_json::from_value::<GroupEnvelopeV1>(picture).is_err());
     }
 }

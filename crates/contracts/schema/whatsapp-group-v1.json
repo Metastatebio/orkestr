@@ -156,6 +156,54 @@
             "type",
             "chat_id"
           ]
+        },
+        {
+          "description": "Set a group's name.",
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_group_subject"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "chat_id",
+            "title"
+          ]
+        },
+        {
+          "description": "Set a group's picture from a base64 image.",
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "data": {
+              "type": "string"
+            },
+            "mime": {
+              "$ref": "#/$defs/GroupPictureMime"
+            },
+            "type": {
+              "type": "string",
+              "const": "set_group_picture"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "chat_id",
+            "mime",
+            "data"
+          ]
         }
       ]
     },
@@ -173,6 +221,13 @@
       "required": [
         "participant_id",
         "admin"
+      ]
+    },
+    "GroupPictureMime": {
+      "type": "string",
+      "enum": [
+        "image/svg+xml",
+        "image/png"
       ]
     },
     "GroupResult": {
@@ -246,7 +301,25 @@
           ]
         },
         {
-          "description": "The command did not complete. `unknown` means a group may exist; the\nleaf keeps the journal entry and Core must not treat it as absent.",
+          "description": "The group has the name or picture of the command.",
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "$ref": "#/$defs/WireId"
+            },
+            "state": {
+              "type": "string",
+              "const": "updated"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "chat_id"
+          ]
+        },
+        {
+          "description": "The command did not complete. A changed name or picture WhatsApp refused\nis `provider_rejected` and `not_attempted`; `unknown` means it may be set.\nFor `create_group`, `unknown` means a group may exist; the\nleaf keeps the journal entry and Core must not treat it as absent.",
           "type": "object",
           "properties": {
             "code": {

@@ -104,6 +104,22 @@ async fn session(
     }
 }
 
+/// The conversation is the owner's and not archived.
+async fn changeable(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &OwnerId,
+    conversation: &ConversationId,
+) -> Result<()> {
+    crate::conversation_resources::owned(tx, owner, conversation).await?;
+    if super::archive::archived_in(tx, &owner.to_string(), &conversation.to_string())
+        .await
+        .map_err(unavailable)?
+    {
+        return Err(ResourceError::Conflict(super::archive::ARCHIVED_CONFLICT));
+    }
+    Ok(())
+}
+
 impl Store {
     pub(crate) async fn sidebar_scope(
         &self,
@@ -217,6 +233,56 @@ impl Store {
         .map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
         Ok(name)
+    }
+
+    /// Renames a conversation of the owner. An archived one keeps its name.
+    pub async fn rename_conversation(
+        &self,
+        credential: &str,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+        name: &str,
+    ) -> Result<()> {
+        if !orkestr_v2_contracts::whatsapp_chat_name_valid(name) {
+            return Err(ResourceError::Invalid);
+        }
+        let mut tx = self.sidebar_scope(credential, owner, true).await?;
+        changeable(&mut tx, owner, conversation).await?;
+        sqlx::query(
+            "UPDATE conversation_directory SET name=? WHERE owner_id=? AND conversation_id=?",
+        )
+        .bind(name)
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)
+    }
+
+    /// The WhatsApp groups an active conversation is linked to: account,
+    /// group, and whether Core owns the account.
+    pub async fn conversation_groups(
+        &self,
+        credential: &str,
+        owner: &OwnerId,
+        conversation: &ConversationId,
+    ) -> Result<Vec<(String, String, bool)>> {
+        let mut tx = self.sidebar_scope(credential, owner, false).await?;
+        changeable(&mut tx, owner, conversation).await?;
+        let groups = sqlx::query_as(
+            "SELECT b.account_id,b.chat_id,coalesce(a.owner_kind,'')='core'
+             FROM whatsapp_ingress_bindings b LEFT JOIN whatsapp_sender_accounts a USING(account_id)
+             WHERE b.owner_id=? AND b.conversation_id=? AND b.chat_kind='group' AND b.state='enabled'
+             ORDER BY b.binding_id",
+        )
+        .bind(owner.to_string())
+        .bind(conversation.to_string())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(groups)
     }
 
     /// Hides a sidebar entry (a system chat) or shows it again. A native key

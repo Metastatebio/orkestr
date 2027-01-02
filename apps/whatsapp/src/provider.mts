@@ -55,6 +55,10 @@ export interface GroupProvider {
   promoteParticipants(chatId: string, participantIds: readonly string[]): Promise<void>;
   /** Resolves false when the account may not change the setting. */
   setMessagesAdminsOnly(chatId: string, adminsOnly: boolean): Promise<boolean>;
+  /** Resolves false when WhatsApp refuses the name. */
+  setGroupSubject(chatId: string, title: string): Promise<boolean>;
+  /** Resolves false when WhatsApp refuses the picture. The page turns the base64 image into a JPEG. */
+  setGroupPicture(chatId: string, mime: string, data: string): Promise<boolean>;
 }
 
 export interface Provider extends GroupProvider, ChatSignalProvider {
@@ -246,6 +250,16 @@ export function createProvider(profile: ExistingProfile, signal: AbortSignal): P
       const chat = await groupChat(chatId);
       if (!chat) throw new Error('whatsapp_group_missing');
       return chat.setMessagesAdminsOnly(adminsOnly);
+    },
+    setGroupSubject: async (chatId, title) => {
+      const chat = await groupChat(chatId);
+      if (!chat) throw new Error('whatsapp_group_missing');
+      return chat.setSubject(title);
+    },
+    setGroupPicture: async (chatId, mime, data) => {
+      const chat = await groupChat(chatId);
+      if (!chat) throw new Error('whatsapp_group_missing');
+      return chat.setPicture(new whatsapp.MessageMedia(mime, data));
     },
   };
 }

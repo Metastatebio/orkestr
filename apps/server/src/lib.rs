@@ -893,6 +893,7 @@ pub fn router(state: AppState) -> Router {
         .merge(whatsapp_chats_http::router())
         .merge(whatsapp::device_link::router())
         .merge(whatsapp::presentation_http::router())
+        .merge(whatsapp::group_profile_http::router())
         .merge(vault_http::router())
         .merge(credentials_http::router())
         .merge(google_connect::router())

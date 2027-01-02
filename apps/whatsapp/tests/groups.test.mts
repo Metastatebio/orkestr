@@ -92,6 +92,19 @@ class FakeProvider extends EventEmitter<ProviderEvents> implements Provider {
     this.calls.push('setMessagesAdminsOnly');
     return true;
   }
+  change: (chatId: string, title?: string) => Promise<boolean> = async (chatId, title) => {
+    const group = this.groups.find(entry => entry.id === chatId);
+    if (group && title) group.name = title;
+    return true;
+  };
+  setGroupSubject(chatId: string, name: string) {
+    this.calls.push('setGroupSubject');
+    return this.change(chatId, name);
+  }
+  setGroupPicture(chatId: string, mime: string, data: string) {
+    this.calls.push(`setGroupPicture ${mime} ${data}`);
+    return this.change(chatId);
+  }
 }
 
 // Provider deadlines use unreferenced timers, so hold the event loop open while a test waits on one.
@@ -393,10 +406,61 @@ test('the page function resolves participants before it creates and reports the 
   assert.equal(jobs.length, 1);
 });
 
+const rename: GroupCommand = { type: 'set_group_subject', chat_id: groupA, title: 'Synthetic new name' };
+const picture: GroupCommand = { type: 'set_group_picture', chat_id: groupA, mime: 'image/png', data: 'c3ludGhldGlj' };
+const updated = { state: 'updated', chat_id: groupA };
+
+test('a name and a picture are set once, and a name the group already has is not sent', async t => {
+  const { provider, run } = await fixture(t);
+  provider.groups = [providerGroup(groupA)];
+  assert.deepEqual(await run(rename), updated);
+  assert.equal(provider.groups[0]!.name, rename.title);
+  assert.deepEqual(await run(rename), updated);
+  assert.deepEqual(await run(picture), updated);
+  assert.deepEqual(provider.calls, ['getGroup', 'setGroupSubject', 'getGroup', 'getGroup', 'setGroupPicture image/png c3ludGhldGlj']);
+});
+
+test('a refused change, an unknown group and a failed read send nothing more', async t => {
+  const { provider, run } = await fixture(t);
+  const refused = { state: 'failed', code: 'provider_rejected', dispatch: 'not_attempted' };
+  for (const command of [rename, picture]) assert.deepEqual(await run(command), refused);
+  assert.deepEqual(provider.calls, ['getGroup', 'getGroup']);
+  provider.groups = [providerGroup(groupA)];
+  provider.change = async () => false;
+  for (const command of [rename, picture]) assert.deepEqual(await run(command), refused);
+  provider.calls.length = 0;
+  provider.getGroup = async () => { throw new Error('synthetic_read_failure'); };
+  assert.deepEqual(await run(rename), { state: 'failed', code: 'transport_unavailable', dispatch: 'not_attempted' });
+  assert.deepEqual(provider.calls, []);
+});
+
+test('an unclear name change is settled by reading the name, an unclear picture stays unknown', async t => {
+  keepAlive(t);
+  const { provider, run } = await fixture(t);
+  provider.groups = [providerGroup(groupA)];
+  provider.change = async () => { throw new Error('synthetic_lost_response'); };
+  const unknown = { state: 'failed', code: 'transport_unavailable', dispatch: 'unknown' };
+  assert.deepEqual(await run(rename), unknown);
+  assert.deepEqual(await run(picture), unknown);
+  provider.change = async (_chatId, name) => {
+    provider.groups[0]!.name = name!;
+    return new Promise<never>(() => {});
+  };
+  assert.deepEqual(await run(rename), updated);
+  assert.equal(provider.calls.filter(call => call === 'setGroupSubject').length, 2);
+});
+
 test('the frame check enforces the command rules beyond the schema', () => {
   const frame = { schema_version: 1, kind: 'group_command', account_id: accountId, session_epoch: '7', command_id: 'command-1', command: create };
   assert(groupCommand(frame));
   assert(groupCommand({ ...frame, command: { type: 'group_metadata', chat_id: groupA } }));
+  for (const command of [rename, picture]) {
+    assert(groupCommand({ ...frame, command }));
+    assert(!groupCommand({ ...frame, command: { ...command, chat_id: first } }));
+  }
+  assert(!groupCommand({ ...frame, command: { ...rename, title: ' Synthetic' } }));
+  for (const data of ['', 'not base64!', 'A'.repeat(200 * 1024 + 1)]) assert(!groupCommand({ ...frame, command: { ...picture, data } }));
+  assert(!groupCommand({ ...frame, command: { ...picture, mime: 'image/gif' } }));
   assert(groupCommand({ ...frame, command: { ...create, title: 'x'.repeat(100), admins: [] } }));
   for (const command of [
     { ...create, title: '' }, { ...create, title: ' Synthetic' }, { ...create, title: 'Synthetic ' },

@@ -18,6 +18,7 @@
 //! participant `owner` and label `Owner`, and no member aliases.
 use super::{failure, invalid, request_key, unconfigured};
 use crate::archived_history_http::owner_credential;
+use crate::whatsapp::group_profile_http::set_icon;
 use crate::whatsapp::leaf_link::{LeafLinks, LinkError};
 use crate::whatsapp_chats::{self as chats, StageError, WhatsAppChats};
 use crate::*;
@@ -388,6 +389,15 @@ pub(super) async fn create(
             provision = advance(S::Ready, None, None)
                 .await
                 .map_err(|_| (S::AdapterBinding, StageError("store_unavailable")))?;
+            // Once, when the chat becomes ready. A failure never undoes that: the
+            // owner can set the picture later.
+            if owner_only_group(&route, &config, &chat_id).await {
+                let change =
+                    set_icon(&route.links, &route.account, &chat_id, &provision.name).await;
+                if change != GroupChange::Changed {
+                    eprintln!("whatsapp_new_chat_picture state={change:?}");
+                }
+            }
         }
         Ok(())
     }
@@ -451,6 +461,20 @@ pub(crate) fn chat_members(
         owner_only: !members.is_empty() && members.iter().all(|m| m.owner),
         members,
     }
+}
+
+/// Whether the leaf reports only owner accounts as members. Groups with other
+/// people are never changed without the owner asking for it.
+async fn owner_only_group(route: &CoreRoute, config: &WhatsAppChats, chat_id: &str) -> bool {
+    let Ok(id) = WireId::try_from(chat_id.to_owned()) else {
+        return false;
+    };
+    let command = GroupCommand::GroupMetadata { chat_id: id };
+    matches!(
+        route.links.group(&route.account, command, MEMBERS_DEADLINE).await,
+        Ok(GroupResult::Metadata { creator_id, members, .. })
+            if chat_members(config, chat_id, creator_id.as_ref(), &members).owner_only
+    )
 }
 
 fn not_core() -> Error {

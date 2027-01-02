@@ -70,6 +70,8 @@ class MockProvider extends EventEmitter<ProviderEvents> implements Provider {
   async getGroup() { this.groupCalls.push('getGroup'); return undefined; }
   async promoteParticipants() { this.groupCalls.push('promoteParticipants'); }
   async setMessagesAdminsOnly() { this.groupCalls.push('setMessagesAdminsOnly'); return true; }
+  async setGroupSubject() { this.groupCalls.push('setGroupSubject'); return true; }
+  async setGroupPicture() { this.groupCalls.push('setGroupPicture'); return true; }
 }
 
 class MockCore extends EventEmitter implements CorePort {
