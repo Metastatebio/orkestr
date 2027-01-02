@@ -231,6 +231,69 @@ async fn a_whatsapp_chat_joins_with_its_owner_binding() {
     case.finish().await;
 }
 
+async fn made_here(case: &LedgerCase, name: &str) -> ConversationId {
+    let (store, owner) = (case.store(), case.owner().to_string());
+    let chat = case.conversation(name).await;
+    let binding = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO whatsapp_chat_provisions(owner_id,request_key,conversation_id,name,v1_thread_id,
+        remote_thread_id,stage,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,0,1,1)")
+        .bind(&owner).bind(Uuid::new_v4().to_string()).bind(chat.to_string()).bind(name)
+        .bind(format!("synthetic-{binding}")).bind(&binding)
+        .execute(&store.pool).await.unwrap();
+    sqlx::query("INSERT OR IGNORE INTO whatsapp_transport_accounts(account_id,peer_id) VALUES('account','peer')")
+        .execute(&store.pool).await.unwrap();
+    sqlx::query("INSERT INTO whatsapp_ingress_bindings(binding_id,account_id,chat_id,chat_kind,owner_id,conversation_id,
+        pending_limit,state) VALUES(?,'account',?,'group',?,?,1,'enabled')")
+        .bind(&binding).bind(format!("{binding}@g.us")).bind(&owner).bind(chat.to_string())
+        .execute(&store.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO whatsapp_ingress_aliases(binding_id,sender_id,participant_id,role,label)
+        VALUES(?,'sender','participant','owner','Owner')",
+    )
+    .bind(&binding)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    chat
+}
+
+/// ORK-1169: a chat of "New WhatsApp chat" looked different from the others.
+#[tokio::test]
+async fn a_new_whatsapp_chat_made_here_starts_with_the_footer() {
+    let case = LedgerCase::new().await;
+    let (store, owner) = (case.store(), case.owner());
+    let silent = made_here(&case, "Silent").await;
+    let young = made_here(&case, "Young").await;
+    let old = made_here(&case, "Old").await;
+    let chosen = made_here(&case, "Chosen").await;
+    for chat in [&young, &old] {
+        case.message(chat, "first", "Hello", Some(InputAuthor::Owner), true)
+            .await;
+    }
+    sqlx::query("UPDATE events SET occurred_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours') WHERE conversation_id=?")
+        .bind(old.to_string()).execute(&store.pool).await.unwrap();
+    update(&case, &chosen, Some(false), Some(FooterMode::Off)).await;
+    update(&case, &chosen, Some(true), None).await;
+    store.ledger_take_in_chats().await.unwrap();
+    for (chat, footer, why) in [
+        (&silent, FooterMode::Compact, "before its first message"),
+        (&young, FooterMode::Compact, "with its first message"),
+        (&old, FooterMode::Off, "an old chat keeps its look"),
+        (&chosen, FooterMode::Off, "the owner's choice stays"),
+    ] {
+        let policy = store
+            .task_center_enrollment_policy(case.browser(), owner, chat)
+            .await
+            .unwrap();
+        assert!(policy.enrolled, "{why}");
+        assert_eq!(policy.footer_mode, footer, "{why}");
+        let line = store.ledger_task_line(owner, chat).await.unwrap();
+        assert_eq!(line, footer == FooterMode::Compact, "{why}");
+        assert!(policy.system_caps_zero_at_enrollment, "{why}");
+    }
+    case.finish().await;
+}
+
 /// The owner decides between the scan and the write.
 #[tokio::test]
 async fn a_chat_that_stopped_qualifying_after_the_scan_is_not_taken_in() {

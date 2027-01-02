@@ -460,6 +460,12 @@ pub(crate) struct ChatMembers {
     /// The chat accepts messages from an owner's WhatsApp address.
     #[serde(default)]
     pub owner_sender: bool,
+    /// The status footer is shown; `None` while the chat has no stored policy.
+    #[serde(default)]
+    pub status_footer: Option<bool>,
+    /// The line with goals, tasks and questions is shown.
+    #[serde(default)]
+    pub task_line: Option<bool>,
 }
 
 /// The owner-only test of the finish helper on the leaf's metadata: owner
@@ -488,6 +494,8 @@ pub(crate) fn chat_members(
         creator_id: creator.map(|c| c.as_str().to_owned()),
         owner_only: !members.is_empty() && members.iter().all(|m| m.owner),
         owner_sender: false,
+        status_footer: None,
+        task_line: None,
         members,
     }
 }
@@ -579,6 +587,16 @@ pub(super) async fn members(
         .await
         .map_err(failure)?
         .unwrap_or(provision.name);
+    let status_footer = state
+        .store
+        .whatsapp_status_footer(&owner, &provision.conversation_id)
+        .await
+        .map_err(|_| store_unavailable())?;
+    let task_line = state
+        .store
+        .ledger_task_line(&owner, &provision.conversation_id)
+        .await
+        .map_err(failure)?;
     let Some(leaf) = state.whatsapp_leaf.as_ref() else {
         return Err(not_core());
     };
@@ -615,6 +633,8 @@ pub(super) async fn members(
         }) => Ok(Json(ChatMembers {
             name,
             owner_sender: has_owner_address(&binding.binding),
+            status_footer,
+            task_line: Some(task_line),
             ..chat_members(&config, &chat_id, creator_id.as_ref(), &members)
         })
         .into_response()),

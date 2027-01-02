@@ -419,6 +419,13 @@ async fn core_route_creates_one_group_and_enrolls_the_binding() {
     assert!(found.owner_only && found.owner_sender);
     assert_eq!(found.creator_id.as_deref(), Some("10000000009@c.us"));
     assert!(found.members.iter().all(|m| m.owner && m.admin));
+    // It says which lines its messages carry (this route has no stored policy).
+    assert_eq!((found.status_footer, found.task_line), (None, Some(false)));
+    f.state.store.ledger_take_in_chats().await.unwrap();
+    let found = members_of(&f.state, &f.headers, &chat.client_request_id)
+        .await
+        .unwrap();
+    assert_eq!(found.task_line, Some(true));
     f.state.store.close().await;
     std::fs::remove_dir_all(&f.root).unwrap();
 }

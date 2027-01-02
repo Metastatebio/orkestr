@@ -17,6 +17,15 @@ pub(in crate::ledger) struct Policy {
     revision: String,
 }
 
+/// How Core takes a chat into the list by itself.
+pub(super) struct Joining {
+    /// Its first messages count.
+    pub new: bool,
+    /// It starts with the footer, unless a policy is stored.
+    pub footer: bool,
+    pub caps_zero: bool,
+}
+
 impl Policy {
     /// What holds without a stored policy: a chat that takes part has the
     /// footer, one that does not never had it.
@@ -56,16 +65,16 @@ impl Policy {
         c: &mut Conn,
         owner: &str,
         conversation: &str,
-        new: bool,
-        caps_zero: bool,
+        joining: Joining,
         now: i64,
     ) -> Result<()> {
+        // A stored policy is the owner's choice and keeps its footer.
         let mut policy = Self::read(c, owner, conversation)
             .await?
-            .unwrap_or_else(|| Self::initial(false));
+            .unwrap_or_else(|| Self::initial(joining.footer));
         policy.source = Some("import".into());
-        policy.caps_zero = caps_zero;
-        if !new {
+        policy.caps_zero = joining.caps_zero;
+        if !joining.new {
             policy.binding_floor = watermark(c, owner, conversation).await?;
         }
         policy.revise(now);

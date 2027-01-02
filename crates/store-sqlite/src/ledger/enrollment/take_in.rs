@@ -1,7 +1,7 @@
 //! Every active chat takes part: not archived, not hidden and not restricted,
 //! and a WhatsApp chat once its owner is connected to it, before any message.
 //! Core takes it in by itself; only the owner's opt-out keeps one out.
-use super::policy::Policy;
+use super::policy::{Joining, Policy};
 use super::*;
 use crate::ledger::{system_limits::write_limits, task_center::visible};
 
@@ -99,6 +99,7 @@ impl Store {
 
 /// Without automatic continuations and without a footer under its messages,
 /// unless the owner chose them: being in the list changes nothing in the chat.
+/// A new WhatsApp chat made here has no look to keep: it starts with the footer.
 async fn take_in(c: &mut Conn, owner: &str, conversation: &str, now: i64) -> Result<()> {
     let first: Option<i64> = sqlx::query_scalar(
         "SELECT CAST(round(unixepoch(e.occurred_at,'subsec')*1000) AS INTEGER) FROM events e
@@ -135,7 +136,21 @@ async fn take_in(c: &mut Conn, owner: &str, conversation: &str, now: i64) -> Res
     .fetch_one(&mut *c)
     .await
     .map_err(unavailable)?;
-    Policy::taken_in(c, owner, conversation, new.is_some(), !own, now).await?;
+    let made_here: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM whatsapp_chat_provisions WHERE owner_id=? AND conversation_id=?)",
+    )
+    .bind(owner)
+    .bind(conversation)
+    .fetch_one(&mut *c)
+    .await
+    .map_err(unavailable)?;
+    let joining = Joining {
+        new: new.is_some(),
+        // It joins before its first message, as soon as its owner is connected.
+        footer: made_here && (first.is_none() || new.is_some()),
+        caps_zero: !own,
+    };
+    Policy::taken_in(c, owner, conversation, joining, now).await?;
     if own {
         return Ok(());
     }
