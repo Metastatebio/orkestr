@@ -83,6 +83,7 @@ class ClaudeControl:
     def result(self, frame, telemetry):
         require(self.terminal is None)
         correlated(frame, self.native, self.message)
+        require(frame.get('parent_tool_use_id') is None)  # A subagent's end is not the run's.
         value = canonical(frame.get('uuid'))
         require(value not in (self.native, self.message) and value not in telemetry
                 and value not in self.notice_ids)
