@@ -113,18 +113,19 @@ fn optional(value: Option<&str>, max: usize) -> Value {
 /// The recorded state, then a plain line for each question that is not
 /// recorded. These lines stay when the state has to be shortened.
 fn state_text(context: &AgentWorkContext, role: Role, limit: usize) -> String {
+    format!("{}{}", projection(context, role, limit), notices(context))
+}
+
+fn notices(context: &AgentWorkContext) -> String {
     let work = context
         .snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.current_work.as_ref());
-    let notices = work
-        .iter()
+    work.iter()
         .flat_map(|work| &work.unpublished_questions)
-        .filter_map(|question| question.notice.as_deref());
-    std::iter::once(projection(context, role, limit).to_string())
-        .chain(notices.map(str::to_owned))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .filter_map(|question| question.notice.as_deref())
+        .map(|notice| format!("\n{notice}"))
+        .collect()
 }
 
 fn projection(context: &AgentWorkContext, role: Role, limit: usize) -> Value {
@@ -369,9 +370,11 @@ pub(super) fn with_text(
             }
         }
     }
-    let note = format!("[Orkestr current work v1: state omitted by input budget; unavailable here, not empty. {refresh}]\n{}", thread_work::COMPACT);
-    if let Some(joined) = joined_if_fits(&note, &essential) {
-        return (joined, Delivery::RefreshOnly);
+    for notices in [notices(context), String::new()] {
+        let note = format!("[Orkestr current work v1: state omitted by input budget; unavailable here, not empty. {refresh}]{notices}\n{}", thread_work::COMPACT);
+        if let Some(joined) = joined_if_fits(&note, &essential) {
+            return (joined, Delivery::RefreshOnly);
+        }
     }
     // Preserve the entire accepted input. The caller adds a native text block
     // with an independent, bounded context budget under the same message ID.

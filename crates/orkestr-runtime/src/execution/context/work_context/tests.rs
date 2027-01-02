@@ -122,6 +122,16 @@ fn an_unrecorded_question_is_said_in_a_plain_line_also_without_the_rows() {
         assert_eq!(notice, "R-4 is not recorded: request-record R-4.");
         assert!(!state.contains("request-record"));
     }
+    // An input that leaves no room for the state still leaves room for it.
+    let note = format!(
+        "{}{}",
+        refresh(&context, Role::Deep, Some(&rules())),
+        thread_work::COMPACT
+    );
+    let raw = "x".repeat(MAX_INPUT_BYTES - note.len() - 200);
+    let (text, _) = with_text(&context, Role::Deep, &raw, raw.clone(), Some(&rules()));
+    assert!(text.contains("state omitted by input budget"));
+    assert!(text.contains("\nR-4 is not recorded: request-record R-4.\n"));
 }
 
 #[test]

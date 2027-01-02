@@ -34,7 +34,7 @@ fn is_question(line: &str, reference: &str, question: &str) -> bool {
 struct Markup {
     /// Mark, length and indentation of an open code block.
     fence: Option<(char, usize, usize)>,
-    /// A `[Replying to …` block, until the line that closes it.
+    /// A `[Replying to …` block, until `"]` or a lone `]` ends it.
     bracket: bool,
     /// A `>` quote; its paragraph goes on until an empty line.
     quote: bool,
@@ -44,11 +44,14 @@ struct Markup {
 
 impl Markup {
     fn plain<'a>(&self, line: &'a str, rest: impl Iterator<Item = &'a str>) -> bool {
-        // Backticks open code only if the same paragraph closes them.
+        // Backticks open code only if the same paragraph closes them. Three
+        // or more also go over empty lines, as WhatsApp shows them.
         let code = self.ticks.is_some_and(|open| {
             std::iter::once(line)
                 .chain(rest)
-                .take_while(|line| !line.trim().is_empty() && fence(line.trim_start()).is_none())
+                .take_while(|line| {
+                    open >= 3 || !line.trim().is_empty() && fence(line.trim_start()).is_none()
+                })
                 .flat_map(ticks)
                 .any(|run| run == open)
         });
@@ -67,16 +70,20 @@ impl Markup {
         }
         let fence = fence(body);
         if body.is_empty() || fence.is_some() {
-            (self.quote, self.ticks) = (false, None);
+            self.quote = false;
+            self.ticks = self.ticks.filter(|open| *open >= 3 && fence.is_none());
             self.fence = fence.map(|(mark, length)| (mark, length, indent));
             return;
         }
         if self.bracket {
-            self.bracket = !body.trim_end().ends_with(']');
+            let end = body.trim_end();
+            self.bracket = !(end == "]" || end.ends_with("\"]"));
             return;
         }
-        self.quote |= body.starts_with('>');
-        self.bracket = body.starts_with('[') && !body.contains(']');
+        self.quote |= item(body).starts_with('>');
+        self.bracket = body.starts_with("[Replying to ")
+            && !(body.trim_end().ends_with(']')
+                && body.matches('[').count() == body.matches(']').count());
         for run in ticks(line) {
             self.ticks = match self.ticks {
                 Some(open) if open == run => None,
@@ -87,13 +94,21 @@ impl Markup {
     }
 }
 
-/// The code block a line opens, also as a list item.
-fn fence(body: &str) -> Option<(char, usize)> {
-    let item = body
+/// The line without its list marks.
+fn item(mut body: &str) -> &str {
+    while let Some(rest) = body
         .trim_start_matches(|c: char| c.is_ascii_digit())
         .strip_prefix(['-', '*', '+', '.', ')'])
-        .filter(|item| item.starts_with(' '));
-    let body = item.map_or(body, str::trim_start);
+        .filter(|rest| rest.starts_with(' '))
+    {
+        body = rest.trim_start();
+    }
+    body
+}
+
+/// The code block a line opens, also as a list item.
+fn fence(body: &str) -> Option<(char, usize)> {
+    let body = item(body);
     ['`', '~'].into_iter().find_map(|mark| {
         let info = body.trim_start_matches(mark);
         let length = body.len() - info.len();
@@ -130,12 +145,18 @@ mod tests {
             format!("It isn`t final yet.\n{line}"),
             format!("Use `sample.txt` here.\n{line}"),
             format!("See [the list] first.\n{line}"),
+            format!("[Anna and\nBen] are ready.\n{line}"),
+            format!("[Replying to Anna: \"yes\"]\n{line}"),
+            format!("[Replying to Anna: \"See [1]\nand more\"]\n{line}"),
+            format!("Use ```sample``` here.\n\n{line}"),
         ] {
             assert!(asks_question(&text, "R-2", "Which color?"), "{text}");
         }
         for text in [
             format!("> {line}"),
             format!("> An older answer\n{line}"),
+            format!("- > An older answer\n{line}"),
+            format!("1. - > An older answer\n{line}"),
             format!("    {line}"),
             format!("- {line}"),
             format!("`{line}`"),
@@ -146,6 +167,10 @@ mod tests {
             format!("1. ~~~\n{line}\n~~~"),
             format!("```\nunfinished\n{line}"),
             format!("[Replying to an earlier message\n{line}\n]"),
+            format!("[Replying to [Anna]\n{line}\n]"),
+            format!("[Replying to Anna: \"See [1]\n[2]\n{line}\"]"),
+            format!("[Replying to Anna: \"See [1]\n[2]\n{line}\nmore\"]"),
+            format!("Look ```code\n\n{line}\n\nend```"),
             format!("Intro\\n```text\\ninside\\nmore\n{line}\n\\nfooter\\n```"),
             format!("Intro\\n{line}"),
             format!("Earlier I asked {line}"),

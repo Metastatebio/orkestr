@@ -51,7 +51,8 @@ question is not recorded. `request-record R-n` then records it with its prepared
 ID and number, without asking again, if the accepted reply has the question in
 plain text, the task is open, the goal is active and the question has not
 expired. Core refuses it once the owner has written in the chat since: his
-message may already be the answer. The chat then goes on with that answer, or
+message may already be the answer. Core does not see what he types directly
+into an attached terminal. The chat then goes on with that answer, or
 asks again with the same key, which keeps the number. A question that is
 recorded late is listed under open questions and in the daily list like any
 other.
