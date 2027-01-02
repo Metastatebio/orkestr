@@ -4,6 +4,10 @@ mod desk;
 use desk::DeskState;
 mod steering;
 
+/// Turns of one native process, as in the broker (protocol.py). It only bounds
+/// memory: a busy chat may keep one process for days.
+const MAX_TURNS: usize = 16384;
+
 /// Private owned-pipe framing state; a handle is not an execution capability.
 pub(crate) struct BrokerChannel {
     handle: String,
@@ -206,7 +210,7 @@ impl BrokerChannel {
             || self.active_turn.is_none()
             || self.preparation.is_some_and(|p| p != Preparation::Written)
             || inner_id <= self.last_execution_inner
-            || self.retired_turns.len() >= 256
+            || self.retired_turns.len() >= MAX_TURNS
         {
             self.poisoned = true;
             return Err(Blocker::Protocol);

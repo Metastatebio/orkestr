@@ -32,6 +32,21 @@ class ContinuationTests(unittest.TestCase):
             with self.assertRaises(Refused):
                 channel.provider(late)
 
+    def test_a_busy_chat_keeps_one_process_for_hundreds_of_turns(self):
+        channel = self.previous()
+        for number in range(600):
+            frame = turn()
+            frame["id"] = 5 + number
+            frame["params"]["clientUserMessageId"] = f"message:{number}"
+            request(channel, frame, "CommitExecution", 7 + number)
+            channel.provider({"id":frame["id"],"result":{"turn":{"id":f"turn-{number}","status":"inProgress"}}})
+            channel.provider({"method":"turn/completed","params":{"threadId":channel.native,
+                "turn":{"id":f"turn-{number}","status":"completed"}}})
+        frame["id"] += 1  # The first input again: still refused.
+        frame["params"]["clientUserMessageId"] = "message:0"
+        with self.assertRaises(Refused):
+            request(channel, frame, "CommitExecution", 7 + 600)
+
     def test_duplicate_terminal_and_nonmonotonic_outer_refused(self):
         channel = self.previous()
         with self.assertRaises(Refused):

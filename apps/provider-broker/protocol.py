@@ -22,6 +22,9 @@ MAX_CONTEXT_FRAME = 96 * 1024
 # MAX_REPLY_BYTES, which ASCII-only JSON grows up to six times (\u00XX), plus
 # the envelope (Runtime: broker::MAX_OUTPUT_FRAME_BYTES).
 MAX_OUTPUT_FRAME = 256 * 1024
+# Turns of one native process (Runtime: channel::MAX_TURNS). It only bounds
+# memory: a busy chat may keep one process for days.
+MAX_TURNS = 16384
 
 
 class Failure(IntEnum):
@@ -528,7 +531,6 @@ class Channel:
         self.parallel_deep = False
         self.stage = "new"
         self.pending = None
-        self.seen = set()
         self.last_outer = 0
         self.retired_turns = set()
         self.last_turn_inner = 0
@@ -562,11 +564,9 @@ class Channel:
     def client(self, request):
         exact(request, ("id", "method", "params"))
         outer = request["id"]
-        require(type(outer) is int and 0 < outer < 2**53 and outer not in self.seen)
-        require(len(self.seen) < 256)
-        require(outer > self.last_outer)
+        # Rising numbers alone refuse a repeated request, however long this lives.
+        require(type(outer) is int and self.last_outer < outer < 2**53)
         self.last_outer = outer
-        self.seen.add(outer)
         method, params = request["method"], request["params"]
         if self.handle is None:
             require(method == "OpenOwnedSession")
@@ -684,7 +684,7 @@ class Channel:
             self.rollout_position = rollout_position(self.rollout_path)
             self.model_rerouted = False
             message = frame["params"]["clientUserMessageId"]
-            require(message not in self.messages and len(self.messages) < 256)
+            require(message not in self.messages and len(self.messages) < MAX_TURNS)
             self.messages.add(message)
             if self.turn is not None:
                 self.retired_turns.add(self.turn)
