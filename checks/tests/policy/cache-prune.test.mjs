@@ -10,16 +10,16 @@ const workflow = parse(fs.readFileSync(new URL("../../../.github/workflows/cache
 const script = workflow.jobs.prune.steps[0].run;
 const gb = 1024 ** 3;
 const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
-const cache = (id, key, createdHours, usedHours, ref = "refs/heads/integration", sizeInBytes = gb) =>
+const cache = (id, key, createdHours, usedHours, ref = "refs/heads/main", sizeInBytes = gb) =>
   ({ id, key, ref, sizeInBytes, createdAt: ago(createdHours), lastAccessedAt: ago(usedHours) });
 
-// The ids the step would delete, in its order, with a live run on integration.
+// The ids the step would delete, in its order, with a live run on main.
 function plan(caches, budget) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cache-prune-"));
   try {
     fs.mkdirSync(path.join(root, "bin"));
     fs.writeFileSync(path.join(root, "caches"), JSON.stringify(caches));
-    fs.writeFileSync(path.join(root, "runs"), JSON.stringify({ workflow_runs: [{ event: "push", head_branch: "integration", head_sha: "a".repeat(40) }] }));
+    fs.writeFileSync(path.join(root, "runs"), JSON.stringify({ workflow_runs: [{ event: "push", head_branch: "main", head_sha: "a".repeat(40) }] }));
     fs.writeFileSync(path.join(root, "bin", "gh"), `#!/bin/sh\ncase "$1" in cache) cat "${root}/caches" ;; api) cat "${root}/runs" ;; esac\n`, { mode: 0o755 });
     const result = spawnSync("bash", ["-c", script], {
       env: { PATH: `${root}/bin:${process.env.PATH}`, GH_REPO: "o/r", DRY_RUN: "true", BUDGET_BYTES: String(budget) }, encoding: "utf8",

@@ -2,13 +2,13 @@ name: Repository hygiene
 
 on:
   pull_request:
-    branches: [integration, main]
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-    branches: [integration, main]
+    branches: [main]
   push:
-    branches: [integration, main]
+    branches: [main]
 
 permissions:
   contents: read
@@ -18,8 +18,8 @@ jobs:
     runs-on: >-
       ${{ fromJSON(
       vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' &&
-      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.ref)) ||
-      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
+      ((github.event_name == 'push' && contains(fromJSON('["refs/heads/prod","refs/heads/main"]'), github.ref)) ||
+      (github.event_name == 'merge_group' && contains(fromJSON('["refs/heads/prod","refs/heads/main"]'), github.event.merge_group.base_ref))) &&
       format('["orkestr-aws-run-{0}","orkestr-aws-run-{0}-x64"]', github.run_id) || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     env:

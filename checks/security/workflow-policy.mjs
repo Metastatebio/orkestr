@@ -94,7 +94,7 @@ const publishDockerCommands = new Set(["load", "login", "logout", "tag", "push"]
 const githubHostedRunners = new Set(["ubuntu-24.04", "ubuntu-24.04-arm"]);
 // Accept the reviewed routing expressions only in read-only CI jobs.
 // See docs/development/workflow-rules.md for the runner-side admission requirement.
-const awsBranches = `fromJSON('["refs/heads/integration","refs/heads/prod","refs/heads/main"]')`;
+const awsBranches = `fromJSON('["refs/heads/prod","refs/heads/main"]')`;
 const awsTrustedEvent = "vars.ORKESTR_AWS_RUNNERS == 'on' && github.repository == 'Metastatebio/orkestr' && " +
   `((github.event_name == 'push' && contains(${awsBranches}, github.ref)) || ` +
   `(github.event_name == 'merge_group' && contains(${awsBranches}, github.event.merge_group.base_ref)))`;
@@ -181,9 +181,9 @@ export function validateWorkflow(source, filename = "") {
     for (const event of events) {
       requirePolicy(!["tags", "tags-ignore", "branches-ignore"].some(key => key in (workflow.on[event] || {})), "workflow_ios_branch");
       const branches = workflow.on[event]?.branches;
-      // Exactly `integration` (where V2 pull requests land) or explicit v2/ branches.
+      // Exactly `main` (where pull requests land) or explicit v2/ branches.
       requirePolicy(Array.isArray(branches) && branches.length > 0 && branches.every(branch => typeof branch === "string" &&
-        (branch === "integration" || /^v2\/[A-Za-z0-9_/*-]+$/.test(branch))), "workflow_ios_branch");
+        (branch === "main" || /^v2\/[A-Za-z0-9_/*-]+$/.test(branch))), "workflow_ios_branch");
     }
   }
   let actions = 0;

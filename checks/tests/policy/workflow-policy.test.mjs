@@ -287,15 +287,15 @@ for (const runner of ["macos-latest", "macos-14", "macos-15-large", "self-hosted
   test(`dedicated iOS workflow rejects runner ${runner}`, () => {
     assert.throws(() => validateWorkflow(iosFixture.replace("macos-15", runner), "v2-ios.yml"), /workflow_runner/);
   });
-test("dedicated iOS workflow may target exactly the integration branch", () => {
-  const integration = iosFixture.replaceAll("['v2/**']", "[integration]");
-  assert.deepEqual(validateWorkflow(integration, "v2-ios.yml"), { jobs: 1, actions: 1 });
-  assert.deepEqual(validateWorkflow(iosFixture.replaceAll("['v2/**']", "[integration, 'v2/**']"), "v2-ios.yml"), { jobs: 1, actions: 1 });
-  for (const branch of ["integration*", "integration/**", "integrations", "'*integration'", "main"])
+test("dedicated iOS workflow may target exactly the main branch", () => {
+  const main = iosFixture.replaceAll("['v2/**']", "[main]");
+  assert.deepEqual(validateWorkflow(main, "v2-ios.yml"), { jobs: 1, actions: 1 });
+  assert.deepEqual(validateWorkflow(iosFixture.replaceAll("['v2/**']", "[main, 'v2/**']"), "v2-ios.yml"), { jobs: 1, actions: 1 });
+  for (const branch of ["main*", "main/**", "mains", "'*main'", "prod"])
     assert.throws(() => validateWorkflow(iosFixture.replaceAll("['v2/**']", `[${branch}]`), "v2-ios.yml"), /workflow_ios_branch/, branch);
 });
 for (const [name, before, after] of [
-  ["main branch", "v2/**", "main"],
+  ["prod branch", "v2/**", "prod"],
   ["unbounded branch", "v2/**", "**"],
   ["negated branch", "v2/**", "!v2/private"],
   ["tag trigger", "push: {branches: ['v2/**']}", "push: {branches: ['v2/**'], tags: ['v*']}"],
@@ -325,7 +325,7 @@ for (const runner of ["ubuntu-latest", "ubuntu-26.04", "ubuntu-22.04", "ubuntu-l
   });
 for (const [name, before, after] of [
   ["without the kill switch", "vars.ORKESTR_AWS_RUNNERS == 'on' && ", ""],
-  ["for every branch push", "(github.event_name == 'push' && contains(fromJSON('[\"refs/heads/integration\",\"refs/heads/prod\",\"refs/heads/main\"]'), github.ref))", "github.event_name == 'push'"],
+  ["for every branch push", "(github.event_name == 'push' && contains(fromJSON('[\"refs/heads/prod\",\"refs/heads/main\"]'), github.ref))", "github.event_name == 'push'"],
   ["for pull requests", "github.event_name == 'merge_group'", "github.event_name == 'pull_request'"],
   ["without the run ID", "github.run_id", "'123'"],
   ["with another label", "orkestr-aws-run-{0}-x64", "orkestr-aws-run-{0}-gpu"],
