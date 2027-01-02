@@ -238,7 +238,7 @@ async fn read_focused(
         tasks,
         goals: goal_summaries,
         requests,
-        unpublished_questions: staged_question::awaiting_publication(c, owner, conversation)
+        unpublished_questions: unrecorded_question::awaiting_publication(c, owner, conversation)
             .await?,
         unassigned_work,
         more_rows: task_rows.len() > CONTEXT_ROWS as usize

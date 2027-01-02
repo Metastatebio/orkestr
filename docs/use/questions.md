@@ -16,9 +16,11 @@ A question such as “Why?”, a request to edit a draft, “looks better” or 
 
 For blocking information or choice questions on a task linked to an active
 goal, `request-open --in-thread` prepares the question for the accepted final
-reply. The exact `R-n question` lines must form the first plain block, following
-any task registration line. Quoted text, code, and later pasted excerpts cannot
-publish a request. Acceptance records the canonical request and its accepted
+reply. Each exact `R-n question` line can stand anywhere in the reply, on a line
+of its own and without indentation; the whole line may be bold. A line in code,
+in a `>` quote or in a `[Replying to …` block cannot publish a request. Changes
+of the task or goal since the preparation do not matter as long as the task is
+open and the goal is active. Acceptance records the canonical request and its accepted
 completion-event source together, without creating a conversation post.
 
 For other questions and source repair, the agent tool exposes:
@@ -44,9 +46,16 @@ Agents must not repeat the published question in their final reply.
 Each question uses one publication path. A prepared key cannot also create an
 immediate post or another legacy request. If acceptance-side source publication
 fails, its accepted reply remains visible and the preparation stays in agent
-reconciliation. `request-publish` with that exact accepted source can recover
-the original prepared ID and number without repeating the question, subject to
-the original task, goal, expiry and plain-question checks.
+reconciliation. The next turn of the chat is told in a plain line that the
+question is not recorded. `request-record R-n` then records it with its prepared
+ID and number, without asking again, if the accepted reply has the question in
+plain text, the task is open, the goal is active and the question has not
+expired. Core refuses it once the owner has written in the chat since: his
+message may already be the answer. Core does not see what he types directly
+into an attached terminal. The chat then goes on with that answer, or
+asks again with the same key, which keeps the number. A question that is
+recorded late is listed under open questions and in the daily list like any
+other.
 
 The request key remains stable. Replaying a lost command acknowledgement returns
 the stored receipt. Repeating unchanged content with a new command ID neither

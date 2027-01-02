@@ -271,7 +271,7 @@ pub(super) async fn source_matches(
         };
         if crate::digest(&text) != source.text_sha256
             || !(text.contains(&request.question)
-                || opening_question(&text, &request.short_ref, &request.question))
+                || asks_question(&text, &request.short_ref, &request.question))
         {
             return Ok(false);
         }
@@ -316,7 +316,7 @@ pub(super) async fn source_matches(
                 && anchor == expected
                 && match request.delivery {
                     RequestDelivery::InReply => {
-                        opening_question(text, &request.short_ref, &request.question)
+                        asks_question(text, &request.short_ref, &request.question)
                     }
                     RequestDelivery::WebOnly => anchor.matches_historical_request(request, text),
                     _ => false,

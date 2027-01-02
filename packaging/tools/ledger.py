@@ -3,8 +3,8 @@
 
 Uses only this conversation's agent grant (never owner credentials) against
 the ledger API. Subcommands: snapshot [--json], task-create, task-checkpoint,
-task-complete, request-open, request-adopt-question, request-cancel, bind, pause, resume, cancel,
-wait, dependency-record, dependency-satisfy, goals-on, goal-update, goal-propose, goal-event,
+task-complete, request-open, request-record, request-adopt-question, request-cancel, bind,
+pause, resume, cancel, wait, dependency-record, dependency-satisfy, goals-on, goal-update, goal-propose, goal-event,
 work-read, work-commit, work-fields, work-evidence,
 work-progress, work-unassigned, instructions [--version] (see `ledger.py
 SUBCOMMAND --help`). Every change prints its command id first, on stderr.
@@ -334,7 +334,7 @@ def summary_lines(args, receipt):
     if args.action == 'request-open' and req and effective:
         lines.append(f'Include {req["short_ref"]} and the question in your reply: it is the only delivery '
                      'to the owner on WhatsApp.')
-    if args.action in ('request-publish', 'request-attach-source') and receipt.get('note'):
+    if args.action in ('request-publish', 'request-record', 'request-attach-source') and receipt.get('note'):
         lines.append(receipt['note'])
     if args.action == 'request-adopt-question' and req and effective:
         lines.append('Linked the original thread question to the web ledger. Do not repeat it.')
@@ -490,7 +490,8 @@ def main(argv=None):
             target = '/work' + ('?' + parse.urlencode(query) if query else '')
             print(json.dumps(client.call('GET', target), indent=2, sort_keys=True))
             return 0
-        command = build_command(args)
+        command = WAITS.record_command(args.reference, client.call('GET', '/work'), LedgerError) \
+            if args.action == 'request-record' else build_command(args)
         fresh_id = args.action in GOALS.ACTIONS or getattr(args, 'register', False) or command['kind'] == 'request.stage'
         command_id = args.command_id or (f"{args.action}-{uuid.uuid4()}" if fresh_id
                                          else default_command_id(args.action, command))

@@ -96,6 +96,45 @@ fn compact_context_keeps_the_current_obligation_and_exposes_coverage_limits() {
 }
 
 #[test]
+fn an_unrecorded_question_is_said_in_a_plain_line_also_without_the_rows() {
+    let mut context = context();
+    context.snapshot = Some(
+        serde_json::from_value(json!({
+            "conversation_id": context.conversation_id, "run_id": context.run_id,
+            "input_message_id": context.input_message_id, "enrolled": true,
+            "goals_enabled": true, "goals_total": 0, "goals": [],
+            "tasks": [], "requests": [], "snapshot_sequence": 42, "turn_dispositions": [],
+            "current_work": {
+                "version":1,"state":"available","conversation_id":context.conversation_id,
+                "run_id":context.run_id,"input_message_id":context.input_message_id,
+                "observed_ms":123,"snapshot_sequence":42,"current_task_id":null,
+                "current_task_ambiguous":false,"selected_goal_id":null,"goals_enabled":true,
+                "tasks":[],"goals":[],"requests":[],"more_rows":false,
+                "unpublished_questions":[{"ref":"R-4","task_id":null,"request_key":"format",
+                    "run_id":context.run_id,"state":"publication_unverified",
+                    "receipt_event":null,"notice":"R-4 is not recorded: request-record R-4."}]},
+        }))
+        .unwrap(),
+    );
+    for limit in [8, 0] {
+        let text = state_text(&context, Role::Deep, limit);
+        let (state, notice) = text.split_once('\n').unwrap();
+        assert_eq!(notice, "R-4 is not recorded: request-record R-4.");
+        assert!(!state.contains("request-record"));
+    }
+    // An input that leaves no room for the state still leaves room for it.
+    let note = format!(
+        "{}{}",
+        refresh(&context, Role::Deep, Some(&rules())),
+        thread_work::COMPACT
+    );
+    let raw = "x".repeat(MAX_INPUT_BYTES - note.len() - 200);
+    let (text, _) = with_text(&context, Role::Deep, &raw, raw.clone(), Some(&rules()));
+    assert!(text.contains("state omitted by input budget"));
+    assert!(text.contains("\nR-4 is not recorded: request-record R-4.\n"));
+}
+
+#[test]
 fn input_budget_falls_back_without_truncating_the_owner_message() {
     let context = context();
     let rules = rules();

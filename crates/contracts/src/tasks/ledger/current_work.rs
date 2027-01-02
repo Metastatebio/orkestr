@@ -150,6 +150,12 @@ pub struct UnpublishedQuestion {
     pub run_id: uuid::Uuid,
     pub state: QuestionPublicationState,
     pub receipt_event: Option<String>,
+    /// What to do about a question of an accepted answer that is not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    /// The `request.publish` that records it while the owner has not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair: Option<Box<super::RequestPublish>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

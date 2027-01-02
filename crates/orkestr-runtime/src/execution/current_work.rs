@@ -14,6 +14,9 @@ pub(super) fn projection(work: &CurrentWork, limit: usize) -> Value {
     ] {
         if let Some(rows) = value[key].as_array_mut() {
             rows.truncate(limit);
+            for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                row.remove("notice"); // the turn text says it in a plain line
+            }
         }
     }
     value["scope"] = json!("current_conversation");

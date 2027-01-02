@@ -272,6 +272,8 @@ mod tests_work;
 mod tests_work_contract;
 #[path = "tasks/unassigned_work.rs"]
 mod unassigned_work;
+#[path = "requests/unrecorded_question.rs"]
+mod unrecorded_question;
 mod wait;
 #[path = "whatsapp/whatsapp.rs"]
 mod whatsapp;
